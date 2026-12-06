@@ -25,7 +25,7 @@
     "badge-maker": "~6.0.0",
     "husky": "~9.1.7",
     "semantic-release": "~26.0.1",
-    "sharp": "~0.35.5"
+    "sharp": "~0.35.6"
   },
   "overrides": {
     "conventional-changelog-writer": "9.3.0"
