@@ -103,7 +103,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 | Technology | Version | Purpose |
 | --- | --- | --- |
 | **.NET** | 11.0 | Runtime and framework for the Web API |
-| **Hot Chocolate** | 16.7.7 | GraphQL server with authorization, data loaders, and filtering |
+| **Hot Chocolate** | 16.8.0 | GraphQL server with authorization, data loaders, and filtering |
 | **Entity Framework Core** | 11.0.0 | ORM for data access and migrations |
 | **ClosedXML** | 0.105.1 | Excel report generation |
 | **QuestPDF** | 2026.9.2 | PDF report generation |
@@ -121,7 +121,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 | --- | --- | --- |
 | **Angular** | 22.3.0 | SPA framework with standalone components and signals |
 | **TypeScript** | 6.0.3 | Strict type-checking |
-| **Apollo Client** | 4.3.8 | GraphQL client with normalized caching |
+| **Apollo Client** | 4.3.9 | GraphQL client with normalized caching |
 | **apollo-angular** | 14.2.0 | Angular integration for Apollo Client |
 | **ngx-translate** | 18.1.0 | i18n and localization |
 | **Tailwind CSS** | 4.3.5 | Utility-first styling |
