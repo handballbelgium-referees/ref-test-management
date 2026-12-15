@@ -6,7 +6,7 @@
   <ItemGroup>
     <PackageVersion Include="Azure.Extensions.AspNetCore.DataProtection.Keys" Version="1.6.5" />
     <PackageVersion Include="Azure.Identity" Version="1.21.0" />
-    <PackageVersion Include="Microsoft.Azure.StackExchangeRedis" Version="3.3.1" />
+    <PackageVersion Include="Microsoft.Azure.StackExchangeRedis" Version="4.0.0" />
     <PackageVersion Include="ClosedXML" Version="0.105.1" />
     <PackageVersion Include="HotChocolate.Abstractions" Version="16.8.2" />
     <PackageVersion Include="HotChocolate.AspNetCore" Version="16.8.2" />
