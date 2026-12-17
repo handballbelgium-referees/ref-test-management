@@ -124,12 +124,12 @@
       },
       "StackExchange.Redis": {
         "type": "Direct",
-        "requested": "[3.5.0, )",
-        "resolved": "3.5.0",
-        "contentHash": "PGforovh/NLV4ibZfnNzZpQJc/0il3zgnZGqjhdutpHEobFUvJm5ZnpX8NMyLxFHrNSPIhVmw3qudPdY90fUvQ==",
+        "requested": "[3.5.15, )",
+        "resolved": "3.5.15",
+        "contentHash": "dRvdRzZdmojYFh8rz/A565W+M1UPlLXnmqTW9rmS9ud/Fh3lqzZpydnFZS3Gnod8Af6sOTRhcPyfrN3jxDsN8w==",
         "dependencies": {
-          "RESPite": "3.5.0",
-          "System.IO.Hashing": "10.0.13"
+          "RESPite": "3.5.15",
+          "System.IO.Hashing": "10.0.16"
         }
       },
       "Azure.Core": {
@@ -1035,8 +1035,8 @@
       },
       "RESPite": {
         "type": "Transitive",
-        "resolved": "3.5.0",
-        "contentHash": "HQmC+mk4ZAPUSyHMDQzdS4unUFrTc4QyR8DV7j7AaXlJIWFgSvv9UErzuvKOtchWTRV1eWfrSMLanUk8SyNUaQ=="
+        "resolved": "3.5.15",
+        "contentHash": "1Yn5NF4s+UH3VAqIHCarCxgKFmyFxFMlgKHCFCH+5ekpnQ97Von1RVG2PNeznmefD+mTMwG9keIc+bwl/XeEEw=="
       },
       "SixLabors.Fonts": {
         "type": "Transitive",
@@ -1276,7 +1276,7 @@
           "RefTestManagement.Migrations.SQLite": "[1.0.0, )",
           "RefTestManagement.Migrations.SqlServer": "[1.0.0, )",
           "RefTestManagement.Security": "[1.0.0, )",
-          "StackExchange.Redis": "[3.5.0, )"
+          "StackExchange.Redis": "[3.5.15, )"
         }
       },
       "reftestmanagement.hosting.azure": {
@@ -1286,7 +1286,7 @@
           "Azure.Identity": "[1.21.0, )",
           "Microsoft.Azure.StackExchangeRedis": "[4.0.0, )",
           "RefTestManagement.Hosting": "[1.0.0, )",
-          "StackExchange.Redis": "[3.5.0, )"
+          "StackExchange.Redis": "[3.5.15, )"
         }
       },
       "reftestmanagement.infrastructure": {
