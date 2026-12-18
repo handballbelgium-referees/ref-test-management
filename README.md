@@ -123,7 +123,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 | **TypeScript** | 6.0.3 | Strict type-checking |
 | **Apollo Client** | 4.3.11 | GraphQL client with normalized caching |
 | **apollo-angular** | 14.2.0 | Angular integration for Apollo Client |
-| **ngx-translate** | 18.1.0 | i18n and localization |
+| **ngx-translate** | 18.2.0 | i18n and localization |
 | **Tailwind CSS** | 4.3.5 | Utility-first styling |
 | **GraphQL Code Generator** | 8.0.0 | Generates TypeScript types from the GraphQL schema |
 | **Vitest** | 5.1.2 | Unit testing framework |
