@@ -29,8 +29,10 @@
         @if (detail.refreshFailed()) {
           <p role="alert" class="mb-4">
             {{ 'ref_tests.detail.edit_participant.refresh_failed' | translate }}
-            <button type="button" class="underline" (click)="detail.refresh()">{{ 'common.retry' | translate }}</button>
+            <button type="button" class="underline" (click)="retry(firstName)">{{ 'common.retry' | translate }}</button>
           </p>
+        } @else if (detail.refreshing()) {
+          <p role="status" class="mb-4">{{ 'common.refreshing' | translate }}</p>
         } @else if (conflict()) {
           <p role="alert" class="mb-4">{{ 'ref_tests.detail.edit_participant.conflict' | translate }}</p>
         }
@@ -43,6 +45,7 @@
               {{ 'ref_tests.detail.edit_participant.first_name' | translate }} *
             </label>
             <input
+              #firstName
               id="participantFirstName"
               type="text"
               [formField]="participantForm.firstName"

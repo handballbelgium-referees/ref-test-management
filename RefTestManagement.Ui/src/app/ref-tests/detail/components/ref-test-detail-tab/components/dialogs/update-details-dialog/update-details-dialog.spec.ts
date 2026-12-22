@@ -59,3 +59,39 @@ it('offers a replacement only after changing a previously invited address', () =
   expect(emit).toHaveBeenCalledTimes(1);
   expect(root.textContent).toContain('edit_participant.conflict');
 });
+
+it('hands focus to a stable field before retry and leaves deliberate movement alone', () => {
+  const current = signal({ id: 'one', firstName: 'Test', lastName: 'User', email: 'test@example.invalid' });
+  const refreshing = signal(false);
+  const refreshFailed = signal(true);
+  const refresh = vi.fn(() => {
+    expect(document.activeElement?.id).toBe('participantFirstName');
+    refreshing.set(true);
+    refreshFailed.set(false);
+  });
+  TestBed.configureTestingModule({ providers: [provideTranslateService(), {
+    provide: RefTestDetailData, useValue: { refTestData: current, refreshing, refreshFailed, refresh },
+  }] });
+  const fixture = TestBed.createComponent(UpdateDetailsDialog);
+  fixture.componentRef.setInput('initialData', current());
+  fixture.componentRef.setInput('show', true);
+  fixture.componentRef.setInput('loading', false);
+  fixture.componentRef.setInput('bannerManager', new IsolatedBannerManager());
+  fixture.detectChanges();
+  const root: HTMLElement = fixture.nativeElement;
+  const retry = root.querySelector<HTMLButtonElement>('[role=alert] button')!;
+  retry.focus();
+  retry.click();
+  retry.click();
+  expect(refresh).toHaveBeenCalledTimes(1);
+  fixture.detectChanges();
+  expect(root.querySelector('[role=status]')).toBeTruthy();
+  const next = root.querySelector<HTMLInputElement>('#participantLastName')!;
+  next.focus();
+  refreshing.set(false);
+  refreshFailed.set(true);
+  fixture.detectChanges();
+  expect(document.activeElement).toBe(next);
+  root.querySelector<HTMLButtonElement>('[role=alert] button')!.click();
+  expect(refresh).toHaveBeenCalledTimes(2);
+});

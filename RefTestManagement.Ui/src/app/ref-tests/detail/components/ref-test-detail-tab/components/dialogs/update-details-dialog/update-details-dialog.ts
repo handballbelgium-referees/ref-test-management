@@ -104,6 +104,13 @@ export class UpdateDetailsDialog {
     });
   }
 
+  protected retry(firstName: HTMLInputElement): void {
+    if (!this.show() || !this.detail.refreshFailed() || this.detail.refreshing()) return;
+    // Retry disappears on the next render. Move focus now and leave later user movement alone.
+    firstName.focus();
+    this.detail.refresh();
+  }
+
   protected onConfirm(): void {
     if (!this.canSave()) return;
 

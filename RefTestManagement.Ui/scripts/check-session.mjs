@@ -654,11 +654,18 @@ for (const mode of ['unchanged', 'conflict', 'temporary failure', 'removed']) {
     const started = Promise.withResolvers();
     t.after(() => pending.resolve());
     let broken = mode === 'temporary failure';
+    const recovery = Promise.withResolvers();
+    t.after(() => recovery.resolve());
+    let retries = 0;
     await page.route('**/graphql', async route => {
       if (route.request().postDataJSON().operationName === 'GetRefTestById') {
         started.resolve();
         await pending.promise;
         if (broken) return route.fulfill({ status: 503, json: {} });
+        if (mode === 'temporary failure') {
+          retries++;
+          await recovery.promise;
+        }
         if (mode === 'removed') return route.fulfill({ json: { data: {
           refTest: { __typename: 'RefTestNotFoundError', message: 'Unavailable' },
         } } });
@@ -683,7 +690,22 @@ for (const mode of ['unchanged', 'conflict', 'temporary failure', 'removed']) {
         await retry.waitFor({ timeout: 14000 });
         assert.ok(await save.isDisabled());
         broken = false;
-        await retry.click();
+        await retry.focus();
+        await page.keyboard.press('Enter');
+        await dialog.getByRole('status').first().waitFor();
+        const inside = () => dialog.evaluate(el => el.contains(document.activeElement));
+        assert.ok(await inside());
+        await page.keyboard.press('Enter');
+        await page.clock.runFor(550);
+        assert.ok(await inside());
+        assert.equal(retries, 1);
+        assert.equal(state.writes, 0);
+        const next = dialog.locator('#participantLastName');
+        await next.focus();
+        recovery.resolve();
+        await save.click({ trial: true });
+        await page.clock.runFor(650);
+        assert.ok(await next.evaluate(el => document.activeElement === el));
       }
       assert.equal(await field.inputValue(), 'Draft');
       if (mode === 'conflict') {
