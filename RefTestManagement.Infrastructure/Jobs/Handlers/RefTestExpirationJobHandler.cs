@@ -30,6 +30,7 @@ public sealed class RefTestExpirationJobHandler(
     IRefTestInvitationTokenProtection tokenProtection,
     ILogger<RefTestExpirationJobHandler> logger,
     ILogger<JobEnqueueService> jobEnqueueLogger,
+    ScoreConfiguration scoreConfiguration,
     TimeProvider? timeProvider = null,
     RefTestExpirationConfiguration? expiration = null) : IJobHandler
 {
@@ -80,7 +81,7 @@ public sealed class RefTestExpirationJobHandler(
                     var jobEnqueueService = new JobEnqueueService(context, tokenProtection, jobEnqueueLogger, timeProvider);
                     await new CompleteRefTestHandler(
                             ihfRulesQuestionsService, subscriptionService, emailConfiguration,
-                            timeProvider ?? TimeProvider.System)
+                            timeProvider ?? TimeProvider.System, scoreConfiguration)
                         .HandleAsync(
                             refTest,
                             refTest.SelectedAnswerIds,

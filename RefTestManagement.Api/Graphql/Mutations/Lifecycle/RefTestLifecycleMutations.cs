@@ -249,6 +249,7 @@ public static partial class RefTestLifecycleMutations
     /// <param name="ihfRulesQuestionsService"></param>
     /// <param name="jobEnqueueService"></param>
     /// <param name="emailConfiguration"></param>
+    /// <param name="scoreConfiguration">Rules sent to the question bank.</param>
     /// <param name="subscriptionService"></param>
     /// <param name="sessionTokenService">Validates participant session credentials.</param>
     /// <param name="cancellationToken"></param>
@@ -264,6 +265,7 @@ public static partial class RefTestLifecycleMutations
         [Service] IIhfRulesQuestionsService ihfRulesQuestionsService,
         [Service] IJobEnqueueService jobEnqueueService,
         [Service] EmailConfiguration emailConfiguration,
+        [Service] ScoreConfiguration scoreConfiguration,
         [Service] IRefTestSubscriptionService subscriptionService,
         [Service] IRefTestSessionTokenService sessionTokenService,
         CancellationToken cancellationToken,
@@ -281,7 +283,7 @@ public static partial class RefTestLifecycleMutations
         // a caller of the API may choose.
         await new CompleteRefTestHandler(
                 ihfRulesQuestionsService, subscriptionService, emailConfiguration,
-                timeProvider ?? TimeProvider.System)
+                timeProvider ?? TimeProvider.System, scoreConfiguration)
             .HandleAsync(refTest, selectedAnswerIds, language, RefTestCompletionSource.Participant,
                 new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
         return refTest.ToParticipantDto();

@@ -1,5 +1,7 @@
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.Services;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Application.RefTests;
@@ -48,17 +50,55 @@ public static class QuestionSetValidator
             throw new RefTestValidationException("The selected answers do not match this assessment.");
     }
 
-    public static void ValidateScore(IReadOnlyList<Question> questions, ScoreCalculation score)
+    // Cross-check the bank's result against the same answer key and rules used for this attempt.
+    // Total counts correct options, including missed ones. Only selected distractors are wrong answers.
+    public static void ValidateScore(IReadOnlyList<Question> questions, IReadOnlyList<string> selections,
+        ScoreCalculation score, ScoreConfiguration rules)
     {
-        // The provider's Total counts correct answers, not questions. Require a contribution
-        // from every question and compare that independent total with the verified answer key.
-        var ids = questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
-        if (questions.Any(q => q.Answers.All(a => !a.IsCorrect)) ||
-            score.AnswerTotal != questions.Sum(q => q.Answers.Count(a => a.IsCorrect)) ||
-            score.QuestionTotal != questions.Count || score.WrongQuestionIds.Any(id => !ids.Remove(id)) ||
-            score.QuestionScore != ids.Count)
+        var selected = selections.ToHashSet(StringComparer.Ordinal);
+        var wrongQuestions = new HashSet<string>(StringComparer.Ordinal);
+        var wrongAnswers = new HashSet<string>(StringComparer.Ordinal);
+        var total = 0;
+        long points = 0;
+        foreach (var question in questions)
+        {
+            var correct = question.Answers.Count(a => a.IsCorrect);
+            if (correct == 0) throw InvalidSet();
+            total += correct;
+
+            var missed = 0;
+            var incorrect = 0;
+            foreach (var answer in question.Answers)
+            {
+                if (answer.IsCorrect)
+                {
+                    if (!selected.Contains(answer.Id)) missed++;
+                }
+                else if (selected.Contains(answer.Id))
+                {
+                    incorrect++;
+                    wrongAnswers.Add(answer.Id);
+                }
+            }
+
+            var guessed = rules.PenalizeGuessingStrategy && correct - missed + incorrect == question.Answers.Count;
+            if (guessed || missed > 0 || incorrect > 0) wrongQuestions.Add(question.Id);
+            if (guessed) continue;
+
+            // The zero floor applies per question, before summing partial credit.
+            var earned = (long)(correct - missed) * rules.Correct
+                + (long)missed * rules.NotAnswered + (long)incorrect * rules.InCorrect;
+            points += rules.NegativeScore ? earned : Math.Max(0, earned);
+        }
+
+        if (total == 0 || score.AnswerTotal != total || score.AnswerScore != points ||
+            score.QuestionTotal != questions.Count || score.QuestionScore != questions.Count - wrongQuestions.Count ||
+            score.WrongQuestionIds.Count != wrongQuestions.Count || !wrongQuestions.SetEquals(score.WrongQuestionIds) ||
+            score.WrongAnswerIds.Count != wrongAnswers.Count || !wrongAnswers.SetEquals(score.WrongAnswerIds))
             throw InvalidSet();
-        ValidateSelections(questions, score.WrongAnswerIds);
+
+        if (!ScorePercentage.Matches(score.Percentage, score.AnswerScore, total))
+            throw InvalidSet();
     }
 
     private static RefTestValidationException InvalidSet() =>

@@ -176,7 +176,15 @@ public class IhfRulesQuestionsService(
 
         var scoreData = result.Data.CalculateScore;
 
-        var percentage = ScorePercentage.Parse(scoreData.Percentage);
+        double percentage;
+        try
+        {
+            percentage = ScorePercentage.Parse(scoreData.Percentage);
+        }
+        catch (FormatException)
+        {
+            throw new RefTestValidationException("The question bank returned an invalid score percentage.");
+        }
 
         // Calculate a question-based score (number of fully correct questions)
         var questionScore = questionIds.Count(id => !scoreData.WrongQuestionsIds.Contains(id));

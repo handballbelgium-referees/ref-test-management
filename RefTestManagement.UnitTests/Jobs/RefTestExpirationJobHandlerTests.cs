@@ -26,8 +26,10 @@ public sealed class RefTestExpirationJobHandlerTests
         public override DateTimeOffset GetUtcNow() => start.AddMinutes(Minutes);
     }
 
-    [Fact]
-    public async Task ExpirationDoesNotScoreAPartialBankResponse()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExpirationRejectsAnIncompleteOrImpossibleScoreAndRetriesOnce(bool incomplete)
     {
         var ct = TestContext.Current.CancellationToken;
         using var db = SqliteTestDatabase.Create();
@@ -43,11 +45,14 @@ public sealed class RefTestExpirationJobHandlerTests
         context.Add(test);
         await context.SaveChangesAsync(ct);
         var bank = new CompleteRefTestHandlerTests.FakeScoring();
-        bank.Questions.RemoveAt(1);
+        var valid = bank.Score;
+        if (incomplete) bank.Questions.RemoveAt(1);
+        else bank.Score = valid with { AnswerScore = 99, Percentage = 150 };
         var (events, recorder) = CompleteRefTestHandlerTests.Recorder.Create();
         var handler = new RefTestExpirationJobHandler(new Factory(db), events, bank, new EmailConfiguration(),
             new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
-            NullLogger<RefTestExpirationJobHandler>.Instance, NullLogger<JobEnqueueService>.Instance, new Clock(start));
+            NullLogger<RefTestExpirationJobHandler>.Instance, NullLogger<JobEnqueueService>.Instance,
+            CompleteRefTestHandlerTests.Rules, new Clock(start));
         var job = Job.Create(JobType.RefTestExpiration, JsonSerializer.Serialize(
             new RefTestExpirationPayload(test.Id, RefTestExpirationAction.AutoComplete, test.Version)));
         await Assert.ThrowsAsync<RefTestValidationException>(() => handler.HandleAsync(job, ct));
@@ -57,6 +62,16 @@ public sealed class RefTestExpirationJobHandlerTests
         Assert.Null(test.CompletedAt);
         Assert.Empty(await context.Jobs.ToListAsync(ct));
         Assert.Equal(0, recorder.Count);
+
+        if (incomplete) bank.Questions.Add(CompleteRefTestHandlerTests.FakeScoring.Item(2));
+        bank.Score = valid;
+        await handler.HandleAsync(job, ct);
+        await handler.HandleAsync(job, ct);
+        await context.Entry(test).ReloadAsync(ct);
+        Assert.Equal(RefTestStatus.Completed, test.Status);
+        Assert.Equal(50, test.Percentage);
+        Assert.Equal(JobType.ResultEmail, (await context.Jobs.SingleAsync(ct)).JobType);
+        Assert.Equal(1, recorder.Count);
     }
 
     [Theory]
@@ -99,7 +114,8 @@ public sealed class RefTestExpirationJobHandlerTests
         var handler = new RefTestExpirationJobHandler(new Factory(db), events,
             new CompleteRefTestHandlerTests.FakeScoring(DuringScoring), new EmailConfiguration(),
             new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
-            NullLogger<RefTestExpirationJobHandler>.Instance, NullLogger<JobEnqueueService>.Instance, clock);
+            NullLogger<RefTestExpirationJobHandler>.Instance, NullLogger<JobEnqueueService>.Instance,
+            CompleteRefTestHandlerTests.Rules, clock);
         var original = Due(test.Version);
         if (restart)
         {

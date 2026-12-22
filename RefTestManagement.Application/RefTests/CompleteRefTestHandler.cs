@@ -32,7 +32,8 @@ public sealed class CompleteRefTestHandler(
     IIhfRulesQuestionsService questionsService,
     IRefTestSubscriptionService subscriptionService,
     EmailConfiguration emailConfiguration,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    ScoreConfiguration scoreConfiguration)
 {
     /// <param name="source">
     /// Who completes the test. Only a participant is held to the time limit; the expiration service
@@ -58,7 +59,7 @@ public sealed class CompleteRefTestHandler(
             includeNumber: false, includeIsCorrect: true, cancellationToken);
         QuestionSetValidator.ValidateSelections(questions, selectedAnswerIds);
         var score = await questionsService.CalculateScoreAsync(refTest.QuestionIds, selectedAnswerIds, cancellationToken);
-        QuestionSetValidator.ValidateScore(questions, score);
+        QuestionSetValidator.ValidateScore(questions, selectedAnswerIds, score, scoreConfiguration);
         var now = timeProvider.GetUtcNow().UtcDateTime;
 
         refTest.Complete(

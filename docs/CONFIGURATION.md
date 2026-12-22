@@ -370,6 +370,19 @@ Unsupported non-empty `EnabledLanguages` values cause the API to fail startup wi
 | `NegativeScore`            | Allow a negative score per question             | `false` |
 | `PenalizeGuessingStrategy` | Zero the question score if all answers selected | `false` |
 
+The API and expiry worker must use the same scoring settings. Both verify the returned
+points, question and answer IDs, and percentage against the answer key and submitted
+selections before completing an attempt. The bank counts correct options for the
+denominator. Only selected incorrect options belong in the wrong-answer list.
+A missed correct option makes its question incorrect and earns the configured
+`NotAnswered` value. The negative-score floor applies to each question separately.
+
+The percentage must be finite and match the ratio of points to correct options, either
+unrounded or formatted with two or three decimal places by the bank. If the bank
+returns an inconsistent score, the attempt and saved progress remain unchanged.
+Check the deployed bank contract and settings before retrying. No result notification
+is queued for a rejected response.
+
 ### ReportConfiguration
 
 | Key               | Description                                | Default |
