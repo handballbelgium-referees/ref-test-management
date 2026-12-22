@@ -27,6 +27,22 @@ describe('Auth', () => {
     TestBed.resetTestingModule();
   });
 
+  it('rechecks every public-page return even after a successful refresh', () => {
+    authenticationResponses.push(of(true));
+    const auth = TestBed.inject(Auth);
+    auth.detachOrganizer();
+    for (const count of [3, 4]) {
+      window.dispatchEvent(new Event('pagehide'));
+      expect(auth.authenticationState().status).toBe('checking');
+      expect(auth.user()).toBeNull();
+      const show = Object.assign(new Event('pageshow'), { persisted: true });
+      window.dispatchEvent(show);
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(get).toHaveBeenCalledTimes(count);
+      expect(auth.authenticationState().status).toBe('authenticated');
+    }
+  });
+
   it('bounds a stalled authentication check and ignores its late success', async () => {
     vi.useFakeTimers();
     try {

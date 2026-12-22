@@ -388,15 +388,22 @@ test('complete list fixture is reusable on ordinary same-session Back', async t 
   assert.equal(state.lists, 1);
 });
 
-for (const timing of ['before', 'after']) {
+for (const timing of ['before', 'after', 'public first']) {
   for (const grants of ['none', 'equal']) {
-    test('Back ' + timing + ' account switch resolves with ' + grants + ' grants', async t => {
+    test('Back ' + timing + ' account switch resolves with ' + grants + ' grants', { timeout: 20000 }, async t => {
       const { page, state } = await open(t);
+      const visitPolicy = async () => {
+        await page.locator('app-cookie-banner a').click();
+        await page.waitForURL('**/cookies');
+        await page.locator('app-organizer').waitFor({ state: 'detached' });
+      };
+      if (timing === 'public first') await visitPolicy();
       await transition(page, 'pagehide');
       state.subject = 'BetaViewer';
       if (grants === 'none') state.grants = [];
       const fresh = holdSession(t, state);
       await transition(page, 'pageshow');
+      await page.waitForFunction(() => !document.body.innerText.includes('AlphaOrganizer'));
       await fresh.started.promise;
       await page.evaluate(() => {
         window.stale = false;
@@ -409,10 +416,8 @@ for (const timing of ['before', 'after']) {
           attributes: true, subtree: true, characterData: true, childList: true,
         });
       });
-      await page.locator('app-cookie-banner a').click();
-      await page.waitForURL('**/cookies');
-      await page.locator('app-organizer').waitFor({ state: 'detached' });
-      if (timing === 'before') {
+      if (timing !== 'public first') await visitPolicy();
+      if (timing !== 'after') {
         await page.goBack();
         await page.clock.fastForward(250);
         assert.equal(await page.locator('app-organizer').count(), 0);

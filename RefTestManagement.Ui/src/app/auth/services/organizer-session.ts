@@ -37,6 +37,11 @@ export class OrganizerSession {
   private cache?: InMemoryCache;
   private close?: () => void;
 
+  /** A public route can still retain organizer data for ordinary history navigation. */
+  get hasDetachedIdentity(): boolean {
+    return !!this.identity && !this.close;
+  }
+
   mount(close: () => void) {
     this.close = close;
     if (!this.identity) close();

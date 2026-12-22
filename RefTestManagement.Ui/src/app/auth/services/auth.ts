@@ -25,19 +25,27 @@ export class Auth {
   private readonly session = inject(OrganizerSession);
   private subject?: string;
   private reveal?: () => void;
-  private detached = false;
   private suspended = false;
   private changedOwner = false;
   private readonly document = inject(DOCUMENT);
 
   constructor() {
-    // When a public route replaces a suspended host, no component remains to
-    // receive the next visibility event. The session still owns that check.
-    fromEvent(this.document, 'visibilitychange').pipe(takeUntilDestroyed()).subscribe(() => {
-      if (!this.detached) return;
-      if (this.document.hidden) this.suspendOrganizer();
-      else if (this.suspended) this.restoreOrganizer();
-    });
+    // Mounted views own their hide/reveal callbacks. Between views, keep the same
+    // lifecycle even when navigation to a public page preceded the suspension.
+    const transition = (hidden: boolean) => {
+      if (!this.session.hasDetachedIdentity || hidden === this.suspended) return;
+      if (hidden) this.suspendOrganizer();
+      else this.restoreOrganizer();
+    };
+    fromEvent(this.document, 'visibilitychange').pipe(takeUntilDestroyed()).subscribe(() =>
+      transition(this.document.hidden));
+    const win = this.document.defaultView;
+    if (win) {
+      fromEvent(win, 'pagehide').pipe(takeUntilDestroyed()).subscribe(() => transition(true));
+      fromEvent<PageTransitionEvent>(win, 'pageshow').pipe(takeUntilDestroyed()).subscribe(event => {
+        if (event.persisted && !this.document.hidden) transition(false);
+      });
+    }
   }
 
   acceptsNavigation(history: boolean): boolean {
@@ -57,7 +65,6 @@ export class Auth {
           this.changedOwner = true;
           this.recovery.clear();
         }
-        this.detached = false;
         this.session.update(user.sub, permissions);
         this.subject = user.sub;
         return { status: 'authenticated', user, permissions };
@@ -103,7 +110,6 @@ export class Auth {
         if (state.status === 'checking') return;
         if (state.status !== 'authenticated') {
           this.reveal = undefined;
-          this.detached = false;
           this.session.update(undefined, [], state.status === 'error');
         }
         if (state.status === 'denied' || state.status === 'unauthenticated') {
@@ -143,7 +149,6 @@ export class Auth {
   detachOrganizer(): void {
     this.reveal = undefined;
     if (this.authenticationState().status !== 'checking') return;
-    this.detached = true;
     this.session.discardView();
     this.recovery.clear();
     if (this.suspended && !this.document.hidden) this.restoreOrganizer();
