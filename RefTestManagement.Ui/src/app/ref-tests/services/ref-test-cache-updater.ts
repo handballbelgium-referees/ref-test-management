@@ -86,6 +86,17 @@ export class RetiredRecords {
     return this.outcomes().has(id);
   }
 
+  isAnonymized(id: string): boolean {
+    return this.outcomes().get(id) === 'anonymized';
+  }
+
+  /** A complete projection can confirm retirement even if the stream was disconnected. */
+  observe(record: Parameters<RetiredRecords['visible']>[0]): void {
+    if (record.id && record.isAnonymized === true && record.rejectionReason === null && this.visible(record)) {
+      this.confirm(record.id, 'anonymized');
+    }
+  }
+
   visible(record: {
     id?: string; isAnonymized?: boolean | null; firstName?: string; lastName?: string;
     name?: string; email?: string; rejectionReason?: string | null;
@@ -393,6 +404,12 @@ export class RefTestCacheUpdater {
     return (
       Boolean(cachedLists.get(activeStatus)?.refTests) && this._cacheWriter.hasCachedCounts(cache)
     );
+  }
+
+  confirmMissing(id: string): void {
+    if (this.retirement.has(id) && !this.retirement.isAnonymized(id)) return;
+    this.retirement.confirm(id, 'deleted');
+    this.requestRefresh({ lists: true, counts: true });
   }
 
   private requestRefresh(refresh: RefTestCacheRefresh): void {

@@ -1845,7 +1845,11 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
     pages.addLoadedRefTests([{ ...row, delivery: { invitation: 'none', result: 'none' } } as import('../list/services/types').RefTestNode]);
     const retired = vi.fn();
     const subscription = guard.retired.subscribe(retired);
-    guard.confirm(row.id, 'anonymized');
+    guard.observe({ ...sanitized, rejectionReason: undefined });
+    guard.observe({ ...sanitized, firstName: 'previous' });
+    expect(retired).not.toHaveBeenCalled();
+    guard.observe(sanitized);
+    guard.observe(sanitized);
     guard.confirm(row.id, 'anonymized');
     expect(selection.selectedIds()).toEqual(new Set(['other']));
     expect(pages.getAdditionalLoadedRefTests()).toEqual([]);

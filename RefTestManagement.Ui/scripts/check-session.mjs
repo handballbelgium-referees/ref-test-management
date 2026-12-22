@@ -118,7 +118,7 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
           [field]: { refTest: { ...node, editRevision: state.revision }, errors: [] },
         } } });
       }
-      if (state.redacted) Object.assign(node, {
+      if (state.redacted && op.operationName !== state.priorProjection) Object.assign(node, {
         name: '*** ***', firstName: '***', lastName: '***', email: '***', isAnonymized: true,
       });
       if (op.operationName === 'UpdateRefTestDetails') {
@@ -1394,4 +1394,42 @@ for (const locale of ['en', 'fr', 'nl', 'de']) {
       assert.equal(state.writes, 0);
     });
   }
+}
+
+for (const editor of ['participant', 'configuration', 'notifications']) {
+  test('retirement without a live event: ' + editor, { timeout: 18000 }, async t => {
+    const participant = editor === 'participant';
+    const { page, state } = participant ? await open(t, '/ref-tests/' + id + '/details')
+      : await openEditor(t, editor === 'configuration');
+    if (participant) {
+      await page.locator('app-cookie-banner button').first().click();
+      await page.locator('app-details-card button').first().click();
+      await page.locator('#participantFirstName').fill('Draft');
+    } else if (editor === 'configuration') await page.locator('#maxTimeInMinutes').fill('40');
+    else await page.locator('#sendResultsAutomatically').check();
+    const held = Promise.withResolvers();
+    t.after(() => held.resolve());
+    const blocked = participant ? 'GetRefTestById' : 'GetRefTests';
+    const incoming = participant ? 'GetRefTests' : 'GetRefTestById';
+    await page.route('**/graphql', async route => {
+      if (route.request().postDataJSON().operationName === blocked) await held.promise;
+      return route.fallback();
+    });
+    state.priorProjection = blocked;
+    state.redacted = true;
+    const read = page.waitForResponse(r => r.url().endsWith('/graphql') &&
+      r.request().postDataJSON().operationName === incoming);
+    await transition(page, 'pagehide');
+    await transition(page, 'pageshow');
+    const { data } = await (await read).json();
+    assert.ok((participant ? data.refTests.edges[0].node : data.refTest).isAnonymized);
+    await page.getByRole('dialog').waitFor({ state: 'detached', timeout: 1200 });
+    await page.waitForTimeout(1300);
+    assert.doesNotMatch(await page.locator('body').innerText(), /Synthetic Record/);
+    held.resolve();
+    await page.waitForURL('**/ref-tests');
+    await page.waitForLoadState('networkidle');
+    assert.doesNotMatch(await page.locator('body').innerText(), /Synthetic Record/);
+    assert.equal(state.writes, 0);
+  });
 }

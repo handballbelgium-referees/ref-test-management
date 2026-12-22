@@ -116,6 +116,8 @@ export class RefTestDetailData {
   private readonly translate = inject(TranslateService);
   private _queryRef?: QueryRef<GetRefTestByIdQuery, GetRefTestByIdQueryVariables>;
 
+  private activeRecordId?: string;
+
   private readonly _queryResult = toSignal(
     toObservable(this._refTestId).pipe(
       switchMap((id) => {
@@ -136,11 +138,20 @@ export class RefTestDetailData {
               map(({ loading, data, dataState, error }) => {
                 if (dataState === 'partial') return { loading, error, incomplete: true, data: undefined };
                 const record = data?.refTest;
+                if (editing && record?.__typename === 'RefTest' && record.id === id && !completeEdit(record, skipQuestions)) {
+                  return { loading, error, incomplete: true, data: undefined };
+                }
+                if (!loading && !error && id === this._refTestId()) {
+                  if (record?.__typename === 'RefTestNotFoundError') {
+                    this._cacheUpdater.confirmMissing(id);
+                  } else if (record?.__typename === 'RefTest' && record.id === id) {
+                    if (record.isAnonymized === false) this.activeRecordId = id;
+                    if (dataState === 'complete') this._cacheUpdater.retirement.observe(record);
+                  }
+                }
                 const visible = record?.__typename !== 'RefTest' ||
                   (record.id === id && this._cacheUpdater.retirement.visible(record));
-                const incomplete = visible && editing &&
-                  record?.__typename === 'RefTest' && !completeEdit(record, skipQuestions);
-                return { loading, error, incomplete, data: visible && !incomplete ? data : undefined };
+                return { loading, error, incomplete: false, data: visible ? data : undefined };
               }),
               tap(({ loading, data, error }) => {
                 this.editorReady.set(editing && !loading && !error && data?.refTest?.__typename === 'RefTest');
@@ -186,7 +197,10 @@ export class RefTestDetailData {
 
   constructor() {
     this._cacheUpdater.retirement.retired.pipe(takeUntilDestroyed()).subscribe(id => {
+      // A first visit to an already redacted projection has no live draft to retire.
       if (id !== this._refTestId()) return;
+      if (this.activeRecordId !== id && this._cacheUpdater.retirement.isAnonymized(id)) return;
+      this.activeRecordId = undefined;
       this._refTestId.set('');
       this._queryRef?.stopPolling?.();
       this._queryRef = undefined;
@@ -208,6 +222,7 @@ export class RefTestDetailData {
   /* ------------------------------------------------------------------------ */
 
   setRefTestId(id: string): void {
+    if (id !== this._refTestId()) this.activeRecordId = undefined;
     this._refTestId.set(id);
   }
 
