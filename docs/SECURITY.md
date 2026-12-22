@@ -346,7 +346,9 @@ A new client cannot use two unrelated responses as a fallback on an older API.
 A changed subject, reduced access or failed verification closes the organizer view, cancels
 its active requests and streams, and evicts organizer records. The next view uses new component
 stores. Restored tabs revalidate before revealing a suspended organizer view, including when
-a public page was opened before the tab was hidden. Leaving the view during
+a public page was opened before the tab was hidden. An interrupted initial check or manual
+retry restarts on visibility, even before an identity exists. Hidden first visits wait for
+visibility before starting the check. Leaving the view during
 verification discards protected records but keeps access pending. Browser history cannot restore
 the prior account’s destination after a subject change. A participant
 attempt and privacy flows have independent lifetimes. Revocation detection is bounded by the

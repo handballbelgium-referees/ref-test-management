@@ -15,7 +15,7 @@ const detail = 'ref-tests:view-detail';
 const questions = 'ref-tests:view-detail-questions';
 const id = 'deadbeef-0000-0000-0000-000000000001';
 
-async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasTouch = false, completed = false } = {}) {
+async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasTouch = false, completed = false, holdFirst = false } = {}) {
   const page = await browser.newPage({ locale, hasTouch, serviceWorkers: 'block' });
   page.setDefaultTimeout(6000);
   t.after(() => page.close());
@@ -101,7 +101,12 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
     const path = join(root, url.pathname);
     return existsSync(path) ? route.fulfill({ path }) : route.abort();
   });
+  const initial = holdFirst && holdSession(t, state);
   await page.goto('https://fixture.invalid' + path);
+  if (initial) {
+    await initial.started.promise;
+    return { page, state, initial };
+  }
   await page.locator('app-organizer > router-outlet + *').first().waitFor({ state: 'attached' });
   if (path === '/ref-tests' || path.startsWith('/ref-tests/' + id)) {
     await page.getByText('Synthetic Record', { exact: false }).filter({ visible: true }).first().waitFor();
@@ -850,3 +855,32 @@ test('resumed title paging merges overlapping pages once and stops at the last c
   assert.deepEqual(cursors, [null, null, 'A']);
   assert.equal(state.writes, 0);
 });
+
+for (const path of ['/', '/cookies']) {
+  for (const late of [false, true]) {
+    test('first visit interrupted on ' + path + ' late=' + late, { timeout: 18000 }, async t => {
+      const { page, state, initial } = await open(t, path, 'en', { holdFirst: true });
+      await transition(page, 'pagehide');
+      state.subject = 'BetaViewer';
+      state.grants = [];
+      if (!late) {
+        initial.release.resolve();
+        await initial.done.promise;
+      }
+      const current = holdSession(t, state);
+      await transition(page, 'pageshow');
+      await current.started.promise;
+      assert.equal(await page.getByText('AlphaOrganizer', { exact: true }).count(), 0);
+      current.release.resolve();
+      await page.locator('header').getByText('BetaViewer').waitFor();
+      initial.release.resolve();
+      await initial.done.promise;
+      await page.waitForLoadState('networkidle');
+      assert.equal(state.checks, 2);
+      await Promise.all([page.waitForResponse('**/Account/Session'), page.clock.fastForward(61000)]);
+      assert.equal(state.checks, 3);
+      assert.equal(state.writes, 0);
+      assert.ok(await page.locator('header').getByText('BetaViewer').isVisible());
+    });
+  }
+}

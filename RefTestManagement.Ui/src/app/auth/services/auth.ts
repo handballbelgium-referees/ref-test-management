@@ -1,9 +1,9 @@
 import { HttpClient } from '@angular/common/http';
 import { DOCUMENT } from '@angular/common';
-import { computed, inject, Service } from '@angular/core';
+import { computed, inject, Service, Signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import {
-  catchError, exhaustMap, fromEvent, map, of, shareReplay, startWith, Subject, switchMap, tap, timeout,
+  catchError, EMPTY, exhaustMap, fromEvent, map, merge, of, shareReplay, startWith, Subject, switchMap, take, tap, timeout, timer,
 } from 'rxjs';
 import { OrganizerSession } from './organizer-session';
 import { User } from '../models/user';
@@ -25,15 +25,17 @@ export class Auth {
   private readonly session = inject(OrganizerSession);
   private subject?: string;
   private reveal?: () => void;
-  private suspended = false;
-  private changedOwner = false;
   private readonly document = inject(DOCUMENT);
+  private suspended = this.document.hidden;
+  private changedOwner = false;
 
   constructor() {
     // Mounted views own their hide/reveal callbacks. Between views, keep the same
     // lifecycle even when navigation to a public page preceded the suspension.
     const transition = (hidden: boolean) => {
-      if (!this.session.hasDetachedIdentity || hidden === this.suspended) return;
+      if (this.session.mounted || hidden === this.suspended) return;
+      const status = this.authenticationState().status;
+      if (status !== 'authenticated' && status !== 'checking') return;
       if (hidden) this.suspendOrganizer();
       else this.restoreOrganizer();
     };
@@ -46,6 +48,7 @@ export class Auth {
         if (event.persisted && !this.document.hidden) transition(false);
       });
     }
+    this.authenticationState = toSignal(this.authenticationState$, { requireSync: true });
   }
 
   acceptsNavigation(history: boolean): boolean {
@@ -78,12 +81,15 @@ export class Auth {
     startWith('active' as const),
     switchMap(mode => {
       if (mode === 'suspended') return of<AuthenticationState>({ status: 'checking' });
-      const requests = mode === 'active' ? this.refresh : this.refresh.pipe(startWith(mode));
+      // A public page need not instantiate PermissionsService. One clock belongs
+      // to this active session and stops with it, including during suspension.
+      const ticks = merge(this.refresh, timer(60_000, 60_000));
+      const requests = mode === 'active' ? ticks : ticks.pipe(startWith(mode));
       return requests.pipe(
         exhaustMap(restore => this.snapshot().pipe(
           timeout(checkBudget),
           tap(() => {
-            if (restore) this.reveal?.();
+            if (restore === 'restore') this.reveal?.();
             this.reveal = undefined;
           }),
         )),
@@ -94,13 +100,18 @@ export class Auth {
   // Identity and grants form one snapshot. Neither can survive a failed check.
   readonly authenticationState$ = this.retry.pipe(
     startWith(undefined),
-    switchMap(() => this.http.get<boolean>('/Account/IsAuthenticated').pipe(
-      switchMap(value => {
-        if (typeof value !== 'boolean') throw new Error('Invalid authentication response');
-        return value ? this.snapshot() : of<AuthenticationState>({ status: 'unauthenticated' });
-      }),
-      // Include the initial identity and permission reads in the same deadline.
-      timeout(checkBudget),
+    switchMap(() => this.lifecycle.pipe(
+      // A public tab can be hidden before it has an identity. Cancel both initial
+      // reads together and start a fresh deadline only when the tab is visible.
+      startWith(this.suspended ? 'suspended' : 'active'),
+      switchMap(mode => mode === 'suspended' ? EMPTY : this.http.get<boolean>('/Account/IsAuthenticated').pipe(
+        switchMap(value => {
+          if (typeof value !== 'boolean') throw new Error('Invalid authentication response');
+          return value ? this.snapshot() : of<AuthenticationState>({ status: 'unauthenticated' });
+        }),
+        timeout(checkBudget),
+      )),
+      take(1),
       switchMap(initial => initial.status !== 'authenticated' ? of(initial) :
         this.checks.pipe(startWith(initial))),
       catchError(error => of<AuthenticationState>({
@@ -124,7 +135,7 @@ export class Auth {
     shareReplay({ bufferSize: 1, refCount: true }),
   );
 
-  readonly authenticationState = toSignal(this.authenticationState$, { requireSync: true });
+  readonly authenticationState: Signal<AuthenticationState>;
   readonly isAuthenticated = computed(() => {
     const { status } = this.authenticationState();
     return status === 'checking' || status === 'error' ? undefined : status === 'authenticated';
@@ -160,6 +171,7 @@ export class Auth {
 
   retryAuthenticationCheck(): void {
     if (this.authenticationState().status !== 'error') return;
+    this.suspended = this.document.hidden;
     this.retry.next();
   }
 

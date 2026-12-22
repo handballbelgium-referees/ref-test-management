@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 function mount(hidden = false) {
-  const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(hidden);
+  const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   const first = { user: { sub: 'first', name: 'First' }, permissions: ['ref-tests:*'] };
   const responses: Subject<typeof first>[] = [];
   const get = vi.fn((url: string) => {
@@ -28,6 +28,8 @@ function mount(hidden = false) {
   const auth = TestBed.inject(Auth);
   responses[0].next(first);
   responses[0].complete();
+  // A protected route can only mount after the initial visible check succeeded.
+  visibility.mockReturnValue(hidden);
   const fixture = TestBed.createComponent(OrganizerOperations);
   fixture.detectChanges();
   const host = fixture.nativeElement as HTMLElement;

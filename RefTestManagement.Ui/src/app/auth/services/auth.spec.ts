@@ -27,6 +27,45 @@ describe('Auth', () => {
     TestBed.resetTestingModule();
   });
 
+  it.each(['initial', 'retry'])('discards an interrupted %s snapshot before it can publish', mode => {
+    const old = new Subject<unknown>();
+    if (mode === 'retry') authenticationResponses.push(throwError(() => new Error()));
+    authenticationResponses.push(of(true), of(true));
+    userResponse = old;
+    const auth = TestBed.inject(Auth);
+    if (mode === 'retry') auth.retryAuthenticationCheck();
+    expect(old.observed).toBe(true);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(old.observed).toBe(false);
+    old.next({ sub: 'one', name: 'Earlier' });
+    expect(auth.user()).toBeNull();
+    userResponse = of({ sub: 'two', name: 'Current' });
+    window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+    document.dispatchEvent(new Event('visibilitychange'));
+    old.error(new Error());
+    expect(auth.user()?.sub).toBe('two');
+    expect(get).toHaveBeenCalledTimes(mode === 'retry' ? 5 : 4);
+  });
+
+  it('waits for visibility on a hidden first visit and cancels an interrupted first read', () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    try {
+      const first = new Subject<boolean>();
+      authenticationResponses.push(first, of(false));
+      const auth = TestBed.inject(Auth);
+      expect(get).not.toHaveBeenCalled();
+      for (const value of [false, true, false]) {
+        hidden.mockReturnValue(value);
+        document.dispatchEvent(new Event('visibilitychange'));
+      }
+      first.next(true);
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(auth.authenticationState().status).toBe('unauthenticated');
+    } finally {
+      hidden.mockRestore();
+    }
+  });
+
   it('rechecks every public-page return even after a successful refresh', () => {
     authenticationResponses.push(of(true));
     const auth = TestBed.inject(Auth);

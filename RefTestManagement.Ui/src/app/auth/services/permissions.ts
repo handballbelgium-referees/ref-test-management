@@ -1,6 +1,4 @@
 import { computed, inject, Service } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { timer } from 'rxjs';
 import { grantsAccess } from './organizer-session';
 import { Auth } from './auth';
 
@@ -13,11 +11,6 @@ export class PermissionsService {
     if (state.status === 'checking') return undefined;
     return state.status === 'authenticated' ? state.permissions : [];
   });
-
-  constructor() {
-    // Refresh only an active session. A transient failure requires explicit retry.
-    timer(60_000, 60_000).pipe(takeUntilDestroyed()).subscribe(() => this.refresh());
-  }
 
   refresh(): void {
     this.auth.refreshPermissions();
