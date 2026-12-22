@@ -4,6 +4,9 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 
 public sealed class ParticipantRefTestDto
 {
+    // Request-local only. The participant GraphQL type binds its public fields explicitly.
+    internal IReadOnlyList<Application.Models.Question>? LoadedQuestions { get; init; }
+
     public Guid Id { get; init; }
 
     public required string Name { get; init; }

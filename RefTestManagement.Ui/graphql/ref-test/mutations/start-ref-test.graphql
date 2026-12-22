@@ -2,6 +2,7 @@ mutation StartRefTest($input: StartRefTestInput!) {
   startRefTest(input: $input) {
     participantRefTest {
       id
+      numberOfQuestions
       startedAt
       serverUtc
       deadlineUtc

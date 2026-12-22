@@ -64,7 +64,9 @@ public class IhfRulesQuestionsService(
                 throw new Exception(result.Errors[0].Message);
             var nodes = result.Data?.QuestionsById.OfType<GetQuestionsById_QuestionsById_Question>();
 
-            // Convert nodes to dictionary for fast lookup
+            // Reject missing, extra and duplicate nodes before reordering to the assignment.
+            if (result.Data?.QuestionsById.Count != ids.Count)
+                throw new InvalidDataException("Unexpected question count.");
             var questionDict = nodes?.ToDictionary(x => x.Id, x =>
             {
                 var questionPhrases = x.Translations?.Deserialize<Dictionary<string, string>>() ??
@@ -97,12 +99,9 @@ public class IhfRulesQuestionsService(
                 };
             }) ?? new Dictionary<string, Question>();
 
-            // Return questions in the same order as the input IDs
-            return
-            [
-                .. ids.Where(questionDict.ContainsKey)
-                    .Select(id => questionDict[id])
-            ];
+            if (questionDict.Count != ids.Count || ids.Any(id => !questionDict.ContainsKey(id)))
+                throw new InvalidDataException("Question identity mismatch.");
+            return [.. ids.Select(id => questionDict[id])];
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

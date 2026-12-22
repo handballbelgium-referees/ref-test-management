@@ -314,9 +314,8 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         RaiseDomainEvent(new RefTestPrivacyNoticeAcceptedEvent(noticeVersion, FirstName, LastName, Email));
     }
 
-    public void Start(string requiredPrivacyNoticeVersion, DateTime? now = null)
+    public void EnsureCanStart(string requiredPrivacyNoticeVersion, DateTime at)
     {
-        var at = Clock(now);
         if (IsAnonymized)
             throw new InvalidRefTestStatusException("Cannot start a RefTest whose consent has been withdrawn");
 
@@ -332,6 +331,12 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
         // Legacy pending records may predate the cardinality invariant.
         ValidateQuestions(NumberOfQuestions, QuestionIds);
+    }
+
+    public void Start(string requiredPrivacyNoticeVersion, DateTime? now = null)
+    {
+        var at = Clock(now);
+        EnsureCanStart(requiredPrivacyNoticeVersion, at);
         Status = RefTestStatus.InProgress;
         StartedAt = at;
         CurrentQuestionIndex = 0;

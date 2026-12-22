@@ -491,11 +491,12 @@ export type StartRefTestMutationVariables = Exact<{
 }>;
 
 
-export type StartRefTestMutation = { startRefTest: { participantRefTest: { id: string, startedAt: string | null, serverUtc: string, deadlineUtc: string | null, maxTimeInMinutes: number, progressRevision: string, progressLanguage: string | null, currentQuestionIndex: number | null, selectedAnswerIds: Array<string>, questions: Array<{ id: string, phrase: unknown, answers: Array<{ id: string, phrase: unknown }> } | null> | null } | null, errors: Array<
+export type StartRefTestMutation = { startRefTest: { participantRefTest: { id: string, numberOfQuestions: number, startedAt: string | null, serverUtc: string, deadlineUtc: string | null, maxTimeInMinutes: number, progressRevision: string, progressLanguage: string | null, currentQuestionIndex: number | null, selectedAnswerIds: Array<string>, questions: Array<{ id: string, phrase: unknown, answers: Array<{ id: string, phrase: unknown }> } | null> | null } | null, errors: Array<
       | { __typename: 'InvalidRefTestStatusError', message: string }
       | { __typename: 'RefTestExpiredError', message: string }
       | { __typename: 'RefTestNotFoundError', message: string }
       | { __typename: 'RefTestValidationError' }
+      | { __typename: 'RulesQuestionsUnavailableError' }
     > | null } };
 
 export type WithdrawConsentMutationVariables = Exact<{
@@ -987,6 +988,7 @@ export const StartRefTestDocument = gql`
   startRefTest(input: $input) {
     participantRefTest {
       id
+      numberOfQuestions
       startedAt
       serverUtc
       deadlineUtc

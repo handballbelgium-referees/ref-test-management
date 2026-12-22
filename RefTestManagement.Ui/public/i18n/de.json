@@ -1,4 +1,6 @@
 {
+  "questions_unavailable": "Der Test konnte nicht vollst\u00e4ndig geladen werden. Versuchen Sie es erneut. Falls der Test bereits lief, wenden Sie sich wegen der verlorenen Zeit an den Veranstalter.",
+  "questions_retry": "Fragen erneut laden",
   "save_unsaved": "Ungespeicherte Änderungen. Diese Seite geöffnet lassen.",
   "save_saving": "Speichern…",
   "save_saved": "Gespeichert",

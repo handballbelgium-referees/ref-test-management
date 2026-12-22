@@ -10,6 +10,13 @@
         <p class="mt-4 text-neutral-600">{{ 'ref_test.loading' | translate }}</p>
       </div>
     </div>
+  } @else if (store.error() === 'rules_questions_unavailable_error') {
+    <div class="mx-auto max-w-xl p-6 text-center">
+      <p role="alert">{{ 'questions_unavailable' | translate }}</p>
+      <button type="button" class="mt-4 p-3 underline" (click)="retryQuestions()">
+        {{ 'questions_retry' | translate }}
+      </button>
+    </div>
   } @else if (store.error()) {
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
       <app-ref-test-error [errorType]="store.error()!" />

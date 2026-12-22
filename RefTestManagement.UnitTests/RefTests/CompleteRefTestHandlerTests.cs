@@ -100,19 +100,57 @@ public sealed class CompleteRefTestHandlerTests
         Assert.Empty(unitOfWork.Log);
     }
 
+    [Theory]
+    [InlineData("short")]
+    [InlineData("foreign-selection")]
+    [InlineData("foreign-question")]
+    [InlineData("foreign-answer")]
+    [InlineData("partial-score")]
+    public async Task InconsistentAssignmentCannotPersistResults(string failure)
+    {
+        var test = InProgress(true, Now.AddMinutes(-10));
+        var bank = new FakeScoring();
+        if (failure == "short") bank.Questions.RemoveAt(1);
+        if (failure == "partial-score") bank.Score = bank.Score with { AnswerTotal = 1 };
+        if (failure == "foreign-answer") bank.Score = bank.Score with { WrongAnswerIds = ["unknown"] };
+        if (failure == "foreign-question") bank.Score = bank.Score with { WrongQuestionIds = ["unknown"] };
+        var work = new FakeUnitOfWork();
+        var (events, recorder) = Recorder.Create();
+        var handler = new CompleteRefTestHandler(bank, events, new EmailConfiguration(), new FixedTime(Now));
+        var answer = failure == "foreign-selection" ? "unknown" : "a1";
+        await Assert.ThrowsAsync<RefTestValidationException>(() => handler.HandleAsync(test, [answer], "en",
+            RefTestCompletionSource.Participant, work, TestContext.Current.CancellationToken));
+        Assert.Equal(RefTestStatus.InProgress, test.Status);
+        Assert.Empty(work.Log);
+        Assert.Equal(0, recorder.Count);
+    }
+
     internal sealed class FakeScoring(Func<Task>? duringScore = null) : IIhfRulesQuestionsService
     {
+        public List<Question> Questions { get; set; } = [Item(1), Item(2)];
+        public ScoreCalculation Score { get; set; } = new(1, 1, 2, 2, 50, ["q2"], ["a2"]);
+        public int Reads { get; private set; }
+        public Func<Task>? DuringRead { get; set; }
+
+        public static Question Item(int index) => new($"q{index}", new Dictionary<string, string> { ["en"] = "Question" },
+            [new Answer($"a{index}", new Dictionary<string, string> { ["en"] = "Answer" }) { IsCorrect = true }]);
+
         public async Task<ScoreCalculation> CalculateScoreAsync(IReadOnlyList<string> questionIds,
             IReadOnlyList<string> selectedAnswerIds, CancellationToken cancellationToken = default)
         {
             if (duringScore != null) await duringScore();
-            return new ScoreCalculation(1, 1, 2, 2, 50, ["q2"], ["a2"]);
+            return Score;
         }
 
         public Task<List<string>> GetRandomQuestionIdsAsync(int count, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<List<string>> GetQuestionIdsByNumberAsync(List<string> numbers, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<List<Question>> GetQuestionsByIdAsync(IReadOnlyList<string> ids, bool includeNumber = false,
-            bool includeIsCorrect = false, bool randomAnswerOrder = true, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public async Task<List<Question>> GetQuestionsByIdAsync(IReadOnlyList<string> ids, bool includeNumber = false,
+            bool includeIsCorrect = false, bool randomAnswerOrder = true, CancellationToken cancellationToken = default)
+        {
+            Reads++;
+            if (DuringRead != null) await DuringRead();
+            return Questions;
+        }
         public Task<List<Question>> SearchQuestionsByNumberAsync(string? number, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<List<Question>> GetQuestionsByNumberAsync(List<string> numbers, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }

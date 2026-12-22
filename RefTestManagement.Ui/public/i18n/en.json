@@ -1,4 +1,6 @@
 {
+  "questions_unavailable": "We could not load the full test. Retry now. If the test was already running, contact the organizer about lost time.",
+  "questions_retry": "Retry loading questions",
   "save_unsaved": "Unsaved changes. Keep this page open.",
   "save_saving": "Saving…",
   "save_saved": "Saved",

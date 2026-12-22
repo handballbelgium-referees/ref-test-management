@@ -24,6 +24,7 @@ public static partial class RefTestLifecycleMutations
     /// <param name="privacyConfiguration"></param>
     /// <param name="sessionTokenService"></param>
     /// <param name="subscriptionService"></param>
+    /// <param name="questionsService">Resolves the assignment before the clock starts.</param>
     /// <param name="cancellationToken"></param>
     /// <returns></returns>
     /// <exception cref="RefTestNotFoundException"></exception>
@@ -33,6 +34,7 @@ public static partial class RefTestLifecycleMutations
     [Error<RefTestExpiredException>]
     [Error<InvalidRefTestStatusException>]
     [Error<RefTestValidationException>]
+    [Error<RulesQuestionsUnavailableException>]
     public static async Task<ParticipantRefTestDto> StartRefTestAsync(
         string token,
         RefTestManagementContext context,
@@ -40,6 +42,7 @@ public static partial class RefTestLifecycleMutations
         [Service] PrivacyConfiguration privacyConfiguration,
         [Service] IRefTestSessionTokenService sessionTokenService,
         [Service] IRefTestSubscriptionService subscriptionService,
+        [Service] IIhfRulesQuestionsService questionsService,
         CancellationToken cancellationToken,
         [Service] TimeProvider? timeProvider = null)
     {
@@ -51,12 +54,12 @@ public static partial class RefTestLifecycleMutations
         if (refTest == null)
             throw new RefTestNotFoundException();
 
-        if (refTest.Status == RefTestStatus.InProgress)
-            return refTest.ToParticipantDto((timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime);
-
-        var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        var clock = timeProvider ?? TimeProvider.System;
+        var now = clock.GetUtcNow().UtcDateTime;
+        var resume = refTest.Status == RefTestStatus.InProgress;
         if (refTest.IsExpired(configuration.ExpirationIfNotStarted, now))
         {
+            if (resume) throw new RefTestExpiredException();
             refTest.Expire(now);
             await context.SaveChangesWithRetryAsync(cancellationToken);
             
@@ -70,6 +73,38 @@ public static partial class RefTestLifecycleMutations
             throw new RefTestExpiredException();
         }
 
+        if (!resume)
+            refTest.EnsureCanStart(privacyConfiguration.NoticeVersion, now);
+        else if (refTest.IsAnonymized || !refTest.PrivacyNoticeAcceptedAt.HasValue ||
+                 refTest.PrivacyNoticeVersion != privacyConfiguration.NoticeVersion)
+            throw new RefTestValidationException("The current privacy notice must be accepted before resuming.");
+
+        var version = refTest.Version;
+        List<Question> questions;
+        try
+        {
+            RefTest.ValidateQuestions(refTest.NumberOfQuestions, refTest.QuestionIds);
+            questions = await QuestionSetValidator.LoadAsync(questionsService, refTest.QuestionIds,
+                includeNumber: false, includeIsCorrect: false, cancellationToken);
+            QuestionSetValidator.ValidateSelections(questions, refTest.SelectedAnswerIds);
+        }
+        catch (Exception ex) when (ex is RefTestValidationException or TimeoutException ||
+                                   (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            throw new RulesQuestionsUnavailableException("The full assessment is temporarily unavailable.", ex);
+        }
+
+        // Do not let a reset, withdrawal or replacement during bank I/O start a different attempt.
+        await context.Entry(refTest).ReloadAsync(cancellationToken);
+        if (context.Entry(refTest).State == Microsoft.EntityFrameworkCore.EntityState.Detached ||
+            refTest.Version != version)
+            throw new InvalidRefTestStatusException("The assessment changed. Please reopen it.");
+
+        now = clock.GetUtcNow().UtcDateTime;
+        if (refTest.IsExpired(configuration.ExpirationIfNotStarted, now))
+            throw new RefTestExpiredException();
+        if (resume) return refTest.ToParticipantDto(now, questions);
+
         refTest.Start(privacyConfiguration.NoticeVersion, now);
         await context.SaveChangesWithRetryAsync(cancellationToken);
         
@@ -80,7 +115,7 @@ public static partial class RefTestLifecycleMutations
             refTest.StartedAt!.Value,
             cancellationToken);
 
-        return refTest.ToParticipantDto((timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime);
+        return refTest.ToParticipantDto(clock.GetUtcNow().UtcDateTime, questions);
     }
 
     /// <summary>

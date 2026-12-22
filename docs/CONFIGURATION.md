@@ -686,3 +686,26 @@ data, subject to current authorization. Mail batches resume by target.
 Drain old consumers before upgrading. Inventory pending and processing invitation and result jobs by ID and origin without copying payloads. New payloads record automatic or manual origin. Result jobs also carry the completion timestamp. Review untagged jobs before changing settings. An unidentifiable completion or a legacy job conflicting with disabled automation is held as a failed job for review. Check provider acceptance before authorizing a replacement.
 
 Turning automation off cancels outstanding automatic work. Explicit requests survive unless the recipient, token, consent or attempt changes. Enabling automation uses the original opening time or completion plus the configured delay. Both mail types share the dispatch reservation described in DEPLOYMENT.md. A provider handoff with an uncertain outcome requires reconciliation before editing or retrying.
+
+### Participant question integrity
+
+A start or resume reads the full assigned set before returning questions. Initial
+bank latency occurs before the clock starts. A changed attempt during the read
+requires a fresh lookup. The server rejects missing, substituted or repeated IDs,
+empty questions and answers, and invalid selections. The timing-only query does
+not fetch the bank. Retry a failed load without replacing the assignment.
+
+Participant and worker scoring both re-read the assignment with the server-only
+answer key. The IHF scoring service returns the number of correct answers in
+`total`, which can exceed the number of questions. Each assigned question must
+have a correct answer and the returned total must match the verified key.
+The service must honor the supplied IDs and use a consistent bank and language
+for reads and scoring. Verify this against the deployed provider before opening
+a cohort. The API has no immutable content version. Keep the question set stable
+through the cohort. Hold disputed attempts if the provider cannot meet this
+contract or content changes, even when the answer count is unchanged.
+
+On an interrupted resume or disputed result, use the authorized assessment view
+to record the affected attempt, failure window and any time adjustment. Keep
+answers, keys and credentials out of support logs. Reconcile time with the
+organizer before retrying. Do not manually issue a partial result.

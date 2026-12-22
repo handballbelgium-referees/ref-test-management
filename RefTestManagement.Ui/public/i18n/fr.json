@@ -1,4 +1,6 @@
 {
+  "questions_unavailable": "Le test n’a pas pu être chargé en entier. Réessayez. Si le test avait déjà commencé, contactez l’organisateur au sujet du temps perdu.",
+  "questions_retry": "Recharger les questions",
   "save_unsaved": "Modifications non enregistrées. Gardez cette page ouverte.",
   "save_saving": "Enregistrement…",
   "save_saved": "Enregistré",

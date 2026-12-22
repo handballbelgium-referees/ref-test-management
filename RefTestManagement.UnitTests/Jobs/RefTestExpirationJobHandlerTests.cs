@@ -26,6 +26,39 @@ public sealed class RefTestExpirationJobHandlerTests
         public override DateTimeOffset GetUtcNow() => start.AddMinutes(Minutes);
     }
 
+    [Fact]
+    public async Task ExpirationDoesNotScoreAPartialBankResponse()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var context = db.CreateContext();
+        var start = DateTime.UtcNow;
+        var title = RefTestTitle.Create("Fixture");
+        var test = RefTest.Create(title.Id, "Test", "Fixture", "test@example.invalid", 2, 30,
+            ["q1", "q2"], false, true, now: start);
+        test.AcceptPrivacyNotice("v1", start);
+        test.Start("v1", start);
+        test.SaveProgress(1, ["a1"], "en", start);
+        context.Add(title);
+        context.Add(test);
+        await context.SaveChangesAsync(ct);
+        var bank = new CompleteRefTestHandlerTests.FakeScoring();
+        bank.Questions.RemoveAt(1);
+        var (events, recorder) = CompleteRefTestHandlerTests.Recorder.Create();
+        var handler = new RefTestExpirationJobHandler(new Factory(db), events, bank, new EmailConfiguration(),
+            new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
+            NullLogger<RefTestExpirationJobHandler>.Instance, NullLogger<JobEnqueueService>.Instance, new Clock(start));
+        var job = Job.Create(JobType.RefTestExpiration, JsonSerializer.Serialize(
+            new RefTestExpirationPayload(test.Id, RefTestExpirationAction.AutoComplete, test.Version)));
+        await Assert.ThrowsAsync<RefTestValidationException>(() => handler.HandleAsync(job, ct));
+        await context.Entry(test).ReloadAsync(ct);
+        Assert.Equal(RefTestStatus.InProgress, test.Status);
+        Assert.Equal(["a1"], test.SelectedAnswerIds);
+        Assert.Null(test.CompletedAt);
+        Assert.Empty(await context.Jobs.ToListAsync(ct));
+        Assert.Equal(0, recorder.Count);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]

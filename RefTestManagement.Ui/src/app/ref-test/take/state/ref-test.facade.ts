@@ -125,10 +125,17 @@ export class RefTestFacade {
 
     this._getRefTestByTokenGQL
       .fetch({
-        variables: { token },
+        variables: { token, timingOnly: true },
         fetchPolicy: 'no-cache',
       })
       .pipe(
+        // Start owns the validated question set. Only completed reviews need a full lookup.
+        switchMap((result) => {
+          const test = result.data?.refTestByToken;
+          return test?.__typename === 'ParticipantRefTest' && test.status === 'COMPLETED'
+            ? this._getRefTestByTokenGQL.fetch({ variables: { token }, fetchPolicy: 'no-cache' })
+            : of(result);
+        }),
         tap((result) => {
           const refTest = result.data?.refTestByToken;
           if (!refTest) {
@@ -197,6 +204,7 @@ export class RefTestFacade {
         onStart: () => this._store.loading.set(true),
         onSuccess: (data) => {
           if (data) this.handleStart(token, data, sentAt);
+          else this._store.error.set('rules_questions_unavailable_error');
         },
         onError: () => this._store.error.set('general'),
         onComplete: () => this._store.loading.set(false),
@@ -212,7 +220,13 @@ export class RefTestFacade {
       return;
     }
     const refTest = data?.participantRefTest;
-    if (!refTest?.questions) return;
+    if (!refTest?.questions || !refTest.numberOfQuestions ||
+        refTest.questions.length !== refTest.numberOfQuestions ||
+        refTest.questions.some((q) => !q?.id || !q.answers?.length) ||
+        new Set(refTest.questions.map((q) => q?.id)).size !== refTest.numberOfQuestions) {
+      this._store.error.set('rules_questions_unavailable_error');
+      return;
+    }
 
     this._store.token.set(token);
 

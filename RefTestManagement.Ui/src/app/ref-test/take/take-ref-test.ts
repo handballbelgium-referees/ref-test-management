@@ -151,6 +151,11 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
     this._facade.triggerSave();
   }
 
+  retryQuestions(): void {
+    const token = this._token();
+    if (token && !this.store.loading()) this._facade.start(token);
+  }
+
   retrySave(): void { this._facade.save(); }
 
   submit() {

@@ -10,7 +10,8 @@ public static class ParticipantRefTestMappings
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(FormattableString.Invariant($"{test.Id:N}/{test.Version}"))));
 
-    public static ParticipantRefTestDto ToParticipantDto(this RefTest refTest, DateTime? serverUtc = null) =>
+    public static ParticipantRefTestDto ToParticipantDto(this RefTest refTest, DateTime? serverUtc = null,
+        IReadOnlyList<Question>? loadedQuestions = null) =>
         new()
         {
             Id = refTest.Id,
@@ -19,6 +20,7 @@ public static class ParticipantRefTestMappings
             NumberOfQuestions = refTest.NumberOfQuestions,
             MaxTimeInMinutes = refTest.MaxTimeInMinutes,
             QuestionIds = refTest.QuestionIds,
+            LoadedQuestions = loadedQuestions,
             ProgressRevision = refTest.ProgressRevision(),
             ProgressLanguage = refTest.Language,
             ServerUtc = serverUtc ?? DateTime.UtcNow,

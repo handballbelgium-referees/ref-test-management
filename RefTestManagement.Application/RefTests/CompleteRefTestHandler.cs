@@ -53,7 +53,12 @@ public sealed class CompleteRefTestHandler(
             !refTest.HasPassedDeadline(timeProvider.GetUtcNow().UtcDateTime))
             throw new InvalidRefTestStatusException("This attempt is still open.");
 
+        RefTest.ValidateQuestions(refTest.NumberOfQuestions, refTest.QuestionIds);
+        var questions = await QuestionSetValidator.LoadAsync(questionsService, refTest.QuestionIds,
+            includeNumber: false, includeIsCorrect: true, cancellationToken);
+        QuestionSetValidator.ValidateSelections(questions, selectedAnswerIds);
         var score = await questionsService.CalculateScoreAsync(refTest.QuestionIds, selectedAnswerIds, cancellationToken);
+        QuestionSetValidator.ValidateScore(questions, score);
         var now = timeProvider.GetUtcNow().UtcDateTime;
 
         refTest.Complete(

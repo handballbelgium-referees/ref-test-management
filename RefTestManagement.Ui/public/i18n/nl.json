@@ -1,4 +1,6 @@
 {
+  "questions_unavailable": "De test kon niet volledig worden geladen. Probeer het opnieuw. Was de test al gestart? Neem dan contact op met de organisator over de verloren tijd.",
+  "questions_retry": "Vragen opnieuw laden",
   "save_unsaved": "Niet-opgeslagen wijzigingen. Houd deze pagina open.",
   "save_saving": "Opslaan…",
   "save_saved": "Opgeslagen",

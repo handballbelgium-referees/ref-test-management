@@ -18,12 +18,14 @@ describe('RefTestFacade', () => {
   const sessionToken = 'rts1.session-token';
   let facade: RefTestFacade;
   let store: RefTestStore;
+  let startMutation: ReturnType<typeof vi.fn>;
   let withdrawalMutation: ReturnType<typeof vi.fn>;
   let completeMutation: ReturnType<typeof vi.fn>;
   let saveProgressMutation: ReturnType<typeof vi.fn>;
   let getRefTestByTokenFetch: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    startMutation = vi.fn();
     completeMutation = vi.fn().mockReturnValue(
       of({
         data: {
@@ -74,7 +76,7 @@ describe('RefTestFacade', () => {
         RefTestStore,
         RefTestFacade,
         { provide: TranslateService, useValue: { currentLang: () => 'en' } },
-        { provide: StartRefTestGQL, useValue: {} },
+        { provide: StartRefTestGQL, useValue: { mutate: startMutation } },
         { provide: CompleteRefTestGQL, useValue: { mutate: completeMutation } },
         { provide: GetRefTestByTokenGQL, useValue: { fetch: getRefTestByTokenFetch } },
         { provide: SaveRefTestProgressGQL, useValue: { mutate: saveProgressMutation } },
@@ -86,6 +88,20 @@ describe('RefTestFacade', () => {
 
     facade = TestBed.inject(RefTestFacade);
     store = TestBed.inject(RefTestStore);
+  });
+
+  it.each([['q1'], ['q1', 'q1'], []])('blocks an incomplete or duplicate start response %s', (...ids) => {
+    startMutation.mockReturnValue(of({ data: { startRefTest: {
+      participantRefTest: {
+        numberOfQuestions: 2,
+        questions: ids.map((id) => ({ id, answers: [{ id: 'a' }] })),
+      },
+    } } }));
+    facade.start(sessionToken);
+    expect(store.error()).toBe('rules_questions_unavailable_error');
+    expect(store.questions()).toEqual([]);
+    expect(store.startTime()).toBeNull();
+    expect(store.loading()).toBe(false);
   });
 
   it('shows the queued state only after the API accepts the durable request', () => {

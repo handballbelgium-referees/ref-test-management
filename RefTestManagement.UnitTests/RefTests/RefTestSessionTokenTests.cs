@@ -207,7 +207,8 @@ public sealed class RefTestSessionTokenTests
         Task Exchange(string token) => RefTestLifecycleMutations.CreateRefTestSessionAsync(
             token, current, sessions, privacy, ct);
         Task Start(string token) => RefTestLifecycleMutations.StartRefTestAsync(
-            token, current, new RefTestExpirationConfiguration(), privacy, sessions, events, ct);
+            token, current, new RefTestExpirationConfiguration(), privacy, sessions, events,
+            new CompleteRefTestHandlerTests.FakeScoring(), ct);
         foreach (var credential in new[] { oldLink, oldSession })
         {
             await Assert.ThrowsAsync<RefTestNotFoundException>(() => Exchange(credential));

@@ -1,3 +1,4 @@
+using Handball.Belgium.RefTestManagement.Application.RefTests;
 using System.Security.Cryptography;
 using System.Text;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
@@ -40,30 +41,17 @@ public sealed class ParticipantRefTestType : ObjectType<ParticipantRefTestDto>
                 (ctx, ct) =>
                 {
                     var refTest = ctx.Parent<ParticipantRefTestDto>();
-                    return GetQuestions(
-                        refTest.Id,
-                        refTest.QuestionIds,
-                        ctx.Service<IIhfRulesQuestionsService>(),
-                        refTest.Status == RefTestStatus.Completed,
-                        refTest.Status == RefTestStatus.Completed,
-                        ct);
+                    return GetQuestions(refTest, ctx.Service<IIhfRulesQuestionsService>(), ct);
                 });
     }
 
-    private static async Task<List<ParticipantQuestionDto>> GetQuestions(
-        Guid refTestId,
-        IReadOnlyList<string> questionIds,
-        IIhfRulesQuestionsService service,
-        bool includeNumber,
-        bool includeIsCorrect,
-        CancellationToken cancellationToken)
+    internal static async Task<List<ParticipantQuestionDto>> GetQuestions(
+        ParticipantRefTestDto refTest, IIhfRulesQuestionsService service, CancellationToken cancellationToken)
     {
-        var questions = await service.GetQuestionsByIdAsync(
-            questionIds,
-            includeNumber,
-            includeIsCorrect,
-            randomAnswerOrder: false,
-            cancellationToken: cancellationToken);
+        var completed = refTest.Status == RefTestStatus.Completed;
+        RefTest.ValidateQuestions(refTest.NumberOfQuestions, refTest.QuestionIds);
+        var questions = refTest.LoadedQuestions ?? await QuestionSetValidator.LoadAsync(
+            service, refTest.QuestionIds, completed, completed, cancellationToken);
 
         return questions.Select(question =>
         {
@@ -71,16 +59,16 @@ public sealed class ParticipantRefTestType : ObjectType<ParticipantRefTestDto>
             return new ParticipantQuestionDto
             {
                 Id = participantQuestion.Id,
-                Number = includeNumber ? participantQuestion.Number : null,
+                Number = completed ? participantQuestion.Number : null,
                 Phrase = participantQuestion.Phrase,
                 Answers = participantQuestion.Answers
-                    .OrderBy(answer => GetStableAnswerOrderKey(refTestId, participantQuestion.Id, answer.Id))
+                    .OrderBy(answer => GetStableAnswerOrderKey(refTest.Id, participantQuestion.Id, answer.Id))
                     .Select(answer => new ParticipantAnswerDto
                     {
                         Id = answer.Id,
-                        Number = includeNumber ? answer.Number : null,
+                        Number = completed ? answer.Number : null,
                         Phrase = answer.Phrase,
-                        IsCorrect = includeIsCorrect ? answer.IsCorrect : null
+                        IsCorrect = completed ? answer.IsCorrect : null
                     }).ToList()
             };
         }).ToList();
