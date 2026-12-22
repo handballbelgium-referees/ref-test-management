@@ -32,7 +32,8 @@ public sealed class RefTestSessionTokenService : IRefTestSessionTokenService
         var now = _timeProvider.GetUtcNow();
         var expiresAt = now.Add(DefaultLifetime);
 
-        if (refTest.Status == RefTestStatus.InProgress && refTest.StartedAt.HasValue)
+        if (refTest.Status == RefTestStatus.InProgress && refTest.StartedAt.HasValue
+            && RefTestDuration.CanProject(refTest.StartedAt.Value, refTest.MaxTimeInMinutes))
         {
             var testDeadline = new DateTimeOffset(
                     DateTime.SpecifyKind(refTest.StartedAt.Value, DateTimeKind.Utc))
@@ -112,6 +113,7 @@ public sealed class RefTestSessionTokenService : IRefTestSessionTokenService
 
         if (refTest.Status != RefTestStatus.InProgress
             || !refTest.StartedAt.HasValue
+            || !RefTestDuration.CanProject(refTest.StartedAt.Value, refTest.MaxTimeInMinutes)
             || claims.StartBy is { } startByValue && startByValue == default)
         {
             return false;

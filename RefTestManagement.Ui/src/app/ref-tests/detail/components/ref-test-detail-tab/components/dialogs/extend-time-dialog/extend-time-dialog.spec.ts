@@ -70,3 +70,19 @@ describe('ExtendTimeDialog', () => {
     expect(view.confirm).not.toHaveBeenCalled();
   });
 });
+
+it('allows exactly 24 hours and rejects any further extension or overflow', () => {
+  const view = render();
+  view.edit('2147483647');
+  expect(view.save().disabled).toBe(true);
+  view.refresh('initialData', {id: 'one', maxTimeInMinutes: 1439});
+  view.edit('1');
+  expect(view.text()).toContain('New time limit: 1440 minutes');
+  expect(view.save().disabled).toBe(false);
+  view.edit('2');
+  expect(view.save().disabled).toBe(true);
+  view.refresh('initialData', {id: 'one', maxTimeInMinutes: 1440});
+  view.edit('1');
+  view.save().click();
+  expect(view.confirm).not.toHaveBeenCalled();
+});

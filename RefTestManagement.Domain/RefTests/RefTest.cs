@@ -234,8 +234,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         if (numberOfQuestions <= 0)
             throw new ArgumentException("Number of questions must be greater than 0", nameof(numberOfQuestions));
 
-        if (maxTimeInMinutes <= 0)
-            throw new ArgumentException("Max time must be greater than 0", nameof(maxTimeInMinutes));
+        RefTestDuration.Validate(maxTimeInMinutes, scheduledAt);
 
         IReadOnlyList<string> selected = [.. questionIds ?? []];
         ValidateQuestions(numberOfQuestions, selected);
@@ -332,6 +331,8 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
         if (PrivacyNoticeVersion != requiredPrivacyNoticeVersion || !PrivacyNoticeAcceptedAt.HasValue)
             throw new RefTestValidationException("The current privacy notice must be accepted before starting");
+
+        RefTestDuration.Validate(MaxTimeInMinutes, at);
 
         // Legacy pending records may predate the cardinality invariant.
         ValidateQuestions(NumberOfQuestions, QuestionIds);
@@ -515,8 +516,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
         if (numberOfQuestions <= 0)
             throw new ArgumentException("Number of questions must be greater than 0", nameof(numberOfQuestions));
-        if (maxTimeInMinutes <= 0)
-            throw new ArgumentException("Max time must be greater than 0", nameof(maxTimeInMinutes));
+        RefTestDuration.Validate(maxTimeInMinutes, ScheduledAt);
 
         IReadOnlyList<string> selected = [.. questionIds ?? []];
         ValidateQuestions(numberOfQuestions, selected);
@@ -550,7 +550,10 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
             throw new ArgumentException("Additional minutes must be greater than 0", nameof(additionalMinutes));
 
         var oldMax = MaxTimeInMinutes;
-        MaxTimeInMinutes += additionalMinutes;
+        RefTestDuration.Validate(oldMax, StartedAt);
+        var total = (long)oldMax + additionalMinutes;
+        RefTestDuration.Validate(total, StartedAt);
+        MaxTimeInMinutes = (int)total;
         RaiseDomainEvent(new RefTestTimeExtendedEvent(additionalMinutes, oldMax, MaxTimeInMinutes));
     }
 
@@ -807,7 +810,8 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
     /// </remarks>
     public bool HasPassedDeadline(DateTime? now = null) =>
         StartedAt.HasValue &&
-        RefTestExpirationRules.IsInProgressDue(StartedAt.Value, MaxTimeInMinutes, Clock(now));
+        (!RefTestDuration.CanProject(StartedAt.Value, MaxTimeInMinutes) ||
+         RefTestExpirationRules.IsInProgressDue(StartedAt.Value, MaxTimeInMinutes, Clock(now)));
 
     // ponytail: falls back to the system clock when a caller passes no time; make `now` required
     // once every caller (including tests) supplies TimeProvider time.

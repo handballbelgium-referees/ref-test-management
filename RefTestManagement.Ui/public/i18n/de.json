@@ -1,4 +1,7 @@
 {
+  "duration_extra": "Geben Sie ganze Minuten innerhalb des verf\u00fcgbaren Limits ein.",
+  "duration_available": "Noch verf\u00fcgbare Zusatzminuten",
+  "duration_limit": "Geben Sie 1 bis 1440 ganze Minuten ein (maximal 24 Stunden).",
   "questions_unavailable": "Der Test konnte nicht vollst\u00e4ndig geladen werden. Versuchen Sie es erneut. Falls der Test bereits lief, wenden Sie sich wegen der verlorenen Zeit an den Veranstalter.",
   "questions_retry": "Fragen erneut laden",
   "save_unsaved": "Ungespeicherte Änderungen. Diese Seite geöffnet lassen.",

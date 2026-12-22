@@ -1,5 +1,6 @@
+import { durationError } from '../../../../../../shared/ref-test-duration';
 import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
-import { disabled, form, FormField, min, required } from '@angular/forms/signals';
+import { disabled, form, FormField, min, required, validate } from '@angular/forms/signals';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import {
   GetRefTestByIdQuery,
@@ -58,12 +59,7 @@ export class UpdateConfigurationDialog {
     min(schema.numberOfQuestions, 1, {
       message: 'ref_tests.detail.edit_configuration.number_of_questions_min',
     });
-    required(schema.maxTimeInMinutes, {
-      message: 'ref_tests.detail.edit_configuration.max_time_required',
-    });
-    min(schema.maxTimeInMinutes, 1, {
-      message: 'ref_tests.detail.edit_configuration.max_time_min',
-    });
+    validate(schema.maxTimeInMinutes, ({ value }) => durationError(value()));
   });
 
   protected readonly selectedQuestions = signal<

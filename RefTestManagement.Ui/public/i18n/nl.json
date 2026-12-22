@@ -1,4 +1,7 @@
 {
+  "duration_extra": "Vul hele minuten in binnen de beschikbare limiet.",
+  "duration_available": "Nog toe te voegen minuten",
+  "duration_limit": "Vul 1 tot 1440 hele minuten in (maximaal 24 uur).",
   "questions_unavailable": "De test kon niet volledig worden geladen. Probeer het opnieuw. Was de test al gestart? Neem dan contact op met de organisator over de verloren tijd.",
   "questions_retry": "Vragen opnieuw laden",
   "save_unsaved": "Niet-opgeslagen wijzigingen. Houd deze pagina open.",

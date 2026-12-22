@@ -191,6 +191,29 @@ public class RefTestExpirationQueriesTests
     /// Extending time moves the deadline, so a test that was due must stop being due.
     /// </summary>
     [Fact]
+    public async Task CorruptDurationsCannotBreakTheSweepOrShortenLegacyTests()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var db = database.CreateContext();
+        var title = RefTestTitle.Create("Legacy");
+        db.Add(title);
+        var tests = new[] { 30, 1441, int.MinValue, 0, int.MaxValue }
+            .Select(minutes => (Test: StartedRefTest(title.Id), Minutes: minutes)).ToList();
+        foreach (var (test, minutes) in tests)
+        {
+            db.Add(test);
+            db.Entry(test).Property(t => t.MaxTimeInMinutes).CurrentValue = minutes;
+        }
+        await db.SaveChangesAsync(ct);
+        var start = DateTime.UtcNow;
+        Assert.Equal([tests[0].Test.Id], await DueIdsAsync(database, start.AddHours(24)));
+        Assert.Equal(2, (await DueIdsAsync(database, start.AddDays(2))).Count);
+        Assert.Throws<RefTestValidationException>(() => tests[1].Test.ExtendTime(1));
+        Assert.False(RefTestDuration.CanProject(DateTime.MaxValue.AddMinutes(-60), 1));
+    }
+
+    [Fact]
     public async Task ExtendingTimeMovesTheDeadline()
     {
         var (database, titleId) = await SeedTitleAsync();

@@ -1,3 +1,4 @@
+import { MAX_TEST_MINUTES } from '../../../../../../shared/ref-test-duration';
 import {
   Component,
   computed,
@@ -51,12 +52,17 @@ export class ExtendTimeDialog {
   protected readonly cancel = output<void>();
 
   protected readonly currentMaxTime = computed(() => this.initialData()?.maxTimeInMinutes);
+  protected readonly remaining = computed(() => {
+    const current = this.currentMaxTime();
+    return current && current > 0 ? Math.max(0, MAX_TEST_MINUTES - current) : 0;
+  });
   protected readonly canSave = computed(() => this.newMaxTime() !== null && !this.loading());
 
   protected readonly newMaxTime = computed(() => {
     const current = this.currentMaxTime();
     const extra = this.extendTimeModel().additionalMinutes;
     return current != null && this.extendTimeForm().valid() && Number.isInteger(extra)
+      && extra <= this.remaining()
       ? current + extra
       : null;
   });
@@ -75,7 +81,7 @@ export class ExtendTimeDialog {
       if (!this.show() || !data) return;
       this.extendTimeModel.set({
         id: data.id,
-        additionalMinutes: 15,
+        additionalMinutes: Math.min(15, this.remaining()),
       });
     });
   }

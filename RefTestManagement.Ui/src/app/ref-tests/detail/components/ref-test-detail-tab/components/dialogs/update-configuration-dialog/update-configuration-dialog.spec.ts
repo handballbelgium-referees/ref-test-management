@@ -32,6 +32,11 @@ it('requires a choice after the last removal and locks the count in keep mode', 
   expect(emit).toHaveBeenCalledWith(expect.objectContaining({
     numberOfQuestions: 1, randomQuestions: false, specificQuestionNumbers: undefined,
   }));
+  const minutes = dialog['configurationForm'].maxTimeInMinutes;
+  for (const value of [1441, 1.5, 1440]) {
+    minutes().value.set(value);
+    expect(minutes().valid()).toBe(value === 1440);
+  }
   dialog['choose']('random');
   expect(dialog['configurationForm'].numberOfQuestions().disabled()).toBe(false);
 });

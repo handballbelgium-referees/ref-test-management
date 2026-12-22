@@ -25,6 +25,7 @@ public static class ParticipantRefTestMappings
             ProgressLanguage = refTest.Language,
             ServerUtc = serverUtc ?? DateTime.UtcNow,
             DeadlineUtc = refTest.StartedAt is { } start && refTest.Status == RefTestStatus.InProgress
+                && RefTestDuration.CanProject(start, refTest.MaxTimeInMinutes)
                 ? DateTime.SpecifyKind(start, DateTimeKind.Utc).AddMinutes(refTest.MaxTimeInMinutes)
                 : null,
             StartedAt = refTest.StartedAt,

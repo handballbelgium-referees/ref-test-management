@@ -67,11 +67,12 @@ public static class RefTestUpdateHandler
     /// <summary>Gives an in-progress participant more time and tells connected clients.</summary>
     public static async Task<RefTest> ExtendTimeAsync(
         Guid id, int additionalMinutes, IRefTestSubscriptionService subscriptionService, TimeProvider timeProvider,
-        IRefTestUnitOfWork unitOfWork, CancellationToken cancellationToken)
+        IRefTestUnitOfWork unitOfWork, CancellationToken cancellationToken, Action? beforeCommit = null)
     {
         var refTest = await LoadAsync(id, unitOfWork, cancellationToken);
 
         refTest.ExtendTime(additionalMinutes);
+        beforeCommit?.Invoke();
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         await subscriptionService.PublishTimeExtendedAsync(

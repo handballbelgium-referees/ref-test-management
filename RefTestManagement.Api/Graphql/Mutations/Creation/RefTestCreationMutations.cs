@@ -83,6 +83,15 @@ public static partial class RefTestCreationMutations
             return result;
         }
 
+        try
+        {
+            RefTestDuration.Validate(input.MaxTimeInMinutes, input.ScheduledAt);
+        }
+        catch (RefTestValidationException ex)
+        {
+            throw new GraphQLException(ErrorBuilder.New().SetCode("INVALID_DURATION").SetMessage(ex.Message).Build());
+        }
+
         var (titleId, titleValue) = await ResolveTitleAsync(input.Title, context, cancellationToken);
 
         var handler = new CreateRefTestsHandler(

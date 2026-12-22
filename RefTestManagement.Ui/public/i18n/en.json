@@ -1,4 +1,7 @@
 {
+  "duration_extra": "Enter whole minutes within the available limit.",
+  "duration_available": "Minutes available to add",
+  "duration_limit": "Enter 1 to 1440 whole minutes (24 hours maximum).",
   "questions_unavailable": "We could not load the full test. Retry now. If the test was already running, contact the organizer about lost time.",
   "questions_retry": "Retry loading questions",
   "save_unsaved": "Unsaved changes. Keep this page open.",

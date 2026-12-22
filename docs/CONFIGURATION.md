@@ -764,3 +764,12 @@ Enabling invitations saves the preference even when the pending window has
 closed. At or after the configured cutoff it leaves credentials unchanged
 and queues no new invitation. The expiration sweep finalizes the record.
 The same window starts at the later of activation and scheduled opening.
+
+### Test duration
+
+Creation, editing, start and extensions allow 1–1,440 whole minutes in total.
+Before rollout, inventory assessments outside that range by status and duration.
+Correct pending tests with their organizer before start. Running tests with valid
+longer schedules keep their deadlines and cannot be extended. Investigate nonpositive
+durations or dates without room for the session's additional hour separately.
+Do not truncate them or automatically score corrupt attempts.

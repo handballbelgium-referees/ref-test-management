@@ -8,7 +8,8 @@ public static class RefTestExpirationRules
         DateTime startedAt,
         int maxTimeInMinutes,
         DateTime now)
-        => startedAt.AddMinutes(maxTimeInMinutes).Add(DeadlineGrace) <= now;
+        => RefTestDuration.CanProject(startedAt, maxTimeInMinutes)
+           && startedAt.AddMinutes(maxTimeInMinutes).Add(DeadlineGrace) <= now;
 
     public static bool IsPendingDue(
         DateTime createdAt,

@@ -36,6 +36,9 @@
               >: {{ currentMaxTime() }}
               {{ 'ref_tests.detail.extend_time.minutes' | translate }}
             </p>
+            <p class="text-sm text-neutral-700 mt-2">
+              {{ 'duration_available' | translate }}: {{ remaining() }}
+            </p>
             @if (newMaxTime() !== null) {
               <p class="text-sm text-neutral-700 mt-2">
                 <span class="font-medium">{{
@@ -53,6 +56,7 @@
             </label>
             <input
               id="additionalMinutes"
+              [readOnly]="remaining() === 0"
               type="number"
               [formField]="extendTimeForm.additionalMinutes"
               class="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
@@ -60,6 +64,9 @@
                 'ref_tests.detail.extend_time.additional_minutes_placeholder' | translate
               }}"
             />
+            @if (remaining() && newMaxTime() === null) {
+              <p class="text-sm text-red-700" role="alert">{{ 'duration_extra' | translate }}</p>
+            }
           </div>
         </div>
       </div>

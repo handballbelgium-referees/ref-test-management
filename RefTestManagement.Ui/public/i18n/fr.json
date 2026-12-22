@@ -1,4 +1,7 @@
 {
+  "duration_extra": "Saisissez un nombre entier de minutes dans la limite disponible.",
+  "duration_available": "Minutes supplémentaires disponibles",
+  "duration_limit": "Saisissez un nombre entier de 1 à 1440 minutes (24 heures maximum).",
   "questions_unavailable": "Le test n’a pas pu être chargé en entier. Réessayez. Si le test avait déjà commencé, contactez l’organisateur au sujet du temps perdu.",
   "questions_retry": "Recharger les questions",
   "save_unsaved": "Modifications non enregistrées. Gardez cette page ouverte.",
