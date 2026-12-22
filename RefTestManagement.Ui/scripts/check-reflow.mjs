@@ -40,6 +40,7 @@ async function render(t, locale, path) {
         return route.fulfill({ json: ['ref-tests:create'] });
       case '/graphql':
         return route.fulfill({ json: { data: {
+          identityProvider: 'Keycloak',
           enabledLanguages: ['en', 'nl', 'de', 'fr'],
           privacyNotice: {
             controllerName: 'Fixture', controllerAddress: 'Test', contactEmail: 'test@example.invalid',
@@ -96,6 +97,23 @@ for (const locale of ['nl', 'de']) {
 }
 
 for (const locale of ['en', 'nl', 'fr', 'de']) {
+  test(locale + ' randomization checkbox has a translated name and description', async (t) => {
+    const page = await render(t, locale, '/ref-tests/create');
+    const text = JSON.parse(readFileSync(join(root, 'i18n', locale + '.json'), 'utf8'));
+    const copy = text.ref_tests.create.form.random_questions_for_each_user;
+    const box = page.getByRole('checkbox', { name: copy.label, exact: true });
+    const label = page.getByText(copy.label, { exact: true });
+    await checkWidth(page, label);
+    assert.equal(await box.count(), 1);
+    assert.equal(await box.evaluate(el =>
+      document.getElementById(el.getAttribute('aria-describedby'))?.textContent.trim()
+    ), copy.description);
+    await label.click();
+    assert.ok(await box.isChecked());
+    await box.press('Space');
+    assert.ok(!(await box.isChecked()));
+  });
+
   test(locale + ' footer keeps both policy links in view and keyboard accessible', async (t) => {
     const page = await render(t, locale, '/');
     const { footer } = JSON.parse(readFileSync(join(root, 'i18n', locale + '.json'), 'utf8'));

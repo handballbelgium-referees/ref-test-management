@@ -81,6 +81,17 @@ describe('CreateRefTests', () => {
     return { fixture, component };
   }
 
+  it('disables randomization only while specific questions are selected', () => {
+    const { fixture } = render();
+    const component = fixture.componentInstance;
+    const field = component['refTestForm'].randomQuestionsForEachUser;
+    expect(field().disabled()).toBe(false);
+    component['onQuestionSelect']({ number: '1', phrase: { en: 'Question' } });
+    expect(field().disabled()).toBe(true);
+    component['onQuestionRemove']('1');
+    expect(field().disabled()).toBe(false);
+  });
+
   it('keeps mutation loading active and ignores duplicate submits until the request completes', () => {
     const { component } = render();
     component.refTestModel.set({
