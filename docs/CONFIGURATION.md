@@ -102,6 +102,21 @@ Full reference for `RefTestManagement.Api/appsettings.json`. For local developme
 }
 ```
 
+### Beta deployment checks
+
+Use `/health/live` for liveness and `/health/ready` for routing. Both are anonymous and uncached.
+Readiness checks the migration history and any registered Redis connection. A ready API returns its
+build revision. Dependency errors and pending migrations return 503. Probes share work for three seconds.
+Configure ingress to wait for readiness before routing. In split mode migrate before starting new processes.
+
+After Azure deploys, the read-only beta job checks the validated revision, exact index digest, anonymous
+session and public GraphQL configuration. It requires three successful samples 15 seconds apart within
+five minutes and checks once a minute for ten further minutes. A failed gate does not undo deployment.
+Pause new cohorts and correlate the trace ID and UTC time with proxy status, instance restarts, migration
+logs and resolver failures. Keep request bodies, tokens and personal data out of diagnostics. Compare an
+independent path before attributing a transient failure. Recover using a schema-compatible artifact.
+Refresh a cached browser and verify sign-in and an organizer read separately before promotion.
+
 ### Hosting mode and shared state
 
 `Hosting:Mode` controls which processes run the background services. The API accepts `All` or

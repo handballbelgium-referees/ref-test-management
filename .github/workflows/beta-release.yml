@@ -207,6 +207,7 @@ jobs:
       validated-sha: ${{ steps.verify-source.outputs.sha }}
       artifact-name: ${{ steps.verify-source.outputs.artifact-name }}
       application-sha256: ${{ steps.publish.outputs.application-sha256 }}
+      index-sha256: ${{ steps.publish.outputs.index-sha256 }}
       node-version: ${{ steps.publish.outputs.node-version }}
       npm-version: ${{ steps.publish.outputs.npm-version }}
       dotnet-sdk-version: ${{ steps.publish.outputs.dotnet-sdk-version }}
@@ -311,6 +312,8 @@ jobs:
             --configuration Release \
             --no-build \
             --output ./release-artifact/application
+          INDEX_SHA256="$(sha256sum ./release-artifact/application/wwwroot/index.html | cut -d ' ' -f 1)"
+          echo "index-sha256=$INDEX_SHA256" >> "$GITHUB_OUTPUT"
           APPLICATION_SHA256="$(cd ./release-artifact/application && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d ' ' -f 1)"
           : "${ImageOS:?GitHub-hosted runner image name is required}"
           : "${ImageVersion:?GitHub-hosted runner image version is required}"
@@ -416,3 +419,27 @@ jobs:
           app-name: ${{ secrets.AZURE_WEBAPP_TESTING_NAME }}
           package: ${{ github.workspace }}/release-artifact/application
           clean: true
+
+  verify-beta:
+    name: Verify public beta readiness
+    needs: [validate, build, deploy-testing]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout verified probe
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.validate.outputs.validated-sha }}
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - name: Verify API revision, UI digest and public configuration
+        env:
+          VALIDATED_SHA: ${{ needs.validate.outputs.validated-sha }}
+          INDEX_SHA256: ${{ needs.build.outputs.index-sha256 }}
+        run: node scripts/verify-beta.mjs
