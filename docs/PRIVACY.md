@@ -204,8 +204,11 @@ record identifiers, failed item positions or aggregate outcomes for replay.
 It does not store raw headers, request bodies, addresses, answers or links
 in these receipts. Restrict access as pseudonymous operational data. The
 worker sweeps hourly after the 24-hour validity period and a one-hour buffer.
-The browser keeps only an input digest and a random, timestamped identifier
-in page memory for unconfirmed operations. Do not log these headers.
+For up to 24 hours the organizer tab retains the operation kind, random
+timestamped key and pseudonymous account digest in session storage. It
+clears confirmed entries and discards records on sign-out or account change.
+The key timestamp determines expiration. No request body, participant ID,
+credential or answer is stored for recovery. Do not log keys or query variables.
 
 ### Recipient corrections
 

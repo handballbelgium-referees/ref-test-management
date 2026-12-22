@@ -21,6 +21,10 @@
   "delivery_unknown": "Unbestätigt",
   "delivery_settings_note": "Beim Ausschalten entfallen geplante automatische Nachrichten. Manuelle Aufträge bleiben bestehen. Bereits angenommene Nachrichten können nicht zurückgerufen werden.",
   "app": {
+    "recover_committed": "Die vorherige Aktion wurde erfasst. Mit OK rufen Sie das Ergebnis mit denselben Eingaben ab. Abbrechen zeigt weitere Optionen.",
+    "recover_batch": "Die Verarbeitung wurde begonnen. Einzelne Eintr\u00e4ge k\u00f6nnen noch offen sein. Nur mit der urspr\u00fcnglichen Auswahl mit OK fortfahren. Abbrechen zeigt weitere Optionen.",
+    "recover_new": "Haben Sie das vorige Ergebnis gepr\u00fcft und m\u00f6chten eine neue Aktion starten? OK kann ein Duplikat erzeugen. Im Zweifel abbrechen und zuerst die Daten pr\u00fcfen.",
+    "recover_storage": "Der Tabspeicher ist nicht verf\u00fcgbar. Pr\u00fcfen Sie nach dem Neuladen die Daten, bevor Sie es erneut versuchen. Fortfahren?",
     "unknown_outcome": "Ergebnis unbekannt. Pr\u00fcfen Sie vor einem erneuten Versuch den aktuellen Status.",
     "title": "Handball-RefTest-Verwaltung",
     "page_title": "Handball-RefTest-Verwaltung"

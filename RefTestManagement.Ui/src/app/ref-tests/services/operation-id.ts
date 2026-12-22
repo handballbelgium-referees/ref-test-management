@@ -1,32 +1,33 @@
 import { HttpHeaders } from '@angular/common/http';
 import { ApolloLink } from '@apollo/client';
-import { from, switchMap, tap } from 'rxjs';
+import { finalize, from, switchMap, tap, throwError } from 'rxjs';
+import { OperationRecovery, writes } from './operation-recovery';
 
-const writes = new Set([
-  'CreateRefTests', 'ExtendRefTestTime', 'SendRefTestInvitations', 'SendRefTestResults', 'sendReport',
-]);
-
-/** Retain only an input digest and a random key in memory after an uncertain response. */
-export function operationIdLink(unknownOutcome: () => void): ApolloLink {
-  const pending = new Map<string, string>();
+export function operationIdLink(recovery: OperationRecovery, unknownOutcome: () => void): ApolloLink {
+  const active = new Set<string>();
   return new ApolloLink((operation, forward) => {
-    if (!writes.has(operation.operationName ?? '')) return forward(operation);
-    const bytes = new TextEncoder().encode(JSON.stringify([operation.operationName, operation.variables]));
-    return from(crypto.subtle.digest('SHA-256', bytes)).pipe(
-      switchMap((digest) => {
-        const input = new Uint8Array(digest).join('.');
-        const id = pending.get(input) ?? Date.now() + '.' + crypto.randomUUID();
-        pending.set(input, id);
+    const name = operation.operationName;
+    if (!name || !Object.hasOwn(writes, name)) return forward(operation);
+    const kind = writes[name as keyof typeof writes];
+    if (active.has(kind)) return throwError(() => new Error('Operation already in progress'));
+    active.add(kind);
+    return from(recovery.acquire(kind, operation.client)).pipe(
+      switchMap((key) => {
         const headers = operation.getContext().headers ?? {};
         const current = headers instanceof HttpHeaders ? headers : new HttpHeaders(headers);
-        operation.setContext({ headers: current.set('Idempotency-Key', id) });
+        operation.setContext({
+          uri: '/graphql?requireOperationKey=true',
+          headers: current.set('Idempotency-Key', key),
+        });
         return forward(operation).pipe(tap({
           next: (result) => {
-            if (!result.errors?.length && pending.get(input) === id) pending.delete(input);
+            if (result.errors?.length || !result.data) unknownOutcome();
+            else recovery.release(kind, key);
           },
-          error: unknownOutcome,
         }));
       }),
+      tap({ error: unknownOutcome }),
+      finalize(() => active.delete(kind)),
     );
   });
 }

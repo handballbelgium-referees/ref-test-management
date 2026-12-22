@@ -510,3 +510,13 @@ Organizer delivery status reports provider acceptance only. A cancellation or
 failure that conflicts with a recorded acceptance is shown as unknown. A later
 cancelled resend retains its own status. Restrict reconciliation to authorized
 operators and keep provider responses, job payloads and addresses out of the API.
+
+### Organizer recovery
+
+The recovery query checks the same live permission as each write and scopes
+the receipt to the authenticated issuer, actor, action and key. It reports
+only committed, batch review or unknown. Unknown does not prove failure.
+The batch marker does not establish completion. The server verifies the
+original input on replay and records each target separately. Keep the
+operation key header and required-key query flag intact through ingress.
+Never replay a write automatically after a transport or GraphQL error.

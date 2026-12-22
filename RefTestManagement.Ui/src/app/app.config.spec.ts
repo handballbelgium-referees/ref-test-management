@@ -1,5 +1,6 @@
 import { HttpHeaders } from '@angular/common/http';
 import { firstValueFrom, of, throwError } from 'rxjs';
+import { OperationRecovery } from './ref-tests/services/operation-recovery';
 import { operationIdLink } from './ref-tests/services/operation-id';
 import { FactoryProvider, LOCALE_ID } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -344,12 +345,16 @@ it('reuses the operation key after response loss and rotates after confirmation'
   const keys: string[] = [];
   const warn = vi.fn();
   const transport = new ApolloLink((op) => {
+    if (op.operationName === 'GetOperationStatus') return of({ data: { extensionOperationStatus: 'COMMITTED' } });
+    expect(op.getContext().uri).toBe('/graphql?requireOperationKey=true');
     const headers = op.getContext().headers;
     if (!(headers instanceof HttpHeaders)) throw new Error('Missing headers');
     keys.push(headers.get('Idempotency-Key') ?? '');
     return keys.length === 1 ? throwError(() => new Error('lost')) : of({ data: { ok: true } });
   });
-  const link = ApolloLink.from([operationIdLink(warn), transport]);
+  const recovery = new OperationRecovery(() => true);
+  recovery.bind('fixture');
+  const link = ApolloLink.from([operationIdLink(recovery, warn), transport]);
   const client = new ApolloClient({ link, cache: new InMemoryCache() });
   const send = () => firstValueFrom(ApolloLink.execute(link, {
     query: parse('mutation ExtendRefTestTime { ok }'),

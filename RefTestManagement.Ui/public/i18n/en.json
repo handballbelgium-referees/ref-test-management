@@ -21,6 +21,10 @@
   "delivery_unknown": "Unconfirmed",
   "delivery_settings_note": "Turning off automatic mail cancels scheduled automatic messages. Manual requests stay queued. Messages already accepted cannot be recalled.",
   "app": {
+    "recover_committed": "The previous action was recorded. Choose OK to retrieve its result using the same input. Cancel to review other options.",
+    "recover_batch": "The previous batch started. Some items may still be pending. Choose OK only with the original selection to resume unfinished items. Cancel for other options.",
+    "recover_new": "Have you verified the previous outcome and want a separate new action? OK may create a duplicate. Cancel if unsure and check the records first.",
+    "recover_storage": "Tab storage is unavailable. After a reload, check the records manually before trying again. Continue?",
     "unknown_outcome": "Outcome unknown. Check the current status before trying again.",
     "title": "Handball RefTest Management",
     "page_title": "Handball RefTest Management"

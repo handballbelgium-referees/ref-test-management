@@ -13,9 +13,23 @@ internal static class OperationReplay
     {
         var http = accessor?.HttpContext;
         if (http is null || !http.Request.Headers.TryGetValue("Idempotency-Key", out var header))
+        {
+            if (http?.Request.Query.ContainsKey("requireOperationKey") == true)
+                throw Failure("INVALID_OPERATION_KEY");
             return (null, null); // Backward compatibility for existing clients.
+        }
 
-        var key = header.ToString();
+        var (id, expires) = Identify(http, operation, header.ToString(), clock);
+        var store = new OperationReceiptStore(context, id, OperationReceiptStore.Digest(input), expires);
+        var receipt = await store.ReadAsync(ct);
+        if (receipt != null && !store.Matches(receipt))
+            throw Failure("OPERATION_INPUT_CHANGED");
+        return (store, receipt?.Outcome);
+    }
+
+    internal static (string Id, DateTime Expires) Identify(
+        HttpContext http, string operation, string key, TimeProvider? clock)
+    {
         var subject = http.User.FindFirst("sub") ?? http.User.FindFirst(ClaimTypes.NameIdentifier);
         var now = (clock ?? TimeProvider.System).GetUtcNow().ToUnixTimeMilliseconds();
         if (subject == null || string.IsNullOrWhiteSpace(subject.Value) ||
@@ -25,12 +39,7 @@ internal static class OperationReplay
             throw Failure("INVALID_OPERATION_KEY");
 
         var id = OperationReceiptStore.Digest(new { subject.Issuer, subject.Value, operation, key });
-        var store = new OperationReceiptStore(context, id, OperationReceiptStore.Digest(input),
-            DateTimeOffset.FromUnixTimeMilliseconds(issued).UtcDateTime.AddDays(1));
-        var receipt = await store.ReadAsync(ct);
-        if (receipt != null && !store.Matches(receipt))
-            throw Failure("OPERATION_INPUT_CHANGED");
-        return (store, receipt?.Outcome);
+        return (id, DateTimeOffset.FromUnixTimeMilliseconds(issued).UtcDateTime.AddDays(1));
     }
 
     // Unique keys serialize simultaneous first attempts. Read the committed winner

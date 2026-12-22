@@ -672,9 +672,16 @@ before any revival. Existing scores and terminal states are not rewritten.
 Forward the Idempotency-Key HTTP header unchanged on /graphql. Creation,
 extension, invitation, result and report mutations accept a key consisting of
 13 Unix millisecond digits, a dot and a new UUID per confirmed action. The
-client reuses the key for an identical uncertain submission in the same page.
-Never reuse the key for an intentional second send. Check current status before
-retry after reload. Older clients without the header retain legacy behavior.
+client marks these requests with `?requireOperationKey=true`. Preserve the
+query string as well as the header so the API rejects a stripped key. Older
+clients without either retain legacy behavior.
+
+In the same tab, re-enter the original input and confirm recovery after a
+lost response. A batch marker only means processing started. Confirming
+the same input resumes outstanding targets. For unknown or expired outcomes,
+a closed tab, unavailable storage or a different login, check the records
+manually before confirming a separate action. A new key can repeat the effect.
+Do not start a parallel retry in another tab.
 Keys older than 24 hours or more than five minutes ahead are rejected.
 Deploy the AddOperationReceipts migration and API before the new client.
 A concurrent database conflict can require repeating the same keyed request

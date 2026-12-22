@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Creation;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Email;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
@@ -46,6 +47,45 @@ public sealed class OperationReceiptTests
             await commitWinner();
             return result;
         }
+    }
+
+    [Fact]
+    public async Task MissingHeaderOnRecoveryAwareClientCannotBypassReceipts()
+    {
+        using var db = SqliteTestDatabase.Create();
+        await using var context = db.CreateContext();
+        var request = Request();
+        request.HttpContext!.Request.Headers.Remove("Idempotency-Key");
+        request.HttpContext.Request.QueryString = new QueryString("?requireOperationKey=true");
+        await Assert.ThrowsAsync<GraphQLException>(() => OperationReplay.OpenAsync(
+            request, context, "create", 1, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task StatusIsBoundToActorIssuerAndOperation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var context = db.CreateContext();
+        var request = Request();
+        var key = request.HttpContext!.Request.Headers["Idempotency-Key"].ToString();
+        var (store, _) = await OperationReplay.OpenAsync(
+            request, context, nameof(RefTestUpdateMutations.ExtendRefTestTimeAsync), 5, ct);
+        store!.Stage("extended");
+        await context.SaveChangesAsync(ct);
+        Task<OperationReceiptStatus> Status(string value) =>
+            OperationStatusQueries.GetExtensionOperationStatusAsync(value, context, request, TimeProvider.System, ct);
+
+        Assert.Equal(OperationReceiptStatus.Committed, await Status(key));
+        Assert.Equal(OperationReceiptStatus.Unknown, await OperationStatusQueries.GetCreateOperationStatusAsync(
+            key, context, request, TimeProvider.System, ct));
+        request.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("sub", "operator", ClaimValueTypes.String, "another issuer")], "Test"));
+        Assert.Equal(OperationReceiptStatus.Unknown, await Status(key));
+        request.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "other")], "Test"));
+        Assert.Equal(OperationReceiptStatus.Unknown, await Status(key));
+        var expired = $"{DateTimeOffset.UtcNow.AddDays(-2).ToUnixTimeMilliseconds()}.{Guid.NewGuid():D}";
+        await Assert.ThrowsAsync<GraphQLException>(() => Status(expired));
     }
 
     [Fact]
@@ -152,6 +192,9 @@ public sealed class OperationReceiptTests
         await Assert.ThrowsAsync<GraphQLException>(() => Extend(Request(hoursAgo: 25)));
         await context.Entry(test).ReloadAsync(ct);
         Assert.Equal(35, test.MaxTimeInMinutes);
+        await Extend(Request());
+        await context.Entry(test).ReloadAsync(ct);
+        Assert.Equal(40, test.MaxTimeInMinutes);
     }
 
     [Theory]
@@ -184,6 +227,11 @@ public sealed class OperationReceiptTests
         store!.Stage("batch");
         store.ForTarget(ids[0]).Stage("queued");
         await seed.SaveChangesAsync(ct);
+        var key = request.HttpContext!.Request.Headers["Idempotency-Key"].ToString();
+        var status = invitation
+            ? await OperationStatusQueries.GetInvitationsOperationStatusAsync(key, seed, request, TimeProvider.System, ct)
+            : await OperationStatusQueries.GetResultsOperationStatusAsync(key, seed, request, TimeProvider.System, ct);
+        Assert.Equal(OperationReceiptStatus.BatchReview, status);
 
         for (var i = 0; i < 2; i++)
         {

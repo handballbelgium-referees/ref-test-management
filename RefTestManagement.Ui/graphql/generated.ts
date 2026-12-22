@@ -148,6 +148,11 @@ export type LongOperationFilterInput = {
   nlte?: number | null | undefined;
 };
 
+export type OperationReceiptStatus =
+  | 'BATCH_REVIEW'
+  | 'COMMITTED'
+  | 'UNKNOWN';
+
 export type PersonalDataExportRequestInput = {
   email: string;
 };
@@ -659,6 +664,18 @@ export type GetIdentityProviderQueryVariables = Exact<{ [key: string]: never; }>
 
 
 export type GetIdentityProviderQuery = { identityProvider: string };
+
+export type GetOperationStatusQueryVariables = Exact<{
+  key: string;
+  create: boolean;
+  extension: boolean;
+  invitations: boolean;
+  results: boolean;
+  report: boolean;
+}>;
+
+
+export type GetOperationStatusQuery = { createOperationStatus?: OperationReceiptStatus, extensionOperationStatus?: OperationReceiptStatus, invitationsOperationStatus?: OperationReceiptStatus, resultsOperationStatus?: OperationReceiptStatus, reportOperationStatus?: OperationReceiptStatus };
 
 export type GetQuestionsByNumberQueryVariables = Exact<{
   numbers: Array<string> | string;
@@ -1670,6 +1687,26 @@ export const GetIdentityProviderDocument = gql`
   })
   export class GetIdentityProviderGQL extends Apollo.Query<GetIdentityProviderQuery, GetIdentityProviderQueryVariables> {
     override document = GetIdentityProviderDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const GetOperationStatusDocument = gql`
+    query GetOperationStatus($key: String!, $create: Boolean!, $extension: Boolean!, $invitations: Boolean!, $results: Boolean!, $report: Boolean!) {
+  createOperationStatus(key: $key) @include(if: $create)
+  extensionOperationStatus(key: $key) @include(if: $extension)
+  invitationsOperationStatus(key: $key) @include(if: $invitations)
+  resultsOperationStatus(key: $key) @include(if: $results)
+  reportOperationStatus(key: $key) @include(if: $report)
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class GetOperationStatusGQL extends Apollo.Query<GetOperationStatusQuery, GetOperationStatusQueryVariables> {
+    override document = GetOperationStatusDocument;
     
     constructor(apollo: Apollo.Apollo) {
       super(apollo);
