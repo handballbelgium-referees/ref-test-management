@@ -773,7 +773,7 @@
     },
     "recipients": {
       "title": "Recipients and service providers",
-      "body": "Participant data is shared with Handball Belgium assessment administrators who manage assessments and receive result reports, and, where approval is required, with designated approvers who receive approval notifications. We also use Auth0 for authentication, Brevo to deliver emails, and the IHF Rules Questions service to retrieve assessment content and calculate results. These recipients and providers receive data only as needed for these purposes."
+      "body": "Participant data is shared with Handball Belgium assessment administrators who manage assessments and receive result reports, and, where approval is required, with designated approvers who receive approval notifications. We also use {{ provider }} for authentication, Brevo to deliver emails, and the IHF Rules Questions service to retrieve assessment content and calculate results. These recipients and providers receive data only as needed for these purposes."
     },
     "retention": {
       "title": "Retention",
@@ -833,6 +833,8 @@
     "storageTitle": "Browser storage",
     "storageBody": "We store your language choice (app-language) and whether you have dismissed this cookie notice (cookie-notice-acknowledged) in local storage. These values never leave your browser.",
     "thirdPartyTitle": "Identity provider",
+    "providerFallback": "our sign-in service",
+    "providerUnavailable": "We could not load the name of the sign-in service.",
     "thirdPartyBody": "Sign-in is handled by {{ provider }}. When you sign in, {{ provider }} may set its own cookies on its domain under its own policy. We do not control those cookies."
   },
   "audit-logs": {

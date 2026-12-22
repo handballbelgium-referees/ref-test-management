@@ -3,13 +3,18 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter, RouterLink } from '@angular/router';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
-import { Observable, of } from 'rxjs';
+import { Observable, of, throwError, Subject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GetPrivacyNoticeGQL } from '../../../graphql/generated';
+import { GetIdentityProviderGQL, GetPrivacyNoticeGQL } from '../../../graphql/generated';
 import en from '../../../public/i18n/en.json';
+import de from '../../../public/i18n/de.json';
+import fr from '../../../public/i18n/fr.json';
+import nl from '../../../public/i18n/nl.json';
+import { CookiePolicy } from '../cookie-policy/cookie-policy';
 import { PrivacyNotice } from './privacy-notice';
 
 describe('PrivacyNotice', () => {
+  const fetchProvider = vi.fn();
   const notice = {
     controllerName: 'Handball Belgium',
     controllerAddress: 'Arena 1, 1000 Brussels, Belgium',
@@ -35,7 +40,10 @@ describe('PrivacyNotice', () => {
   beforeEach(async () => {
     const frenchLocale = await import('@angular/common/locales/fr');
     registerLocaleData(frenchLocale.default, 'fr-BE');
+    registerLocaleData((await import('@angular/common/locales/nl')).default, 'nl-BE');
+    registerLocaleData((await import('@angular/common/locales/de')).default, 'de-BE');
 
+    fetchProvider.mockReset().mockReturnValue(of({ data: { identityProvider: 'Keycloak' } }));
     privacyNoticeWatch.mockReset();
     privacyNoticeWatch.mockReturnValue({
       valueChanges: of({
@@ -47,6 +55,7 @@ describe('PrivacyNotice', () => {
       providers: [
         provideTranslateService({ fallbackLang: 'en' }),
         provideRouter([]),
+        { provide: GetIdentityProviderGQL, useValue: { fetch: fetchProvider } },
         {
           provide: GetPrivacyNoticeGQL,
           useValue: {
@@ -62,6 +71,43 @@ describe('PrivacyNotice', () => {
       translate.use('en').subscribe(() => resolve());
     });
   });
+
+  for (const [lang, copy] of Object.entries({ en, fr, nl, de })) {
+    it.each(['Auth0', 'Keycloak'])(lang + ' shows %s on both policy pages', async (name) => {
+      const translate = TestBed.inject(TranslateService);
+      translate.setTranslation(lang, copy, true);
+      translate.use(lang);
+      fetchProvider.mockReturnValue(of({ data: { identityProvider: name } }));
+      const privacy = await renderPrivacyNotice();
+      const cookies = TestBed.createComponent(CookiePolicy);
+      cookies.detectChanges();
+      expect(privacy.nativeElement.textContent).toContain(
+        copy.privacy.recipients.body.replace('{{ provider }}', name),
+      );
+      expect(cookies.nativeElement.textContent).toContain(
+        copy.cookies.thirdPartyBody.replaceAll('{{ provider }}', name),
+      );
+      expect(fetchProvider).toHaveBeenCalledWith({ fetchPolicy: 'no-cache' });
+    });
+  }
+
+  it.each([of({}), of({ data: { identityProvider: 'other' } }), throwError(() => new Error())])(
+    'keeps the notice available and retries a failed or unsupported lookup %#',
+    async (failure) => {
+      const delayed = new Subject<unknown>();
+      fetchProvider.mockReturnValueOnce(failure).mockReturnValueOnce(delayed);
+      const fixture = await renderPrivacyNotice();
+      const host: HTMLElement = fixture.nativeElement;
+      expect(host.textContent).toContain(en.cookies.providerFallback);
+      host.querySelector<HTMLButtonElement>('[role=status] button')!.click();
+      fixture.detectChanges();
+      expect(host.textContent).not.toContain('Auth0');
+      delayed.next({ data: { identityProvider: 'Keycloak' } });
+      fixture.detectChanges();
+      expect(host.textContent).toContain('Keycloak');
+      expect(host.textContent).not.toContain(en.cookies.providerUnavailable);
+    },
+  );
 
   afterEach(() => {
     TestBed.resetTestingModule();
@@ -93,6 +139,8 @@ describe('PrivacyNotice', () => {
       'after creation for pending-approval or rejected records.',
     );
     expect(text).toContain(retentionCopy);
+    expect(text).toContain('Keycloak');
+    expect(text).not.toContain('Auth0');
     expect(text).toContain(
       en.privacy.rights.body.replace('{{contactEmail}}', notice.contactEmail),
     );

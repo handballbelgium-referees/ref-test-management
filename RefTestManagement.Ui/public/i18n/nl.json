@@ -773,7 +773,7 @@
     },
     "recipients": {
       "title": "Ontvangers en dienstverleners",
-      "body": "Persoonsgegevens worden gedeeld met toetsbeheerders van Handbal België die toetsen beheren en resultatenrapporten ontvangen, en wanneer goedkeuring vereist is met aangewezen goedkeurders die goedkeuringsmeldingen ontvangen. We gebruiken ook Auth0 voor authenticatie, Brevo voor e-mailbezorging en de IHF Rules Questions-dienst om toetsinhoud op te halen en resultaten te berekenen. Deze ontvangers en dienstverleners krijgen alleen gegevens die nodig zijn voor deze doelen."
+      "body": "Persoonsgegevens worden gedeeld met toetsbeheerders van Handbal België die toetsen beheren en resultatenrapporten ontvangen, en wanneer goedkeuring vereist is met aangewezen goedkeurders die goedkeuringsmeldingen ontvangen. We gebruiken ook {{ provider }} voor authenticatie, Brevo voor e-mailbezorging en de IHF Rules Questions-dienst om toetsinhoud op te halen en resultaten te berekenen. Deze ontvangers en dienstverleners krijgen alleen gegevens die nodig zijn voor deze doelen."
     },
     "retention": {
       "title": "Bewaartermijn",
@@ -833,6 +833,8 @@
     "storageTitle": "Browseropslag",
     "storageBody": "Wij slaan uw taalkeuze (app-language) en of u deze cookiemelding heeft gesloten (cookie-notice-acknowledged) op in de lokale opslag. Deze waarden verlaten uw browser nooit.",
     "thirdPartyTitle": "Identity provider",
+    "providerFallback": "onze aanmeldservice",
+    "providerUnavailable": "De naam van de aanmeldservice kon niet worden geladen.",
     "thirdPartyBody": "Inloggen verloopt via {{ provider }}. Bij het inloggen kan {{ provider }} eigen cookies op zijn domein plaatsen volgens het eigen beleid. Die cookies vallen buiten onze controle."
   },
   "audit-logs": {

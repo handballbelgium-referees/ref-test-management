@@ -774,7 +774,7 @@
     },
     "recipients": {
       "title": "Destinataires et prestataires de services",
-      "body": "Les données des participants sont partagées avec les administrateurs des évaluations de Handball Belgique qui les gèrent et reçoivent les rapports de résultats, et, lorsqu'une approbation est requise, avec les approbateurs désignés qui reçoivent les notifications d'approbation. Nous utilisons également Auth0 pour l'authentification, Brevo pour l'envoi d'e-mails et le service IHF Rules Questions pour obtenir le contenu de l'évaluation et calculer les résultats. Ces destinataires et prestataires ne reçoivent que les données nécessaires à ces fins."
+      "body": "Les données des participants sont partagées avec les administrateurs des évaluations de Handball Belgique qui les gèrent et reçoivent les rapports de résultats, et, lorsqu'une approbation est requise, avec les approbateurs désignés qui reçoivent les notifications d'approbation. Nous utilisons également {{ provider }} pour l'authentification, Brevo pour l'envoi d'e-mails et le service IHF Rules Questions pour obtenir le contenu de l'évaluation et calculer les résultats. Ces destinataires et prestataires ne reçoivent que les données nécessaires à ces fins."
     },
     "retention": {
       "title": "Conservation",
@@ -834,6 +834,8 @@
     "storageTitle": "Stockage du navigateur",
     "storageBody": "Nous enregistrons votre choix de langue (app-language) et si vous avez fermé cet avis sur les cookies (cookie-notice-acknowledged) dans le stockage local. Ces valeurs ne quittent jamais votre navigateur.",
     "thirdPartyTitle": "Fournisseur d’identité",
+    "providerFallback": "notre service de connexion",
+    "providerUnavailable": "Impossible de charger le nom du service de connexion.",
     "thirdPartyBody": "La connexion est gérée par {{ provider }}. Lors de la connexion, {{ provider }} peut définir ses propres cookies sur son domaine, selon sa propre politique. Nous ne contrôlons pas ces cookies."
   },
   "audit-logs": {
