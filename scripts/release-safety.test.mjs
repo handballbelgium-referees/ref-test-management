@@ -310,13 +310,13 @@ test('beta verifies the deployed candidate from a read-only job', () => {
   assert.ok(jobs.build.outputs['index-sha256']);
   const deploy = jobs['deploy-testing'];
   const check = deploy.steps.findIndex(step => step.run === 'node scripts/verify-beta.mjs --preflight');
-  assert.ok(check > 0 && check < deploy.steps.findIndex(step => step.id === 'deploy'));
+  const login = deploy.steps.findIndex(step => step.uses?.startsWith('azure/login@'));
+  assert.ok(check > 0 && check < login && login < deploy.steps.findIndex(step => step.id === 'deploy'));
   assert.equal(deploy.steps[0].with.ref, gate.steps[0].with.ref);
   assert.equal(gate.environment, deploy.environment.name);
-  for (const name of ['BETA_CONTROLLER_NAME', 'BETA_CONTROLLER_ADDRESS', 'BETA_CONTACT_EMAIL']) {
-    assert.equal(deploy.steps[check].env[name], '${{ secrets.' + name + ' }}');
-    assert.equal(gate.steps.at(-1).env[name], deploy.steps[check].env[name]);
-  }
+  assert.equal(gate.steps.at(-1).env.VALIDATED_SHA, gate.steps[0].with.ref);
+  assert.doesNotMatch(WORKFLOWS['beta-release'].source,
+    /BETA_CONTROLLER_NAME|BETA_CONTROLLER_ADDRESS|BETA_CONTACT_EMAIL/);
 });
 
 test('beta rejects stale builds, missing dependencies and null HTTP 200 configuration', async () => {
@@ -398,30 +398,66 @@ test('beta resets the warmup count, bounds retries and fails on observation erro
   }
 });
 
+const controller = {
+  ControllerName: 'Fixture', ControllerAddress: 'Fixture Street 1', ContactEmail: 'contact@example.invalid',
+};
 
-test('beta expectations are independently reviewed, unambiguous and complete', () => {
-  const env = {
-    BETA_CONTROLLER_NAME: 'Fixture', BETA_CONTROLLER_ADDRESS: 'Fixture',
-    BETA_CONTACT_EMAIL: 'fixture@example.invalid',
-  };
-  const expected = expectations(env);
+test('beta loads only controller fields from the API settings and retains the reviewed policy', () => {
+  const expected = expectations(JSON.stringify({
+    PrivacyConfiguration: { ...controller, NoticeVersion: 'other', RetentionYears: 1 },
+    Identity: { Provider: 'Auth0' },
+  }));
+  assert.equal(expected.privacyNotice.controllerName, controller.ControllerName);
+  assert.equal(expected.privacyNotice.controllerAddress, controller.ControllerAddress);
+  assert.equal(expected.privacyNotice.contactEmail, controller.ContactEmail);
   assert.equal(expected.identityProvider, 'Keycloak');
   assert.equal(expected.resultsEmailDelayMinutes, 30);
   assert.equal(expected.scoreConfiguration.passingPercentage, 70);
   assert.equal(expected.privacyNotice.noticeVersion, '1.0');
   assert.equal(expected.privacyNotice.noticeEffectiveDate, '2026-08-03');
   assert.equal(expected.privacyNotice.retentionYears, 3);
-  const source = readFileSync(join(ROOT, 'scripts/beta-expected.json'), 'utf8');
-  for (const key of Object.keys(env)) {
-    assert.throws(() => expectations({ ...env, [key]: ' ' }), /invalid beta expectation/);
+});
+
+test('beta preflight reads the validated checkout without environment secrets from any working directory', () => {
+  const script = join(ROOT, 'scripts/verify-beta.mjs');
+  for (const env of [{}, {
+    BETA_CONTROLLER_NAME: ' ', BETA_CONTROLLER_ADDRESS: ' ', BETA_CONTACT_EMAIL: 'invalid',
+  }]) {
+    const result = spawnSync(process.execPath, [script, '--preflight'], { cwd: tmpdir(), env, encoding: 'utf8' });
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout + result.stderr, '');
   }
+});
+
+test('beta rejects invalid controller settings without disclosing configuration values', () => {
+  assert.throws(() => expectations('{"private":'), { message: 'Invalid beta API settings file' });
+  for (const invalid of ['null', '{}', '{"PrivacyConfiguration":null}']) {
+    assert.throws(() => expectations(invalid), { message: 'Missing or invalid beta expectation for controllerName' });
+  }
+  for (const key of Object.keys(controller)) {
+    for (const value of [undefined, null, 123, '', ' ', ' padded ']) {
+      const settings = { PrivacyConfiguration: { ...controller, [key]: value } };
+      const field = key[0].toLowerCase() + key.slice(1);
+      assert.throws(() => expectations(JSON.stringify(settings)), {
+        message: 'Missing or invalid beta expectation for ' + field,
+      });
+    }
+  }
+  assert.throws(() => expectations(JSON.stringify({
+    PrivacyConfiguration: { ...controller, ContactEmail: 'private' },
+  })), { message: 'Missing or invalid beta expectation for contactEmail' });
+});
+
+test('beta expectations are independently reviewed, unambiguous and complete', () => {
+  const settings = JSON.stringify({ PrivacyConfiguration: controller });
+  const source = readFileSync(join(ROOT, 'scripts/beta-expected.json'), 'utf8');
   for (const invalid of [
     '', '{}', source.replace('2026-08-03', '2026-02-31'), source.replace('Keycloak', 'Unsupported'),
     source.replace('70', '101'), source.replace('30', '-1'), source.replace('1.0', ' '),
     source.replace('Years": 3', 'Years": 7'), source.replace('"fr"', '"de"'),
     source.replace('"fr",', ''), source.replace('"fr",', '"es", "fr",'),
     source.replace('"identityProvider"', '"identityProvider": "Auth0", "identityProvider"'),
-  ]) assert.throws(() => expectations(env, invalid));
+  ]) assert.throws(() => expectations(settings, invalid));
   const approved = source.replace('70', '40').replace('30', '2');
-  assert.equal(expectations(env, approved).scoreConfiguration.passingPercentage, 40);
+  assert.equal(expectations(settings, approved).scoreConfiguration.passingPercentage, 40);
 });
