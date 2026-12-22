@@ -1,5 +1,6 @@
 import { Component, DestroyRef, ElementRef, inject, signal } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
+import { Dialog } from '../../shared/components/dialog/dialog';
 import { AuditLogData } from '../../audit-logs/audit-log-data';
 import { RefTestDetailData } from '../../ref-tests/detail/services/ref-test-detail-data';
 import { RefTestFilterActions } from '../../ref-tests/list/services/ref-test-filter-actions';
@@ -34,6 +35,7 @@ export class OrganizerOperations {
   private readonly auth = inject(Auth);
 
   private suspended = false;
+  private restoreFocus?: () => void;
 
   constructor() {
     const detach = inject(OrganizerSession).mount(() => {
@@ -54,6 +56,7 @@ export class OrganizerOperations {
 
   protected suspend() {
     if (this.closed() || this.suspended) return;
+    this.restoreFocus = Dialog.captureFocus(this.host);
     this.hide();
     this.suspended = true;
     this.auth.suspendOrganizer();
@@ -77,6 +80,8 @@ export class OrganizerOperations {
       if (this.closed() || this.suspended || this.host.ownerDocument.hidden) return;
       this.host.hidden = false;
       this.host.inert = false;
+      this.restoreFocus?.();
+      this.restoreFocus = undefined;
     });
   }
 }

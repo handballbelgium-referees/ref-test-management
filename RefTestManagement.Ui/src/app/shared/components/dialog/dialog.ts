@@ -22,6 +22,9 @@ const focusableSelector = [
 
 let dialogId = 0;
 
+type ScrollLock = { owners: Set<Dialog>; value: string; priority: string };
+const locks = new WeakMap<Document, ScrollLock>();
+
 @Directive({
   selector: '[appDialog]',
 })
@@ -30,7 +33,9 @@ export class Dialog implements AfterViewInit, OnDestroy {
   @HostBinding('attr.aria-modal') protected readonly modal = 'true';
   @HostBinding('attr.tabindex') protected readonly tabindex = '-1';
 
+  private destroyed = false;
   private readonly previousFocus: HTMLElement | null;
+  private readonly triggerParent: HTMLElement | null;
 
   constructor(
     private readonly elementRef: ElementRef<HTMLElement>,
@@ -38,9 +43,21 @@ export class Dialog implements AfterViewInit, OnDestroy {
   ) {
     this.previousFocus =
       this.document.activeElement instanceof HTMLElement ? this.document.activeElement : null;
+    this.triggerParent = this.previousFocus?.parentElement ?? null;
   }
 
+  // The dialog element exists only while open. Its lifetime also covers forced
+  // route destruction, when no component gets a chance to set show to false.
   ngAfterViewInit(): void {
+    if (this.elementRef.nativeElement.closest('app-organizer')) {
+      const style = this.document.body.style;
+      const lock = locks.get(this.document) ?? {
+        owners: new Set<Dialog>(), value: style.overflow, priority: style.getPropertyPriority('overflow'),
+      };
+      lock.owners.add(this);
+      locks.set(this.document, lock);
+      style.setProperty('overflow', 'hidden');
+    }
     const heading = this.elementRef.nativeElement.querySelector<HTMLElement>('h1, h2, h3');
     if (heading) {
       const id = heading.id || `dialog-title-${++dialogId}`;
@@ -50,13 +67,52 @@ export class Dialog implements AfterViewInit, OnDestroy {
       this.elementRef.nativeElement.setAttribute('aria-label', 'Dialog');
     }
 
-    queueMicrotask(() => this.focusFirstElement());
+    queueMicrotask(() => {
+      if (this.canFocus()) this.focusFirstElement();
+    });
+  }
+
+  private canFocus(): boolean {
+    const element = this.elementRef.nativeElement;
+    const owners = locks.get(this.document)?.owners;
+    return !this.destroyed && element.isConnected && !element.closest('[inert], [hidden]') &&
+      (!owners || Array.from(owners).at(-1) === this);
+  }
+
+  static captureFocus(host: HTMLElement): (() => void) | undefined {
+    const doc = host.ownerDocument;
+    const dialog = Array.from(locks.get(doc)?.owners ?? []).at(-1);
+    if (!dialog || !host.contains(dialog.elementRef.nativeElement)) return;
+    const active = doc.activeElement;
+    return () => {
+      if (!dialog.canFocus() || (doc.activeElement !== doc.body && doc.activeElement !== active)) return;
+      if (active instanceof HTMLElement && dialog.getFocusableElements().includes(active)) active.focus();
+      else dialog.focusFirstElement();
+    };
   }
 
   ngOnDestroy(): void {
-    if (this.previousFocus?.isConnected) {
-      this.previousFocus.focus();
+    this.destroyed = true;
+    const lock = locks.get(this.document);
+    if (lock?.owners.delete(this) && lock.owners.size === 0) {
+      this.document.body.style.setProperty('overflow', lock.value, lock.priority);
+      locks.delete(this.document);
     }
+    const top = Array.from(lock?.owners ?? []).at(-1);
+    const trigger = this.previousFocus;
+    if (!trigger || (top && !top.elementRef.nativeElement.contains(trigger))) return;
+    if (trigger.isConnected) {
+      if (!trigger.closest('[inert], [hidden]')) trigger.focus();
+      return;
+    }
+    // A permission directive can recreate the trigger during revalidation.
+    // Only restore an unambiguous replacement in the same live container.
+    const parent = this.triggerParent;
+    if (!lock || !parent?.isConnected || parent.closest('[inert], [hidden]')) return;
+    const label = (el: HTMLElement) => el.getAttribute('aria-label') ?? el.textContent.trim();
+    const matches = Array.from(parent.querySelectorAll<HTMLElement>('button:not([disabled])'))
+      .filter(el => el.getClientRects().length && label(el) === label(trigger));
+    if (matches.length === 1) matches[0].focus();
   }
 
   @HostListener('keydown', ['$event'])

@@ -68,14 +68,6 @@ export class UpdateNotificationSettingsDialog {
 
   constructor() {
     effect(() => {
-      if (this.show()) {
-        document.body.style.overflow = 'hidden';
-      } else {
-        document.body.style.overflow = '';
-      }
-    });
-
-    effect(() => {
       const data = this.initialData();
       if (!data) return;
       this.settingsModel.set({

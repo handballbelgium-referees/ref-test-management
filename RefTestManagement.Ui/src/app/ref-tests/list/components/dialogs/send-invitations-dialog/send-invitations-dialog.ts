@@ -1,4 +1,4 @@
-import { Component, computed, effect, input, output } from '@angular/core';
+import { Component, computed, input, output } from '@angular/core';
 import { TranslatePipe } from '@ngx-translate/core';
 import { IsolatedBannerManager } from '../../../../../services/banner';
 import { Banner } from '../../../../../shared/components/banner/banner';
@@ -29,14 +29,4 @@ export class SendInvitationsDialog {
     const summary = this.summary();
     return summary.newInvitations.length + summary.resendInvitations.length;
   });
-
-  constructor() {
-    effect(() => {
-      if (this.show()) {
-        document.body.style.overflow = 'hidden';
-      } else {
-        document.body.style.overflow = '';
-      }
-    });
-  }
 }

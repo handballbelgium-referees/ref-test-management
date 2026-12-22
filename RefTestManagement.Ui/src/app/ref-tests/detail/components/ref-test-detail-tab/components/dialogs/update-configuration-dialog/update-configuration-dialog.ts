@@ -93,14 +93,6 @@ export class UpdateConfigurationDialog {
 
   constructor() {
     effect(() => {
-      if (this.show()) {
-        document.body.style.overflow = 'hidden';
-      } else {
-        document.body.style.overflow = '';
-      }
-    });
-
-    effect(() => {
       const initial = this.initialData();
       if (!initial || !this.show()) return;
       this.mode.set('keep');

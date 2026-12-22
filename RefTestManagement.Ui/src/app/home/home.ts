@@ -1,4 +1,5 @@
-import { afterRenderEffect, Component, computed, DestroyRef, effect, ElementRef, inject, viewChild } from '@angular/core';
+import { afterNextRender, afterRenderEffect, Component, computed, DestroyRef, effect, ElementRef, inject, viewChild } from '@angular/core';
+import { Router } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { HasPermission } from '../auth/directives/has-permission.directive';
 import { Permissions } from '../auth/models/permissions';
@@ -61,9 +62,17 @@ export class Home {
   protected readonly recovery = inject(RecoveryDestination);
   protected readonly denied = computed(() =>
     this._auth.authenticationState().status === 'denied' || this.recovery.accessDenied());
+  private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
   private readonly retryButton = viewChild<ElementRef<HTMLButtonElement>>('retryButton');
 
   constructor() {
+    const previous = inject(Router).currentNavigation()?.previousNavigation?.finalUrl?.toString();
+    if (previous && this.recovery.parse(previous)) {
+      afterNextRender(() => {
+        const heading = this.heading()?.nativeElement;
+        if (heading && heading.ownerDocument.activeElement === heading.ownerDocument.body) heading.focus();
+      });
+    }
     afterRenderEffect(() => this.retryButton()?.nativeElement.focus());
     inject(DestroyRef).onDestroy(() => this.recovery.clear());
     effect(() => {

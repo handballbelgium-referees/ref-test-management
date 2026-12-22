@@ -73,12 +73,7 @@ export class UpdateDetailsDialog {
 
   constructor() {
     effect(() => {
-      this.resend.set(false);
-      if (this.show()) {
-        document.body.style.overflow = 'hidden';
-      } else {
-        document.body.style.overflow = '';
-      }
+      if (this.show()) this.resend.set(false);
     });
 
     effect(() => {

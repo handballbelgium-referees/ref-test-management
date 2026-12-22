@@ -1,6 +1,6 @@
 // Run after a production build. Requests stay inside the fixture, including subscriptions.
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
@@ -15,13 +15,14 @@ const detail = 'ref-tests:view-detail';
 const questions = 'ref-tests:view-detail-questions';
 const id = 'deadbeef-0000-0000-0000-000000000001';
 
-async function open(t, path = '/ref-tests', locale = 'en', delivery = {}) {
-  const page = await browser.newPage({ locale, serviceWorkers: 'block' });
+async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasTouch = false, completed = false } = {}) {
+  const page = await browser.newPage({ locale, hasTouch, serviceWorkers: 'block' });
   page.setDefaultTimeout(6000);
   t.after(() => page.close());
   await page.clock.install();
   const state = {
-    subject: 'AlphaOrganizer', grants: [list, detail, questions, 'ref-tests:create', 'audit-logs:view'],
+    subject: 'AlphaOrganizer', grants: [list, detail, questions, 'ref-tests:send-invitations',
+      'ref-tests:send-results', 'ref-tests:update-details', 'ref-tests:create', 'audit-logs:view'],
     checks: 0, lists: 0, details: 0, writes: 0, status: 200, delivery,
   };
   await page.addInitScript(() => {
@@ -81,7 +82,7 @@ async function open(t, path = '/ref-tests', locale = 'en', delivery = {}) {
         sendInvitationsAutomatically: false, sendResultsAutomatically: false, language: 'EN',
         scheduledAt: null, startedAt: null, completedAt: null, rejectionReason: null,
         questionScore: null, answerScore: null, questionTotal: null, answerTotal: null, percentage: null,
-        lastName: 'Record', email: 'fixture@example.invalid', status: 'PENDING', isAnonymized: false,
+        lastName: 'Record', email: 'fixture@example.invalid', status: completed ? 'COMPLETED' : 'PENDING', isAnonymized: false,
         createdAt: '2026-01-01', numberOfQuestions: 2, maxTimeInMinutes: 30,
         delivery: { __typename: 'Delivery', invitation: null, result: null, ...state.delivery }, questions: [], selectedAnswerIds: [],
       };
@@ -413,7 +414,7 @@ for (const view of ['lists', 'details']) {
     for (const status of ['queued', 'processing']) {
       test('pause ' + view + ' during ' + status + ' ' + kind, async t => {
         const path = view === 'lists' ? '/ref-tests' : '/ref-tests/' + id + '/details';
-        const { page, state } = await open(t, path, 'en', { [kind]: status });
+        const { page, state } = await open(t, path, 'en', { delivery: { [kind]: status } });
         const streams = () => page.evaluate(() => window.streams);
         const initial = await streams();
         assert.equal(initial.active, 1);
@@ -450,7 +451,7 @@ for (const view of ['lists', 'details']) {
 
 for (const outcome of ['switch', 'revoked', 'deadline']) {
   test('no pending delivery traffic on ' + outcome, async t => {
-    const { page, state } = await open(t, '/ref-tests', 'en', { invitation: 'queued' });
+    const { page, state } = await open(t, '/ref-tests', 'en', { delivery: { invitation: 'queued' } });
     await transition(page, 'pagehide');
     await page.clock.fastForward(5500);
     if (outcome === 'switch') state.subject = 'BetaViewer';
@@ -468,3 +469,99 @@ for (const outcome of ['switch', 'revoked', 'deadline']) {
     assert.equal(state.writes, 0);
   });
 }
+
+async function openInvitation(t, locale = 'en', touch = false) {
+  const { page, state } = await open(t, '/ref-tests', locale, { hasTouch: touch });
+  const text = JSON.parse(readFileSync(join(root, 'i18n', locale + '.json'), 'utf8'));
+  const cookie = page.locator('app-cookie-banner button').first();
+  if (await cookie.count()) await cookie.click();
+  await page.locator('tbody input[type=checkbox]').first().check();
+  await page.locator('app-ref-test-actions button:visible')
+    .filter({ hasText: text.ref_tests.list.actions.send_invitation }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.waitFor();
+  assert.equal(await page.evaluate(() => document.body.style.overflow), 'hidden');
+  return { page, state, dialog };
+}
+
+for (const locale of ['en', 'fr', 'nl', 'de']) {
+  test(locale + ' dialog regains focus and Escape works immediately on verified resume', async t => {
+    const { page, state, dialog } = await openInvitation(t, locale);
+    const last = dialog.getByRole('button').last();
+    await last.focus();
+    await transition(page, 'pagehide');
+    const fresh = holdSession(t, state);
+    await transition(page, 'pageshow');
+    await fresh.started.promise;
+    fresh.release.resolve();
+    await dialog.waitFor();
+    assert.ok(await last.evaluate(el => document.activeElement === el));
+    await page.keyboard.press('Tab');
+    assert.ok(await dialog.getByRole('button').first().evaluate(el => document.activeElement === el));
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await last.evaluate(el => document.activeElement === el));
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    assert.ok(await page.evaluate(() => document.activeElement.closest('app-ref-test-actions') !== null));
+    assert.equal(await page.evaluate(() => document.body.style.overflow), '');
+    assert.equal(state.writes, 0);
+  });
+}
+
+for (const [locale, status] of [['en', 401], ['nl', 403], ['fr', 503], ['de', 200]]) {
+  test(locale + ' forced dialog teardown unlocks Home after ' + status, async t => {
+    const touch = status === 503 || status === 403;
+    const { page, state } = await openInvitation(t, locale, touch);
+    await page.setViewportSize(touch ? { width: 360, height: 580 } : { width: 1280, height: 480 });
+    await transition(page, 'pagehide');
+    state.status = status;
+    if (status === 200) state.subject = 'BetaViewer';
+    await transition(page, 'pageshow');
+    await page.locator('app-home').waitFor();
+    await page.waitForLoadState('networkidle');
+    assert.equal(await page.evaluate(() => document.body.style.overflow), '');
+    assert.ok(await page.evaluate(() => document.activeElement.closest('app-home') !== null));
+    await page.evaluate(() => window.scrollTo(0, 0));
+    if (touch) {
+      const session = await page.context().newCDPSession(page);
+      for (const [type, y] of [['touchStart', 450], ['touchMove', 310], ['touchMove', 110], ['touchEnd', 0]]) {
+        await session.send('Input.dispatchTouchEvent', { type, touchPoints: y ? [{ x: 180, y }] : [] });
+      }
+    } else await page.mouse.wheel(0, 1200);
+    await page.waitForFunction(() => window.scrollY > 0);
+    assert.equal(state.writes, 0);
+  });
+}
+
+for (const edit of [false, true]) {
+  test((edit ? 'edit details' : 'results') + ' dialog releases the scroll lock on timeout', async t => {
+    const { page, state } = await open(t, edit ? '/ref-tests/' + id + '/details' : '/ref-tests',
+      'en', { completed: !edit });
+    await page.locator('app-cookie-banner button').first().click();
+    if (edit) await page.locator('app-details-card button').first().click();
+    else {
+      await page.locator('tbody input[type=checkbox]').first().check();
+      await page.locator('app-ref-test-actions button:visible').filter({ hasText: 'Send Result' }).first().click();
+    }
+    await page.getByRole('dialog').waitFor();
+    assert.equal(await page.evaluate(() => document.body.style.overflow), 'hidden');
+    await transition(page, 'pagehide');
+    const fresh = holdSession(t, state);
+    await transition(page, 'pageshow');
+    await fresh.started.promise;
+    await page.clock.fastForward(10001);
+    await page.locator('app-home [role=alert]').first().waitFor();
+    assert.equal(await page.evaluate(() => document.body.style.overflow), '');
+    assert.equal(state.writes, 0);
+  });
+}
+
+test('dialog falls back to its first control when the old one is disabled', async t => {
+  const { page, dialog } = await openInvitation(t);
+  await dialog.getByRole('button').last().focus();
+  await transition(page, 'pagehide');
+  await page.locator('[role=dialog] button').last().evaluate(el => { el.disabled = true; });
+  await transition(page, 'pageshow');
+  await dialog.waitFor();
+  assert.ok(await dialog.getByRole('button').first().evaluate(el => el === document.activeElement));
+});

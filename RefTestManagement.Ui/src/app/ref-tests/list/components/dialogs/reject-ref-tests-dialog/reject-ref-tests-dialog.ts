@@ -43,11 +43,8 @@ export class RejectRefTestsDialog {
   constructor() {
     effect(() => {
       if (this.show()) {
-        document.body.style.overflow = 'hidden';
         this.reason.set('');
         this.touched.set(false);
-      } else {
-        document.body.style.overflow = '';
       }
     });
   }

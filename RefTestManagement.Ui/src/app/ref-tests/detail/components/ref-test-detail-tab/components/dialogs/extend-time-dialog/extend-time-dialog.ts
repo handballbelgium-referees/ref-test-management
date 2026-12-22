@@ -69,14 +69,6 @@ export class ExtendTimeDialog {
 
   constructor() {
     effect(() => {
-      if (this.show()) {
-        document.body.style.overflow = 'hidden';
-      } else {
-        document.body.style.overflow = '';
-      }
-    });
-
-    effect(() => {
       const data = this.initialData();
       if (!this.show() || !data) return;
       this.extendTimeModel.set({
