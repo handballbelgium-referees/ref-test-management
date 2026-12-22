@@ -19,6 +19,9 @@
     </div>
   } @else if (store.error()) {
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      @if (store.saveStatus() !== 'saved') {
+        <p role="alert" class="mb-4 text-red-800">{{ 'save_unsaved' | translate }}</p>
+      }
       <app-ref-test-error [errorType]="store.error()!" />
       @if (store.error() === 'submit_failed') {
         <div class="mt-6 text-center">
@@ -33,6 +36,9 @@
       }
     </div>
   } @else if (store.completed()) {
+    @if (store.unsubmittedChanges()) {
+      <p role="alert" class="mx-auto max-w-4xl bg-amber-50 p-4 text-amber-900">{{ 'answers_not_submitted' | translate }}</p>
+    }
     <app-ref-test-results
       [questions]="store.questions()"
       [questionScore]="store.result()?.questionScore ?? 0"
@@ -67,7 +73,10 @@
         }
       </div>
       @if (store.timingUncertain()) {
-        <p role="status" class="mb-3 text-amber-900 bg-amber-50 p-3">{{ 'clock_warning' | translate }}</p>
+        <div class="mb-3 text-amber-900 bg-amber-50 p-3">
+          <p role="status">{{ (store.readOnly() ? 'clock_frozen' : 'clock_warning') | translate }}</p>
+          <button type="button" class="py-2 underline" (click)="retryTiming()">{{ 'clock_retry' | translate }}</button>
+        </div>
       }
       @if (store.showProgressRestored()) {
         <div
@@ -122,6 +131,7 @@
 
       @if (store.currentQuestion(); as question) {
         <app-question-card
+          [disabled]="store.readOnly()"
           [question]="question"
           [currentIndex]="store.currentQuestionIndex()"
           [totalQuestions]="store.questions().length"
@@ -132,6 +142,7 @@
       }
 
       <app-ref-test-navigation
+        [disabled]="store.readOnly()"
         [questions]="store.questions()"
         [currentQuestionIndex]="store.currentQuestionIndex()"
         [answeredCount]="store.answeredCount()"
@@ -159,7 +170,7 @@
   }
 
   <app-submit-ref-test-dialog
-    [show]="store.showSubmitDialog()"
+    [show]="store.showSubmitDialog() && !store.readOnly()"
     [answeredCount]="store.answeredCount()"
     [totalQuestions]="store.questions().length"
     (confirm)="submit()"

@@ -32,6 +32,19 @@ describe('QuestionCard', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
+  it('disables the native answer control while the clock is locked', () => {
+    fixture.componentRef.setInput('question', {
+      id: 'q1', phrase: { en: 'Question' }, answers: [{ id: 'a1', phrase: { en: 'Answer' } }],
+    });
+    fixture.componentRef.setInput('disabled', true);
+    fixture.detectChanges();
+    const button: HTMLButtonElement = fixture.nativeElement.querySelector('app-answer-option button');
+    expect(button.disabled).toBe(true);
+    fixture.componentRef.setInput('disabled', false);
+    fixture.detectChanges();
+    expect(button.disabled).toBe(false);
+  });
+
   it('announces the active question number and text when the question changes', async () => {
     fixture.componentRef.setInput('currentIndex', 1);
     fixture.componentRef.setInput('question', {

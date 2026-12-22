@@ -80,7 +80,7 @@ describe('RefTestFacade', () => {
         { provide: CompleteRefTestGQL, useValue: { mutate: completeMutation } },
         { provide: GetRefTestByTokenGQL, useValue: { fetch: getRefTestByTokenFetch } },
         { provide: SaveRefTestProgressGQL, useValue: { mutate: saveProgressMutation } },
-        { provide: RefTestTimeExtendedGQL, useValue: {} },
+        { provide: RefTestTimeExtendedGQL, useValue: { subscribe: () => of() } },
         { provide: RefTestSessionLockGQL, useValue: {} },
         { provide: WithdrawConsentGQL, useValue: { mutate: withdrawalMutation } },
       ],
@@ -307,6 +307,137 @@ describe('RefTestFacade', () => {
 
     expect(completeMutation).toHaveBeenCalledTimes(2);
     expect(completeMutation.mock.calls[1][0].variables.input).toBe(originalInput);
+  });
+
+  const attempt = {
+    __typename: 'ParticipantRefTest', id: 'test', status: 'IN_PROGRESS', numberOfQuestions: 1,
+    startedAt: '2026-01-01T10:00:00Z', serverUtc: '2026-01-01T10:29:59.800Z',
+    deadlineUtc: '2026-01-01T10:30:00Z', maxTimeInMinutes: 30, progressRevision: 'initial',
+    progressLanguage: 'en', currentQuestionIndex: 0, selectedAnswerIds: [],
+    questions: [{ id: 'q', phrase: { en: 'Question' }, answers: [{ id: 'answer-1', phrase: { en: 'Answer' } }] }],
+  };
+
+  function editBeforeZero() {
+    startMutation.mockReturnValue(of({ data: { startRefTest: { participantRefTest: attempt } } }));
+    facade.start(sessionToken);
+    store.selectAnswer('q', 'answer-1');
+    facade.triggerSave();
+    vi.advanceTimersByTime(250);
+    getRefTestByTokenFetch.mockReturnValueOnce(throwError(() => new Error('offline')));
+    facade.tick();
+    vi.advanceTimersByTime(500);
+  }
+
+  it('checks time when the debounce ends before the next timer tick', () => {
+    vi.useFakeTimers();
+    try {
+      startMutation.mockReturnValue(of({ data: { startRefTest: { participantRefTest: attempt } } }));
+      facade.start(sessionToken);
+      store.selectAnswer('q', 'answer-1');
+      facade.triggerSave();
+      vi.advanceTimersByTime(501);
+      expect(saveProgressMutation).not.toHaveBeenCalled();
+      expect(store.saveStatus()).toBe('unsaved');
+      expect(store.readOnly()).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('reconciles an edit interrupted by zero only after a confirmed extension', () => {
+    vi.useFakeTimers();
+    try {
+      editBeforeZero();
+      expect(store.timingUncertain()).toBe(true);
+      expect(store.saveStatus()).toBe('unsaved');
+      const refresh = new Subject<unknown>();
+      getRefTestByTokenFetch.mockReturnValueOnce(refresh);
+      window.dispatchEvent(new Event('online'));
+      expect(saveProgressMutation).not.toHaveBeenCalled();
+      refresh.next({ data: { refTestByToken: {
+        ...attempt, deadlineUtc: '2026-01-01T10:45:00Z', maxTimeInMinutes: 45, progressRevision: 'extended',
+      } } });
+      expect(saveProgressMutation).toHaveBeenCalledOnce();
+      expect(saveProgressMutation.mock.calls[0][0].variables.input).toMatchObject({
+        selectedAnswerIds: ['answer-1'], expectedRevision: 'extended', language: 'en', currentQuestionIndex: 0,
+      });
+      expect(store.saveStatus()).toBe('saved');
+      vi.advanceTimersByTime(5000);
+      expect(saveProgressMutation).toHaveBeenCalledOnce();
+      expect(completeMutation).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('submits the last edit exactly once when the server confirms zero', () => {
+    vi.useFakeTimers();
+    try {
+      editBeforeZero();
+      completeMutation.mockReturnValue(of({ data: { completeRefTest: { participantRefTest: {} } } }));
+      getRefTestByTokenFetch.mockReturnValue(of({ data: { refTestByToken: {
+        ...attempt, serverUtc: attempt.deadlineUtc,
+      } } }));
+      window.dispatchEvent(new Event('online'));
+      window.dispatchEvent(new Event('online'));
+      facade.tick();
+      expect(completeMutation).toHaveBeenCalledOnce();
+      expect(completeMutation.mock.calls[0][0].variables.input.selectedAnswerIds).toEqual(['answer-1']);
+      expect(saveProgressMutation).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('shows when authoritative completion omitted the local answer and never saves it late', () => {
+    vi.useFakeTimers();
+    try {
+      editBeforeZero();
+      getRefTestByTokenFetch.mockReturnValue(of({ data: { refTestByToken: {
+        ...attempt, status: 'COMPLETED', selectedAnswerIds: [],
+      } } }));
+      window.dispatchEvent(new Event('online'));
+      vi.advanceTimersByTime(9000);
+      expect(store.completed()).toBe(true);
+      expect(store.getSelectedAnswerIds()).toEqual([]);
+      expect(store.unsubmittedChanges()).toBe(true);
+      expect(completeMutation).not.toHaveBeenCalled();
+      expect(saveProgressMutation).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('reconciles an in-flight save committed at zero without duplicating it on reconnect', () => {
+    vi.useFakeTimers();
+    try {
+      const ack = new Subject<unknown>();
+      saveProgressMutation.mockReturnValueOnce(ack);
+      startMutation.mockReturnValue(of({ data: { startRefTest: { participantRefTest: attempt } } }));
+      facade.start(sessionToken);
+      store.selectAnswer('q', 'answer-1');
+      facade.save();
+      vi.advanceTimersByTime(250);
+      getRefTestByTokenFetch.mockReturnValueOnce(throwError(() => new Error('offline')));
+      facade.tick();
+      expect(store.saveStatus()).toBe('unsaved');
+      const saved = { ...attempt, selectedAnswerIds: ['answer-1'], progressRevision: 'ack' };
+      ack.next({ data: { saveRefTestProgress: { participantRefTest: saved } } });
+      expect(store.saveStatus()).toBe('unsaved');
+      getRefTestByTokenFetch.mockReturnValue(of({ data: { refTestByToken: {
+        ...saved, deadlineUtc: '2026-01-01T10:45:00Z', maxTimeInMinutes: 45,
+      } } }));
+      window.dispatchEvent(new Event('online'));
+      window.dispatchEvent(new Event('online'));
+      expect(store.saveStatus()).toBe('saved');
+      expect(saveProgressMutation).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('does not rebase a local edit over progress from a different session', () => {
+    vi.useFakeTimers();
+    try {
+      editBeforeZero();
+      getRefTestByTokenFetch.mockReturnValue(of({ data: { refTestByToken: {
+        ...attempt, progressLanguage: 'fr', deadlineUtc: '2026-01-01T10:45:00Z', maxTimeInMinutes: 45,
+      } } }));
+      window.dispatchEvent(new Event('online'));
+      expect(store.saveStatus()).toBe('unsaved');
+      expect(store.getSelectedAnswerIds()).toEqual(['answer-1']);
+      expect(saveProgressMutation).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
   });
 
   it('ignores an older timing response and rechecks zero before submitting once', () => {

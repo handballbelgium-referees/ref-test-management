@@ -42,6 +42,26 @@ describe('RefTestStore', () => {
     vi.useRealTimers();
   });
 
+  it('freezes selection and navigation at the monotonic deadline even between ticks', () => {
+    vi.useFakeTimers();
+    store.initQuestions(questions);
+    store.restoreProgress([], 1, questions);
+    const start = new Date();
+    store.setTimer(start, 30, +start, +start + 200);
+    vi.advanceTimersByTime(201);
+    store.selectAnswer('q2', 'q2a1');
+    store.previousQuestion();
+    expect(store.currentQuestionIndex()).toBe(1);
+    store.nextQuestion();
+    expect(store.currentQuestionIndex()).toBe(1);
+    store.goToQuestion(0);
+    expect(store.currentQuestionIndex()).toBe(1);
+    expect(store.getSelectedAnswerIds()).toEqual([]);
+    store.setTimer(start, 45);
+    store.selectAnswer('q2', 'q2a1');
+    expect(store.getSelectedAnswerIds()).toEqual(['q2a1']);
+  });
+
   describe('the countdown', () => {
     /**
      * The remaining time is derived from the start timestamp rather than decremented on each tick.

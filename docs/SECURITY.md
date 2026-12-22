@@ -492,3 +492,14 @@ acceptance timestamp for the current recipient. An address change clears both
 fields and invalidates earlier credentials. An old acceptance racing the correction
 cannot overwrite the new state because the write checks the assessment version.
 Review existing pending invitations as described in [Privacy](PRIVACY.md).
+
+### Participant progress at the deadline
+
+At local zero, answer and navigation controls lock until a fresh server sample
+confirms additional time. The server remains authoritative. Reconnect checks
+timing and remote progress before retrying an unacknowledged selection. A
+conflicting snapshot must be reconciled without overwriting the server copy.
+Only the latest confirmed snapshot displays as saved. If the server has already
+closed the test, the participant sees the server result and a warning when the
+local selection differed. Keep the tab open during recovery. No offline answer
+or credential cache is created.

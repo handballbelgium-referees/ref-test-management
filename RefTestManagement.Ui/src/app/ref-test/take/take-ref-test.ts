@@ -99,6 +99,7 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
   constructor() {
     effect(() => {
       const lang = this.currentLanguage();
+      if (this.store.readOnly()) return;
       untracked(() => {
         if (this.store.currentLanguage() === lang) return;
         this.store.currentLanguage.set(lang);
@@ -132,23 +133,19 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
   };
 
   selectAnswer(qId: string, aId: string) {
-    this.store.selectAnswer(qId, aId);
-    this._facade.triggerSave();
+    if (this.store.selectAnswer(qId, aId)) this._facade.triggerSave();
   }
 
   next() {
-    this.store.nextQuestion();
-    this._facade.triggerSave();
+    if (this.store.nextQuestion()) this._facade.triggerSave();
   }
 
   previous() {
-    this.store.previousQuestion();
-    this._facade.triggerSave();
+    if (this.store.previousQuestion()) this._facade.triggerSave();
   }
 
   goTo(index: number) {
-    this.store.goToQuestion(index);
-    this._facade.triggerSave();
+    if (this.store.goToQuestion(index)) this._facade.triggerSave();
   }
 
   retryQuestions(): void {
@@ -156,7 +153,12 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
     if (token && !this.store.loading()) this._facade.start(token);
   }
 
-  retrySave(): void { this._facade.save(); }
+  retryTiming(): void { this._facade.syncTiming(); }
+
+  retrySave(): void {
+    if (this.store.readOnly() || this.store.timingUncertain()) this.retryTiming();
+    else this._facade.save();
+  }
 
   submit() {
     this._facade.submit();

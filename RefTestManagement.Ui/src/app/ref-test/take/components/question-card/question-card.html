@@ -12,6 +12,7 @@
   <div class="space-y-3">
     @for (answer of question().answers; track answer.id) {
     <app-answer-option
+      [disabled]="disabled()"
       [phrase]="answer.phrase"
       [selected]="isAnswerSelected(answer.id)"
       [currentLanguage]="currentLanguage()"

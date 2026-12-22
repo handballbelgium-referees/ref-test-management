@@ -83,16 +83,19 @@ export class RefTestFacade {
   private _sample = 0;
   private _lastSync = 0;
   private _syncing = false;
+  private _awaitingTiming = false;
 
   constructor() {
     this._destroyRef.onDestroy(() => clearTimeout(this._retryTimer));
-    fromEvent(window, 'online').pipe(takeUntilDestroyed(this._destroyRef)).subscribe(() => {
-      if (this._store.saveStatus() === 'unsaved') this.save();
-    });
     merge(fromEvent(window, 'online'), fromEvent(document, 'visibilitychange'))
       .pipe(takeUntilDestroyed(this._destroyRef))
       .subscribe(() => {
-        if (!document.hidden) this.syncTiming();
+        if (document.hidden) return;
+        if (this._store.startTime()) {
+          this._store.updateRemainingTime();
+          this.pauseSaves();
+          this.syncTiming();
+        } else if (this._store.saveStatus() === 'unsaved') this.save();
       });
     this._saveProgressTrigger
       .pipe(
@@ -112,7 +115,7 @@ export class RefTestFacade {
             }, delay);
           }
         }
-        request.result?.next(latest && saved);
+        request.result?.next(latest && saved && this.canSave());
         request.result?.complete();
       });
   }
@@ -228,6 +231,9 @@ export class RefTestFacade {
       return;
     }
 
+    this._revision++;
+    this._awaitingTiming = false;
+    this._uncertain = undefined;
     this._store.token.set(token);
 
     const questions = refTest.questions
@@ -262,16 +268,32 @@ export class RefTestFacade {
 
   tick(): void {
     this._store.updateRemainingTime();
+    if (this._store.readOnly()) {
+      this._store.showSubmitDialog.set(false);
+      this.pauseSaves();
+    }
     if (this._syncing || this._store.autoSubmitAttempted()) return;
     const age = performance.now() - this._lastSync;
     if (age >= 30000 || (this._store.timeRemainingSeconds() === 0 &&
         (!this._store.timingUncertain() || age >= 3000))) this.syncTiming();
   }
 
+  private pauseSaves(): void {
+    this._awaitingTiming = true;
+    clearTimeout(this._retryTimer);
+    if (this._store.saveStatus() === 'saving') this._store.saveStatus.set('unsaved');
+  }
+
+  private timingFailed(): void {
+    this.pauseSaves();
+    this._store.timingUncertain.set(true);
+  }
+
   syncTiming(): void {
     const token = this._store.token();
     if (!token || !this._store.startTime() || this._store.completed() || this._store.withdrawalQueued() ||
         this._store.error() || this._submission) return;
+    if (this._store.readOnly()) this.pauseSaves();
     const sample = ++this._sample;
     const sentAt = performance.now();
     this._syncing = true;
@@ -295,7 +317,7 @@ export class RefTestFacade {
         if (!current()) return;
         const test = response.data?.refTestByToken;
         if (response.error || !test) {
-          this._store.timingUncertain.set(true);
+          this.timingFailed();
           return;
         }
         if (test.__typename !== 'ParticipantRefTest') {
@@ -313,15 +335,45 @@ export class RefTestFacade {
         const now = Date.parse(test.serverUtc);
         const deadline = Date.parse(test.deadlineUtc);
         if (!Number.isFinite(now) || !Number.isFinite(deadline)) {
-          this._store.timingUncertain.set(true);
+          this.timingFailed();
           return;
         }
-        this._store.setTimer(this._store.startTime()!, test.maxTimeInMinutes,
-          now, deadline, performance.now() - sentAt);
+        const start = this._store.startTime()!;
+        if (test.startedAt && Date.parse(test.startedAt) !== start.getTime()) {
+          this._store.error.set('general');
+          return;
+        }
+        this._store.setTimer(start, test.maxTimeInMinutes, now, deadline, performance.now() - sentAt);
         // Transit estimates must never cause early submission.
-        if (now >= deadline && this._store.beginAutoSubmit()) this.submit();
+        if (now >= deadline) {
+          if (this._store.beginAutoSubmit()) this.submit();
+          return;
+        }
+        if (this._store.readOnly()) return;
+        const recovering = this._awaitingTiming;
+        this._awaitingTiming = false;
+        // An extension also changes the row revision. Rebase only if the server still
+        // has our previous snapshot or acknowledged the write whose response was lost.
+        const persisted = this.remoteSnapshot(test);
+        if (this._store.saveStatus() === 'saved' && persisted === this._confirmed && test.progressRevision) {
+          this._serverRevision = test.progressRevision;
+        }
+        if (!recovering || this._store.saveStatus() !== 'unsaved') return;
+        if (!test.progressRevision || (persisted !== this._confirmed && persisted !== this._uncertain)) {
+          // A different session wrote progress. A retry must reconcile, never overwrite it.
+          this._store.error.set('general');
+          return;
+        }
+        this._confirmed = persisted;
+        this._serverRevision = test.progressRevision;
+        this._uncertain = undefined;
+        const local = this.localProgress();
+        if (persisted === this.remoteSnapshot({ ...local, progressLanguage: local.language })) {
+          this._revision++;
+          this._store.saveStatus.set('saved');
+        } else this.save();
       },
-      error: () => { if (current()) this._store.timingUncertain.set(true); },
+      error: () => { if (current()) this.timingFailed(); },
     });
   }
 
@@ -396,6 +448,11 @@ export class RefTestFacade {
             }) as QuestionModel,
         ) ?? [];
 
+    if (this._store.saveStatus() !== 'saved' || this._submission) {
+      const received = new Set(refTest.selectedAnswerIds ?? []);
+      const local = this._submission?.selectedAnswerIds ?? this._store.getSelectedAnswerIds();
+      this._store.unsubmittedChanges.set(local.length !== received.size || local.some((id) => !received.has(id)));
+    }
     this._store.restoreCompletedReview(questions, refTest.selectedAnswerIds ?? []);
     this._store.restoreCompletedResult(token, {
       questionScore: refTest.questionScore,
@@ -446,9 +503,14 @@ export class RefTestFacade {
   }
 
   private canSave(): boolean {
-    return !!this._store.token() && !this._submission && !this._submissionReconciliationInProgress &&
-      !this._store.completed() && !this._store.withdrawalQueued() && !this._store.withdrawing() &&
-      !this._store.error() && (!this._store.startTime() || this._store.timeRemainingSeconds() > 0);
+    // The debounce or a retry can fire between the deadline and the next UI tick.
+    this._store.updateRemainingTime();
+    if (this._store.readOnly()) {
+      this.pauseSaves();
+      return false;
+    }
+    return !!this._store.token() && !this._awaitingTiming && !this._submission &&
+      !this._submissionReconciliationInProgress && !this._store.withdrawing() && !this._store.error();
   }
 
   private remoteSnapshot(data: {
@@ -466,19 +528,30 @@ export class RefTestFacade {
       result?.complete();
       return;
     }
-    const input = {
-      currentQuestionIndex: this._store.currentQuestionIndex(),
-      selectedAnswerIds: this._store.getSelectedAnswerIds(),
-      language: this._store.currentLanguage() ?? 'en',
-    };
+    const input = this.localProgress();
     if (this._store.saveStatus() !== 'unsaved') this._store.saveStatus.set('saving');
     this._saveProgressTrigger.next({
       immediate, result, input, token: this._store.token(), revision: ++this._revision,
     });
   }
 
+  private localProgress(): SaveProgressRequest['input'] {
+    return {
+      currentQuestionIndex: this._store.currentQuestionIndex(),
+      selectedAnswerIds: this._store.getSelectedAnswerIds(),
+      language: this._store.currentLanguage() ?? 'en',
+    };
+  }
+
   triggerSave(): void {
     this._retryCount = 0;
+    if (!this.canSave()) {
+      // A late acknowledgment must never clear a newer edit, even before a
+      // request can be scheduled (for example during an online timing check).
+      this._revision++;
+      this._store.saveStatus.set('unsaved');
+      return;
+    }
     this.enqueueSave(false);
   }
 
@@ -487,6 +560,9 @@ export class RefTestFacade {
     const valid = () => this.canSave() && this._store.token() === token;
     if (!valid() || revision !== this._revision) return of(false);
     const snapshot = JSON.stringify([input.currentQuestionIndex, input.selectedAnswerIds, input.language]);
+    // A previous serialized request may have acknowledged this exact snapshot
+    // while a reconnect was waiting for it to finish.
+    if (this._uncertain === undefined && this._confirmed === snapshot) return of(true);
     const send = () => {
       if (!valid() || revision !== this._revision) return of(false);
       this._uncertain = snapshot;

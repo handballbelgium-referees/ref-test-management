@@ -38,6 +38,9 @@ export class RefTestStore {
 
   readonly saveStatus = signal<'saved' | 'saving' | 'unsaved'>('saved');
   readonly completed = signal(false);
+  readonly unsubmittedChanges = signal(false);
+  readonly readOnly = computed(() => this.completed() || this.withdrawalQueued() ||
+    (!!this.startTime() && this.timeRemainingSeconds() === 0));
   readonly result = signal<RefTestResult | null>(null);
   readonly sendResultsAutomatically = signal<boolean>(false);
   readonly autoSubmitAttempted = signal(false);
@@ -127,22 +130,31 @@ export class RefTestStore {
     );
   }
 
-  selectAnswer(questionId: string, answerId: string): void {
+  // A click can arrive after the deadline but before the next timer tick.
+  private canEdit(): boolean {
+    this.updateRemainingTime();
+    return !this.readOnly();
+  }
+
+  selectAnswer(questionId: string, answerId: string): boolean {
+    if (!this.canEdit()) return false;
     this.selectedAnswers.update((state) => {
       const set = new Set(state[questionId] ?? []);
       set.has(answerId) ? set.delete(answerId) : set.add(answerId);
       return { ...state, [questionId]: set };
     });
+    return true;
   }
 
-  goToQuestion(index: number): void {
+  goToQuestion(index: number): boolean {
     const question = this.questions()[index];
-    if (!question || !this.visitedQuestions().has(question.id)) return;
+    if (!this.canEdit() || !question || !this.visitedQuestions().has(question.id)) return false;
     this.currentQuestionIndex.set(index);
+    return true;
   }
 
-  nextQuestion(): void {
-    if (!this.canNext()) return;
+  nextQuestion(): boolean {
+    if (!this.canEdit() || !this.canNext()) return false;
     const index = this.currentQuestionIndex() + 1;
     this.currentQuestionIndex.set(index);
 
@@ -150,12 +162,13 @@ export class RefTestStore {
     if (question) {
       this.visitedQuestions.update((v) => new Set([...v, question.id]));
     }
+    return true;
   }
 
-  previousQuestion(): void {
-    if (this.canPrevious()) {
-      this.currentQuestionIndex.update((i) => i - 1);
-    }
+  previousQuestion(): boolean {
+    if (!this.canEdit() || !this.canPrevious()) return false;
+    this.currentQuestionIndex.update((i) => i - 1);
+    return true;
   }
 
   readonly timingUncertain = signal(false);
@@ -223,6 +236,7 @@ export class RefTestStore {
     this.visitedQuestions.set(new Set());
     this.currentQuestionIndex.set(0);
     this.completed.set(false);
+    this.unsubmittedChanges.set(false);
     this.saveStatus.set('saved');
     this.result.set(null);
     this.autoSubmitAttempted.set(false);
