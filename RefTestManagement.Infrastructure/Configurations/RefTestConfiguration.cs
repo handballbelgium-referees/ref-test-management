@@ -74,6 +74,8 @@ public class RefTestConfiguration : IEntityTypeConfiguration<RefTest>
 
         builder.Property(x => x.QuestionScore);
         builder.Property(x => x.StartedAt);
+        builder.Property(x => x.SubmittedAt);
+        builder.Property(x => x.PendingSubmissionId);
         ConfigureIdList(builder.Property(x => x.WrongQuestionIds));
         
         ConfigureIdList(builder.Property(x => x.WrongAnswerIds));

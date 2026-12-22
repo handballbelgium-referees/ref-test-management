@@ -37,9 +37,10 @@ export class RefTestStore {
   readonly timeRemainingSeconds = signal(0);
 
   readonly saveStatus = signal<'saved' | 'saving' | 'unsaved'>('saved');
+  readonly submissionState = signal<'pending' | 'failed' | null>(null);
   readonly completed = signal(false);
   readonly unsubmittedChanges = signal(false);
-  readonly readOnly = computed(() => this.completed() || this.withdrawalQueued() ||
+  readonly readOnly = computed(() => !!this.submissionState() || this.completed() || this.withdrawalQueued() ||
     (!!this.startTime() && this.timeRemainingSeconds() === 0));
   readonly result = signal<RefTestResult | null>(null);
   readonly sendResultsAutomatically = signal<boolean>(false);
@@ -191,6 +192,7 @@ export class RefTestStore {
   }
 
   complete(result: RefTestResult): void {
+    this.submissionState.set(null);
     this.completed.set(true);
     this.result.set(result);
     this.sendResultsAutomatically.set(result.sendResultsAutomatically ?? false);
@@ -235,6 +237,7 @@ export class RefTestStore {
     this.selectedAnswers.set({});
     this.visitedQuestions.set(new Set());
     this.currentQuestionIndex.set(0);
+    this.submissionState.set(null);
     this.completed.set(false);
     this.unsubmittedChanges.set(false);
     this.saveStatus.set('saved');

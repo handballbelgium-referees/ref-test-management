@@ -47,11 +47,12 @@ public sealed class CompleteRefTestHandler(
         IRefTestUnitOfWork unitOfWork,
         CancellationToken cancellationToken,
         Func<CancellationToken, Task>? verifyClaim = null,
-        Func<CancellationToken, Task>? commit = null)
+        Func<CancellationToken, Task>? commit = null,
+        IReadOnlyList<Question>? validatedQuestions = null)
     {
         refTest.EnsureCanComplete(source, timeProvider.GetUtcNow().UtcDateTime);
         RefTest.ValidateQuestions(refTest.NumberOfQuestions, refTest.QuestionIds);
-        var questions = await QuestionSetValidator.LoadAsync(questionsService, refTest.QuestionIds,
+        var questions = validatedQuestions ?? await QuestionSetValidator.LoadAsync(questionsService, refTest.QuestionIds,
             includeNumber: false, includeIsCorrect: true, cancellationToken);
         QuestionSetValidator.ValidateSelections(questions, selectedAnswerIds);
         // The question lookup may outlast a participant deadline or worker lease.

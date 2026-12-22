@@ -1,4 +1,8 @@
 {
+  "submission_cutoff": "Envoyez vos réponses à temps. Si le serveur les valide et les enregistre à temps, elles compteront même si le calcul du score se termine plus tard.",
+  "submission_check": "Consulter les résultats",
+  "submission_failed": "Vos réponses ont été enregistrées, mais le calcul du score a échoué. Contactez l’organisateur.",
+  "submission_pending": "Vos réponses ont été reçues. Le calcul du score est en cours. Vous pouvez revenir plus tard avec votre lien.",
   "duration_extra": "Saisissez un nombre entier de minutes dans la limite disponible.",
   "duration_available": "Minutes supplémentaires disponibles",
   "duration_limit": "Saisissez un nombre entier de 1 à 1440 minutes (24 heures maximum).",

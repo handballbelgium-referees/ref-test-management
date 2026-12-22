@@ -1,4 +1,8 @@
 {
+  "submission_cutoff": "Submit before time runs out. Once the server validates and saves your answers in time, later scoring will use them.",
+  "submission_check": "Check results",
+  "submission_failed": "Your answers were saved, but scoring needs attention. Contact the organizer.",
+  "submission_pending": "Your answers were received. We’re calculating your score. You can return later using your link.",
   "duration_extra": "Enter whole minutes within the available limit.",
   "duration_available": "Minutes available to add",
   "duration_limit": "Enter 1 to 1440 whole minutes (24 hours maximum).",

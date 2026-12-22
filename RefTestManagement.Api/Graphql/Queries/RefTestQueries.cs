@@ -72,6 +72,21 @@ public static partial class RefTestQueries
         if (refTest.IsAnonymized)
             throw new InvalidRefTestStatusException("This RefTest's consent has been withdrawn");
 
+        if (refTest.PendingSubmissionId is { } submissionId)
+        {
+            var active = await context.Jobs.AnyAsync(j => j.Id == submissionId &&
+                (j.Status == Domain.Jobs.JobStatus.Processing || j.Status == Domain.Jobs.JobStatus.Pending), cancellationToken);
+            if (!active)
+            {
+                // A completion or reset may have committed between the two reads.
+                refTest = await context.RefTests.AsNoTracking()
+                    .FindByParticipantCredentialAsync(token, sessionTokenService, cancellationToken)
+                    ?? throw new RefTestNotFoundException();
+            }
+            return refTest.ToParticipantDto((timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime,
+                submissionFailed: !active && refTest.PendingSubmissionId == submissionId);
+        }
+
         if (!refTest.IsExpired(configuration.ExpirationIfNotStarted, timeProvider?.GetUtcNow().UtcDateTime))
             return refTest.ToParticipantDto((timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime);
 

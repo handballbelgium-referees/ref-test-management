@@ -224,3 +224,11 @@ latest acceptance and subsequent address-change events in the restricted audit
 view. Hold dispatch for uncertain records until identity and fresh acceptance can
 be established. Retain only aggregate counts outside that view. No historical
 records are changed automatically.
+
+### Submitted answers awaiting scoring
+
+An accepted submission freezes the existing answer and language fields. A temporary
+server timestamp and a job identifier link it to scoring until completion, reset
+or erasure. The scoring job contains the assessment reference, version and action.
+Withdrawal cancels pending work. Existing retention and participant access rules
+apply throughout recovery.

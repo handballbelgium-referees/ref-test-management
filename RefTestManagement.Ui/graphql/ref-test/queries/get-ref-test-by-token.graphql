@@ -12,6 +12,8 @@ query GetRefTestByToken($token: String!, $timingOnly: Boolean! = false) {
       maxTimeInMinutes
       resultsSent
       status
+      submissionPending
+      submissionFailed
       progressRevision
       progressLanguage
       currentQuestionIndex

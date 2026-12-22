@@ -134,6 +134,10 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
     public DateTime? InvitationSentAt { get; private set; }
     public int NumberOfQuestions { get; private set; }
+    // The job ID binds this frozen selection to a single recoverable scoring claim.
+    public Guid? PendingSubmissionId { get; private set; }
+    public DateTime? SubmittedAt { get; private set; }
+
     public int MaxTimeInMinutes { get; private set; }
     public IReadOnlyList<string> QuestionIds { get; private set; }
     public DateTime CreatedAt { get; private set; }
@@ -358,6 +362,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         if (Status != RefTestStatus.InProgress)
             throw new InvalidRefTestStatusException("Can only save progress for in-progress RefTests");
 
+        EnsureEditable();
         if (currentQuestionIndex < 0 || currentQuestionIndex > QuestionIds.Count)
             throw new RefTestValidationException("The question index is outside this RefTest.");
 
@@ -369,6 +374,30 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         Language = language;
     }
 
+    private void EnsureEditable()
+    {
+        if (PendingSubmissionId.HasValue)
+            throw new InvalidRefTestStatusException("Final answers have already been submitted.");
+    }
+
+    public void Submit(Guid jobId, IReadOnlyList<string> answers, string? language, DateTime receivedAt)
+    {
+        EnsureCanComplete(RefTestCompletionSource.Participant, receivedAt);
+        if (!PrivacyNoticeAcceptedAt.HasValue || jobId == Guid.Empty || !StartedAt.HasValue || receivedAt < StartedAt)
+            throw new InvalidRefTestStatusException("This attempt cannot accept a submission.");
+
+        SelectedAnswerIds = [.. answers];
+        Language = language;
+        PendingSubmissionId = jobId;
+        SubmittedAt = receivedAt;
+    }
+
+    private void ClearSubmission()
+    {
+        PendingSubmissionId = null;
+        SubmittedAt = null;
+    }
+
     /// <summary>Check before contacting the scoring service and again when applying its response.</summary>
     public void EnsureCanComplete(RefTestCompletionSource source, DateTime? now)
     {
@@ -378,7 +407,9 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         if (Status != RefTestStatus.InProgress)
             throw new InvalidRefTestStatusException("Can only complete in-progress RefTests");
 
-        if (source == RefTestCompletionSource.ExpirationService && !HasPassedDeadline(now))
+        if (source == RefTestCompletionSource.Participant) EnsureEditable();
+
+        if (source == RefTestCompletionSource.ExpirationService && !PendingSubmissionId.HasValue && !HasPassedDeadline(now))
             throw new InvalidRefTestStatusException("This attempt is still open.");
 
         if (source == RefTestCompletionSource.Participant && HasPassedDeadline(now))
@@ -393,6 +424,10 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
     {
         EnsureCanComplete(source, now);
 
+        if (PendingSubmissionId.HasValue &&
+            (!SelectedAnswerIds.SequenceEqual(selectedAnswerIds) || Language != language))
+            throw new RefTestValidationException("Final answers cannot be replaced.");
+        ClearSubmission();
         Status = RefTestStatus.Completed;
         CompletedAt = Clock(now);
         ResultScheduleKnown = !SendResultsAutomatically;
@@ -451,7 +486,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
         return Status switch
         {
-            RefTestStatus.InProgress when StartedAt.HasValue =>
+            RefTestStatus.InProgress when StartedAt.HasValue && !PendingSubmissionId.HasValue =>
                 RefTestExpirationRules.IsInProgressDue(StartedAt.Value, MaxTimeInMinutes, at),
             RefTestStatus.Pending =>
                 RefTestExpirationRules.IsPendingDue(CreatedAt, ScheduledAt, expirationIfNotStarted, at),
@@ -543,6 +578,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         if (IsAnonymized)
             throw new InvalidRefTestStatusException("Cannot extend time for a RefTest whose consent has been withdrawn");
 
+        EnsureEditable();
         if (!CanExtendTime())
             throw new InvalidRefTestStatusException("Can only extend time for in-progress tests");
 
@@ -635,6 +671,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         AnswerScore = null;
         AnswerTotal = null;
         Percentage = null;
+        ClearSubmission();
         SelectedAnswerIds = [];
         WrongQuestionIds = [];
         WrongAnswerIds = [];
@@ -682,6 +719,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         AnswerScore = null;
         AnswerTotal = null;
         Percentage = null;
+        ClearSubmission();
         SelectedAnswerIds = [];
         WrongQuestionIds = [];
         WrongAnswerIds = [];
@@ -760,6 +798,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         // neither field identifies the participant once name, email and token are erased, so
         // keeping them costs nothing in privacy terms and preserves the evidence.
         ClearResultSchedule();
+        ClearSubmission();
         IsAnonymized = true;
         AnonymizedAt = Clock(now);
 

@@ -102,7 +102,8 @@ export class RefTestWelcome {
             tap((result) => {
               if (
                 result.data?.refTestByToken?.__typename === 'ParticipantRefTest' &&
-                (result.data.refTestByToken.status === 'COMPLETED' ||
+                (result.data.refTestByToken.submissionPending || result.data.refTestByToken.submissionFailed ||
+                  result.data.refTestByToken.status === 'COMPLETED' ||
                   (result.data.refTestByToken.currentQuestionIndex !== null &&
                     result.data.refTestByToken.currentQuestionIndex !== undefined))
               ) {

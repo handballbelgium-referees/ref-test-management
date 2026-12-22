@@ -1,4 +1,8 @@
 {
+  "submission_cutoff": "Geben Sie rechtzeitig ab. Wenn der Server Ihre Antworten rechtzeitig pr\u00fcft und speichert, z\u00e4hlen sie auch bei sp\u00e4terer Auswertung.",
+  "submission_check": "Ergebnis pr\u00fcfen",
+  "submission_failed": "Ihre Antworten wurden gespeichert. Bitte wenden Sie sich wegen der Auswertung an den Veranstalter.",
+  "submission_pending": "Ihre Antworten sind eingegangen. Ihr Ergebnis wird berechnet. Sie k\u00f6nnen sp\u00e4ter \u00fcber Ihren Link zur\u00fcckkehren.",
   "duration_extra": "Geben Sie ganze Minuten innerhalb des verf\u00fcgbaren Limits ein.",
   "duration_available": "Noch verf\u00fcgbare Zusatzminuten",
   "duration_limit": "Geben Sie 1 bis 1440 ganze Minuten ein (maximal 24 Stunden).",

@@ -48,6 +48,7 @@ public static class RefTestExpirationQueries
                     // Ran out of time. MaxTimeInMinutes is per test and can be extended while the
                     // test is in progress, so this arithmetic has to read the column.
                     refTest.Status == RefTestStatus.InProgress
+                    && refTest.PendingSubmissionId == null
                     && refTest.StartedAt != null
                     && refTest.MaxTimeInMinutes > 0 && refTest.MaxTimeInMinutes <= available
                     && refTest.StartedAt.Value <= cutoff.AddMinutes(

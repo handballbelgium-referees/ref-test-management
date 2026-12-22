@@ -520,3 +520,12 @@ The batch marker does not establish completion. The server verifies the
 original input on replay and records each target separately. Keep the
 operation key header and required-key query flag intact through ingress.
 Never replay a write automatically after a transport or GraphQL error.
+
+### Submission ownership
+
+The server determines admission time after validating the participant credential,
+consent and assignment. Clients cannot supply a timestamp or claim. The worker
+checks its lease again after remote scoring. The conditional job update and the
+versioned assessment, audit and result dispatch commit together. Only the original
+pending job may recover a submitted attempt. Failed-job recovery is an offline
+operator action with a version check and is unavailable to participant clients.

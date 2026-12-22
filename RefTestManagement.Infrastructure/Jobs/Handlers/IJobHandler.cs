@@ -21,12 +21,3 @@ public interface IJobHandler
 {
     Task HandleAsync(Job job, CancellationToken cancellationToken);
 }
-
-
-public enum ExpirationOutcome { Committed, Obsolete, LostClaim }
-
-/// <summary>Owns its terminal write. Retryable errors still propagate to the queue.</summary>
-public interface IExpirationJobHandler : IJobHandler
-{
-    Task<ExpirationOutcome> ProcessClaimAsync(Job job, CancellationToken cancellationToken);
-}

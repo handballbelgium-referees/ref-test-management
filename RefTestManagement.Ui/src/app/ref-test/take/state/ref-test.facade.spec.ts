@@ -199,6 +199,43 @@ describe('RefTestFacade', () => {
     expect(store.error()).toBe('submit_failed');
   });
 
+  it('reconciles an accepted submission by bounded reads without submitting twice', async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = { __typename: 'ParticipantRefTest', status: 'IN_PROGRESS', submissionPending: true };
+      getRefTestByTokenFetch.mockReturnValue(of({ data: { refTestByToken: pending } }));
+      store.token.set(sessionToken);
+      facade.submit();
+      expect(store.readOnly()).toBe(true);
+      expect(store.completed()).toBe(false);
+      expect(store.error()).toBeNull();
+      facade.submit();
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(completeMutation).toHaveBeenCalledOnce();
+      expect(getRefTestByTokenFetch).toHaveBeenCalledTimes(6);
+      expect(store.submissionState()).toBe('pending');
+      getRefTestByTokenFetch.mockReturnValue(of({ data: { refTestByToken: {
+        ...pending, submissionPending: false, status: 'COMPLETED', selectedAnswerIds: [], questions: [],
+      } } }));
+      facade.checkSubmission();
+      expect(store.completed()).toBe(true);
+      expect(store.submissionState()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('locks a failed reservation on reload without starting or scoring', () => {
+    getRefTestByTokenFetch.mockReturnValue(of({ data: { refTestByToken: {
+      __typename: 'ParticipantRefTest', status: 'IN_PROGRESS', submissionFailed: true,
+    } } }));
+    facade.acquireSessionAndStart(sessionToken);
+    expect(store.submissionState()).toBe('failed');
+    expect(store.readOnly()).toBe(true);
+    expect(startMutation).not.toHaveBeenCalled();
+    expect(completeMutation).not.toHaveBeenCalled();
+  });
+
   it('restores a committed submission after its response is lost', () => {
     const firstResponse = new Subject<unknown>();
     completeMutation.mockReturnValue(firstResponse);

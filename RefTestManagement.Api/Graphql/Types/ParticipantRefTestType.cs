@@ -19,6 +19,8 @@ public sealed class ParticipantRefTestType : ObjectType<ParticipantRefTestDto>
         descriptor.Field(x => x.Email).Description("The participant email");
         descriptor.Field(x => x.NumberOfQuestions).Description("Number of questions");
         descriptor.Field(x => x.MaxTimeInMinutes).Description("Maximum time in minutes");
+        descriptor.Field(x => x.SubmissionPending);
+        descriptor.Field(x => x.SubmissionFailed);
         descriptor.Field(x => x.ProgressRevision);
         descriptor.Field(x => x.ProgressLanguage);
         descriptor.Field(x => x.ServerUtc);
@@ -48,6 +50,7 @@ public sealed class ParticipantRefTestType : ObjectType<ParticipantRefTestDto>
     internal static async Task<List<ParticipantQuestionDto>> GetQuestions(
         ParticipantRefTestDto refTest, IIhfRulesQuestionsService service, CancellationToken cancellationToken)
     {
+        if (refTest.SubmissionPending || refTest.SubmissionFailed) return [];
         var completed = refTest.Status == RefTestStatus.Completed;
         RefTest.ValidateQuestions(refTest.NumberOfQuestions, refTest.QuestionIds);
         var questions = refTest.LoadedQuestions ?? await QuestionSetValidator.LoadAsync(

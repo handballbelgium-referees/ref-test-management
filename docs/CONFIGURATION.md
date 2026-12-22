@@ -773,3 +773,31 @@ Correct pending tests with their organizer before start. Running tests with vali
 longer schedules keep their deadlines and cannot be extended. Investigate nonpositive
 durations or dates without room for the session's additional hour separately.
 Do not truncate them or automatically score corrupt attempts.
+
+### Final submissions and scoring recovery
+
+Drain older API and worker instances, back up the database, and apply
+`RecordFinalSubmission` once before starting compatible instances together. Do
+not roll back writers while any `PendingSubmissionId` remains. The participant
+timer is unchanged. The server validates the session, consent, assignment and
+answer IDs before accepting an attempt. Admission uses server UTC immediately
+before the conditional save. The cutoff is exclusive, including the 60-second
+transport grace. A validated submission recorded at 30:59 counts for a 30-minute
+test even if scoring finishes after 31:00. At 31:00 expiry uses saved progress.
+
+The first scoring lease belongs to the API. An interrupted request consumes a
+normal attempt. Workers reclaim the same job after the configured lock duration.
+Monitor permanent expiration failures and expired final attempts. An unresolved
+submission remains frozen, including when its retry budget runs out. Resolve
+bank incidents before retrying. Remote processing may repeat after a lost reply.
+Only one result and its automatic delivery may commit.
+
+For authorized offline recovery, record the incident, failed job ID and version,
+confirm the job still matches the pending attempt and reconcile any uncertain
+remote outcome. In a maintenance process using the matching Infrastructure build
+and a fresh context, call
+`SubmissionStore.RecoverFailedAsync(context, jobId, failedVersion, cancellationToken)`.
+A true return grants the same job one new bounded retry budget. A false return
+requires reinspection. Never reset answers or enqueue a replacement. Verify the
+pending marker clears, exactly one completion is recorded, and automatic delivery
+matches the assessment settings. Keep participant data out of operational logs.

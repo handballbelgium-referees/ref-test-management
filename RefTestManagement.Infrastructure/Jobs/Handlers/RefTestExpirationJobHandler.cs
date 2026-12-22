@@ -11,6 +11,8 @@ using Microsoft.Extensions.Logging;
 
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 
+public enum ExpirationOutcome { Committed, Obsolete, LostClaim }
+
 /// <summary>
 /// Closes out a RefTest that has reached its deadline, either by auto-completing an attempt already
 /// in progress or by expiring one never started.
@@ -32,7 +34,7 @@ public sealed class RefTestExpirationJobHandler(
     ILogger<JobEnqueueService> jobEnqueueLogger,
     ScoreConfiguration scoreConfiguration,
     TimeProvider? timeProvider = null,
-    RefTestExpirationConfiguration? expiration = null) : IExpirationJobHandler
+    RefTestExpirationConfiguration? expiration = null) : IJobHandler
 {
     public async Task HandleAsync(Job job, CancellationToken cancellationToken) =>
         await ProcessClaimAsync(job, cancellationToken);
@@ -51,10 +53,12 @@ public sealed class RefTestExpirationJobHandler(
         var refTest = await context.RefTests.SingleOrDefaultAsync(t => t.Id == payload.RefTestId, cancellationToken);
         var now = clock.GetUtcNow().UtcDateTime;
         var window = (expiration ?? new RefTestExpirationConfiguration()).ExpirationIfNotStarted;
-        if (refTest == null || refTest.IsAnonymized || refTest.Version != version || !refTest.IsExpired(window, now))
+        var reserved = refTest?.PendingSubmissionId == job.Id && payload.Action == RefTestExpirationAction.AutoComplete;
+        if (refTest == null || refTest.IsAnonymized ||
+            !reserved && (refTest.Version != version || !refTest.IsExpired(window, now)))
             return await commit.RetireAsync(cancellationToken);
 
-        Task Verify(CancellationToken ct) => commit.VerifyAsync(refTest.Id, version, ct);
+        Task Verify(CancellationToken ct) => commit.VerifyAsync(refTest.Id, refTest.Version, ct);
         try
         {
             await Verify(cancellationToken);
@@ -90,6 +94,10 @@ public sealed class RefTestExpirationJobHandler(
         }
         catch (DbUpdateConcurrencyException)
         {
+            // An unrelated edit may advance the version without invalidating frozen answers.
+            // Keep the same job retryable in that case, even after the participant deadline.
+            if (reserved && await context.RefTests.AnyAsync(t => t.Id == payload.RefTestId &&
+                    t.PendingSubmissionId == job.Id && !t.IsAnonymized, cancellationToken)) throw;
             // A reset, edit or withdrawal won. Never save this tracked result again.
             return await commit.RetireAsync(cancellationToken);
         }

@@ -216,7 +216,7 @@ public class BackgroundJobService : PollingBackgroundService
                 jobExecution.CurrentJobId = job.Id;
             try
             {
-                if (handler is IExpirationJobHandler expiration)
+                if (handler is RefTestExpirationJobHandler expiration)
                 {
                     var outcome = await expiration.ProcessClaimAsync(job, cancellationToken);
                     jobQueueStore.DetachClaim(job);

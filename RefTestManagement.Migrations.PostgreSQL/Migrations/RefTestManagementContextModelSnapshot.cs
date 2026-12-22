@@ -16,7 +16,7 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222124333_CoalesceActiveExpirations";
+    public override string LastMigrationId => "20261222134312_RecordFinalSubmission";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -481,6 +481,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<int>("NumberOfQuestions")
                     .HasColumnType("integer");
 
+                b.Property<Guid?>("PendingSubmissionId")
+                    .HasColumnType("uuid");
+
                 b.Property<double?>("Percentage")
                     .HasColumnType("double precision");
 
@@ -533,6 +536,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<string>("Status")
                     .IsRequired()
                     .HasColumnType("text");
+
+                b.Property<DateTime?>("SubmittedAt")
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<Guid>("TitleId")
                     .HasColumnType("uuid");

@@ -1,4 +1,8 @@
 {
+  "submission_cutoff": "Dien op tijd in. Zodra de server je antwoorden op tijd heeft gecontroleerd en opgeslagen, tellen ze ook als de score later wordt berekend.",
+  "submission_check": "Resultaat bekijken",
+  "submission_failed": "Je antwoorden zijn opgeslagen, maar de score kon niet worden berekend. Neem contact op met de organisator.",
+  "submission_pending": "Je antwoorden zijn ontvangen. We berekenen je score. Je kunt later terugkomen via je link.",
   "duration_extra": "Vul hele minuten in binnen de beschikbare limiet.",
   "duration_available": "Nog toe te voegen minuten",
   "duration_limit": "Vul 1 tot 1440 hele minuten in (maximaal 24 uur).",

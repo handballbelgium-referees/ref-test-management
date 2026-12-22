@@ -168,6 +168,7 @@ public sealed class EfJobQueueStore(
         CancellationToken cancellationToken)
     {
         var oldJobs = await context.Jobs
+            .Where(job => !context.RefTests.Any(t => t.PendingSubmissionId == job.Id))
             .Where(job =>
                 (job.Status == JobStatus.Completed && job.CompletedAt != null && job.CompletedAt < completedCutoff) ||
                 ((job.Status == JobStatus.Failed || job.Status == JobStatus.Cancelled)

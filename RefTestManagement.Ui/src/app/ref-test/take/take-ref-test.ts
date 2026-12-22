@@ -160,6 +160,10 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
     else this._facade.save();
   }
 
+  checkSubmission() {
+    this._facade.checkSubmission();
+  }
+
   submit() {
     this._facade.submit();
   }
