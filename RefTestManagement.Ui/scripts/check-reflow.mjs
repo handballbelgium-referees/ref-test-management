@@ -18,7 +18,7 @@ before(async () => {
 });
 after(() => browser?.close());
 
-async function render(t, locale, path) {
+async function render(t, locale, path, { status = 'COMPLETED', permissions = [] } = {}) {
   const page = await browser.newPage({
     locale, viewport: { width: 320, height: 606 }, serviceWorkers: 'block', hasTouch: true,
   });
@@ -27,7 +27,7 @@ async function render(t, locale, path) {
   const organizer = path.startsWith('/ref-tests');
   const node = {
     __typename: 'RefTest', id: 'one', title: null, firstName: 'Test', lastName: 'Fixture',
-    name: 'Test Fixture', email: 'test@example.invalid', status: 'COMPLETED', isAnonymized: false,
+    name: 'Test Fixture', email: 'test@example.invalid', status, isAnonymized: false,
     invitationSent: true, resultsSent: true, sendInvitationsAutomatically: true, sendResultsAutomatically: true,
     delivery: { __typename: 'DeliveryState', invitation: 'accepted', result: 'queued' },
     createdAt: '2026-01-01', numberOfQuestions: 2, maxTimeInMinutes: 45, scheduledAt: null,
@@ -46,7 +46,7 @@ async function render(t, locale, path) {
       case '/Account/User':
         return route.fulfill({ json: { name: 'Fixture', sub: 'test' } });
       case '/Account/Permissions':
-        return route.fulfill({ json: ['ref-tests:create', 'ref-tests:view-list', 'ref-tests:view-detail'] });
+        return route.fulfill({ json: ['ref-tests:create', 'ref-tests:view-list', 'ref-tests:view-detail', ...permissions] });
       case '/graphql':
         return route.fulfill({ json: { data: {
           identityProvider: 'Keycloak',
@@ -112,6 +112,53 @@ for (const locale of ['nl', 'de']) {
 }
 
 for (const locale of ['en', 'nl', 'fr', 'de']) {
+  const { detail } = JSON.parse(readFileSync(join(root, 'i18n', locale + '.json'), 'utf8')).ref_tests;
+  for (const [status, permissions, labels] of [
+    ['IN_PROGRESS', [], []],
+    ['COMPLETED', [], []],
+    ['COMPLETED', ['ref-tests:reset'], [detail.reset.reset_button]],
+    ['EXPIRED', [], []],
+    ['EXPIRED', ['ref-tests:update-details', 'ref-tests:revive'],
+      [detail.edit_participant.edit_button, detail.revive.revive_button]],
+  ]) {
+    test(`${locale} participant card fits for ${status} with ${labels.length} actions`, async (t) => {
+      const page = await render(t, locale, '/ref-tests/one/details', { status, permissions });
+      await page.locator('app-cookie-banner button').click();
+      const card = page.locator('app-details-card');
+      const heading = card.getByRole('heading', { name: detail.participant_info, exact: true });
+      const buttons = card.getByRole('button');
+      for (const width of [320, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await checkWidth(page, heading);
+        assert.deepEqual(await buttons.evaluateAll(items => items.map(b => b.getAttribute('aria-label'))), labels);
+
+        const bounds = await card.boundingBox();
+        const details = await card.locator('dl').boundingBox();
+        const boxes = [await heading.boundingBox()];
+        const actions = await buttons.all();
+        for (const button of actions) boxes.push(await button.boundingBox());
+        for (const [index, box] of boxes.entries()) {
+          assert.ok(box.x >= bounds.x && box.x + box.width <= bounds.x + bounds.width,
+            'participant header must fit inside the card');
+          assert.ok(box.y + box.height <= details.y, 'header must not cover participant details');
+          for (const other of boxes.slice(0, index)) {
+            assert.ok(other.x + other.width <= box.x || other.y + other.height <= box.y,
+              'heading and actions must not overlap');
+          }
+        }
+
+        if (!actions.length) continue;
+        await actions[0].focus();
+        await page.keyboard.press('Shift+Tab');
+        for (const button of actions) {
+          await page.keyboard.press('Tab');
+          assert.ok(await button.evaluate(el => el.matches(':focus-visible') &&
+            getComputedStyle(el).outlineStyle !== 'none'), 'action must have visible keyboard focus');
+        }
+      }
+    });
+  }
+
   test(locale + ' policy pages identify the configured sign-in service', async (t) => {
     const text = JSON.parse(readFileSync(join(root, 'i18n', locale + '.json'), 'utf8'));
     for (const [path, body] of [
