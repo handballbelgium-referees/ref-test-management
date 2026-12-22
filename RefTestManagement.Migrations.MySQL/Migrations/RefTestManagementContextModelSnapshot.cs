@@ -15,7 +15,7 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221233325_AddOperationReceipts";
+    public override string LastMigrationId => "20261222100626_PreserveResultDueTime";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -401,6 +401,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<int?>("AnswerTotal")
                     .HasColumnType("int");
 
+                b.Property<DateTime?>("AutomaticResultDueAt")
+                    .HasColumnType("datetime(6)");
+
                 b.Property<DateTime?>("CompletedAt")
                     .HasColumnType("datetime(6)");
 
@@ -491,6 +494,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<string>("RejectionReason")
                     .HasMaxLength(1000)
                     .HasColumnType("varchar(1000)");
+
+                b.Property<bool>("ResultScheduleKnown")
+                    .HasColumnType("tinyint(1)");
 
                 b.Property<DateTime?>("ResultsSentAt")
                     .HasColumnType("datetime(6)");

@@ -685,7 +685,7 @@ data, subject to current authorization. Mail batches resume by target.
 
 Drain old consumers before upgrading. Inventory pending and processing invitation and result jobs by ID and origin without copying payloads. New payloads record automatic or manual origin. Result jobs also carry the completion timestamp. Review untagged jobs before changing settings. An unidentifiable completion or a legacy job conflicting with disabled automation is held as a failed job for review. Check provider acceptance before authorizing a replacement.
 
-Turning automation off cancels outstanding automatic work. Explicit requests survive unless the recipient, token, consent or attempt changes. Enabling automation uses the original opening time or completion plus the configured delay. Both mail types share the dispatch reservation described in DEPLOYMENT.md. A provider handoff with an uncertain outcome requires reconciliation before editing or retrying.
+Turning automation off cancels outstanding automatic work. Explicit requests survive unless the recipient, token, consent or attempt changes. Invitations keep their opening time. The first automatic result schedule uses completion plus the delay then in effect, including zero. A first opt-in on a new unscheduled completion uses the current delay. Disabling and re-enabling preserves the original UTC due time, even after configuration changes. Overdue work is eligible on the next cycle. An explicit manual send can advance delivery. Both mail types share the dispatch reservation described in DEPLOYMENT.md. A provider handoff with an uncertain outcome requires reconciliation before editing or retrying.
 
 ### Participant question integrity
 

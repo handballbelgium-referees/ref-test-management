@@ -152,6 +152,10 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
     public IReadOnlyList<string> WrongAnswerIds { get; private set; } = [];
     public bool SendResultsAutomatically { get; private set; }
     public DateTime? ResultsSentAt { get; private set; }
+
+    // Unknown on upgrade. Known with no due time means a first opt-in is still possible.
+    public bool ResultScheduleKnown { get; private set; }
+    public DateTime? AutomaticResultDueAt { get; private set; }
     public string? Language { get; private set; }
     public string? PrivacyNoticeVersion { get; private set; }
     public DateTime? PrivacyNoticeAcceptedAt { get; private set; }
@@ -384,6 +388,8 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
         Status = RefTestStatus.Completed;
         CompletedAt = Clock(now);
+        ResultScheduleKnown = !SendResultsAutomatically;
+        AutomaticResultDueAt = null;
         QuestionScore = questionScore;
         AnswerScore = answerScore;
         AnswerTotal = answerTotal;
@@ -396,6 +402,21 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         RaiseDomainEvent(new RefTestCompletedEvent(
             questionScore, answerScore, answerTotal, percentage,
             FirstName, LastName, Email));
+    }
+
+    public void RecordResultSchedule(DateTime due)
+    {
+        if (Status != RefTestStatus.Completed || CompletedAt == null || IsAnonymized ||
+            due < CompletedAt || (AutomaticResultDueAt.HasValue && AutomaticResultDueAt != due))
+            throw new InvalidRefTestStatusException("Invalid automatic result schedule.");
+        AutomaticResultDueAt = DateTime.SpecifyKind(due, DateTimeKind.Utc);
+        ResultScheduleKnown = true;
+    }
+
+    private void ClearResultSchedule()
+    {
+        ResultScheduleKnown = false;
+        AutomaticResultDueAt = null;
     }
 
     public void SendResults(DateTime? now = null)
@@ -597,6 +618,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         Status = RefTestStatus.Pending;
         StartedAt = null;
         CompletedAt = null;
+        ClearResultSchedule();
         CurrentQuestionIndex = null;
 
         // Clear results
@@ -641,6 +663,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         Status = RefTestStatus.Pending;
         StartedAt = null;
         CompletedAt = null;
+        ClearResultSchedule();
         CurrentQuestionIndex = null;
         InvitationSentAt = null;
         ResultsSentAt = null;
@@ -675,6 +698,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         IssueToken();
         ExpiredAt = null;
 
+        ClearResultSchedule();
         // Reset CreatedAt so the expiration timer starts fresh
         CreatedAt = Clock(now);
 
@@ -726,6 +750,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         // Art. 7(1) requires the controller to be able to demonstrate that consent was given;
         // neither field identifies the participant once name, email and token are erased, so
         // keeping them costs nothing in privacy terms and preserves the evidence.
+        ClearResultSchedule();
         IsAnonymized = true;
         AnonymizedAt = Clock(now);
 

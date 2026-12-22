@@ -18,14 +18,16 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public sealed class ResultEmailJobHandlerTests
 {
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task DisablingRetiresAutomaticWorkAndReenableKeepsTheOriginalDelay(bool claimed)
+    [InlineData(true, 30, 5)]
+    [InlineData(false, 5, 30)]
+    [InlineData(false, 0, 20)]
+    public async Task DisablingRetiresAutomaticWorkAndReenableKeepsTheOriginalDelay(
+        bool claimed, int originalDelay, int configuredDelay)
     {
         var ct = TestContext.Current.CancellationToken;
         using var db = SqliteTestDatabase.Create();
         await using var worker = db.CreateContext();
-        var (test, old) = await CreateResultJobAsync(worker, ct);
+        var (test, old) = await CreateResultJobAsync(worker, ct, originalDelay);
         if (claimed)
         {
             old.MarkAsProcessing(TimeSpan.FromMinutes(1));
@@ -36,18 +38,54 @@ public sealed class ResultEmailJobHandlerTests
             NullLogger<JobEnqueueService>.Instance);
         var work = new EfRefTestUnitOfWork(editor, queue);
         foreach (var enabled in new[] { false, true, false, true })
-            await RefTestUpdateHandler.UpdateNotificationSettingsAsync(test.Id, null, enabled, work, ct, 20);
+        {
+            editor.ChangeTracker.Clear();
+            await RefTestUpdateHandler.UpdateNotificationSettingsAsync(test.Id, null, enabled, work, ct, configuredDelay);
+        }
 
         await CreateHandler(worker, false).HandleAsync(old, ct);
         Assert.Null(test.ResultsSentAt);
         var pending = await editor.Jobs.SingleAsync(x => x.Status == JobStatus.Pending, ct);
-        Assert.Equal(test.CompletedAt!.Value.AddMinutes(20), pending.ExecuteAfter);
+        Assert.Equal(test.CompletedAt!.Value.AddMinutes(originalDelay), pending.ExecuteAfter);
+        var scheduler = new EfJobQueueStore(editor, NullLogger<EfJobQueueStore>.Instance);
+        Assert.Empty(await scheduler.GetReadyJobIdsAsync(pending.ExecuteAfter.AddTicks(-1), 3, 10, ct));
+        Assert.Equal([pending.Id], await scheduler.GetReadyJobIdsAsync(pending.ExecuteAfter, 3, 10, ct));
         // A reset invalidates even a job that survived cancellation.
         await worker.Entry(test).ReloadAsync(ct);
+        Assert.Equal(pending.ExecuteAfter, test.AutomaticResultDueAt);
+        Assert.Equal(DateTimeKind.Utc, test.AutomaticResultDueAt!.Value.Kind);
         test.SoftReset();
+        Assert.Null(test.AutomaticResultDueAt);
+        Assert.False(test.ResultScheduleKnown);
         await worker.SaveChangesAsync(ct);
         await CreateHandler(worker, false).HandleAsync(pending, ct);
         Assert.Null(test.ResultsSentAt);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnknownOrConflictingOldScheduleRequiresReview(bool conflicting)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var editor = db.CreateContext();
+        var (test, first) = await CreateResultJobAsync(editor, ct, 30);
+        if (conflicting)
+            editor.Jobs.Add(Job.Create(JobType.ResultEmail, first.Payload,
+                first.ExecuteAfter.AddMinutes(-25), refTestId: test.Id));
+        else
+            first.Cancel("Disabled before upgrade");
+        await editor.SaveChangesAsync(ct);
+        var queue = new JobEnqueueService(editor, new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
+            NullLogger<JobEnqueueService>.Instance);
+        var work = new EfRefTestUnitOfWork(editor, queue);
+        foreach (var enabled in new[] { false, true })
+            await RefTestUpdateHandler.UpdateNotificationSettingsAsync(test.Id, null, enabled, work, ct, 5);
+        await using var verify = db.CreateContext();
+        Assert.False((await verify.RefTests.SingleAsync(ct)).ResultScheduleKnown);
+        Assert.All(await verify.Jobs.ToListAsync(ct), job =>
+            Assert.Equal(conflicting ? JobStatus.Failed : JobStatus.Cancelled, job.Status));
     }
 
     [Fact]
@@ -167,7 +205,7 @@ public sealed class ResultEmailJobHandlerTests
 
     private static async Task<(RefTest RefTest, Job Job)> CreateResultJobAsync(
         RefTestManagementContext context,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, int originalDelay = 0)
     {
         var title = RefTestTitle.Create("Season opener");
         context.RefTestTitles.Add(title);
@@ -187,7 +225,8 @@ public sealed class ResultEmailJobHandlerTests
         refTest.Start("v1");
         refTest.Complete(1, 1, 1, 100, ["a1"], [], []);
         var payload = ResultEmailPayloadFactory.For(refTest);
-        var job = Job.Create(JobType.ResultEmail, JsonSerializer.Serialize(payload));
+        var job = Job.Create(JobType.ResultEmail, JsonSerializer.Serialize(payload),
+            refTest.CompletedAt!.Value.AddMinutes(originalDelay), refTestId: refTest.Id);
         context.RefTests.Add(refTest);
         context.Jobs.Add(job);
         await context.SaveChangesAsync(cancellationToken);

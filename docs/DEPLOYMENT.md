@@ -169,3 +169,13 @@ review to authorized operators. Match the job and prior acceptances with
 provider records before the retention period ends. Confirm the recipient
 and current test status. When delivery is still required, request one fresh
 manual invitation and verify acceptance. Never reactivate an old job or link.
+
+### Result schedules
+
+Drain all old workers and writers before applying `PreserveResultDueTime`.
+Deploy the compatible API and workers together. Keep automatic delivery paused
+during rollback and retain both additive columns. A completed record with
+`ResultScheduleKnown` false needs matching automatic job evidence for the
+same completion. Review missing, failed or conflicting history before an
+authorized manual send. A known schedule with a null due time identifies
+a new completion that has never opted in. Reset and erasure clear the schedule.

@@ -112,8 +112,14 @@ public static class RefTestUpdateHandler
             !await unitOfWork.ReconcileDeliveryAsync(refTest, false, !refTest.SendResultsAutomatically, cancellationToken)
             && refTest.SendResultsAutomatically && refTest.Status == RefTestStatus.Completed && !resultWasSent)
         {
-            var due = resultDelayMinutes > 0 ? refTest.CompletedAt?.AddMinutes(resultDelayMinutes) : null;
-            await unitOfWork.StageResultEmailAsync(ResultEmailPayloadFactory.For(refTest), due, cancellationToken);
+            // Unknown pre-upgrade history requires an operator decision.
+            if (refTest.ResultScheduleKnown && !refTest.IsAnonymized)
+            {
+                if (refTest.AutomaticResultDueAt == null)
+                    refTest.RecordResultSchedule(refTest.CompletedAt!.Value.AddMinutes(resultDelayMinutes));
+                await unitOfWork.StageResultEmailAsync(
+                    ResultEmailPayloadFactory.For(refTest), refTest.AutomaticResultDueAt, cancellationToken);
+            }
         }
 
         await unitOfWork.SaveChangesAsync(cancellationToken);

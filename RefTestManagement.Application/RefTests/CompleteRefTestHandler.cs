@@ -68,10 +68,9 @@ public sealed class CompleteRefTestHandler(
 
         if (refTest.SendResultsAutomatically)
         {
-            DateTime? executeAfter = emailConfiguration.ScheduledDelayMinutes > 0
-                ? now.AddMinutes(emailConfiguration.ScheduledDelayMinutes)
-                : null;
-            await unitOfWork.StageResultEmailAsync(ResultEmailPayloadFactory.For(refTest), executeAfter, cancellationToken);
+            refTest.RecordResultSchedule(now.AddMinutes(emailConfiguration.ScheduledDelayMinutes));
+            await unitOfWork.StageResultEmailAsync(
+                ResultEmailPayloadFactory.For(refTest), refTest.AutomaticResultDueAt, cancellationToken);
         }
 
         await unitOfWork.SaveChangesAsync(cancellationToken);

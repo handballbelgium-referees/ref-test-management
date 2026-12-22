@@ -3,6 +3,7 @@ using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -66,6 +67,15 @@ public sealed class ResultEmailJobHandler(
         {
             job.Cancel("Result no longer eligible");
             return;
+        }
+        if (payload.Origin == DeliveryOrigin.Automatic)
+        {
+            await EfRefTestUnitOfWork.RecoverResultScheduleAsync(context, refTest, cancellationToken);
+            if (refTest.AutomaticResultDueAt != job.ExecuteAfter)
+            {
+                job.MarkAsPermanentlyFailed("Result schedule needs review");
+                return;
+            }
         }
         refTest.ReserveMailDispatch(job.Id);
         await context.SaveChangesWithRetryAsync(cancellationToken);

@@ -54,6 +54,8 @@ public sealed class CompleteRefTestHandlerTests
 
         Assert.Equal(RefTestStatus.Completed, refTest.Status);
         Assert.Equal(Now, refTest.CompletedAt);
+        Assert.Equal(Now.AddMinutes(15), refTest.AutomaticResultDueAt);
+        Assert.True(refTest.ResultScheduleKnown);
         Assert.Equal(["q2"], refTest.WrongQuestionIds);
         Assert.Equal([$"result:{refTest.Id}:{Now.AddMinutes(15):O}", "save"], unitOfWork.Log);
         Assert.Equal(1, recorder.Count);
@@ -68,6 +70,8 @@ public sealed class CompleteRefTestHandlerTests
 
         await handler.HandleAsync(refTest, ["a1"], null, RefTestCompletionSource.Participant, unitOfWork, CancellationToken.None);
 
+        Assert.True(refTest.ResultScheduleKnown);
+        Assert.Null(refTest.AutomaticResultDueAt);
         Assert.Equal(["save"], unitOfWork.Log);
     }
 
