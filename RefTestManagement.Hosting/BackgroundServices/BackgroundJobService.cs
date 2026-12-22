@@ -218,8 +218,10 @@ public class BackgroundJobService : PollingBackgroundService
             {
                 if (handler is RefTestExpirationJobHandler expiration)
                 {
-                    var outcome = await expiration.ProcessClaimAsync(job, cancellationToken);
+                    // Renewal advances the detached claim in the handler's own context.
+                    // Even the failure path uses a conditional write with that exact version.
                     jobQueueStore.DetachClaim(job);
+                    var outcome = await expiration.ProcessClaimAsync(job, cancellationToken);
                     logger.LogDebug("Expiration job {JobId} finished with {Outcome}", job.Id, outcome);
                     return;
                 }

@@ -30,6 +30,132 @@ public sealed class SubmissionRaceTests
     }
 
     [Theory]
+    [InlineData("lost-reply")]
+    [InlineData("cancelled")]
+    [InlineData("exhausted")]
+    public async Task RenewalDoesNotTransferOwnershipToAStaleWriter(string scenario)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var a = db.CreateContext();
+        await using var b = db.CreateContext();
+        var title = RefTestTitle.Create("Timing");
+        var start = DateTime.UtcNow.AddMinutes(-2);
+        var clock = new Clock(start.AddMinutes(1));
+        var test = RefTest.Create(title.Id, "Test", "Fixture", "test@example.invalid", 2, 30,
+            ["q1", "q2"], false, true, now: start);
+        test.AcceptPrivacyNotice("v1", start);
+        test.Start("v1", start);
+        a.AddRange(title, test);
+        await a.SaveChangesAsync(ct);
+        var lease = TimeSpan.FromMinutes(1);
+        var original = await SubmissionStore.ReserveAsync(a, test, ["a1"], "en", clock, lease, ct);
+        var owner = await b.Jobs.AsNoTracking().SingleAsync(ct);
+        clock.Now = original.LockedUntil!.Value.AddSeconds(-34);
+        var settings = new BackgroundJobConfiguration { LockDurationMinutes = 1 };
+        var current = new ExpirationCommit(b, owner, clock, settings);
+        var stale = new ExpirationCommit(a, original, clock, settings);
+        if (scenario == "cancelled")
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                current.VerifyScoreAsync(test.Id, test.Version, true, new CancellationToken(true)));
+            Assert.Equal(original.Version, await a.Jobs.Select(j => j.Version).SingleAsync(ct));
+            return;
+        }
+        await current.VerifyScoreAsync(test.Id, test.Version, true, ct);
+        // Replay the old snapshot as if the conditional update reply was lost.
+        await Assert.ThrowsAsync<ExpirationClaimLostException>(() =>
+            stale.VerifyScoreAsync(test.Id, test.Version, true, ct));
+        var queue = new EfJobQueueStore(a, NullLogger<EfJobQueueStore>.Instance);
+        Assert.Empty(await queue.FailExpiredFinalAttemptJobsAsync(original.LockedUntil.Value, 1, 10, ct));
+        var key = original.ActiveExpirationKey;
+        original.MarkAsFailed("stale", 1, clock.Now);
+        Assert.False(await queue.SaveExpirationFailureAsync(original, key, clock.Now, ct));
+        if (scenario == "exhausted")
+        {
+            key = owner.ActiveExpirationKey;
+            owner.MarkAsFailed("bank unavailable", 1, clock.Now);
+            Assert.True(await queue.SaveExpirationFailureAsync(owner, key, clock.Now, ct));
+        }
+        else
+        {
+            // A crash after renewal still consumes the original attempt at expiry.
+            Assert.Single(await queue.FailExpiredFinalAttemptJobsAsync(owner.LockedUntil!.Value, 1, 10, ct));
+        }
+        var failed = await a.Jobs.AsNoTracking().SingleAsync(ct);
+        Assert.Equal(JobStatus.Failed, failed.Status);
+        Assert.Equal(1, failed.Attempts);
+        Assert.Equal(failed.Id, await a.RefTests.Select(t => t.PendingSubmissionId).SingleAsync(ct));
+    }
+
+    [Theory]
+    [InlineData(1, 24000, false)]
+    [InlineData(1, 24999, false)]
+    [InlineData(1, 25000, true)]
+    [InlineData(1, 25001, true)]
+    [InlineData(1, 26000, true)]
+    [InlineData(5, 24000, false)]
+    [InlineData(5, 25000, false)]
+    [InlineData(5, 26000, false)]
+    [InlineData(10, 565000, true)]
+    public async Task HealthyRecoveryPreservesAttemptBudget(int minutes, int lookupMs, bool renew)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var a = db.CreateContext();
+        await using var b = db.CreateContext();
+        var title = RefTestTitle.Create("Timing");
+        var start = DateTime.UtcNow.AddMinutes(-2);
+        var clock = new Clock(start.AddMinutes(1));
+        var test = RefTest.Create(title.Id, "Test", "Fixture", "test@example.invalid", 2, 30,
+            ["q1", "q2"], false, true, now: start);
+        test.AcceptPrivacyNotice("v1", start);
+        test.Start("v1", start);
+        a.AddRange(title, test);
+        await a.SaveChangesAsync(ct);
+        var interrupted = await SubmissionStore.ReserveAsync(a, test, ["a1"], "en", clock,
+            TimeSpan.FromSeconds(1), ct);
+        var queue = new EfJobQueueStore(b, NullLogger<EfJobQueueStore>.Instance);
+        var lease = TimeSpan.FromMinutes(minutes);
+        var owner = await queue.ClaimJobAsync(interrupted.Id, 3, lease, ct);
+        Assert.NotNull(owner);
+        queue.DetachClaim(owner);
+        var initial = owner.Version;
+        var until = owner.LockedUntil!.Value;
+        clock.Now = until - lease;
+        var (events, recorder) = CompleteRefTestHandlerTests.Recorder.Create();
+        var calls = 0;
+        var bank = new CompleteRefTestHandlerTests.FakeScoring(async () =>
+        {
+            calls++;
+            var current = await a.Jobs.AsNoTracking().SingleAsync(ct);
+            Assert.Equal(1, current.Attempts);
+            Assert.Equal(initial + (renew ? 1 : 0), current.Version);
+            Assert.Equal(renew ? clock.Now + lease : until, current.LockedUntil);
+            Assert.Equal(owner.Version, current.Version);
+            Assert.Equal(owner.LockedUntil, current.LockedUntil);
+            Assert.True(current.LockedUntil > clock.Now.AddSeconds(35));
+        })
+        {
+            DuringRead = () =>
+            {
+                clock.Now = clock.Now.AddMilliseconds(lookupMs);
+                return Task.CompletedTask;
+            }
+        };
+        var handler = new RefTestExpirationJobHandler(new Factory(db), events, bank, new EmailConfiguration(),
+            new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
+            NullLogger<RefTestExpirationJobHandler>.Instance, NullLogger<JobEnqueueService>.Instance,
+            CompleteRefTestHandlerTests.Rules, clock,
+            jobs: new BackgroundJobConfiguration { LockDurationMinutes = minutes });
+        Assert.Equal(ExpirationOutcome.Committed, await handler.ProcessClaimAsync(owner, ct));
+        Assert.Equal(1, calls);
+        Assert.Equal(1, recorder.Count);
+        Assert.Single(await a.Jobs.Where(j => j.JobType == JobType.ResultEmail).ToListAsync(ct));
+        Assert.Null((await a.RefTests.AsNoTracking().SingleAsync(ct)).PendingSubmissionId);
+    }
+
+    [Theory]
     [InlineData("recover")]
     [InlineData("reset")]
     [InlineData("withdraw")]

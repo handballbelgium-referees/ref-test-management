@@ -811,8 +811,11 @@ The question-bank HTTP client keeps its usual retry policy for question reads. F
 calculateScore, the durable job owns retries. Each claim can issue one HTTP attempt
 through the resilience pipeline. Cache hits or an open circuit may yield none.
 Immediately before scoring, the claim must have more than the 30-second client timeout
-plus five seconds for commit. If time is insufficient, the same job remains recoverable
-after lease expiry under the normal attempt cap. Investigate slow lookups, clock skew and
+plus five seconds for commit. After lookup, an owner with at most 35 seconds left
+can renew once for the configured lock duration. The atomic update advances its
+version without consuming an attempt (metric `claim_renewed`). An expired or
+superseded claim cannot renew. A worker lost after renewal still consumes an
+attempt at takeover under the existing cap. Investigate slow lookups, clock skew and
 repeated claim rejections before increasing lock durations or retry budgets.
 
 Collect the .NET meter and activity source `RefTest.Scoring` on both hosts. Compare

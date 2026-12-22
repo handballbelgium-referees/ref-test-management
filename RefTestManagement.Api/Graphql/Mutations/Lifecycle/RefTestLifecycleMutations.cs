@@ -331,12 +331,12 @@ public static partial class RefTestLifecycleMutations
 
         // If this request is interrupted the worker can recover only this frozen selection.
         using var trace = ScoringDiagnostics.StartClaim(claim, "api");
-        var ownership = new ExpirationCommit(context, claim, clock);
+        var ownership = new ExpirationCommit(context, claim, clock, jobs);
         await new CompleteRefTestHandler(ihfRulesQuestionsService, subscriptionService, emailConfiguration,
                 clock, scoreConfiguration)
             .HandleAsync(refTest, refTest.SelectedAnswerIds, refTest.Language, RefTestCompletionSource.ExpirationService,
                 new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken,
-                ct => ownership.VerifyScoreAsync(refTest.Id, refTest.Version, ct), ownership.SaveScoreAsync, questions);
+                ct => ownership.VerifyScoreAsync(refTest.Id, refTest.Version, true, ct), ownership.SaveScoreAsync, questions);
         ScoringDiagnostics.Record("published");
         return refTest.ToParticipantDto();
     }

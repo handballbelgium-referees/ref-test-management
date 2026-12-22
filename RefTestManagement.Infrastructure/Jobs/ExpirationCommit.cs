@@ -1,3 +1,5 @@
+using Handball.Belgium.RefTestManagement.Application.Configurations;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure.IhfRules;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
@@ -6,7 +8,8 @@ using Microsoft.EntityFrameworkCore;
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 
 /// <summary>Fences a result and its outbox by the exact claim that started the bank call.</summary>
-public sealed class ExpirationCommit(RefTestManagementContext db, Job claim, TimeProvider clock)
+public sealed class ExpirationCommit(RefTestManagementContext db, Job claim, TimeProvider clock,
+    BackgroundJobConfiguration? jobs)
 {
     public bool Committed { get; private set; }
 
@@ -26,21 +29,51 @@ public sealed class ExpirationCommit(RefTestManagementContext db, Job claim, Tim
             throw new DbUpdateConcurrencyException();
     }
 
-    public async Task VerifyScoreAsync(Guid testId, long version, CancellationToken ct)
+    public async Task VerifyScoreAsync(Guid testId, long version, bool reserved, CancellationToken ct)
     {
-        // After question lookup leave room for the bank timeout and a short commit.
-        // Never start remote work under a nearly exhausted claim. The worker will
-        // reclaim this same job after expiry, subject to the existing attempt cap.
-        if (!await db.RefTests.AnyAsync(t => t.Id == testId && t.Version == version && !t.IsAnonymized, ct))
+        var budget = ScoringAttemptHandler.RequestTimeout + TimeSpan.FromSeconds(5);
+        var eligible = db.RefTests.Where(t => t.Id == testId && t.Version == version &&
+            t.Status == RefTestStatus.InProgress && !t.IsAnonymized);
+        // The handler checked the exact deadline on this version before lookup.
+        // Extensions and resets advance that version. Recomputing the cutoff in
+        // provider SQL can round away sub-millisecond precision at equality.
+        var reservation = reserved ? claim.Id : (Guid?)null;
+        eligible = eligible.Where(t => t.PendingSubmissionId == reservation);
+        if (!await eligible.AnyAsync(ct))
         {
             ScoringDiagnostics.Record("obsolete");
             throw new DbUpdateConcurrencyException();
         }
-        var through = clock.GetUtcNow().UtcDateTime.Add(ScoringAttemptHandler.RequestTimeout).AddSeconds(5);
-        if (!await Current(through).AnyAsync(ct))
+
+        var now = clock.GetUtcNow().UtcDateTime;
+        if (claim.LockedUntil is not { } observed || observed <= now)
+            throw Lost();
+
+        if (observed <= now + budget)
+        {
+            // One conditional extension after the read, never a heartbeat. A lost
+            // update reply cannot authorize a send or adopt a successor's version.
+            var until = now.AddMinutes((jobs ?? new BackgroundJobConfiguration()).LockDurationMinutes);
+            var updated = await Current(now)
+                .Where(j => j.RefTestId == testId && j.LockedUntil == observed && eligible.Any())
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(j => j.LockedUntil, until)
+                    .SetProperty(j => j.Version, j => j.Version + 1), ct);
+            if (updated != 1) throw Lost();
+            claim.ObserveExpirationRenewal(until);
+            ScoringDiagnostics.Record("claim_renewed");
+        }
+
+        var through = clock.GetUtcNow().UtcDateTime + budget;
+        if (!await Current(through).AnyAsync(j => j.RefTestId == testId && eligible.Any(), ct)
+            || claim.LockedUntil <= clock.GetUtcNow().UtcDateTime + budget)
+            throw Lost();
+        ct.ThrowIfCancellationRequested();
+
+        static ExpirationClaimLostException Lost()
         {
             ScoringDiagnostics.Record("claim_rejected");
-            throw new ExpirationClaimLostException();
+            return new ExpirationClaimLostException();
         }
     }
 

@@ -314,7 +314,7 @@ public sealed class RefTestExpirationJobHandlerTests
         await using var editor = db.CreateContext();
         var title = RefTestTitle.Create("Timing");
         editor.RefTestTitles.Add(title);
-        var start = DateTime.UtcNow;
+        var start = DateTime.UtcNow.Date.AddTicks(1234);
         var test = RefTest.Create(title.Id, "Test", "Fixture", "test@example.invalid", 2, 30,
             ["q1", "q2"], false, true, now: start);
         test.AcceptPrivacyNotice("v1", start);
