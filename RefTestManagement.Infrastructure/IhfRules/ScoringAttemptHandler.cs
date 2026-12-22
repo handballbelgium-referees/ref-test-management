@@ -9,17 +9,31 @@ namespace Handball.Belgium.RefTestManagement.Infrastructure.IhfRules;
 internal sealed class ScoringAttemptHandler : DelegatingHandler
 {
     internal static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
-    private static readonly AsyncLocal<bool> Scoring = new();
-    internal static bool IsScoring => Scoring.Value;
+    private sealed class Invocation
+    {
+        public bool Redirected { get; set; }
+    }
+
+    private static readonly AsyncLocal<Invocation?> Scoring = new();
+    internal static bool IsScoring => Scoring.Value is not null;
 
     internal static async Task<T> InvokeAsync<T>(Func<Task<T>> execute)
     {
         var previous = Scoring.Value;
-        Scoring.Value = true;
+        var invocation = new Invocation();
+        Scoring.Value = invocation;
         ScoringDiagnostics.Record("invocation");
         try
         {
-            return await execute();
+            // The generated client may convert a handler exception into a GraphQL
+            // error result. Retain the transport classification in this invocation.
+            var result = await execute();
+            if (invocation.Redirected) throw new ScoringRedirectException();
+            return result;
+        }
+        catch (Exception ex) when (invocation.Redirected && ex is not ScoringRedirectException)
+        {
+            throw new ScoringRedirectException();
         }
         finally
         {
@@ -29,7 +43,7 @@ internal sealed class ScoringAttemptHandler : DelegatingHandler
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
-        if (!IsScoring) return await base.SendAsync(request, ct);
+        if (Scoring.Value is not { } invocation) return await base.SendAsync(request, ct);
         ScoringDiagnostics.Record("http_attempt");
         try
         {
@@ -42,6 +56,12 @@ internal sealed class ScoringAttemptHandler : DelegatingHandler
                 >= 300 => "http_3xx",
                 _ => "http_2xx"
             });
+            if ((int)response.StatusCode is >= 300 and < 400)
+            {
+                invocation.Redirected = true;
+                response.Dispose();
+                throw new ScoringRedirectException();
+            }
             return response;
         }
         catch (OperationCanceledException)

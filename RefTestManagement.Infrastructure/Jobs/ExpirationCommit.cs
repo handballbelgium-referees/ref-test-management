@@ -77,6 +77,17 @@ public sealed class ExpirationCommit(RefTestManagementContext db, Job claim, Tim
         }
     }
 
+    /// <summary>Quarantine the API reservation with the same ownership fence as worker failures.</summary>
+    public async Task FailRedirectAsync(ScoringRedirectException error, CancellationToken ct)
+    {
+        var key = claim.ActiveExpirationKey;
+        var now = clock.GetUtcNow().UtcDateTime;
+        claim.MarkAsPermanentlyFailed(error.Message, now);
+        var queue = new EfJobQueueStore(db, Microsoft.Extensions.Logging.Abstractions.NullLogger<EfJobQueueStore>.Instance);
+        if (!await queue.SaveExpirationFailureAsync(claim, key, now, ct))
+            throw new ExpirationClaimLostException();
+    }
+
     public async Task SaveScoreAsync(CancellationToken ct)
     {
         var staged = db.ChangeTracker.Entries<Job>().Any(e =>

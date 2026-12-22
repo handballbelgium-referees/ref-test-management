@@ -379,6 +379,16 @@ a job, carry no key.
 
 ### RulesQuestions
 
+Configure the final HTTPS GraphQL URL on the API and worker. HTTP is accepted only
+on loopback for local fixtures. Omit credentials and fragments. The bank client
+does not follow redirects, even for question reads. Verify a direct read on both
+hosts before rollout. Never put endpoint addresses or redirect locations in logs.
+
+A scoring redirect records `http_3xx` and fails the current live job immediately.
+Alert on this event. Check routing and reconcile bank activity and committed results
+before using the version-checked recovery procedure for a frozen submission.
+An unreserved expiration remains subject to the five-minute enqueue backoff.
+
 | Key   | Description                                 | Required |
 | ----- | ------------------------------------------- | -------- |
 | `Url` | External IHF question-bank GraphQL endpoint | Yes      |
@@ -813,6 +823,8 @@ Only one result and its automatic delivery may commit.
 The question-bank HTTP client keeps its usual retry policy for question reads. For
 calculateScore, the durable job owns retries. Each claim can issue one HTTP attempt
 through the resilience pipeline. Cache hits or an open circuit may yield none.
+The `http_attempt` counter measures pipeline sends. Compare it with receiver
+records for network request counts. Neither establishes remote execution counts.
 Immediately before scoring, the claim must have more than the 30-second client timeout
 plus five seconds for commit. After lookup, an owner with at most 35 seconds left
 can renew once for the configured lock duration. The atomic update advances its

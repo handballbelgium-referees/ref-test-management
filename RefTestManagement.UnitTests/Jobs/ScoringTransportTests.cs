@@ -16,6 +16,98 @@ public sealed class ScoringTransportTests
     private const int LostReply = 0;
     private const int NoReply = -1;
 
+    [Theory]
+    [InlineData(301)]
+    [InlineData(302)]
+    [InlineData(303)]
+    [InlineData(307)]
+    [InlineData(308)]
+    public async Task ScoringNeverFollowsRedirects(int status)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        static WebApplication Listener()
+        {
+            var builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            builder.Logging.ClearProviders();
+            return builder.Build();
+        }
+
+        foreach (var sameOrigin in new[] { true, false })
+        {
+            await using var target = Listener();
+            await using var bank = Listener();
+            var sourceHits = 0;
+            var targetHits = 0;
+            var stages = new AsyncLocal<List<string>?> { Value = [] };
+            using var meter = new MeterListener();
+            meter.InstrumentPublished = (instrument, listener) =>
+            {
+                if (instrument.Name == "reftest.scoring.events") listener.EnableMeasurementEvents(instrument);
+            };
+            meter.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+            {
+                foreach (var tag in tags)
+                    if (tag.Key == "stage" && tag.Value is string value) stages.Value?.Add(value);
+            });
+            meter.Start();
+            IResult Destination()
+            {
+                Interlocked.Increment(ref targetHits);
+                return Results.NoContent();
+            }
+            bank.MapMethods("/destination", ["GET", "POST"], Destination);
+            target.MapMethods("/destination", ["GET", "POST"], Destination);
+            await target.StartAsync(ct);
+            bank.MapPost("/graphql", (HttpResponse response) =>
+            {
+                Interlocked.Increment(ref sourceHits);
+                response.Headers.Location = (sameOrigin ? "" : target.Urls.Single()) + "/destination";
+                return Results.StatusCode(status);
+            });
+            await bank.StartAsync(ct);
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton(LanguageConfiguration.CreateDefault());
+            services.AddSingleton(new ScoreConfiguration());
+            services.AddIhfRulesQuestionsHttpClient(bank.Urls.Single() + "/graphql");
+            services.AddScoped<IIhfRulesQuestionsService, IhfRulesQuestionsService>();
+            await using var provider = services.BuildServiceProvider();
+            await using var scope = provider.CreateAsyncScope();
+            var client = scope.ServiceProvider.GetRequiredService<IIhfRulesQuestionsService>();
+            var error = await Record.ExceptionAsync(() => client.CalculateScoreAsync(["q"], ["a"], ct));
+            Assert.Equal(1, sourceHits);
+            Assert.Equal(0, targetHits);
+            Assert.IsType<ScoringRedirectException>(error);
+            Assert.DoesNotContain("destination", error.Message);
+            Assert.DoesNotContain("127.0.0.1", error.Message);
+            Assert.Equal(1, stages.Value.Count(value => value == "http_attempt"));
+            Assert.Contains("http_3xx", stages.Value);
+        }
+    }
+
+    [Theory]
+    [InlineData("http://bank.invalid/graphql")]
+    [InlineData("https://bank.invalid/graphql#fragment")]
+    [InlineData("relative")]
+    public async Task InvalidEndpointIsRejectedOnlyWhenTheBankClientIsUsed(string url)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(LanguageConfiguration.CreateDefault());
+        services.AddSingleton(new ScoreConfiguration());
+        services.AddIhfRulesQuestionsHttpClient(url);
+        services.AddScoped<IIhfRulesQuestionsService, IhfRulesQuestionsService>();
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var error = await Record.ExceptionAsync(() =>
+            scope.ServiceProvider.GetRequiredService<IIhfRulesQuestionsService>()
+                .CalculateScoreAsync(["q"], ["a"], TestContext.Current.CancellationToken));
+        Assert.NotNull(error);
+        Assert.Contains("direct HTTPS", error.Message);
+        Assert.DoesNotContain(url, error.Message);
+    }
+
     // Use the generated GraphQL client and its real HTTP resilience pipeline. Counting
     // calls to the scoring service alone would miss retries inside that pipeline.
     [Theory]
@@ -90,6 +182,8 @@ public sealed class ScoringTransportTests
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
         var client = scope.ServiceProvider.GetRequiredService<IIhfRulesQuestionsService>();
+        // Interleave a transient question read with the scoring request on the same client.
+        var read = firstStatus == 200 ? client.GetRandomQuestionIdsAsync(1, ct) : null;
         var error = await Record.ExceptionAsync(() => client.CalculateScoreAsync(["q"], ["a"], ct));
         Assert.Equal(1, sends);
         if (firstStatus != 200) Assert.NotNull(error);
@@ -99,9 +193,9 @@ public sealed class ScoringTransportTests
         var score = await client.CalculateScoreAsync(["q"], ["a"], ct);
         Assert.Equal(100, score.Percentage);
         Assert.InRange(sends, firstStatus == 200 ? 1 : 2, 2);
-        if (firstStatus == 200)
+        if (read is not null)
         {
-            Assert.Equal(["q"], await client.GetRandomQuestionIdsAsync(1, ct));
+            Assert.Equal(["q"], await read);
             Assert.Equal(2, reads);
         }
         Assert.Equal(2, counters.Value.Count(s => s == "invocation"));

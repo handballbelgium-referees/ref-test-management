@@ -1,3 +1,6 @@
+using Handball.Belgium.RefTestManagement.Hosting.BackgroundServices;
+using Handball.Belgium.RefTestManagement.Infrastructure.IhfRules;
+using Microsoft.Extensions.DependencyInjection;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Lifecycle;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
@@ -27,6 +30,74 @@ public sealed class SubmissionRaceTests
     private sealed class Factory(SqliteTestDatabase db) : IDbContextFactory<RefTestManagementContext>
     {
         public RefTestManagementContext CreateDbContext() => db.CreateContext();
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task RedirectCanOnlyQuarantineTheOwnedReservation(bool api, bool lost)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var a = db.CreateContext();
+        await using var b = db.CreateContext();
+        var title = RefTestTitle.Create("Timing");
+        var start = DateTime.UtcNow.AddMinutes(-2);
+        var clock = new Clock(start.AddMinutes(1));
+        var test = RefTest.Create(title.Id, "Test", "Fixture", "test@example.invalid", 2, 30,
+            ["q1", "q2"], false, true, now: start);
+        var token = test.GetIssuedToken();
+        test.AcceptPrivacyNotice("1.0", start);
+        test.Start("1.0", start);
+        a.AddRange(title, test);
+        await a.SaveChangesAsync(ct);
+        var protection = new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider());
+        var sessions = new RefTestSessionTokenService(new EphemeralDataProtectionProvider(), clock);
+        var (events, recorder) = CompleteRefTestHandlerTests.Recorder.Create();
+        var calls = 0;
+        var bank = new CompleteRefTestHandlerTests.FakeScoring(async () =>
+        {
+            calls++;
+            if (lost)
+                await b.Jobs.ExecuteUpdateAsync(set => set.SetProperty(j => j.Version, j => j.Version + 1), ct);
+            throw new ScoringRedirectException();
+        });
+        if (api)
+        {
+            var error = await Record.ExceptionAsync(() => RefTestLifecycleMutations.CompleteRefTestAsync(
+                new(token, ["a1"], "en"), a, bank,
+                new JobEnqueueService(a, protection, NullLogger<JobEnqueueService>.Instance, clock),
+                new EmailConfiguration(), CompleteRefTestHandlerTests.Rules, events, sessions, ct, clock));
+            if (lost) Assert.IsType<ExpirationClaimLostException>(error);
+            else Assert.IsType<InvalidRefTestStatusException>(error);
+        }
+        else
+        {
+            var claim = await SubmissionStore.ReserveAsync(a, test, ["a1"], "en", clock,
+                TimeSpan.FromSeconds(1), ct);
+            var queue = new EfJobQueueStore(b, NullLogger<EfJobQueueStore>.Instance);
+            var owner = await queue.ClaimJobAsync(claim.Id, 3, TimeSpan.FromMinutes(1), ct);
+            Assert.NotNull(owner);
+            clock.Now = owner.LockedUntil!.Value.AddSeconds(-34);
+            var handler = new RefTestExpirationJobHandler(new Factory(db), events, bank, new EmailConfiguration(),
+                protection, NullLogger<RefTestExpirationJobHandler>.Instance, NullLogger<JobEnqueueService>.Instance,
+                CompleteRefTestHandlerTests.Rules, clock, jobs: new BackgroundJobConfiguration { LockDurationMinutes = 1 });
+            await using var services = new ServiceCollection().AddSingleton<TimeProvider>(clock)
+                .AddKeyedSingleton<IJobHandler>(JobType.RefTestExpiration, handler).BuildServiceProvider();
+            await BackgroundJobService.ProcessJobAsync(owner, services, queue, NullLogger.Instance, 3, ct);
+        }
+
+        Assert.Equal(1, calls);
+        Assert.Equal(0, recorder.Count);
+        var job = await b.Jobs.AsNoTracking().SingleAsync(ct);
+        Assert.Equal(lost ? JobStatus.Processing : JobStatus.Failed, job.Status);
+        Assert.Equal((api ? 0 : 1) + (lost ? 0 : 1), job.Attempts);
+        if (!lost) Assert.Equal(new ScoringRedirectException().Message, job.ErrorMessage);
+        var frozen = await b.RefTests.AsNoTracking().SingleAsync(ct);
+        Assert.Equal(job.Id, frozen.PendingSubmissionId);
+        Assert.Equal(["a1"], frozen.SelectedAnswerIds);
     }
 
     [Theory]

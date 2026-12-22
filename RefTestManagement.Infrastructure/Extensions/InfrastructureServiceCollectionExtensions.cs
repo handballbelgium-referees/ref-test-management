@@ -111,7 +111,11 @@ public static class InfrastructureServiceCollectionExtensions
             .ConfigureHttpClient(
                 (sp, c) =>
                 {
-                    c.BaseAddress = new Uri(baseAddress!);
+                    if (!Uri.TryCreate(baseAddress, UriKind.Absolute, out var endpoint) ||
+                        !(endpoint.Scheme == Uri.UriSchemeHttps || endpoint.IsLoopback && endpoint.Scheme == Uri.UriSchemeHttp) ||
+                        endpoint.UserInfo.Length != 0 || endpoint.Fragment.Length != 0)
+                        throw new InvalidOperationException("Configure the direct HTTPS question-bank endpoint.");
+                    c.BaseAddress = endpoint;
                     var langConfig = sp.GetRequiredService<LanguageConfiguration>();
                     c.DefaultRequestHeaders.Add("Accept-Language", langConfig.DefaultPhraseLanguage);
                     c.Timeout = ScoringAttemptHandler.RequestTimeout;
@@ -120,6 +124,12 @@ public static class InfrastructureServiceCollectionExtensions
                 // to be added through this hook rather than chained off the call.
                 clientBuilder =>
                 {
+                    // Automatic redirects occur below the resilience and attempt handlers.
+                    // Both operations must use the final, configured bank endpoint directly.
+                    clientBuilder.ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+                    {
+                        AllowAutoRedirect = false
+                    });
                     clientBuilder.AddStandardResilienceHandler(options =>
                     {
                         // Only the durable claim may retry scoring. Ordinary question reads
