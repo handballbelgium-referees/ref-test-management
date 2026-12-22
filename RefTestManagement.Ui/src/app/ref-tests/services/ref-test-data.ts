@@ -129,11 +129,6 @@ export class RefTestData {
         return this._queryRef.valueChanges.pipe(
           tap((result) => {
             if (!result.loading && result.data) {
-              if (!result.error && result.dataState === 'complete') {
-                for (const edge of result.data.refTests?.edges ?? []) {
-                  if (edge.node) this._cacheUpdater.retirement.observe(edge.node);
-                }
-              }
               if (result.data.refTests?.edges?.some(({ node }) => deliveryOutstanding(node?.delivery))) {
                 this._queryRef.startPolling(10000);
               } else {

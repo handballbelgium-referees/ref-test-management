@@ -82,6 +82,37 @@ export class RetiredRecords {
   private readonly changes = new Subject<string>();
   readonly retired = this.changes.asObservable();
 
+  constructor() {
+    // Observe the response outside the session link (after cancellation checks) but
+    // before normalization can fill missing fields from an older cache entry.
+    const client = inject(Apollo).client;
+    const projection = new ApolloLink((operation, forward) => {
+      const list = operation.operationName === 'GetRefTests';
+      if (!list && (operation.operationName !== 'GetRefTestById' || operation.getContext()['editingDetail'])) {
+        return forward(operation);
+      }
+      return forward(operation).pipe(tap(result => {
+        if (!result.data || result.errors?.length) return;
+        if (list) {
+          const data = result.data as import('../../../../graphql/generated').GetRefTestsQuery;
+          for (const edge of data.refTests?.edges ?? []) {
+            if (edge?.node) this.observe(edge.node);
+          }
+        } else {
+          const { refTest } = result.data as import('../../../../graphql/generated').GetRefTestByIdQuery;
+          if (refTest?.__typename === 'RefTest' && refTest.id === operation.variables['id']) {
+            // Reject incomplete transport projections before a cache hit can fill omissions.
+            if (refTest.isAnonymized && !this.completeRedaction(refTest)) {
+              throw new TypeError('Incomplete detail projection');
+            }
+            this.observe(refTest);
+          }
+        }
+      }));
+    });
+    client.setLink(ApolloLink.from([projection, client.link]));
+  }
+
   has(id: string): boolean {
     return this.outcomes().has(id);
   }
@@ -90,9 +121,14 @@ export class RetiredRecords {
     return this.outcomes().get(id) === 'anonymized';
   }
 
+  completeRedaction(record: Parameters<RetiredRecords['visible']>[0]): boolean {
+    return record.isAnonymized === true && record.firstName === '***' && record.lastName === '***' &&
+      record.name === '*** ***' && record.email === '***' && record.rejectionReason === null;
+  }
+
   /** A complete projection can confirm retirement even if the stream was disconnected. */
   observe(record: Parameters<RetiredRecords['visible']>[0]): void {
-    if (record.id && record.isAnonymized === true && record.rejectionReason === null && this.visible(record)) {
+    if (record.id && this.completeRedaction(record)) {
       this.confirm(record.id, 'anonymized');
     }
   }
@@ -107,8 +143,7 @@ export class RetiredRecords {
     if (!outcome && !record.isAnonymized) return true;
     // A partial Apollo write can mix old fields with a newer flag. Only the
     // complete redacted projection from RefTest.Anonymize may be displayed.
-    return record.isAnonymized === true && record.firstName === '***' && record.lastName === '***' &&
-      record.name === '*** ***' && record.email === '***' && record.rejectionReason == null;
+    return this.completeRedaction(record);
   }
 
   confirm(id: string, outcome: 'deleted' | 'anonymized'): void {

@@ -131,6 +131,7 @@ export class RefTestDetailData {
               // A list response must never pair its fields with another read's edit revision.
               fetchPolicy: editing ? 'no-cache' : 'network-only',
               variables: { id, skipQuestions },
+              context: { editingDetail: editing },
             });
             this._queryRef = ref;
             this._cacheUpdater.setDetailQueryLoading(id, ref.getCurrentResult().loading);
@@ -138,7 +139,9 @@ export class RefTestDetailData {
               map(({ loading, data, dataState, error }) => {
                 if (dataState === 'partial') return { loading, error, incomplete: true, data: undefined };
                 const record = data?.refTest;
-                if (editing && record?.__typename === 'RefTest' && record.id === id && !completeEdit(record, skipQuestions)) {
+                if (editing && record?.__typename === 'RefTest' && record.id === id &&
+                    (!completeEdit(record, skipQuestions) ||
+                     (record.isAnonymized && !this._cacheUpdater.retirement.completeRedaction(record)))) {
                   return { loading, error, incomplete: true, data: undefined };
                 }
                 if (!loading && !error && id === this._refTestId()) {
@@ -146,7 +149,7 @@ export class RefTestDetailData {
                     this._cacheUpdater.confirmMissing(id);
                   } else if (record?.__typename === 'RefTest' && record.id === id) {
                     if (record.isAnonymized === false) this.activeRecordId = id;
-                    if (dataState === 'complete') this._cacheUpdater.retirement.observe(record);
+                    if (editing && dataState === 'complete') this._cacheUpdater.retirement.observe(record);
                   }
                 }
                 const visible = record?.__typename !== 'RefTest' ||

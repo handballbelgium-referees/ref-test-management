@@ -100,6 +100,7 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
         delivery: { __typename: 'Delivery', invitation: null, result: null, ...state.delivery }, questions: [], selectedAnswerIds: [],
       };
       Object.assign(node, state.changes);
+      if (op.operationName === 'GetRefTests' && state.partialList) delete node.rejectionReason;
       if (op.operationName === 'GetRefTestById' && state.omit) delete node[state.omit];
       if (op.operationName === 'GetRefTests' && state.staleList) {
         node.title = { __typename: 'RefTestTitle', id: 'Alpha', value: 'Alpha' };
@@ -1433,3 +1434,35 @@ for (const editor of ['participant', 'configuration', 'notifications']) {
     assert.equal(state.writes, 0);
   });
 }
+
+test('a warm list cannot supply missing retirement evidence', async t => {
+  const { page, state, dialog, save } = await openEditor(t, true);
+  const duration = dialog.locator('#maxTimeInMinutes');
+  await duration.fill('40');
+  state.redacted = true;
+  state.partialList = true;
+  state.omit = 'editRevision';
+  await transition(page, 'pagehide');
+  await transition(page, 'pageshow');
+  await dialog.getByRole('alert').getByRole('button').waitFor();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await duration.inputValue(), '40');
+  assert.ok(await save.isDisabled());
+  assert.equal(state.writes, 0);
+});
+
+test('incomplete redacted detail cannot discard a participant draft', async t => {
+  const { page, state } = await open(t, '/ref-tests/' + id + '/details');
+  await page.locator('app-cookie-banner button').first().click();
+  await page.locator('app-details-card button').first().click();
+  const field = page.locator('#participantFirstName');
+  await field.fill('Draft');
+  state.priorProjection = 'GetRefTests';
+  state.omit = 'rejectionReason';
+  state.redacted = true;
+  await transition(page, 'pagehide');
+  await transition(page, 'pageshow');
+  await page.getByRole('dialog').getByRole('button', { name: 'Retry' }).waitFor();
+  assert.equal(await field.inputValue(), 'Draft');
+  assert.equal(state.writes, 0);
+});
