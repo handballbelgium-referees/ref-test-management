@@ -407,7 +407,9 @@ on loopback for local fixtures. Omit credentials and fragments. The bank client
 does not follow redirects, even for question reads. Verify a direct read on both
 hosts before rollout. Never put endpoint addresses or redirect locations in logs.
 The API and worker disable default HTTP request logging for the named question-bank
-client. Use the fixed scoring event stages for diagnostics and check external telemetry
+client. Both reads and scoring replace transport exception details before resilience
+telemetry, retaining the HTTP error category and status. Use the fixed scoring event
+stages for diagnostics and check external telemetry
 exporters separately for URL capture.
 
 A scoring redirect records `http_3xx` and fails the current live job immediately.

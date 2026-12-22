@@ -41,13 +41,28 @@ internal sealed class ScoringAttemptHandler : DelegatingHandler
         }
     }
 
+    // This handler runs inside resilience telemetry. A connection error can carry
+    // the endpoint in both its message and inner exceptions, even for ordinary reads.
+    private async Task<HttpResponseMessage> SendToBankAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        try
+        {
+            return await base.SendAsync(request, ct);
+        }
+        catch (HttpRequestException error)
+        {
+            throw new HttpRequestException(error.HttpRequestError, "Question service request failed.",
+                statusCode: error.StatusCode);
+        }
+    }
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
-        if (Scoring.Value is not { } invocation) return await base.SendAsync(request, ct);
+        if (Scoring.Value is not { } invocation) return await SendToBankAsync(request, ct);
         ScoringDiagnostics.Record("http_attempt");
         try
         {
-            var response = await base.SendAsync(request, ct);
+            var response = await SendToBankAsync(request, ct);
             ScoringDiagnostics.Record((int)response.StatusCode switch
             {
                 429 => "http_429",

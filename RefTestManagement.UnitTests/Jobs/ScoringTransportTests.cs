@@ -1,14 +1,21 @@
 using System.Diagnostics.Metrics;
+using System.Net;
+using System.Net.Sockets;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Services;
 using Handball.Belgium.RefTestManagement.Infrastructure.Extensions;
 using Handball.Belgium.RefTestManagement.Infrastructure.IhfRules;
+using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Hosting.BackgroundServices;
+using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
+using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
 
@@ -131,17 +138,7 @@ public sealed class ScoringTransportTests
         var reads = 0;
         // Only count this test's async flow when the suite runs other scores in parallel.
         var counters = new AsyncLocal<List<string>?> { Value = [] };
-        using var listener = new MeterListener();
-        listener.InstrumentPublished = (instrument, current) =>
-        {
-            if (instrument.Name == "reftest.scoring.events") current.EnableMeasurementEvents(instrument);
-        };
-        listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
-        {
-            foreach (var tag in tags)
-                if (tag.Key == "stage" && tag.Value is string stage) counters.Value?.Add(stage);
-        });
-        listener.Start();
+        using var listener = Listen(counters);
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
@@ -221,6 +218,136 @@ public sealed class ScoringTransportTests
         await logs.VerifyAsync(provider, bank.Urls.Single(), ct);
     }
 
+    private static MeterListener Listen(AsyncLocal<List<string>?> counters)
+    {
+        var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, current) =>
+        {
+            if (instrument.Name == "reftest.scoring.events") current.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+        {
+            foreach (var tag in tags)
+                if (tag.Key == "stage" && tag.Value is string stage) counters.Value?.Add(stage);
+        });
+        listener.Start();
+        return listener;
+    }
+
+    private sealed class Attempts : DelegatingHandler
+    {
+        public int Reads;
+        public int Scores;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (ScoringAttemptHandler.IsScoring) Interlocked.Increment(ref Scores);
+            else Interlocked.Increment(ref Reads);
+            return base.SendAsync(request, ct);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConnectionRefusalOmitsEndpointFromResilienceAndCallerDiagnostics(bool shortDeadline)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        // Reserve an unserved local port for the whole test, including read retries.
+        using var reserved = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        reserved.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        var services = new ServiceCollection();
+        var logs = CaptureBankLogs(services);
+        services.AddSingleton(LanguageConfiguration.CreateDefault());
+        services.AddSingleton(new ScoreConfiguration());
+        services.AddIhfRulesQuestionsHttpClient($"http://{reserved.LocalEndPoint}/graphql?marker=private-fixture");
+        var attempts = new Attempts();
+        services.Configure<HttpClientFactoryOptions>("IHFRulesQuestionsClient", options =>
+            options.HttpMessageHandlerBuilderActions.Add(builder => builder.AdditionalHandlers.Add(attempts)));
+        // Keep the registered policy, shortening the delays for deterministic controls.
+        services.PostConfigureAll<HttpStandardResilienceOptions>(options =>
+        {
+            options.Retry.UseJitter = false;
+            options.Retry.Delay = TimeSpan.FromMilliseconds(shortDeadline ? 3000 : 50);
+            options.CircuitBreaker.MinimumThroughput = 5;
+            if (shortDeadline)
+            {
+                options.AttemptTimeout.Timeout = TimeSpan.FromSeconds(1);
+                options.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(2);
+            }
+        });
+        services.AddScoped<IIhfRulesQuestionsService, IhfRulesQuestionsService>();
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var client = scope.ServiceProvider.GetRequiredService<IIhfRulesQuestionsService>();
+        var counters = new AsyncLocal<List<string>?> { Value = [] };
+        using var listener = Listen(counters);
+        var score = Record.ExceptionAsync(() => client.CalculateScoreAsync(["q"], ["a"], ct));
+        var read = Record.ExceptionAsync(() => client.GetRandomQuestionIdsAsync(1, ct));
+        var failures = await Task.WhenAll(score.AsTask(), read.AsTask());
+
+        Assert.Equal(1, attempts.Scores);
+        Assert.Equal(shortDeadline ? 1 : 4, attempts.Reads);
+        Assert.Equal(1, counters.Value.Count(s => s == "invocation"));
+        Assert.Equal(1, counters.Value.Count(s => s == "http_attempt"));
+        Assert.Equal(1, counters.Value.Count(s => s == "http_transport_error"));
+        if (shortDeadline)
+        {
+            Assert.True(failures[1] is Polly.Timeout.TimeoutRejectedException);
+        }
+        else
+        {
+            var blocked = await Record.ExceptionAsync(() => client.CalculateScoreAsync(["q"], ["a"], ct));
+            Assert.True(blocked is Polly.CircuitBreaker.BrokenCircuitException);
+            Assert.Equal(1, attempts.Scores);
+        }
+
+        // A separate healthy client proves the capture was active.
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        await using var control = builder.Build();
+        await control.StartAsync(ct);
+        await logs.VerifyAsync(provider, control.Urls.Single(), ct);
+        foreach (var failure in failures)
+        {
+            if (failure is Polly.Timeout.TimeoutRejectedException && shortDeadline)
+            {
+                Assert.False(BankLogs.HasMarker(failure.ToString()));
+                continue;
+            }
+            Assert.True(failure is HttpRequestException { InnerException: null,
+                HttpRequestError: HttpRequestError.ConnectionError });
+            Assert.False(BankLogs.HasMarker(failure.ToString()));
+            await VerifyStoredFailureAsync(failure, ct);
+        }
+    }
+
+    private sealed class FailedAttempt(Exception failure) : IJobHandler
+    {
+        public Task HandleAsync(Job job, CancellationToken cancellationToken) => Task.FromException(failure);
+    }
+
+    private static async Task VerifyStoredFailureAsync(Exception failure, CancellationToken ct)
+    {
+        using var db = SqliteTestDatabase.Create();
+        await using var context = db.CreateContext();
+        var job = Job.CreateExpiration(Guid.NewGuid(), 1, 0, "{}");
+        job.MarkAsProcessing(TimeSpan.FromMinutes(1));
+        context.Jobs.Add(job);
+        await context.SaveChangesAsync(ct);
+        await using var services = new ServiceCollection()
+            .AddKeyedSingleton<IJobHandler>(JobType.RefTestExpiration, new FailedAttempt(failure))
+            .BuildServiceProvider();
+        var queue = new EfJobQueueStore(context, NullLogger<EfJobQueueStore>.Instance);
+        await BackgroundJobService.ProcessJobAsync(job, services, queue, NullLogger.Instance, 3, ct);
+        await using var check = db.CreateContext();
+        var saved = await check.Jobs.FindAsync([job.Id], ct);
+        Assert.NotNull(saved);
+        Assert.Equal(1, saved.Attempts);
+        Assert.False(string.IsNullOrEmpty(saved.ErrorMessage) || BankLogs.HasMarker(saved.ErrorMessage));
+    }
+
     private static BankLogs CaptureBankLogs(IServiceCollection services)
     {
         var logs = new BankLogs();
@@ -239,6 +366,10 @@ public sealed class ScoringTransportTests
 
         public ILogger CreateLogger(string categoryName) =>
             new Sink(this, categoryName.StartsWith("System.Net.Http.HttpClient.control.", StringComparison.Ordinal));
+
+        public static bool HasMarker(string text) =>
+            text.Contains("127.0.0.1") || text.Contains("/graphql") || text.Contains("/destination")
+            || text.Contains("private-fixture");
 
         public void Dispose() { }
 
@@ -274,10 +405,7 @@ public sealed class ScoringTransportTests
                 if (control || value is null) return;
                 if (value is IEnumerable<KeyValuePair<string, object?>> fields)
                     foreach (var field in fields) Inspect(field.Value);
-                var text = value.ToString() ?? string.Empty;
-                if (text.Contains("127.0.0.1") || text.Contains("/graphql") || text.Contains("/destination")
-                    || text.Contains("private-fixture"))
-                    probe._exposed = true;
+                if (HasMarker(value.ToString() ?? string.Empty)) probe._exposed = true;
             }
         }
     }
