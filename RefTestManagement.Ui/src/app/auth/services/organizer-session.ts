@@ -32,16 +32,13 @@ export class OrganizerSession {
   private grants: string[] = [];
   private cache?: InMemoryCache;
   private close?: () => void;
-  private reveal?: () => void;
 
-  mount(close: () => void, reveal: () => void) {
-    this.reveal = reveal;
+  mount(close: () => void) {
     this.close = close;
     if (!this.identity) close();
     return () => {
       if (this.close === close) {
         this.close = undefined;
-        this.reveal = undefined;
       }
     };
   }
@@ -91,8 +88,6 @@ export class OrganizerSession {
         else if (subject && !allowed) this.recovery.deny();
         void this.router.navigateByUrl('/', { replaceUrl: true });
       }
-    } else if (subject) {
-      this.reveal?.();
     }
     this.identity = subject;
     this.grants = grants;

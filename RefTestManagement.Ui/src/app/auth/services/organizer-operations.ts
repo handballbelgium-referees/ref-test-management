@@ -33,31 +33,50 @@ export class OrganizerOperations {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly auth = inject(Auth);
 
+  private suspended = false;
+
   constructor() {
     const detach = inject(OrganizerSession).mount(() => {
-      this.suspend();
+      this.hide();
       this.closed.set(true);
-    }, () => {
-      if (!this.closed() && !this.host.ownerDocument.hidden) {
-        this.host.hidden = false;
-        this.host.inert = false;
-      }
     });
-    inject(DestroyRef).onDestroy(detach);
+    if (this.host.ownerDocument.hidden) this.suspend();
+    inject(DestroyRef).onDestroy(() => {
+      detach();
+      this.auth.detachOrganizer();
+    });
   }
 
-  protected suspend() {
+  private hide() {
     this.host.hidden = true;
     this.host.inert = true;
   }
 
+  protected suspend() {
+    if (this.closed() || this.suspended) return;
+    this.hide();
+    this.suspended = true;
+    this.auth.suspendOrganizer();
+  }
+
   protected visibilityChanged() {
     if (this.host.ownerDocument.hidden) this.suspend();
-    else if (!this.closed()) this.auth.refreshPermissions();
+    else this.resume();
   }
 
   protected restore(event: Event) {
-    if (!(event instanceof PageTransitionEvent) || !event.persisted || this.closed()) return;
-    this.auth.refreshPermissions();
+    if (event instanceof PageTransitionEvent && event.persisted) this.resume();
+  }
+
+  private resume() {
+    if (this.closed() || !this.suspended || this.host.ownerDocument.hidden) return;
+    // pageshow and visibilitychange can describe the same return in either order.
+    this.suspended = false;
+    this.auth.restoreOrganizer(() => {
+      // Session.update permanently closes the view for a new subject or reduced access.
+      if (this.closed() || this.suspended || this.host.ownerDocument.hidden) return;
+      this.host.hidden = false;
+      this.host.inert = false;
+    });
   }
 }

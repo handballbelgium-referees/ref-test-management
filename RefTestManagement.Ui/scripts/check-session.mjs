@@ -40,7 +40,19 @@ async function open(t, path = '/ref-tests', locale = 'en') {
     if (url.pathname === '/Account/Session') {
       state.checks++;
       const user = { name: state.subject, sub: state.subject };
-      return route.fulfill({ status: state.status, json: { user, permissions: state.grants } });
+      const response = { status: state.status, json: { user, permissions: [...state.grants] } };
+      const held = state.hold;
+      if (held) {
+        state.hold = undefined;
+        held.started.resolve();
+        await held.release.promise;
+      }
+      try {
+        await route.fulfill(response);
+      } finally {
+        held?.done.resolve();
+      }
+      return;
     }
     if (url.pathname === '/graphql') {
       const op = req.postDataJSON();
@@ -116,6 +128,67 @@ test('reordered grants preserve the view and a restored page revalidates before 
   assert.equal(state.writes, 0);
 });
 
+function holdSession(t, state) {
+  const held = {
+    started: Promise.withResolvers(), release: Promise.withResolvers(), done: Promise.withResolvers(),
+  };
+  state.hold = held;
+  t.after(() => held.release.resolve());
+  return held;
+}
+
+async function transition(page, type) {
+  await page.evaluate(event => window.dispatchEvent(new PageTransitionEvent(event, { persisted: true })), type);
+}
+
+for (const order of ['older first', 'fresh first']) {
+  for (const change of ['switch', 'equal grants', 'revoked']) {
+    test('restore during a poll: ' + change + ', ' + order, { timeout: 25000 }, async t => {
+      const { page, state } = await open(t);
+      const old = holdSession(t, state);
+      await page.clock.fastForward(61000);
+      await old.started.promise;
+      await transition(page, 'pagehide');
+      await page.evaluate(() => {
+        window.exposed = false;
+        const host = document.querySelector('app-organizer');
+        const inspect = () => {
+          if (host.isConnected && (!host.hidden || !host.inert)) window.exposed = true;
+        };
+        inspect();
+        new MutationObserver(inspect).observe(host, { attributes: true });
+        requestAnimationFrame(function frame() {
+          inspect();
+          if (host.isConnected) requestAnimationFrame(frame);
+        });
+      });
+      if (change !== 'revoked') state.subject = 'BetaViewer';
+      if (change !== 'equal grants') state.grants = [];
+      const fresh = holdSession(t, state);
+      const request = page.waitForRequest('**/Account/Session');
+      await transition(page, 'pageshow');
+      await request;
+      await fresh.started.promise;
+      if (order === 'older first') {
+        old.release.resolve();
+        await old.done.promise;
+      }
+      assert.equal(await page.locator('app-organizer').isVisible(), false);
+      fresh.release.resolve();
+      await page.locator('app-home').waitFor();
+      old.release.resolve();
+      await old.done.promise;
+      await page.clock.fastForward(100);
+      assert.equal(await page.evaluate(() => window.exposed), false);
+      assert.equal(await page.locator('app-organizer').count(), 0);
+      assert.doesNotMatch(await page.locator('body').innerText(), /Synthetic Record|fixture@example/);
+      assert.equal(state.checks, 3);
+      assert.equal(state.lists, 1);
+      assert.equal(state.writes, 0);
+    });
+  }
+}
+
 async function interrupt(page, state, status) {
   state.status = status;
   await Promise.all([page.waitForResponse('**/Account/Session'), page.clock.fastForward(61000)]);
@@ -180,3 +253,81 @@ for (const scenario of ['denied', 'different account', 'revoked', 'cancel']) {
     assert.equal(new URL(page.url()).pathname, '/');
   });
 }
+
+test('fresh access preserves the same form through two suspensions and one resumed poll', { timeout: 25000 }, async t => {
+  const { page, state } = await open(t, '/ref-tests/create');
+  const field = page.locator('#title-autocomplete-input');
+  await field.fill('Draft fixture');
+  const original = await field.elementHandle();
+  state.grants.reverse();
+  for (let cycle = 0; cycle < 2; cycle++) {
+    await transition(page, 'pagehide');
+    const fresh = holdSession(t, state);
+    await transition(page, 'pageshow');
+    await fresh.started.promise;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    assert.equal(await original.isVisible(), false);
+    assert.equal(await page.locator('app-organizer').evaluate(host => host.inert), true);
+    fresh.release.resolve();
+    await field.waitFor();
+    assert.equal(await original.isVisible(), true);
+    assert.equal(await original.inputValue(), 'Draft fixture');
+  }
+  await Promise.all([page.waitForResponse('**/Account/Session'), page.clock.fastForward(61000)]);
+  assert.equal(state.checks, 4);
+  assert.equal(state.writes, 0);
+});
+
+for (const status of [401, 403, 503]) {
+  test('restoring an organizer after HTTP ' + status + ' fails closed', async t => {
+    const { page, state } = await open(t);
+    await transition(page, 'pagehide');
+    state.status = status;
+    await transition(page, 'pageshow');
+    await page.locator('app-home').waitFor();
+    assert.equal(await page.locator('app-organizer').count(), 0);
+    assert.doesNotMatch(await page.locator('body').innerText(), /Synthetic Record|fixture@example/);
+    if (status === 503) {
+      state.status = 200;
+      await page.locator('main [role=alert] button').first().click();
+      await page.locator('app-organizer').waitFor();
+      await page.waitForLoadState('networkidle');
+    } else if (status === 403) {
+      await page.getByText('Access denied.', { exact: true }).waitFor();
+    } else {
+      await page.locator('app-home button').first().waitFor();
+    }
+    assert.equal(state.checks, status === 503 ? 3 : 2);
+    assert.equal(state.lists, status === 503 ? 2 : 1);
+    assert.equal(state.writes, 0);
+  });
+}
+
+for (const [label, remaining] of [['parent', [questions]], ['child', [detail]]]) {
+  test('restoring the questions page after losing the ' + label + ' grant', async t => {
+    const { page, state } = await open(t, '/ref-tests/' + id + '/questions');
+    const lists = state.lists;
+    await transition(page, 'pagehide');
+    state.grants = remaining;
+    await transition(page, 'pageshow');
+    await page.getByText('Access denied.', { exact: true }).waitFor();
+    assert.equal(await page.locator('app-organizer').count(), 0);
+    assert.equal(state.lists, lists);
+    assert.equal(state.writes, 0);
+  });
+}
+
+test('reduced access to an allowed page replaces the old view and reads fresh data', async t => {
+  const { page, state } = await open(t);
+  const old = await page.locator('app-organizer').elementHandle();
+  await transition(page, 'pagehide');
+  state.grants = [list];
+  const query = page.waitForResponse(response =>
+    response.url().endsWith('/graphql') && response.request().postDataJSON()?.operationName === 'GetRefTests');
+  await transition(page, 'pageshow');
+  await query;
+  await page.locator('app-organizer').waitFor();
+  assert.equal(await old.evaluate(el => el.isConnected), false);
+  assert.equal(state.lists, 2);
+  assert.equal(state.writes, 0);
+});

@@ -161,6 +161,95 @@ describe('Auth', () => {
     expect(auth.user()?.sub).toBe('one');
   });
 
+  it.each(['success', 'failure'])('ignores a retired poll %s and coalesces ticks during restore', outcome => {
+    authenticationResponses.push(of(true));
+    const auth = TestBed.inject(Auth);
+    const old = new Subject<unknown>();
+    userResponse = old;
+    auth.refreshPermissions();
+    auth.suspendOrganizer();
+    expect(old.observed).toBe(false);
+    auth.refreshPermissions();
+    const current = new Subject<unknown>();
+    userResponse = current;
+    const reveal = vi.fn();
+    auth.restoreOrganizer(reveal);
+    auth.refreshPermissions();
+    expect(get).toHaveBeenCalledTimes(4);
+    if (outcome === 'success') old.next({ sub: 'other', name: 'Old' });
+    else old.error({ status: 401 });
+    expect(auth.user()?.sub).toBe('one');
+    expect(reveal).not.toHaveBeenCalled();
+    current.next({ sub: 'one', name: 'Current' });
+    current.complete();
+    expect(reveal).toHaveBeenCalledTimes(1);
+    expect(auth.user()?.name).toBe('Current');
+    userResponse = of({ sub: 'one', name: 'Updated' });
+    auth.refreshPermissions();
+    expect(auth.user()?.name).toBe('Updated');
+    expect(reveal).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels the old deadline and limits the fresh check to ten seconds', async () => {
+    vi.useFakeTimers();
+    try {
+      authenticationResponses.push(of(true), of(true));
+      const auth = TestBed.inject(Auth);
+      userResponse = new Subject();
+      auth.refreshPermissions();
+      await vi.advanceTimersByTimeAsync(9000);
+      auth.suspendOrganizer();
+      const current = new Subject<unknown>();
+      const reveal = vi.fn();
+      userResponse = current;
+      auth.restoreOrganizer(reveal);
+      await vi.advanceTimersByTimeAsync(9999);
+      expect(auth.authenticationState().status).toBe('authenticated');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(auth.authenticationState().status).toBe('error');
+      expect(current.observed).toBe(false);
+      current.next({ sub: 'one', name: 'Late' });
+      expect(reveal).not.toHaveBeenCalled();
+      auth.refreshPermissions();
+      expect(get).toHaveBeenCalledTimes(4);
+      userResponse = of({ sub: 'one', name: 'New' });
+      auth.retryAuthenticationCheck();
+      expect(auth.user()?.name).toBe('New');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([[401, 'unauthenticated'], [403, 'denied'], [503, 'error']] as const)(
+    'does not reveal a suspended organizer after HTTP %s', (status, expected) => {
+      authenticationResponses.push(of(true));
+      const auth = TestBed.inject(Auth);
+      const reveal = vi.fn();
+      auth.suspendOrganizer();
+      userResponse = throwError(() => ({ status }));
+      auth.restoreOrganizer(reveal);
+      expect(reveal).not.toHaveBeenCalled();
+      expect(auth.authenticationState().status).toBe(expected);
+      expect(auth.user()).toBeNull();
+    });
+
+  it('cancels the pending restore before logging out', () => {
+    authenticationResponses.push(of(true));
+    const auth = TestBed.inject(Auth);
+    const current = new Subject<unknown>();
+    userResponse = current;
+    const reveal = vi.fn();
+    auth.suspendOrganizer();
+    auth.restoreOrganizer(reveal);
+    const location = { href: '' };
+    vi.stubGlobal('window', { location });
+    try {
+      auth.logout();
+    } finally { vi.unstubAllGlobals(); }
+    expect(location.href).toContain('/Account/Logout');
+    expect(current.observed).toBe(false);
+    current.next({ sub: 'one', name: 'Late' });
+    expect(reveal).not.toHaveBeenCalled();
+  });
+
   it('starts login once if the retry discovers that the session expired', () => {
     authenticationResponses.push(throwError(() => ({ status: 503 })), of(false));
     const auth = TestBed.inject(Auth);

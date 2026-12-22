@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { computed, inject, Service } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import {
-  catchError, exhaustMap, map, of, shareReplay, startWith, Subject, switchMap, tap, timeout,
+  catchError, EMPTY, exhaustMap, map, of, shareReplay, startWith, Subject, switchMap, tap, timeout,
 } from 'rxjs';
 import { OrganizerSession } from './organizer-session';
 import { User } from '../models/user';
@@ -20,6 +20,7 @@ export class Auth {
   private readonly recovery = inject(RecoveryDestination);
   private readonly retry = new Subject<void>();
   private readonly refresh = new Subject<void>();
+  private readonly lifecycle = new Subject<'suspended' | 'active' | { reveal: () => void }>();
   private readonly session = inject(OrganizerSession);
   private subject?: string;
 
@@ -38,6 +39,22 @@ export class Auth {
     );
   }
 
+  // Suspension cancels the HTTP subscription and its deadline before a stale snapshot
+  // can update the session. Only ordinary ticks within the same cycle are coalesced.
+  private readonly checks = this.lifecycle.pipe(
+    startWith('active' as const),
+    switchMap(mode => {
+      if (mode === 'suspended') return EMPTY;
+      const requests = mode === 'active' ? this.refresh : this.refresh.pipe(startWith(mode));
+      return requests.pipe(
+        exhaustMap(restore => this.snapshot().pipe(
+          timeout(checkBudget),
+          tap(() => restore?.reveal()),
+        )),
+      );
+    }),
+  );
+
   // Identity and grants form one snapshot. Neither can survive a failed check.
   readonly authenticationState$ = this.retry.pipe(
     startWith(undefined),
@@ -48,10 +65,8 @@ export class Auth {
       }),
       // Include the initial identity and permission reads in the same deadline.
       timeout(checkBudget),
-      switchMap(initial => initial.status !== 'authenticated' ? of(initial) : this.refresh.pipe(
-        exhaustMap(() => this.snapshot().pipe(timeout(checkBudget))),
-        startWith(initial),
-      )),
+      switchMap(initial => initial.status !== 'authenticated' ? of(initial) :
+        this.checks.pipe(startWith(initial))),
       catchError(error => of<AuthenticationState>({
         status: error?.status === 401 ? 'unauthenticated' : error?.status === 403 ? 'denied' : 'error',
       })),
@@ -79,6 +94,18 @@ export class Auth {
     return state.status === 'authenticated' ? state.user : null;
   });
 
+  suspendOrganizer(): void {
+    this.lifecycle.next('suspended');
+  }
+
+  restoreOrganizer(reveal: () => void): void {
+    this.lifecycle.next({ reveal });
+  }
+
+  detachOrganizer(): void {
+    this.lifecycle.next('active');
+  }
+
   refreshPermissions(): void {
     this.refresh.next();
   }
@@ -97,6 +124,7 @@ export class Auth {
   }
 
   logout(): void {
+    this.suspendOrganizer();
     this.session.update();
     this.recovery.clear();
     window.location.href = '/Account/Logout?returnUrl=' + encodeURIComponent('/');
