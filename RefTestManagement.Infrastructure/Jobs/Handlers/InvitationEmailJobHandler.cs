@@ -67,10 +67,7 @@ public sealed class InvitationEmailJobHandler(
         if (refTest.Token != RefTest.HashToken(token))
             throw new InvalidOperationException("Protected invitation token does not match the stored token hash.");
 
-        // The optimistic write competes with the edit. Never hold a transaction over I/O.
-        // Leave the reservation in place on an ambiguous provider exception.
-        refTest.ReserveMailDispatch(job.Id);
-        await context.SaveChangesWithRetryAsync(cancellationToken);
+        var dispatch = new MailDispatch(context, job, refTest);
         ServiceLoggerMessages.LogSendingInvitationEmail(logger, payload.RefTestId);
 
         var wasAccepted = await emailService.SendRefTestInvitationAsync(
@@ -80,16 +77,9 @@ public sealed class InvitationEmailJobHandler(
             token,
             refTest.NumberOfQuestions,
             refTest.MaxTimeInMinutes,
+            dispatch.ReserveAsync,
             cancellationToken);
-        refTest.ReleaseMailDispatch(job.Id);
-        if (!wasAccepted)
-        {
-            await context.SaveChangesWithRetryAsync(cancellationToken);
-            throw new EmailException(refTest.Email);
-        }
-
-        refTest.SendInvitation();
-        await EfJobQueueStore.CommitAcceptanceAsync(context, job, refTest.InvitationSentAt!.Value, cancellationToken);
+        if (!await dispatch.FinishAsync(wasAccepted, cancellationToken)) return;
 
         await subscriptionService.PublishInvitationSentAsync(
             refTest.Id,

@@ -374,19 +374,21 @@ public sealed class RefTestEmailMutationPersistenceTests
         public string? SentToken { get; private set; }
         public int SentCount { get; private set; }
 
-        public Task<bool> SendRefTestInvitationAsync(
+        public async Task<bool> SendRefTestInvitationAsync(
             Guid refTestId,
             string name,
             string email,
             string token,
             int numberOfQuestions,
             int maxTimeInMinutes,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken)
         {
+            if (!await finalDeliverabilityCheck(cancellationToken)) return false;
             SentRefTestId = refTestId;
             SentToken = token;
             SentCount++;
-            return Task.FromResult(true);
+            return true;
         }
 
         public Task<bool> SendRefTestResultsAsync(
@@ -403,6 +405,7 @@ public sealed class RefTestEmailMutationPersistenceTests
             List<string> wrongAnswerIds,
             List<Question> questionsWithCorrectAnswers,
             bool scheduleEmail,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task SendReportEmailAsync(

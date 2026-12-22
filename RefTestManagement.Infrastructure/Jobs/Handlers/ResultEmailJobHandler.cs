@@ -77,8 +77,7 @@ public sealed class ResultEmailJobHandler(
                 return;
             }
         }
-        refTest.ReserveMailDispatch(job.Id);
-        await context.SaveChangesWithRetryAsync(cancellationToken);
+        var dispatch = new MailDispatch(context, job, refTest);
         ServiceLoggerMessages.LogSendingResultEmail(logger, payload.RefTestId);
         var wasAccepted = await emailService.SendRefTestResultsAsync(
             payload.RefTestId,
@@ -94,19 +93,10 @@ public sealed class ResultEmailJobHandler(
             payload.WrongAnswerIds,
             questionsWithCorrectAnswers,
             scheduleEmail: false,
-            cancellationToken); // Already scheduled via the job system
-        refTest.ReleaseMailDispatch(job.Id);
-        if (!wasAccepted)
-        {
-            await context.SaveChangesWithRetryAsync(cancellationToken);
-            throw new EmailException(payload.Email);
-        }
+            dispatch.ReserveAsync,
+            cancellationToken);
+        if (!await dispatch.FinishAsync(wasAccepted, cancellationToken)) return;
 
-        // Mark the RefTest results as sent
-        refTest.SendResults();
-        await EfJobQueueStore.CommitAcceptanceAsync(context, job, refTest.ResultsSentAt!.Value, cancellationToken);
-
-        // Publish subscription event
         await subscriptionService.PublishResultSentAsync(
             refTest.Id,
             refTest.ResultsSentAt!.Value,

@@ -131,6 +131,7 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
             string token,
             int numberOfQuestions,
             int maxTimeInMinutes,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<bool> SendRefTestResultsAsync(
@@ -147,6 +148,7 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
             List<string> wrongAnswerIds,
             List<Question> questionsWithCorrectAnswers,
             bool scheduleEmail,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task SendReportEmailAsync(

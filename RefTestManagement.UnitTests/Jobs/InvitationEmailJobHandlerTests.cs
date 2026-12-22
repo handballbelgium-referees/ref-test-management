@@ -244,7 +244,7 @@ public sealed class InvitationEmailJobHandlerTests
         var handler = new InvitationEmailJobHandler(CreateEmailService(true), context,
             CreateSubscriptionService(), protection, NullLogger<InvitationEmailJobHandler>.Instance);
         await context.Database.ExecuteSqlRawAsync(
-            "CREATE TRIGGER reject_commit BEFORE UPDATE ON Jobs BEGIN SELECT RAISE(ABORT, 'fixture'); END;", ct);
+            "CREATE TRIGGER reject_commit BEFORE UPDATE ON Jobs WHEN NEW.Status = 'Completed' BEGIN SELECT RAISE(ABORT, 'fixture'); END;", ct);
         await Assert.ThrowsAsync<DbUpdateException>(() => handler.HandleAsync(job, ct));
         await context.SaveChangesAsync(ct);
 
@@ -383,7 +383,7 @@ public sealed class InvitationEmailJobHandlerTests
         Assert.NotNull(refTest.ProtectedInvitationToken);
     }
 
-    private static async Task<(RefTest RefTest, Job Job)> CreateInvitationJobAsync(
+    internal static async Task<(RefTest RefTest, Job Job)> CreateInvitationJobAsync(
         RefTestManagementContext context,
         RefTestInvitationTokenProtection tokenProtection,
         CancellationToken cancellationToken)
@@ -441,11 +441,18 @@ public sealed class InvitationEmailJobHandlerTests
             if (targetMethod?.Name != nameof(IEmailService.SendRefTestInvitationAsync))
                 throw new NotSupportedException();
 
+            return SendAsync(args!);
+        }
+
+        private async Task<bool> SendAsync(object?[] args)
+        {
+            var check = (Func<CancellationToken, Task<bool>>)args[^2]!;
+            if (!await check((CancellationToken)args[^1]!)) return false;
             Recipients.Add((string)args![2]!);
             if (Failure is not null)
                 throw Failure;
 
-            return Task.FromResult(WasAccepted);
+            return WasAccepted;
         }
     }
 

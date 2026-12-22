@@ -119,7 +119,7 @@ public sealed class ResultEmailJobHandlerTests
         var (_, job) = await CreateResultJobAsync(context, ct);
         var handler = CreateHandler(context, true);
         await context.Database.ExecuteSqlRawAsync(
-            "CREATE TRIGGER reject_commit BEFORE UPDATE ON Jobs BEGIN SELECT RAISE(ABORT, 'fixture'); END;", ct);
+            "CREATE TRIGGER reject_commit BEFORE UPDATE ON Jobs WHEN NEW.Status = 'Completed' BEGIN SELECT RAISE(ABORT, 'fixture'); END;", ct);
         await Assert.ThrowsAsync<DbUpdateException>(() => handler.HandleAsync(job, ct));
         await context.SaveChangesAsync(ct);
 
@@ -203,7 +203,7 @@ public sealed class ResultEmailJobHandlerTests
             NullLogger<ResultEmailJobHandler>.Instance);
     }
 
-    private static async Task<(RefTest RefTest, Job Job)> CreateResultJobAsync(
+    internal static async Task<(RefTest RefTest, Job Job)> CreateResultJobAsync(
         RefTestManagementContext context,
         CancellationToken cancellationToken, int originalDelay = 0)
     {
@@ -243,10 +243,17 @@ public sealed class ResultEmailJobHandlerTests
             if (targetMethod?.Name != nameof(IEmailService.SendRefTestResultsAsync))
                 throw new NotSupportedException();
 
+            return SendAsync(args!);
+        }
+
+        private async Task<bool> SendAsync(object?[] args)
+        {
+            var check = (Func<CancellationToken, Task<bool>>)args[^2]!;
+            if (!await check((CancellationToken)args[^1]!)) return false;
             if (Failure is not null)
                 throw Failure;
 
-            return Task.FromResult(WasAccepted);
+            return WasAccepted;
         }
     }
 
