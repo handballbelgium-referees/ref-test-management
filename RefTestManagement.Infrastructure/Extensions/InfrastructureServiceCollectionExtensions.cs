@@ -140,6 +140,9 @@ public static class InfrastructureServiceCollectionExtensions
                             : shouldRetry(args);
                     });
                     clientBuilder.AddHttpMessageHandler<ScoringAttemptHandler>();
+                    // Factory request logs include the bank address. Retain the safe scoring
+                    // counters and leave logging for unrelated clients unchanged.
+                    clientBuilder.RemoveAllLoggers();
                 });
 
         return services;

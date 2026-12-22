@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Logging;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
@@ -15,6 +16,7 @@ public sealed class ScoringTransportTests
 {
     private const int LostReply = 0;
     private const int NoReply = -1;
+    private const int CallerCancelled = -2;
 
     [Theory]
     [InlineData(301)]
@@ -67,15 +69,15 @@ public sealed class ScoringTransportTests
             });
             await bank.StartAsync(ct);
             var services = new ServiceCollection();
-            services.AddLogging();
+            var logs = CaptureBankLogs(services);
             services.AddSingleton(LanguageConfiguration.CreateDefault());
             services.AddSingleton(new ScoreConfiguration());
-            services.AddIhfRulesQuestionsHttpClient(bank.Urls.Single() + "/graphql");
+            services.AddIhfRulesQuestionsHttpClient(bank.Urls.Single() + "/graphql?marker=private-fixture");
             services.AddScoped<IIhfRulesQuestionsService, IhfRulesQuestionsService>();
             await using var provider = services.BuildServiceProvider();
             await using var scope = provider.CreateAsyncScope();
             var client = scope.ServiceProvider.GetRequiredService<IIhfRulesQuestionsService>();
-            var error = await Record.ExceptionAsync(() => client.CalculateScoreAsync(["q"], ["a"], ct));
+            var error = await Record.ExceptionAsync(() => client.CalculateScoreAsync(["q"], ["private-fixture-answer"], ct));
             Assert.Equal(1, sourceHits);
             Assert.Equal(0, targetHits);
             Assert.IsType<ScoringRedirectException>(error);
@@ -83,6 +85,10 @@ public sealed class ScoringTransportTests
             Assert.DoesNotContain("127.0.0.1", error.Message);
             Assert.Equal(1, stages.Value.Count(value => value == "http_attempt"));
             Assert.Contains("http_3xx", stages.Value);
+            await Record.ExceptionAsync(() => client.GetRandomQuestionIdsAsync(1, ct));
+            Assert.Equal(2, sourceHits);
+            Assert.Equal(0, targetHits);
+            await logs.VerifyAsync(provider, bank.Urls.Single(), ct);
         }
     }
 
@@ -113,12 +119,14 @@ public sealed class ScoringTransportTests
     [Theory]
     [InlineData(LostReply)]
     [InlineData(NoReply)]
+    [InlineData(CallerCancelled)]
     [InlineData(429)]
     [InlineData(503)]
     [InlineData(200)]
     public async Task OneScoringInvocationMakesAtMostOneHttpAttempt(int firstStatus)
     {
         var ct = TestContext.Current.CancellationToken;
+        using var firstCall = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var sends = 0;
         var reads = 0;
         // Only count this test's async flow when the suite runs other scores in parallel.
@@ -151,7 +159,8 @@ public sealed class ScoringTransportTests
             }
             if (Interlocked.Increment(ref sends) == 1 && firstStatus != 200)
             {
-                if (firstStatus == NoReply)
+                if (firstStatus == CallerCancelled) firstCall.Cancel();
+                if (firstStatus is NoReply or CallerCancelled)
                     await Task.Delay(Timeout.InfiniteTimeSpan, request.HttpContext.RequestAborted);
                 if (firstStatus == LostReply)
                 {
@@ -174,23 +183,24 @@ public sealed class ScoringTransportTests
         });
         await bank.StartAsync(ct);
         var services = new ServiceCollection();
-        services.AddLogging();
+        var logs = CaptureBankLogs(services);
         services.AddSingleton(LanguageConfiguration.CreateDefault());
         services.AddSingleton(new ScoreConfiguration());
-        services.AddIhfRulesQuestionsHttpClient(bank.Urls.Single() + "/graphql");
+        services.AddIhfRulesQuestionsHttpClient(bank.Urls.Single() + "/graphql?marker=private-fixture");
         services.AddScoped<IIhfRulesQuestionsService, IhfRulesQuestionsService>();
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
         var client = scope.ServiceProvider.GetRequiredService<IIhfRulesQuestionsService>();
         // Interleave a transient question read with the scoring request on the same client.
         var read = firstStatus == 200 ? client.GetRandomQuestionIdsAsync(1, ct) : null;
-        var error = await Record.ExceptionAsync(() => client.CalculateScoreAsync(["q"], ["a"], ct));
+        var error = await Record.ExceptionAsync(() =>
+            client.CalculateScoreAsync(["q"], ["private-fixture-answer"], firstCall.Token));
         Assert.Equal(1, sends);
         if (firstStatus != 200) Assert.NotNull(error);
         else Assert.Null(error);
 
         // A later durable recovery is a new invocation and must still be able to score.
-        var score = await client.CalculateScoreAsync(["q"], ["a"], ct);
+        var score = await client.CalculateScoreAsync(["q"], ["private-fixture-answer"], ct);
         Assert.Equal(100, score.Percentage);
         Assert.InRange(sends, firstStatus == 200 ? 1 : 2, 2);
         if (read is not null)
@@ -204,9 +214,71 @@ public sealed class ScoringTransportTests
         {
             429 => "http_429",
             503 => "http_5xx",
-            NoReply => "http_cancelled_or_timeout",
+            NoReply or CallerCancelled => "http_cancelled_or_timeout",
             LostReply => "http_transport_error",
             _ => "http_2xx"
         }, counters.Value);
+        await logs.VerifyAsync(provider, bank.Urls.Single(), ct);
+    }
+
+    private static BankLogs CaptureBankLogs(IServiceCollection services)
+    {
+        var logs = new BankLogs();
+        services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Debug).AddProvider(logs));
+        services.Configure<HttpClientFactoryOptions>("IHFRulesQuestionsClient", options =>
+            options.HttpClientActions.Add(client => client.DefaultRequestHeaders.Add("X-Test", "private-fixture-header")));
+        services.AddHttpClient("control");
+        return logs;
+    }
+
+    // Retain only flags, never the address, headers, payload or exception text.
+    private sealed class BankLogs : ILoggerProvider
+    {
+        private volatile bool _exposed;
+        private volatile bool _control;
+
+        public ILogger CreateLogger(string categoryName) =>
+            new Sink(this, categoryName.StartsWith("System.Net.Http.HttpClient.control.", StringComparison.Ordinal));
+
+        public void Dispose() { }
+
+        public async Task VerifyAsync(IServiceProvider provider, string origin, CancellationToken ct)
+        {
+            using var control = provider.GetRequiredService<IHttpClientFactory>().CreateClient("control");
+            using var response = await control.GetAsync(origin + "/control", ct);
+            Assert.True(_control, "The unrelated client must still emit its HTTP events.");
+            Assert.False(_exposed, "Question-bank diagnostics included a private request marker.");
+        }
+
+        private sealed class Sink(BankLogs probe, bool control) : ILogger
+        {
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull
+            {
+                Inspect(state);
+                return null;
+            }
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
+                Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                if (control) probe._control = true;
+                Inspect(state);
+                Inspect(formatter(state, exception));
+                Inspect(exception);
+            }
+
+            private void Inspect(object? value)
+            {
+                if (control || value is null) return;
+                if (value is IEnumerable<KeyValuePair<string, object?>> fields)
+                    foreach (var field in fields) Inspect(field.Value);
+                var text = value.ToString() ?? string.Empty;
+                if (text.Contains("127.0.0.1") || text.Contains("/graphql") || text.Contains("/destination")
+                    || text.Contains("private-fixture"))
+                    probe._exposed = true;
+            }
+        }
     }
 }
