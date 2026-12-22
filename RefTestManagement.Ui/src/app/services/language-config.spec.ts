@@ -1,7 +1,7 @@
 import { DOCUMENT } from '@angular/common';
 import { TestBed } from '@angular/core/testing';
 import { TranslateService } from '@ngx-translate/core';
-import { firstValueFrom, Observable, of, Subject } from 'rxjs';
+import { firstValueFrom, NEVER, Observable, of, Subject, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GetEnabledLanguagesGQL } from '../../../graphql/generated';
 import { LanguageConfig } from './language-config';
@@ -60,6 +60,7 @@ describe('LanguageConfig', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     TestBed.resetTestingModule();
     localStorage.clear();
   });
@@ -106,5 +107,54 @@ describe('LanguageConfig', () => {
     languageChanges.next({ lang: 'fr' });
 
     expect(TestBed.inject(DOCUMENT).documentElement.lang).toBe('fr');
+  });
+
+  it('retries null data, a 503 and a hung request once for all startup subscribers', async () => {
+    vi.useFakeTimers();
+    const config = TestBed.inject(LanguageConfig);
+    const fetch = vi.mocked(TestBed.inject(GetEnabledLanguagesGQL).fetch);
+    fetch.mockReturnValueOnce(of({ data: { enabledLanguages: null } }) as unknown as ReturnType<typeof fetch>)
+      .mockReturnValueOnce(throwError(() => ({ status: 503 })))
+      .mockReturnValueOnce(NEVER);
+    const first = firstValueFrom(config.getAvailableLanguages());
+    const second = firstValueFrom(config.initializeLanguages());
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect((await first).map(l => l.code)).toEqual(['nl', 'fr']);
+    expect(await second).toBe('nl');
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(fetch).toHaveBeenCalledWith(expect.objectContaining({ fetchPolicy: 'no-cache' }));
+  });
+
+  it('bounds invalid startup responses and never caches an empty list', async () => {
+    vi.useFakeTimers();
+    enabledLanguageCodes = [];
+    const config = TestBed.inject(LanguageConfig);
+    const result = expect(firstValueFrom(config.getAvailableLanguages())).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await result;
+    expect(TestBed.inject(GetEnabledLanguagesGQL).fetch).toHaveBeenCalledTimes(4);
+    enabledLanguageCodes = ['de'];
+    expect(await firstValueFrom(config.initializeLanguages())).toBe('de');
+  });
+
+  it.each([401, 403, 400])('stops immediately for HTTP %s', async (status) => {
+    const fetch = vi.mocked(TestBed.inject(GetEnabledLanguagesGQL).fetch);
+    fetch.mockReturnValueOnce(throwError(() => ({ status })));
+    await expect(firstValueFrom(TestBed.inject(LanguageConfig).initializeLanguages())).rejects.toMatchObject({ status });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not retry a GraphQL authorization failure', async () => {
+    const fetch = vi.mocked(TestBed.inject(GetEnabledLanguagesGQL).fetch);
+    const error = { errors: [{ extensions: { code: 'AUTH_NOT_AUTHORIZED' } }] };
+    fetch.mockReturnValueOnce(throwError(() => error));
+    await expect(firstValueFrom(TestBed.inject(LanguageConfig).initializeLanguages())).rejects.toBe(error);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('propagates a missing translation catalog to the recovery screen', async () => {
+    translateService.use = () => throwError(() => new Error('Missing catalog'));
+    await expect(firstValueFrom(TestBed.inject(LanguageConfig).initializeLanguages()))
+      .rejects.toThrow('Missing catalog');
   });
 });

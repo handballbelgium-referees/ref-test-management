@@ -20,9 +20,9 @@ export class Auth {
     switchMap(() =>
       this._http.get<boolean>('/Account/IsAuthenticated').pipe(
         map(
-          (authenticated): AuthenticationState => ({
-            status: authenticated ? 'authenticated' : 'unauthenticated',
-          }),
+          (authenticated): AuthenticationState => typeof authenticated === 'boolean'
+            ? { status: authenticated ? 'authenticated' : 'unauthenticated' }
+            : { status: 'error' },
         ),
         catchError(() => of<AuthenticationState>({ status: 'error' })),
         startWith<AuthenticationState>({ status: 'checking' }),

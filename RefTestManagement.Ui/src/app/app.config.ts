@@ -137,7 +137,7 @@ export function createAppApolloCache(): InMemoryCache {
 
 /** Token lookup can enqueue expiration. Only ordinary reads and idempotent start may replay. */
 export function mayRetry(count: number, operation: Pick<ApolloLink.Operation, 'operationName' | 'query'>) {
-  if (count > 3 || operation.operationName === 'GetRefTestByToken') return false;
+  if (count > 3 || ['GetRefTestByToken', 'GetEnabledLanguages'].includes(operation.operationName ?? '')) return false;
   const definition = getMainDefinition(operation.query);
   return definition.kind === Kind.OPERATION_DEFINITION &&
     (definition.operation === OperationTypeNode.QUERY ||

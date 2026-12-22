@@ -84,4 +84,11 @@ describe('Auth', () => {
     expect(auth.isAuthenticated()).toBe(true);
     expect(auth.user()).toBeNull();
   });
+
+  it('does not trust an HTTP 200 response with a non-boolean body', () => {
+    authenticationResponses.push(of('false' as unknown as boolean));
+    const auth = TestBed.inject(Auth);
+    expect(auth.authenticationState()).toEqual({ status: 'error' });
+    expect(get).toHaveBeenCalledTimes(1);
+  });
 });

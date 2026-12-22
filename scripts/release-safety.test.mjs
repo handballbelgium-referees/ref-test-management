@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { monitor } from './beta-continuity.mjs';
 import { expectations, sample, verify } from './verify-beta.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -305,16 +306,22 @@ test('beta verifies the deployed candidate from a read-only job', () => {
   assert.ok(gate.needs.includes('deploy-testing'));
   assert.deepEqual(gate.permissions, { contents: 'read' });
   assert.equal(gate.steps[0].with.ref, '${{ needs.validate.outputs.validated-sha }}');
-  assert.equal(gate.steps.at(-1).run, 'node scripts/verify-beta.mjs');
-  assert.equal(gate.steps.at(-1).env.INDEX_SHA256, '${{ needs.build.outputs.index-sha256 }}');
+  assert.equal(gate.steps.at(-2).run, 'node scripts/verify-beta.mjs');
+  assert.match(gate.steps.at(-1).if, /deploy-testing.outputs.continuity != 'passed'/);
+  assert.match(gate.steps.at(-1).run, /exit 1/);
+  assert.equal(gate.steps.at(-2).env.INDEX_SHA256, '${{ needs.build.outputs.index-sha256 }}');
   assert.ok(jobs.build.outputs['index-sha256']);
   const deploy = jobs['deploy-testing'];
+  const monitor = deploy.steps.findIndex(step => step.run?.includes('beta-continuity.mjs'));
+  const upload = deploy.steps.findIndex(step => step.id === 'deploy');
+  assert.ok(monitor > 0 && monitor < upload && upload < deploy.steps.findIndex(step => step.id === 'continuity'));
+  assert.ok(deploy.outputs.continuity);
   const check = deploy.steps.findIndex(step => step.run === 'node scripts/verify-beta.mjs --preflight');
   const login = deploy.steps.findIndex(step => step.uses?.startsWith('azure/login@'));
   assert.ok(check > 0 && check < login && login < deploy.steps.findIndex(step => step.id === 'deploy'));
   assert.equal(deploy.steps[0].with.ref, gate.steps[0].with.ref);
   assert.equal(gate.environment, deploy.environment.name);
-  assert.equal(gate.steps.at(-1).env.VALIDATED_SHA, gate.steps[0].with.ref);
+  assert.equal(gate.steps.at(-2).env.VALIDATED_SHA, gate.steps[0].with.ref);
   assert.doesNotMatch(WORKFLOWS['beta-release'].source,
     /BETA_CONTROLLER_NAME|BETA_CONTROLLER_ADDRESS|BETA_CONTACT_EMAIL/);
 });
@@ -331,10 +338,14 @@ test('beta rejects stale builds, missing dependencies and null HTTP 200 configur
     return sample('sha', expected, async (url, options) => {
       const path = new URL(url).pathname;
       assert.equal(options.redirect, 'error');
+      if (path === '/graphql' && JSON.parse(options.body).query.startsWith('query GetEnabledLanguages')) {
+        return overrides.languages ?? Response.json({ data: { enabledLanguages: data.enabledLanguages } });
+      }
       if (path === '/graphql') assert.match(JSON.parse(options.body).query, /^query BetaReadiness/);
       else assert.equal(options.method, 'GET');
       const responses = {
         '/health/ready': Response.json({ revision: 'sha' }),
+        '/health/live': new Response(null),
         '/index.html': new Response('index'),
         '/Account/IsAuthenticated': Response.json(false),
         '/graphql': Response.json({ data }),
@@ -363,6 +374,12 @@ test('beta rejects stale builds, missing dependencies and null HTTP 200 configur
   await probe({ '/graphql': Response.json({ data: { ...data, enabledLanguages: ['nl', 'fr', 'en', 'de'] } }) });
   for (const bad of [
     { '/health/ready': new Response(null, { status: 503 }) },
+    { '/health/ready': new Response(JSON.stringify({ revision: 'sha' })) },
+    { '/health/live': new Response('<html>') },
+    { languages: Response.json({ data: { enabledLanguages: null } }) },
+    { languages: Response.json({ data: { enabledLanguages: [] } }) },
+    { languages: Response.json({ data: { enabledLanguages: data.enabledLanguages }, errors: [{}] }) },
+    { '/graphql': new Response(JSON.stringify({ data }), { headers: { 'content-type': 'text/html' } }) },
     { '/health/ready': Response.json({ revision: 'old' }) },
     { '/index.html': new Response('old') },
     { '/Account/IsAuthenticated': Response.json(true) },
@@ -460,4 +477,20 @@ test('beta expectations are independently reviewed, unambiguous and complete', (
   ]) assert.throws(() => expectations(settings, invalid));
   const approved = source.replace('70', '40').replace('30', '2');
   assert.equal(expectations(settings, approved).scoreConfiguration.passingPercentage, 40);
+});
+
+test('continuity distinguishes old service, interrupted service and cutover', async () => {
+  async function exercise(samples) {
+    let time = 0;
+    let calls = 0;
+    const passed = await monitor('new', () => calls > 0, async () => {
+      const value = samples[calls++] ?? 'old';
+      if (value === 'bad') throw new Error('interruption');
+      return value;
+    }, async delay => { time += delay; }, () => time);
+    return { passed, calls };
+  }
+  assert.deepEqual(await exercise(['old', 'old', 'new', 'new', 'new']), { passed: true, calls: 5 });
+  assert.deepEqual(await exercise(['old', 'new', 'bad', 'new', 'new', 'new']), { passed: false, calls: 6 });
+  assert.equal((await exercise(['old'])).passed, false);
 });

@@ -93,6 +93,16 @@ export function expectations(
 
 // A sample is read-only. Never print response bodies, redirect targets or exception messages.
 export async function sample(revision, indexHash, request = fetch, expected = expectations()) {
+  await probe(request, { revision, indexHash, expected });
+}
+
+// During replacement the old healthy revision may still serve requests. The release gate
+// always uses sample() and pins both revision and UI digest independently of this check.
+export async function servingRevision(request = fetch) {
+  return probe(request);
+}
+
+async function probe(request, candidate) {
   const signal = AbortSignal.timeout(12_000);
   const trace = randomUUID().replaceAll('-', '');
   let stage;
@@ -110,13 +120,26 @@ export async function sample(revision, indexHash, request = fetch, expected = ex
     return response;
   }
 
+  async function json(path, body) {
+    const response = await read(path, body);
+    if (!/^application\/(graphql-response\+)?json(?:;|$)/i.test(response.headers.get('content-type') ?? '')) {
+      throw new Error();
+    }
+    return response.json();
+  }
+
   try {
-    const ready = await (await read('/health/ready')).json();
-    if (ready?.revision !== revision) throw new Error();
+    const ready = await json('/health/ready');
+    if (candidate ? ready?.revision !== candidate.revision : !/^[a-f0-9]{40}$/.test(ready?.revision)) throw new Error();
+    if ((await (await read('/health/live')).text()) !== '') throw new Error();
+    const languages = await json('/graphql', JSON.stringify({ query: 'query GetEnabledLanguages { enabledLanguages }' }));
+    if (languages?.errors || !rules.enabledLanguages(languages?.data?.enabledLanguages)) throw new Error();
+    if (!candidate) return ready.revision;
+    const { indexHash, expected } = candidate;
     const index = await (await read('/index.html')).arrayBuffer();
     if (createHash('sha256').update(new Uint8Array(index)).digest('hex') !== indexHash) throw new Error();
-    if (await (await read('/Account/IsAuthenticated')).json() !== false) throw new Error();
-    const response = await (await read('/graphql', JSON.stringify({ query }))).json();
+    if (await json('/Account/IsAuthenticated') !== false) throw new Error();
+    const response = await json('/graphql', JSON.stringify({ query }));
     if (response?.errors || !response?.data) throw new Error();
     const mismatch = difference(response.data, expected);
     if (mismatch) {

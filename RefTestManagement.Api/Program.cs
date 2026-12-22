@@ -280,20 +280,7 @@ if (graphQlLimitsConfig.EnableRateLimiting)
     graphQlEndpoint.RequireRateLimiting(graphQlRateLimiterPolicy);
 }
 
-app.MapGet("/health/live", (HttpContext context) =>
-{
-    context.Response.Headers.CacheControl = "no-store";
-    return Results.Ok();
-}).AllowAnonymous();
-
-app.MapGet("/health/ready", async (HttpContext context, ApiReadiness readiness) =>
-{
-    context.Response.Headers.CacheControl = "no-store";
-    return await readiness.CheckAsync()
-        ? Results.Ok(new { revision = ApiReadiness.Revision })
-        : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-}).AllowAnonymous();
-
+ApiReadiness.MapRoutes(app);
 app.MapFallbackToFile("index.html");
 
 app.RunWithGraphQLCommands(args);

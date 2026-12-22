@@ -109,6 +109,21 @@ Readiness checks the migration history and any registered Redis connection. A re
 build revision. Dependency errors and pending migrations return 503. Probes share work for three seconds.
 Configure ingress to wait for readiness before routing. In split mode migrate before starting new processes.
 
+The testing workflow samples public readiness, empty liveness and the browser's standalone language
+query every ten seconds from before upload through three consecutive candidate responses. A valid
+previous revision can keep serving during replacement. A broken response, missing monitor result or
+failure to reach the candidate within five minutes after upload fails the continuity check, even if
+the later release probes pass. Inspect the deploy job's continuity log for UTC timestamps and traces.
+
+Configure App Service warmup and health checks to require a successful readiness response. Verify
+the origin and public route independently. Never rewrite service paths to the SPA or cache errors.
+Before switching instances verify schema compatibility, shared data protection and worker isolation.
+Drain incompatible consumers before cutover. If the plan cannot keep a healthy instance available,
+arrange an approved maintenance window and return 503 with Retry-After. A browser starting during
+transient failures makes up to four fresh language reads within 30 seconds. Exhaustion offers a
+localized manual reload without retrying a participant mutation. Exercise a cold and warm rollout,
+including an open browser and a cached client, before promotion.
+
 After Azure deploys, the read-only beta job checks the validated revision, exact index digest, anonymous
 session and public GraphQL configuration. It requires three successful samples 15 seconds apart within
 five minutes and checks once a minute for ten further minutes. A failed gate does not undo deployment.
