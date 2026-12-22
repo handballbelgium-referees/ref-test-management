@@ -21,7 +21,6 @@ type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }
 interface IExtendTimeData {
   id: string;
   additionalMinutes: number;
-  currentMaxTime: number;
 }
 
 @Component({
@@ -33,7 +32,6 @@ export class ExtendTimeDialog {
   protected readonly extendTimeModel = signal<IExtendTimeData>({
     id: '',
     additionalMinutes: 15,
-    currentMaxTime: 0,
   });
 
   protected readonly extendTimeForm = form(this.extendTimeModel, (schema) => {
@@ -52,12 +50,15 @@ export class ExtendTimeDialog {
   protected readonly confirm = output<ExtendRefTestTimeInput>();
   protected readonly cancel = output<void>();
 
-  protected readonly canSave = computed(() => {
-    return this.extendTimeForm().valid() && !this.loading();
-  });
+  protected readonly currentMaxTime = computed(() => this.initialData()?.maxTimeInMinutes);
+  protected readonly canSave = computed(() => this.newMaxTime() !== null && !this.loading());
 
   protected readonly newMaxTime = computed(() => {
-    return (this.initialData()?.maxTimeInMinutes ?? 0) + this.extendTimeModel().additionalMinutes;
+    const current = this.currentMaxTime();
+    const extra = this.extendTimeModel().additionalMinutes;
+    return current != null && this.extendTimeForm().valid() && Number.isInteger(extra)
+      ? current + extra
+      : null;
   });
 
   constructor() {
@@ -71,17 +72,16 @@ export class ExtendTimeDialog {
 
     effect(() => {
       const data = this.initialData();
-      if (!data) return;
+      if (!this.show() || !data) return;
       this.extendTimeModel.set({
         id: data.id,
         additionalMinutes: 15,
-        currentMaxTime: data.maxTimeInMinutes,
       });
     });
   }
 
   protected onConfirm(): void {
-    if (this.extendTimeForm().invalid()) {
+    if (!this.canSave()) {
       this.extendTimeForm().markAsTouched();
       return;
     }
