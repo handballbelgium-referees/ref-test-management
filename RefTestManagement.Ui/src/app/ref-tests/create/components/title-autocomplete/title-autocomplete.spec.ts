@@ -227,6 +227,121 @@ describe('TitleAutocomplete', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each([0, 299, 'before timer', 300, 301])('keeps one fresh first page on focus at %s', async timing => {
+    vi.useFakeTimers();
+    try {
+      const fixture = TestBed.createComponent(TitleAutocomplete);
+      const component = fixture.componentInstance;
+      fixture.detectChanges();
+      component['onSearchInput']({ target: { value: 'Training' } } as unknown as Event);
+      await vi.advanceTimersByTimeAsync(300);
+      const page = (key: string) => ({ loading: false, data: { refTestTitles: {
+        edges: [{ node: { id: key, value: 'Training ' + key } }],
+        pageInfo: { hasNextPage: true, endCursor: key },
+      } } });
+      results[0].next(page('old'));
+      fixture.detectChanges();
+      component['onRetryLoadMore']();
+      expect(fetchMore).toHaveBeenCalledOnce();
+      suspension.next(true);
+      const elapsed = typeof timing === 'number' ? timing : 300;
+      if (timing === 'before timer') setTimeout(() => component['onFocus'](), 300);
+      suspension.next(false);
+      await vi.advanceTimersByTimeAsync(elapsed);
+      if (timing !== 'before timer') component['onFocus']();
+      await vi.advanceTimersByTimeAsync(Math.max(0, 300 - elapsed));
+      expect(watch).toHaveBeenCalledTimes(2);
+      expect(watch).toHaveBeenLastCalledWith(expect.objectContaining({ fetchPolicy: 'network-only' }));
+      results[1].next({ ...page('cached'), loading: true });
+      fixture.detectChanges();
+      expect(component['suggestions']()).toEqual([]);
+      expect(component['hasNextPage']()).toBe(false);
+      component['onBlur']();
+      component['onFocus']();
+      await vi.advanceTimersByTimeAsync(450);
+      expect(watch).toHaveBeenCalledTimes(2);
+      results[1].next(page('fresh'));
+      fixture.detectChanges();
+      results[0].next(page('late'));
+      fixture.detectChanges();
+      expect(component['suggestions']().map(item => item.id)).toEqual(['fresh']);
+      component['onRetryLoadMore']();
+      expect(fetchMore).toHaveBeenLastCalledWith(expect.objectContaining({ variables: { after: 'fresh' } }));
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['before', 'after', 'blurred'])('restarts paging with an unsettled blur check and focus %s resume', async mode => {
+    vi.useFakeTimers();
+    try {
+      const fixture = TestBed.createComponent(TitleAutocomplete);
+      const component = fixture.componentInstance;
+      fixture.detectChanges();
+      component['onSearchInput']({ target: { value: 'Training' } } as unknown as Event);
+      await vi.advanceTimersByTimeAsync(300);
+      const page = (key: string) => ({ loading: false, data: { refTestTitles: {
+        edges: [{ node: { id: key, value: 'Training ' + key } }],
+        pageInfo: { hasNextPage: true, endCursor: key },
+      } } });
+      results[0].next(page('old'));
+      fixture.detectChanges();
+      component['onRetryLoadMore']();
+      component['onBlur']();
+      await vi.advanceTimersByTimeAsync(400);
+      expect(fetch).toHaveBeenCalledOnce();
+      suspension.next(true);
+      if (mode === 'before') component['onFocus']();
+      suspension.next(false);
+      if (mode === 'after') component['onFocus']();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(watch).toHaveBeenCalledTimes(2);
+      expect(fetch).toHaveBeenCalledOnce();
+      exactResults[0].next({ loading: false, data: { refTestTitles: {
+        edges: [], totalCount: 0, pageInfo: { hasNextPage: false },
+      } } });
+      results[1].next(page('fresh'));
+      fixture.detectChanges();
+      expect(component['selectedTitle']()).toBeNull();
+      expect(component['suggestions']().map(item => item.id)).toEqual(['fresh']);
+      expect(fetch).toHaveBeenCalledTimes(mode === 'blurred' ? 2 : 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps failed refreshes unavailable until an explicit fresh retry', async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = TestBed.createComponent(TitleAutocomplete);
+      fixture.detectChanges();
+      const component = fixture.componentInstance;
+      component['onSearchInput']({ target: { value: 'Trial' } } as unknown as Event);
+      await vi.advanceTimersByTimeAsync(300);
+      suspension.next(true);
+      suspension.next(false);
+      await vi.advanceTimersByTimeAsync(300);
+      results[1].error(new Error());
+      fixture.detectChanges();
+      component['onFocus']();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(watch).toHaveBeenCalledTimes(2);
+      expect(component['searchError']()).toBe(true);
+      component['onRetrySearch']();
+      component['onFocus']();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(watch).toHaveBeenCalledTimes(3);
+      expect(watch).toHaveBeenLastCalledWith(expect.objectContaining({ fetchPolicy: 'network-only' }));
+      component['onClear']();
+      results[2].next({ loading: false, data: { refTestTitles: { edges: [] } } });
+      fixture.detectChanges();
+      expect(component['searchSucceeded']()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('ignores a delayed blur after refocus and input during recovery', async () => {
     vi.useFakeTimers();
     try {

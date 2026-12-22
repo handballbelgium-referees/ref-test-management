@@ -81,6 +81,8 @@ export class TitleAutocomplete {
   private readonly _searchSubject = new Subject<{ term: string; fresh: boolean } | null>();
   private paused = false;
   private pendingSearch = false;
+  // Retain freshness through debounce, refocus and errors until a complete first page arrives.
+  private freshTerm: string | null = null;
   private resumeExact = false;
 
   private readonly _searchResult = toSignal(
@@ -102,6 +104,7 @@ export class TitleAutocomplete {
             order: { value: 'ASC' },
           },
           fetchPolicy: request.fresh ? 'network-only' : 'cache-first',
+          context: request.fresh ? { queryDeduplication: false } : undefined,
         });
 
         return this._queryRef.valueChanges.pipe(
@@ -121,6 +124,8 @@ export class TitleAutocomplete {
               endCursor: pageInfo?.endCursor ?? undefined,
               error: !!result.error || (!result.loading && (
                 !Array.isArray(result.data?.refTestTitles?.edges) ||
+                (request.fresh && (typeof pageInfo?.hasNextPage !== 'boolean' ||
+                  (pageInfo.hasNextPage && !pageInfo.endCursor))) ||
                 edges.some(edge => !edge?.node?.id || !edge.node.value)
               )),
             };
@@ -147,11 +152,14 @@ export class TitleAutocomplete {
 
   private search(fresh = false): void {
     this.cancelSearch();
+    const term = this.searchTerm().trim();
+    if (fresh) this.freshTerm = term;
     this.pendingSearch = true;
-    if (!this.paused) this._searchSubject.next({ term: this.searchTerm().trim(), fresh });
+    if (!this.paused) this._searchSubject.next({ term, fresh });
   }
 
   private cancelSearch(): void {
+    this.freshTerm = null;
     this.pendingSearch = false;
     this.resumeExact = false;
     this.detachWatch();
@@ -172,6 +180,19 @@ export class TitleAutocomplete {
       // Rebuild an interrupted page from the start instead of appending to stale rows.
       this.pendingSearch ||= this.loadingMore();
       if (this.resumeExact || this.pendingSearch) this.detachWatch();
+      if (this.pendingSearch) {
+        // Paging and an exact check can overlap after blur. Rebuild the page first.
+        // Resolve against its options only if the user has not refocused or changed the term.
+        if (this.resumeExact) this._pendingBlur.set(true);
+        this.resumeExact = false;
+        this.suggestions.set([]);
+        this.highlightedIndex.set(-1);
+        this.hasNextPage.set(false);
+        this._endCursor.set(undefined);
+        this.loadingMoreError.set(false);
+        this.searchSucceeded.set(false);
+        this.searching.set(true);
+      }
       return;
     }
 
@@ -222,6 +243,7 @@ export class TitleAutocomplete {
       }
       if (this._exactTitleLookupInProgress) return;
 
+      if (this.freshTerm === currentTerm && result.isSearching) return;
       if (result.error) {
         this.suggestions.set([]);
         this.searching.set(false);
@@ -233,6 +255,7 @@ export class TitleAutocomplete {
         return;
       }
 
+      if (!result.isSearching) this.freshTerm = null;
       const paging = untracked(this.loadingMore);
       if (paging && result.isSearching) return;
       if (paging) this.loadingMore.set(false);
@@ -284,6 +307,10 @@ export class TitleAutocomplete {
     clearTimeout(this.blurTimer);
     if (this._pendingBlur()) {
       this._pendingBlur.set(false);
+      if (this.resumeExact) {
+        this.resumeExact = false;
+        this.pendingSearch = true;
+      }
       if (this._exactTitleLookupInProgress) {
         this.cancelExactTitleLookup();
         this.searching.set(false);
@@ -291,7 +318,9 @@ export class TitleAutocomplete {
       }
     }
     this.isFocused.set(true);
-    if (this._exactTitleLookupErrorTerm === this.searchTerm().trim()) {
+    const term = this.searchTerm().trim();
+    if (this.paused || this.pendingSearch || this._exactTitleLookupInProgress) return;
+    if (this.freshTerm === term || this._exactTitleLookupErrorTerm === term) {
       this.showDropdown.set(true);
       return;
     }
@@ -300,6 +329,10 @@ export class TitleAutocomplete {
       this.showDropdown.set(true);
     }
 
+    if (this._queryRef && this.searchSucceeded()) {
+      this.showDropdown.set(this.suggestions().length > 0 || term.length > 0);
+      return;
+    }
     this.search();
   }
 
@@ -437,7 +470,7 @@ export class TitleAutocomplete {
     this.searchError.set(false);
     this.searchSucceeded.set(false);
     this.showDropdown.set(true);
-    this.search();
+    this.search(this.freshTerm === this.searchTerm().trim());
   }
 
   protected closeDropdown(): void {
@@ -595,7 +628,8 @@ export class TitleAutocomplete {
   }
 
   private loadMoreSuggestions(): void {
-    if (this.paused || !this._queryRef || this.loadingMore()) return;
+    if (this.paused || !this._queryRef || this.loadingMore() || this.freshTerm !== null ||
+        !this.hasNextPage() || !this._endCursor()) return;
 
     this.loadingMore.set(true);
     this.loadingMoreError.set(false);

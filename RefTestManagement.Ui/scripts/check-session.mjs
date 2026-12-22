@@ -1277,3 +1277,76 @@ test('returning to the same spelling cannot reuse an obsolete title check', asyn
   await dialog.waitFor({ state: 'hidden' });
   assert.deepEqual(state.lastInput.title, { id: 'current' });
 });
+
+for (const late of ['success', 'failure']) {
+  test('refocus during interrupted title page two ignores late ' + late, { timeout: 22000 }, async t => {
+    const { page, state } = await open(t, '/ref-tests/create');
+    const field = page.locator('#title-autocomplete-input');
+    const cursors = [];
+    let exact = 0;
+    const second = Promise.withResolvers();
+    const refreshing = Promise.withResolvers();
+    const releaseSecond = Promise.withResolvers();
+    const releaseFirst = Promise.withResolvers();
+    t.after(() => { releaseFirst.resolve(); releaseSecond.resolve(); });
+    await page.route('**/graphql', async route => {
+      const op = route.request().postDataJSON();
+      if (op.operationName !== 'GetRefTestTitles') return route.fallback();
+      if (op.variables.where?.value?.eq) {
+        exact++;
+        return route.fallback();
+      }
+      const after = op.variables.after ?? null;
+      const attempt = cursors.push(after);
+      if (after === 'old') {
+        second.resolve();
+        await releaseSecond.promise;
+        if (late === 'failure') return route.fulfill({ json: { errors: [{ message: 'Unavailable' }] } });
+      }
+      if (attempt === 3) {
+        refreshing.resolve();
+        await releaseFirst.promise;
+      }
+      const keys = attempt === 1 ? ['old'] : after === 'old' ? ['obsolete'] :
+        after === 'fresh' ? ['fresh', 'last'] : ['fresh'];
+      const edges = keys.map(key => ({
+        __typename: 'RefTestTitlesEdge', cursor: key,
+        node: { __typename: 'RefTestTitle', id: key, value: 'Training ' + key },
+      }));
+      return route.fulfill({ json: { data: { refTestTitles: {
+        __typename: 'RefTestTitlesConnection', edges, totalCount: 2,
+        pageInfo: { __typename: 'PageInfo', hasNextPage: !after, endCursor: keys.at(-1) },
+      } } } });
+    });
+    const options = page.locator('#title-autocomplete-options [role=option]');
+    const scroll = () => options.first().evaluate(el => el.parentElement.parentElement.dispatchEvent(new Event('scroll')));
+    await field.fill('Training');
+    await options.first().waitFor();
+    await scroll();
+    await second.promise;
+    await field.blur();
+    await transition(page, 'pagehide');
+    await transition(page, 'pageshow');
+    await field.focus();
+    await refreshing.promise;
+    assert.equal(await options.count(), 0);
+    await field.blur();
+    await field.focus();
+    if (late === 'failure') releaseSecond.resolve();
+    releaseFirst.resolve();
+    await options.first().waitFor();
+    assert.deepEqual(await options.allInnerTexts(), ['Training fresh']);
+    releaseSecond.resolve();
+    await scroll();
+    await options.nth(1).waitFor();
+    await scroll();
+    await page.waitForLoadState('networkidle');
+    assert.deepEqual(await options.allInnerTexts(), ['Training fresh', 'Training last']);
+    assert.deepEqual(cursors, [null, 'old', null, 'fresh']);
+    assert.equal(exact, 0);
+    assert.equal(state.writes, 0);
+    await field.press('Enter');
+    await page.waitForFunction(() => document.getElementById('title-autocomplete-input')?.value === 'Training fresh');
+    assert.equal(exact, 0);
+  });
+}
