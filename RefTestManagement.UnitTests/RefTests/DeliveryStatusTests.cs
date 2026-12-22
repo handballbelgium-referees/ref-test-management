@@ -49,6 +49,8 @@ public sealed class DeliveryStatusTests
     [Theory]
     [InlineData(JobStatus.Pending, false, "queued")]
     [InlineData(JobStatus.Processing, true, "processing")]
+    [InlineData(JobStatus.Cancelled, true, "unknown")]
+    [InlineData(JobStatus.Failed, true, "unknown")]
     [InlineData(JobStatus.Cancelled, false, "cancelled")]
     [InlineData(JobStatus.Failed, false, "failed")]
     [InlineData(JobStatus.Completed, false, "unknown")]

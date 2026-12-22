@@ -158,3 +158,8 @@ the address. An authorized operator must reconcile the accepted timestamp or
 confirmed rejection and clear only the matching reservation in one audited,
 version-checked transaction with the worker stopped. Never replay a send of
 unknown outcome. Do not copy recipient data or invitation links into logs.
+
+For both invitations and results, acceptance, reservation release and job
+completion commit together. A missed subscription event can be recovered by
+refreshing the organizer list or detail view. Check conflicting historical
+timestamps against the specific attempt before authorizing a new send.

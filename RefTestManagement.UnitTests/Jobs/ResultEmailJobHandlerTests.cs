@@ -73,6 +73,26 @@ public sealed class ResultEmailJobHandlerTests
     }
 
     [Fact]
+    public async Task FailedAcceptanceCommitKeepsReservationEvenAfterAnotherSave()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var context = database.CreateContext();
+        var (_, job) = await CreateResultJobAsync(context, ct);
+        var handler = CreateHandler(context, true);
+        await context.Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER reject_commit BEFORE UPDATE ON Jobs BEGIN SELECT RAISE(ABORT, 'fixture'); END;", ct);
+        await Assert.ThrowsAsync<DbUpdateException>(() => handler.HandleAsync(job, ct));
+        await context.SaveChangesAsync(ct);
+
+        await using var verify = database.CreateContext();
+        var test = await verify.RefTests.SingleAsync(ct);
+        Assert.Equal(job.Id, test.InvitationDispatchJobId);
+        Assert.Null(test.ResultsSentAt);
+        Assert.Equal(JobStatus.Pending, (await verify.Jobs.SingleAsync(ct)).Status);
+    }
+
+    [Fact]
     public async Task MarksResultsSentOnlyAfterProviderAcceptance()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -84,6 +104,15 @@ public sealed class ResultEmailJobHandlerTests
         await handler.HandleAsync(job, cancellationToken);
 
         Assert.NotNull(refTest.ResultsSentAt);
+        await using var verify = database.CreateContext();
+        var persisted = await verify.Jobs.SingleAsync(cancellationToken);
+        Assert.Equal(JobStatus.Completed, persisted.Status);
+        Assert.Equal(refTest.ResultsSentAt, persisted.CompletedAt);
+        Assert.Null((await verify.RefTests.SingleAsync(cancellationToken)).InvitationDispatchJobId);
+        var queueStore = new EfJobQueueStore(verify, NullLogger<EfJobQueueStore>.Instance);
+        Assert.Null(await queueStore.ClaimJobAsync(job.Id, 3, TimeSpan.FromMinutes(1), cancellationToken));
+        await handler.HandleAsync(job, cancellationToken);
+        Assert.Equal(JobStatus.Completed, job.Status);
     }
 
     [Fact]

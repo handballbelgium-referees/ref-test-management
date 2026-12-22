@@ -89,7 +89,7 @@ public sealed class InvitationEmailJobHandler(
         }
 
         refTest.SendInvitation();
-        await context.SaveChangesWithRetryAsync(cancellationToken);
+        await EfJobQueueStore.CommitAcceptanceAsync(context, job, refTest.InvitationSentAt!.Value, cancellationToken);
 
         await subscriptionService.PublishInvitationSentAsync(
             refTest.Id,

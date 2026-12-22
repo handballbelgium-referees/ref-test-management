@@ -503,3 +503,10 @@ Only the latest confirmed snapshot displays as saved. If the server has already
 closed the test, the participant sees the server result and a warning when the
 local selection differed. Keep the tab open during recovery. No offline answer
 or credential cache is created.
+
+### Delivery evidence
+
+Organizer delivery status reports provider acceptance only. A cancellation or
+failure that conflicts with a recorded acceptance is shown as unknown. A later
+cancelled resend retains its own status. Restrict reconciliation to authorized
+operators and keep provider responses, job payloads and addresses out of the API.

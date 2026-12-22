@@ -184,6 +184,28 @@ public sealed class InvitationEmailJobHandlerTests
     }
 
     [Fact]
+    public async Task FailedAcceptanceCommitKeepsReservationEvenAfterAnotherSave()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var context = database.CreateContext();
+        var protection = new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider());
+        var (_, job) = await CreateInvitationJobAsync(context, protection, ct);
+        var handler = new InvitationEmailJobHandler(CreateEmailService(true), context,
+            CreateSubscriptionService(), protection, NullLogger<InvitationEmailJobHandler>.Instance);
+        await context.Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER reject_commit BEFORE UPDATE ON Jobs BEGIN SELECT RAISE(ABORT, 'fixture'); END;", ct);
+        await Assert.ThrowsAsync<DbUpdateException>(() => handler.HandleAsync(job, ct));
+        await context.SaveChangesAsync(ct);
+
+        await using var verify = database.CreateContext();
+        var test = await verify.RefTests.SingleAsync(ct);
+        Assert.Equal(job.Id, test.InvitationDispatchJobId);
+        Assert.Null(test.InvitationSentAt);
+        Assert.Equal(JobStatus.Pending, (await verify.Jobs.SingleAsync(ct)).Status);
+    }
+
+    [Fact]
     public async Task MarksInvitationSentOnlyAfterProviderAcceptance()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -202,6 +224,15 @@ public sealed class InvitationEmailJobHandlerTests
         await handler.HandleAsync(job, ct);
 
         Assert.NotNull(refTest.InvitationSentAt);
+        await using var verify = database.CreateContext();
+        var persisted = await verify.Jobs.SingleAsync(ct);
+        Assert.Equal(JobStatus.Completed, persisted.Status);
+        Assert.Equal(refTest.InvitationSentAt, persisted.CompletedAt);
+        Assert.Null((await verify.RefTests.SingleAsync(ct)).InvitationDispatchJobId);
+        var queueStore = new EfJobQueueStore(verify, NullLogger<EfJobQueueStore>.Instance);
+        Assert.Null(await queueStore.ClaimJobAsync(job.Id, 3, TimeSpan.FromMinutes(1), ct));
+        await handler.HandleAsync(job, ct);
+        Assert.Equal(JobStatus.Completed, job.Status);
     }
 
     [Fact]

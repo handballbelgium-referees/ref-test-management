@@ -41,6 +41,7 @@ public static class DeliveryStatusDataLoader
     {
         JobStatus.Pending => "queued",
         JobStatus.Processing => "processing",
+        JobStatus.Cancelled or JobStatus.Failed when accepted => "unknown",
         JobStatus.Cancelled => "cancelled",
         JobStatus.Failed => "failed",
         JobStatus.Completed when accepted => "accepted",

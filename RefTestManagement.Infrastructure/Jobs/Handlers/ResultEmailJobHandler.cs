@@ -94,7 +94,7 @@ public sealed class ResultEmailJobHandler(
 
         // Mark the RefTest results as sent
         refTest.SendResults();
-        await context.SaveChangesWithRetryAsync(cancellationToken);
+        await EfJobQueueStore.CommitAcceptanceAsync(context, job, refTest.ResultsSentAt!.Value, cancellationToken);
 
         // Publish subscription event
         await subscriptionService.PublishResultSentAsync(
