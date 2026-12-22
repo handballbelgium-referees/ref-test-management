@@ -23,6 +23,8 @@
       autocomplete="off"
       role="combobox"
       aria-autocomplete="list"
+      [attr.aria-busy]="searching()"
+      [attr.aria-invalid]="searchError() || (!!searchTerm().trim() && !selectedTitle() && !searching())"
       aria-haspopup="listbox"
       [attr.aria-expanded]="
         showDropdown() &&

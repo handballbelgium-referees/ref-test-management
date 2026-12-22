@@ -10,6 +10,7 @@ import { TitleAutocomplete } from './title-autocomplete';
 interface ITitleSearchResult {
   data?: {
     refTestTitles?: {
+      totalCount?: number;
       edges?: Array<{ node?: { id?: string | null; value?: string | null } | null } | null> | null;
       pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } | null;
     } | null;
@@ -128,7 +129,7 @@ describe('TitleAutocomplete', () => {
           expect(fetch).toHaveBeenCalledTimes(2);
           exactResults[0].next(response);
           expect(component['selectedTitle']()).toBeNull();
-          exactResults[1].next({ loading: false, data: { refTestTitles: { edges: [] } } });
+          exactResults[1].next({ loading: false, data: { refTestTitles: { edges: [], totalCount: 0, pageInfo: { hasNextPage: false } } } });
           expect(component['selectedTitle']()?.name).toBe('Training');
         }
         if (['change', 'page', 'retry'].includes(mode)) {
@@ -164,6 +165,67 @@ describe('TitleAutocomplete', () => {
       }
     },
   );
+
+  it.each(['', 'Other', ' Training '])('invalidates synchronously on replacement %j', value => {
+    const fixture = TestBed.createComponent(TitleAutocomplete);
+    const component = fixture.componentInstance;
+    const original = { id: 'one', name: 'Training' };
+    fixture.componentRef.setInput('initialTitle', original);
+    fixture.detectChanges();
+    const emit = vi.fn();
+    component.selectTitle.subscribe(emit);
+    expect(component.matches(original)).toBe(true);
+    component['onSearchInput']({ target: { value } } as unknown as Event);
+    expect(emit).toHaveBeenCalledWith({ name: '' });
+    expect(component.matches(original)).toBe(false);
+    fixture.componentRef.setInput('initialTitle', null);
+    fixture.detectChanges();
+    expect(component['searchTerm']()).toBe(value);
+    component['onSearchInput']({ target: { value: 'Training' } } as unknown as Event);
+    expect(component.matches(original)).toBe(false);
+    component['onClear']();
+    expect(component['searchTerm']()).toBe('');
+    expect(component.matches(original)).toBe(false);
+  });
+
+  it.each([{}, { edges: [] }, { edges: [], totalCount: 1, pageInfo: { hasNextPage: false } }])(
+    'ignores obsolete exact results and refuses an incomplete no-match response %j', async connection => {
+    vi.useFakeTimers();
+    try {
+      const fixture = TestBed.createComponent(TitleAutocomplete);
+      const component = fixture.componentInstance;
+      fixture.detectChanges();
+      const emit = vi.fn();
+      component.selectTitle.subscribe(emit);
+      for (const term of ['A', 'B']) {
+        component['onSearchInput']({ target: { value: term } } as unknown as Event);
+        await vi.advanceTimersByTimeAsync(300);
+        results.at(-1)!.next({ loading: false, data: { refTestTitles: { edges: [] } } });
+        fixture.detectChanges();
+        component['onManualEntry']();
+      }
+      exactResults[0].next({ loading: false, data: { refTestTitles: { edges: [] } } });
+      exactResults[1].next({ loading: false, data: { refTestTitles: connection } });
+      expect(emit).not.toHaveBeenCalled();
+      expect(component['searchError']()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not turn a malformed suggestion into a proposed name', async () => {
+    const fixture = TestBed.createComponent(TitleAutocomplete);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component['onSearchInput']({ target: { value: 'Missing' } } as unknown as Event);
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledOnce());
+    results[0].next({ loading: false, data: { refTestTitles: { edges: [{ node: { value: 'Missing' } }] } } });
+    fixture.detectChanges();
+    expect(component['searchError']()).toBe(true);
+    expect(component['suggestions']()).toEqual([]);
+    component['onManualEntry']();
+    expect(fetch).not.toHaveBeenCalled();
+  });
 
   it('ignores a delayed blur after refocus and input during recovery', async () => {
     vi.useFakeTimers();
@@ -359,7 +421,7 @@ describe('TitleAutocomplete', () => {
     await vi.waitFor(() => expect(watch).toHaveBeenCalledTimes(2));
     results[1].next({
       loading: false,
-      data: { refTestTitles: { edges: [], pageInfo: { hasNextPage: false, endCursor: null } } },
+      data: { refTestTitles: { edges: [], totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null } } },
     });
     fixture.detectChanges();
     await fixture.whenStable();
@@ -370,7 +432,7 @@ describe('TitleAutocomplete', () => {
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
     exactResults[0].next({
       loading: false,
-      data: { refTestTitles: { edges: [], pageInfo: { hasNextPage: false, endCursor: null } } },
+      data: { refTestTitles: { edges: [], totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null } } },
     });
     fixture.detectChanges();
     await fixture.whenStable();
@@ -405,7 +467,7 @@ describe('TitleAutocomplete', () => {
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
     exactResults[0].next({
       loading: false,
-      data: { refTestTitles: { edges: [], pageInfo: { hasNextPage: false, endCursor: null } } },
+      data: { refTestTitles: { edges: [], totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null } } },
     });
     fixture.detectChanges();
     await fixture.whenStable();
@@ -431,6 +493,7 @@ describe('TitleAutocomplete', () => {
     await vi.waitFor(() =>
       expect(selected).toEqual([
         { name: 'New title' },
+        { name: '' },
         { id: 'existing-title', name: 'Existing title' },
       ]),
     );
@@ -471,7 +534,8 @@ describe('TitleAutocomplete', () => {
           where: { value: { eq: 'New title' } },
           order: { value: 'ASC' },
         },
-        fetchPolicy: 'network-only',
+        fetchPolicy: 'no-cache',
+        context: { queryDeduplication: false },
       }),
     );
 
@@ -578,7 +642,7 @@ describe('TitleAutocomplete', () => {
 
     exactResults[0].next({
       loading: false,
-      data: { refTestTitles: { edges: [], pageInfo: { hasNextPage: false, endCursor: null } } },
+      data: { refTestTitles: { edges: [], totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null } } },
     });
     fixture.detectChanges();
     await fixture.whenStable();

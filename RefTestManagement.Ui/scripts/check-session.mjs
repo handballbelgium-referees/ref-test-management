@@ -1141,3 +1141,139 @@ for (const config of [true, false]) {
     });
   }
 }
+
+for (const form of ['configuration', 'creation']) {
+  test('only a resolved title can be submitted from ' + form, { timeout: 24000 }, async t => {
+    const creating = form === 'creation';
+    const { page, state } = creating ? await open(t, '/ref-tests/create', 'en', { editing: true })
+      : await openEditor(t, true);
+    const field = page.locator('#title-autocomplete-input');
+    const save = creating ? page.locator('app-create-ref-tests button[type=submit]')
+      : page.getByRole('dialog').locator('button').last();
+    const held = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    t.after(() => held.resolve());
+    await page.route('**/graphql', async route => {
+      const op = route.request().postDataJSON();
+      if (op.operationName !== 'GetRefTestTitles') return route.fallback();
+      const term = op.variables.where?.value?.contains;
+      if (term === 'Pending') {
+        started.resolve();
+        await held.promise;
+      }
+      const edges = term ? [{ __typename: 'RefTestTitlesEdge', cursor: term,
+        node: { __typename: 'RefTestTitle', id: term, value: term } }] : [];
+      return route.fulfill({ json: { data: { refTestTitles: {
+        __typename: 'RefTestTitlesConnection', edges, totalCount: edges.length,
+        pageInfo: { __typename: 'PageInfo', hasNextPage: false, endCursor: null },
+      } } } });
+    });
+    const option = page.locator('#title-autocomplete-options [role=option]').first();
+    if (creating) {
+      await page.locator('app-cookie-banner button').first().click();
+      const fields = page.locator('app-ref-test-user-list-item input');
+      for (const [i, value] of ['Test', 'User', 'test@example.invalid'].entries()) await fields.nth(i).fill(value);
+      await field.fill('Alpha');
+      await option.click();
+    }
+    await save.click({ trial: true });
+    await field.fill('Pending');
+    await started.promise;
+    assert.ok(await save.isDisabled());
+    await field.press('Enter');
+    if (!creating) {
+      await refreshEditor(page, state);
+      assert.equal(await field.inputValue(), 'Pending');
+      assert.ok(await save.isDisabled());
+      await page.getByRole('button', { name: 'Discard edits and reload' }).click();
+      await page.waitForFunction(() => document.getElementById('title-autocomplete-input')?.value === 'Beta');
+    }
+    await field.press('ControlOrMeta+a');
+    await field.press('Backspace');
+    assert.equal(await field.inputValue(), '');
+    // Exercise the handler as well as waiting for the form to render its disabled state.
+    await save.dispatchEvent('click');
+    await page.waitForFunction(button => button.disabled, await save.elementHandle());
+    assert.equal(state.writes, 0);
+    await field.fill('Chosen');
+    held.resolve();
+    await option.waitFor();
+    assert.equal(await option.innerText(), 'Chosen');
+    assert.equal(state.writes, 0);
+    await field.press(creating ? 'Tab' : 'Enter');
+    assert.equal(await field.inputValue(), 'Chosen');
+    await save.click();
+    await page.waitForLoadState('networkidle');
+    assert.equal(state.writes, 1);
+    assert.deepEqual(state.lastInput.title, { id: 'Chosen' });
+  });
+}
+
+test('a proposed title needs a successful exact check and a separate save', async t => {
+  const { page, state, dialog, save } = await openEditor(t, true);
+  const title = dialog.locator('#title-autocomplete-input');
+  let checks = 0;
+  await page.route('**/graphql', route => {
+    const op = route.request().postDataJSON();
+    if (op.operationName === 'GetRefTestTitles' && op.variables.where?.value?.eq && ++checks === 1) {
+      return route.fulfill({ json: { errors: [{ message: 'Unavailable' }] } });
+    }
+    return route.fallback();
+  });
+  await title.fill('Proposal');
+  await dialog.locator('#title-autocomplete-empty-results').waitFor();
+  await title.press('Enter');
+  await dialog.locator('#title-autocomplete-error').waitFor();
+  assert.ok(await save.isDisabled());
+  await title.fill('Replacement');
+  await dialog.locator('#title-autocomplete-empty-results').waitFor();
+  await title.press('Enter');
+  await save.click({ trial: true });
+  assert.equal(checks, 2);
+  assert.equal(state.writes, 0);
+  await save.click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.deepEqual(state.lastInput.title, { name: 'Replacement' });
+  assert.equal(state.writes, 1);
+});
+
+test('returning to the same spelling cannot reuse an obsolete title check', async t => {
+  const { page, state, dialog, save } = await openEditor(t, true);
+  const title = dialog.locator('#title-autocomplete-input');
+  const held = Promise.withResolvers();
+  const first = Promise.withResolvers();
+  t.after(() => held.resolve());
+  let exact = 0;
+  await page.route('**/graphql', async route => {
+    const op = route.request().postDataJSON();
+    if (op.operationName !== 'GetRefTestTitles' || !op.variables.where?.value?.eq) return route.fallback();
+    if (++exact === 1) {
+      first.resolve();
+      await held.promise;
+      return route.fallback();
+    }
+    return route.fulfill({ json: { data: { refTestTitles: {
+      __typename: 'RefTestTitlesConnection', totalCount: 1,
+      edges: [{ __typename: 'RefTestTitlesEdge', cursor: 'current',
+        node: { __typename: 'RefTestTitle', id: 'current', value: 'Repeat' } }],
+      pageInfo: { __typename: 'PageInfo', hasNextPage: false, endCursor: null },
+    } } } });
+  });
+  const check = async () => {
+    await title.fill('Repeat');
+    await dialog.locator('#title-autocomplete-empty-results').waitFor();
+    await title.press('Enter');
+  };
+  await check();
+  await first.promise;
+  await title.fill('Other');
+  await check();
+  await save.click({ trial: true });
+  assert.equal(exact, 2);
+  held.resolve();
+  await page.waitForLoadState('networkidle');
+  assert.equal(state.writes, 0);
+  await save.click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.deepEqual(state.lastInput.title, { id: 'current' });
+});

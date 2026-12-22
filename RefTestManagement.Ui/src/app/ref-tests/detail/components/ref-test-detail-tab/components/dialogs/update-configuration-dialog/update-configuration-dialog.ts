@@ -1,6 +1,6 @@
 import { editBaseline, reconcile, type EditSnapshot as RefTest } from '../../../../../services/edit-baseline';
 import { durationError } from '../../../../../../shared/ref-test-duration';
-import { Component, computed, inject, input, output, signal } from '@angular/core';
+import { Component, computed, inject, input, output, signal, viewChild } from '@angular/core';
 import { disabled, form, FormField, min, required, validate } from '@angular/forms/signals';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import {
@@ -85,11 +85,17 @@ export class UpdateConfigurationDialog {
       !this.refreshing() && !this.failed();
   });
 
+  private readonly titleControl = viewChild(TitleAutocomplete);
+  protected readonly titleResolved = computed(() => {
+    const title = this.configurationModel().title;
+    return !!title?.name.trim() && (this.titleControl()?.matches(title) ?? true);
+  });
+
   protected readonly canSave = computed(() => {
     const count = this.mode() === 'specific' ? this.selectedQuestions().length :
       this.mode() === 'keep' ? this.initialData()?.numberOfQuestions : this.configurationModel().numberOfQuestions;
     const status = this.initialData()?.status;
-    return this.ready() && status !== 'IN_PROGRESS' && status !== 'COMPLETED' && !!count && Number.isInteger(count) && count > 0 && count <= 200 &&
+    return this.ready() && this.titleResolved() && status !== 'IN_PROGRESS' && status !== 'COMPLETED' && !!count && Number.isInteger(count) && count > 0 && count <= 200 &&
       this.configurationForm().valid();
   });
 

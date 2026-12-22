@@ -49,6 +49,12 @@ export class TitleAutocomplete {
   readonly initialTitle = input<{ id?: string; name: string } | null>(null);
   readonly selectTitle = output<{ id?: string; name: string }>();
 
+  matches(choice: { id?: string; name: string }): boolean {
+    const selected = this.selectedTitle();
+    return !!selected && selected.id === choice.id && selected.name === choice.name &&
+      this.searchTerm().trim() === choice.name.trim();
+  }
+
   protected readonly currentDate = new Date();
 
   protected readonly searchTerm = signal('');
@@ -113,7 +119,10 @@ export class TitleAutocomplete {
               isSearching: result.loading,
               hasNextPage: pageInfo?.hasNextPage ?? false,
               endCursor: pageInfo?.endCursor ?? undefined,
-              error: !!result.error || (!result.loading && !result.data?.refTestTitles),
+              error: !!result.error || (!result.loading && (
+                !Array.isArray(result.data?.refTestTitles?.edges) ||
+                edges.some(edge => !edge?.node?.id || !edge.node.value)
+              )),
             };
           }),
           catchError(() =>
@@ -187,10 +196,18 @@ export class TitleAutocomplete {
     // Initialize from initialTitle input
     effect(() => {
       const initial = this.initialTitle();
-      if (initial) {
+      // A null model is also the acknowledgement of uncommitted typing. Keep the text.
+      if (initial) untracked(() => {
+        if (this.matches(initial)) return;
+        clearTimeout(this.blurTimer);
+        this.cancelExactTitleLookup();
+        this.cancelSearch();
+        this._pendingBlur.set(false);
+        this.suggestions.set([]);
+        this.closeDropdown();
         this.searchTerm.set(initial.name);
         this.selectedTitle.set(initial);
-      }
+      });
     });
 
     effect(() => {
@@ -245,6 +262,11 @@ export class TitleAutocomplete {
     clearTimeout(this.blurTimer);
     const value = (event.target as HTMLInputElement).value;
     this.searchTerm.set(value);
+    const selection = this.selectedTitle();
+    if (selection && selection.name !== value) {
+      this.selectedTitle.set(null);
+      this.selectTitle.emit({ name: '' });
+    }
     this.search();
     this.highlightedIndex.set(-1);
     this.suggestions.set([]);
@@ -256,12 +278,6 @@ export class TitleAutocomplete {
     this._verifiedNoExactMatch.set(null);
     this._exactTitleLookupErrorTerm = null;
     this.cancelExactTitleLookup();
-
-    // Clear selection when user types - they're either searching or creating new
-    const currentSelection = this.selectedTitle();
-    if (currentSelection && currentSelection.name !== value) {
-      this.selectedTitle.set(null);
-    }
   }
 
   protected onFocus(): void {
@@ -356,6 +372,7 @@ export class TitleAutocomplete {
   }
 
   protected onSelectTitle(title: ITitle): void {
+    if (!title.id || !title.value) return;
     clearTimeout(this.blurTimer);
     const selected = { id: title.id, name: title.value };
     this._pendingBlur.set(false);
@@ -437,7 +454,9 @@ export class TitleAutocomplete {
     this._exactTitleLookupErrorTerm = null;
     this.cancelExactTitleLookup();
     this.searchTerm.set('');
-    this.searching.set(false);
+    this.searchSucceeded.set(false);
+    this.searchError.set(false);
+    this.closeDropdown();
     this.selectedTitle.set(null);
     this.suggestions.set([]);
     this.selectTitle.emit({ name: '' });
@@ -512,7 +531,9 @@ export class TitleAutocomplete {
           where: { value: { eq: term } },
           order: { value: 'ASC' },
         },
-        fetchPolicy: 'network-only',
+        // A later edit can return to the same spelling before the old check settles.
+        fetchPolicy: 'no-cache',
+        context: { queryDeduplication: false },
       })
       .pipe(takeUntilDestroyed(this._destroyRef))
       .subscribe({
@@ -521,7 +542,10 @@ export class TitleAutocomplete {
             return;
           }
           const connection = result.data?.refTestTitles;
-          if (result.error || !connection) {
+          if (result.error || !Array.isArray(connection?.edges) ||
+              connection.edges.some(edge => !edge?.node?.id || !edge.node.value) ||
+              (connection.edges.length === 0 &&
+                (connection.pageInfo?.hasNextPage !== false || connection.totalCount !== 0))) {
             this.showExactTitleLookupError();
             return;
           }
@@ -540,6 +564,10 @@ export class TitleAutocomplete {
             return;
           }
 
+          if (connection.edges.length) {
+            this.showExactTitleLookupError();
+            return;
+          }
           this._verifiedNoExactMatch.set(term);
           this.onManualEntry();
         },
