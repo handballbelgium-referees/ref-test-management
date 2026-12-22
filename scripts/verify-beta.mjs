@@ -92,79 +92,117 @@ export function expectations(
 }
 
 // A sample is read-only. Never print response bodies, redirect targets or exception messages.
-export async function sample(revision, indexHash, request = fetch, expected = expectations()) {
-  await probe(request, { revision, indexHash, expected });
+export async function sample(revision, indexHash, request = fetch, expected = expectations(), budget = 12_000) {
+  await probe(request, { revision, indexHash }, budget, expected);
 }
 
-// During replacement the old healthy revision may still serve requests. The release gate
-// always uses sample() and pins both revision and UI digest independently of this check.
-export async function servingRevision(request = fetch) {
-  return probe(request);
+export async function servingRevision(candidate, budget, request = fetch) {
+  return probe(request, candidate, budget);
 }
 
-async function probe(request, candidate) {
-  const signal = AbortSignal.timeout(12_000);
+const essentialKeys = [
+  'app.page_title', 'app.title', 'home.hero.title', 'home.hero.login', 'cookieBanner.accept',
+  'ref_test.page_title', 'common.retry', 'home.authenticationCheckFailed.title',
+  'home.authenticationCheckFailed.description',
+];
+
+async function probe(request, candidate, budget, expected) {
+  const cancel = new AbortController();
+  const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(budget)]);
   const trace = randomUUID().replaceAll('-', '');
-  let stage;
-  async function read(path, body) {
-    stage = path;
-    const response = await request(origin + path, {
-      method: body ? 'POST' : 'GET', body, redirect: 'error', signal,
-      headers: {
-        'cache-control': 'no-cache', traceparent: '00-' + trace + '-' + randomUUID().replaceAll('-', '').slice(0, 16) + '-01',
-        ...(body && { 'content-type': 'application/json', origin }),
-      },
-    });
-    stage += ' HTTP ' + response.status;
-    if (response.status !== 200) throw new Error();
-    return response;
+  function failure(stage) {
+    return new Error('Unhealthy beta sample at ' + stage + ' ' + new Date().toISOString() + ' (trace ' + trace + ')');
   }
 
-  async function json(path, body) {
-    const response = await read(path, body);
-    if (!/^application\/(graphql-response\+)?json(?:;|$)/i.test(response.headers.get('content-type') ?? '')) {
-      throw new Error();
+  async function read(path, check, body) {
+    let stage = path;
+    try {
+      const response = await request(origin + path, {
+        method: body ? 'POST' : 'GET', body, redirect: 'error', signal, cache: 'no-store',
+        headers: {
+          'cache-control': 'no-cache', traceparent: '00-' + trace + '-' + randomUUID().replaceAll('-', '').slice(0, 16) + '-01',
+          ...(body && { 'content-type': 'application/json', origin }),
+        },
+      });
+      stage += ' HTTP ' + response.status;
+      if (response.status !== 200 || response.redirected) throw new Error();
+      const value = await check(response, response.headers.get('content-type')?.split(';')[0].trim().toLowerCase());
+      signal.throwIfAborted();
+      return value;
+    } catch {
+      throw failure(stage);
     }
-    return response.json();
   }
+
+  const json = (path, body) => read(path, (response, type) => {
+    if (!['application/json', 'application/graphql-response+json'].includes(type)) throw new Error();
+    return response.json();
+  }, body);
 
   try {
     const ready = await json('/health/ready');
-    if (candidate ? ready?.revision !== candidate.revision : !/^[a-f0-9]{40}$/.test(ready?.revision)) throw new Error();
-    if ((await (await read('/health/live')).text()) !== '') throw new Error();
+    const revision = ready?.revision;
+    const isCandidate = revision === candidate.revision;
+    if (expected ? !isCandidate : !/^[a-f0-9]{40}$/.test(revision)) throw failure('/health/ready revision');
+    await read('/health/live', async response => {
+      if (await response.text() !== '') throw new Error();
+    });
     const languages = await json('/graphql', JSON.stringify({ query: 'query GetEnabledLanguages { enabledLanguages }' }));
-    if (languages?.errors || !rules.enabledLanguages(languages?.data?.enabledLanguages)) throw new Error();
-    if (!candidate) return ready.revision;
-    const { indexHash, expected } = candidate;
-    const index = await (await read('/index.html')).arrayBuffer();
-    if (createHash('sha256').update(new Uint8Array(index)).digest('hex') !== indexHash) throw new Error();
-    if (await json('/Account/IsAuthenticated') !== false) throw new Error();
-    const response = await json('/graphql', JSON.stringify({ query }));
-    if (response?.errors || !response?.data) throw new Error();
-    const mismatch = difference(response.data, expected);
-    if (mismatch) {
-      stage += ' field ' + mismatch;
-      throw new Error();
+    if (languages?.errors || !rules.enabledLanguages(languages?.data?.enabledLanguages)) throw failure('/graphql languages');
+    if (await json('/Account/IsAuthenticated') !== false) throw failure('/Account/IsAuthenticated');
+
+    const index = await read('/index.html', (response, type) => {
+      if (type !== 'text/html') throw new Error();
+      return response.arrayBuffer();
+    });
+    const indexHash = createHash('sha256').update(new Uint8Array(index)).digest('hex');
+    if (isCandidate && indexHash !== candidate.indexHash) throw failure('/index.html digest');
+    const html = new TextDecoder().decode(index);
+    // Only fetch the locally built entry point. Never follow a URL supplied by arbitrary HTML.
+    const main = html.match(/<script\b[^>]*\ssrc=["'](?:\.\/|\/)?(main[-.][\w-]+\.js)["']/i)?.[1];
+    if (!main || !/<app-root\b/i.test(html)) throw failure('/index.html shell');
+    await read('/' + main, async (response, type) => {
+      if (!['text/javascript', 'application/javascript'].includes(type)) throw new Error();
+      const code = (await response.text()).trim();
+      if (!code || code.startsWith('<')) throw new Error();
+    });
+
+    // A previous release can predate the language-switch error message.
+    const keys = isCandidate ? [...essentialKeys, 'app.language_failed', 'home.accessDenied'] : essentialKeys;
+    await Promise.all(['en', 'fr', 'nl', 'de'].map(async lang => {
+      const path = '/i18n/' + lang + '.json';
+      const catalog = await json(path);
+      for (const key of keys) {
+        const value = key.split('.').reduce((node, part) => node?.[part], catalog);
+        if (typeof value !== 'string' || !value.trim() || value === key) throw failure(path);
+      }
+    }));
+    if (expected) {
+      const response = await json('/graphql', JSON.stringify({ query }));
+      if (response?.errors || !response?.data) throw failure('/graphql');
+      const mismatch = difference(response.data, expected);
+      if (mismatch) throw failure('/graphql field ' + mismatch);
     }
-  } catch {
-    throw new Error('Unhealthy beta sample at ' + stage + ' ' + new Date().toISOString() + ' (trace ' + trace + ')');
+    return { revision, indexHash };
+  } finally {
+    cancel.abort();
   }
 }
 
-export async function verify(probe, wait = sleep, now = Date.now) {
+export async function verify(probe, wait = sleep, now = () => performance.now()) {
   const deadline = now() + 300_000;
   let consecutive = 0;
   while (consecutive < 3) {
     if (now() >= deadline) throw new Error('Beta readiness timed out');
     try {
-      await probe();
+      await probe(Math.max(1, Math.min(12_000, Math.ceil(deadline - now()))));
       consecutive++;
     } catch (failure) {
       console.warn(new Date().toISOString(), failure.message);
       consecutive = 0;
     }
     if (now() > deadline) throw new Error('Beta readiness timed out');
-    if (consecutive < 3) await wait(15_000);
+    if (consecutive < 3) await wait(Math.min(15_000, deadline - now()));
   }
   console.log('Three successful beta samples. Observing for ten minutes.');
   for (let minute = 1; minute <= 10; minute++) {
@@ -180,5 +218,5 @@ if (import.meta.main) {
   if (!/^[a-f0-9]{40}$/.test(VALIDATED_SHA) || !/^[a-f0-9]{64}$/.test(INDEX_SHA256)) {
     throw new Error('Missing validated deployment identifiers');
   }
-  await verify(() => sample(VALIDATED_SHA, INDEX_SHA256, fetch, expected));
+  await verify(budget => sample(VALIDATED_SHA, INDEX_SHA256, fetch, expected, budget));
 }

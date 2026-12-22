@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { monitor } from './beta-continuity.mjs';
-import { expectations, sample, verify } from './verify-beta.mjs';
+import { expectations, sample, servingRevision, verify } from './verify-beta.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -316,6 +316,11 @@ test('beta verifies the deployed candidate from a read-only job', () => {
   const upload = deploy.steps.findIndex(step => step.id === 'deploy');
   assert.ok(monitor > 0 && monitor < upload && upload < deploy.steps.findIndex(step => step.id === 'continuity'));
   assert.ok(deploy.outputs.continuity);
+  assert.equal(deploy.steps[monitor].env.INDEX_SHA256, gate.steps.at(-2).env.INDEX_SHA256);
+  const collect = deploy.steps.find(step => step.id === 'continuity');
+  assert.match(collect.run, /date \+%s%3N/);
+  assert.match(collect.run, /grep -qx passed/);
+  assert.match(collect.run, /status=failed/);
   const check = deploy.steps.findIndex(step => step.run === 'node scripts/verify-beta.mjs --preflight');
   const login = deploy.steps.findIndex(step => step.uses?.startsWith('azure/login@'));
   assert.ok(check > 0 && check < login && login < deploy.steps.findIndex(step => step.id === 'deploy'));
@@ -326,6 +331,18 @@ test('beta verifies the deployed candidate from a read-only job', () => {
     /BETA_CONTROLLER_NAME|BETA_CONTROLLER_ADDRESS|BETA_CONTACT_EMAIL/);
 });
 
+const shell = '<app-root></app-root><script src="main-fixture.js" type="module"></script>';
+const candidate = { revision: 'a'.repeat(40), indexHash: createHash('sha256').update(shell).digest('hex') };
+const previous = { revision: 'b'.repeat(40), indexHash: 'old-index' };
+function asset(path) {
+  if (path === '/index.html') return new Response(shell, { headers: { 'content-type': 'text/html' } });
+  if (path === '/main-fixture.js') return new Response('bootstrap()', { headers: { 'content-type': 'text/javascript' } });
+  if (/^\/i18n\/(en|nl|fr|de)\.json$/.test(path)) {
+    return new Response(readFileSync(join(ROOT, 'RefTestManagement.Ui/public', path)),
+      { headers: { 'content-type': 'application/json' } });
+  }
+}
+
 test('beta rejects stale builds, missing dependencies and null HTTP 200 configuration', async () => {
   const data = {
     enabledLanguages: ['en', 'fr', 'nl', 'de'], identityProvider: 'Keycloak',
@@ -333,7 +350,7 @@ test('beta rejects stale builds, missing dependencies and null HTTP 200 configur
     privacyNotice: { noticeVersion: '1', noticeEffectiveDate: '2026-01-01', retentionYears: 3,
       controllerName: 'Fixture', controllerAddress: 'Fixture', contactEmail: 'fixture@example.invalid' },
   };
-  const expected = createHash('sha256').update('index').digest('hex');
+  const expected = candidate.indexHash;
   function probe(overrides) {
     return sample('sha', expected, async (url, options) => {
       const path = new URL(url).pathname;
@@ -346,12 +363,11 @@ test('beta rejects stale builds, missing dependencies and null HTTP 200 configur
       const responses = {
         '/health/ready': Response.json({ revision: 'sha' }),
         '/health/live': new Response(null),
-        '/index.html': new Response('index'),
         '/Account/IsAuthenticated': Response.json(false),
         '/graphql': Response.json({ data }),
         ...overrides,
       };
-      return responses[path];
+      return responses[path] ?? asset(path);
     }, data);
   }
   await probe({});
@@ -483,14 +499,95 @@ test('continuity distinguishes old service, interrupted service and cutover', as
   async function exercise(samples) {
     let time = 0;
     let calls = 0;
-    const passed = await monitor('new', () => calls > 0, async () => {
-      const value = samples[calls++] ?? 'old';
+    const passed = await monitor(candidate, () => calls > 0 ? 1 : undefined, async () => {
+      const value = samples[calls++] ?? previous;
       if (value === 'bad') throw new Error('interruption');
       return value;
     }, async delay => { time += delay; }, () => time);
     return { passed, calls };
   }
-  assert.deepEqual(await exercise(['old', 'old', 'new', 'new', 'new']), { passed: true, calls: 5 });
-  assert.deepEqual(await exercise(['old', 'new', 'bad', 'new', 'new', 'new']), { passed: false, calls: 6 });
-  assert.equal((await exercise(['old'])).passed, false);
+  assert.deepEqual(await exercise([previous, previous, candidate, candidate, candidate]), { passed: true, calls: 5 });
+  assert.deepEqual(await exercise([previous, candidate, 'bad', candidate, candidate, candidate]), { passed: false, calls: 6 });
+  assert.deepEqual(await exercise(['bad']), { passed: false, calls: 1 });
+  assert.equal((await exercise([previous])).passed, false);
+  for (const invalid of [{ ...previous, indexHash: candidate.indexHash },
+    { ...candidate, indexHash: previous.indexHash }, { ...previous, revision: 'other' }]) {
+    assert.equal((await exercise([previous, invalid, candidate, candidate, candidate])).passed, false);
+  }
+});
+
+test('continuity deadline is measured from upload to completion, including delayed marker observation', async () => {
+  for (const finish of [299999, 300000, 300001, 302500]) {
+    let time = 0;
+    let remaining;
+    const result = await monitor(candidate, () => time >= 2000 ? 2000 : undefined,
+      async (_, budget) => {
+        if (time < 270000) return previous;
+        if (time === 290000) {
+          remaining = budget;
+          time = finish + 2000;
+        }
+        return candidate;
+      }, async delay => { time += delay; }, () => time);
+    assert.equal(remaining, 12000);
+    assert.equal(result, finish <= 300000);
+  }
+  for (const timestamp of [undefined, -1, NaN, 9999999]) {
+    let time = 0;
+    assert.equal(await monitor(candidate, () => time ? timestamp : undefined,
+      async () => candidate, async delay => { time += delay; }, () => time), false);
+    assert.ok(time <= 30 * 60_000);
+  }
+});
+
+test('public cutover probe rejects broken auth, scripts and every catalog even on the previous build', async () => {
+  const request = (revision, bad, replacement) => async (url, options) => {
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.redirect, 'error');
+    const path = new URL(url).pathname;
+    if (path === bad) return replacement;
+    if (path === '/health/ready') return Response.json({ revision });
+    if (path === '/health/live') return new Response(null);
+    if (path === '/Account/IsAuthenticated') return Response.json(false);
+    if (path === '/graphql') return Response.json({ data: { enabledLanguages: ['en', 'fr', 'nl', 'de'] } });
+    return asset(path);
+  };
+  for (const revision of [candidate.revision, previous.revision]) {
+    const run = (path, response) => servingRevision(candidate, 12000, request(revision, path, response));
+    assert.equal((await run()).revision, revision);
+    for (const path of ['/Account/IsAuthenticated', '/main-fixture.js', '/i18n/en.json',
+      '/i18n/nl.json', '/i18n/fr.json', '/i18n/de.json']) {
+      await assert.rejects(run(path, new Response('private', { status: 503 })), error =>
+        error.message.includes(path) && !error.message.includes('private'));
+    }
+    await assert.rejects(run('/Account/IsAuthenticated', Response.json('false')));
+    await assert.rejects(run('/main-fixture.js', new Response('<html>', { headers: { 'content-type': 'text/javascript' } })));
+    await assert.rejects(run('/i18n/fr.json', Response.json({ home: {} })));
+    await assert.rejects(run('/i18n/de.json', new Response('<html>')));
+    await assert.rejects(run('/main-fixture.js', new Response(null, { status: 307 })));
+    await assert.rejects(run('/index.html', new Response('<app-root></app-root><script src="//other.invalid/main-test.js"></script>',
+      { headers: { 'content-type': 'text/html' } })));
+  }
+
+  let time = 0;
+  let calls = 0;
+  const passed = await monitor(candidate, () => time ? 1000 : undefined, async (build, budget) => {
+    const interrupted = ++calls === 2;
+    return servingRevision(build, budget, request(candidate.revision,
+      interrupted ? '/Account/IsAuthenticated' : undefined, new Response(null, { status: 503 })));
+  }, async delay => { time += delay; }, () => time);
+  assert.equal(calls, 5);
+  assert.equal(passed, false);
+});
+
+test('sample timeout includes response body and aborts unfinished reads', async () => {
+  const keepAlive = setTimeout(() => {}, 1000);
+  try {
+    await assert.rejects(servingRevision(candidate, 15, async (_, { signal }) => ({
+      status: 200, headers: new Headers({ 'content-type': 'application/json' }),
+      json: () => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))),
+    })), /health\/ready/);
+  } finally {
+    clearTimeout(keepAlive);
+  }
 });

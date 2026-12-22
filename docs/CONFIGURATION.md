@@ -109,9 +109,12 @@ Readiness checks the migration history and any registered Redis connection. A re
 build revision. Dependency errors and pending migrations return 503. Probes share work for three seconds.
 Configure ingress to wait for readiness before routing. In split mode migrate before starting new processes.
 
-The testing workflow samples public readiness, empty liveness and the browser's standalone language
-query every ten seconds from before upload through three consecutive candidate responses. A valid
-previous revision can keep serving during replacement. A broken response, missing monitor result or
+Before Azure login the testing workflow requires a healthy baseline. Every ten seconds it checks
+public readiness, empty liveness, anonymous authentication, the standalone language query, the UI
+index and main script, and usable translations in all four catalogs. Only the baseline revision and
+index digest or the validated candidate pair may serve during replacement. Three consecutive
+candidate samples must finish within five minutes of the upload marker (30 minutes overall).
+Each sample has at most 12 seconds. Sampling can miss shorter outages. A broken response, missing monitor result or
 failure to reach the candidate within five minutes after upload fails the continuity check, even if
 the later release probes pass. Inspect the deploy job's continuity log for UTC timestamps and traces.
 

@@ -422,6 +422,7 @@ jobs:
       - name: Start public continuity sampling before deployment
         env:
           VALIDATED_SHA: ${{ needs.validate.outputs.validated-sha }}
+          INDEX_SHA256: ${{ needs.build.outputs.index-sha256 }}
         run: |
           node scripts/beta-continuity.mjs </dev/null >"$RUNNER_TEMP/beta-probes.log" 2>&1 &
           for attempt in {1..20}; do
@@ -449,7 +450,8 @@ jobs:
       - name: Collect continuity observations through cutover
         id: continuity
         run: |
-          touch "$RUNNER_TEMP/beta-uploaded"
+          date +%s%3N > "$RUNNER_TEMP/beta-uploaded.tmp"
+          mv "$RUNNER_TEMP/beta-uploaded.tmp" "$RUNNER_TEMP/beta-uploaded"
           for attempt in {1..170}; do
             if [[ -f "$RUNNER_TEMP/beta-result" ]]; then break; fi
             sleep 2
