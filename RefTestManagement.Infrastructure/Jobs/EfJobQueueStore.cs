@@ -124,6 +124,25 @@ public sealed class EfJobQueueStore(
         return await context.Jobs.FirstOrDefaultAsync(job => job.Id == jobId, cancellationToken);
     }
 
+    // The reservation release, provider timestamp and claim version must commit together.
+    internal static async Task CommitAcceptanceAsync(
+        RefTestManagementContext db, Job job, DateTime acceptedAt, CancellationToken ct)
+    {
+        job.MarkAsCompleted(acceptedAt);
+        try
+        {
+            await db.SaveChangesWithRetryAsync(ct);
+        }
+        catch
+        {
+            // The scope processes a batch. Never let a later save flush an uncertain release.
+            db.ChangeTracker.Clear();
+            if (await db.Jobs.AsNoTracking().AnyAsync(x => x.Id == job.Id && x.Status == JobStatus.Completed, ct))
+                return;
+            throw;
+        }
+    }
+
     public Task SaveChangesAsync(CancellationToken cancellationToken) =>
         context.SaveChangesWithRetryAsync(cancellationToken);
 

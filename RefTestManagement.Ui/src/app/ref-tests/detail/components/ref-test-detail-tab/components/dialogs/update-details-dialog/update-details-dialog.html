@@ -98,6 +98,21 @@
         </div>
       </div>
 
+      @if (changingAddress()) {
+        <div class="px-6 pb-3 text-sm">
+          <p role="status" class="mb-2">{{ 'ref_tests.detail.edit_participant.new_acceptance' | translate }}</p>
+          <p class="mb-2">{{ 'ref_tests.detail.edit_participant.legacy_review' | translate }}</p>
+          @if (initialData()?.invitationSent) {
+            <label>
+              <input #resendBox type="checkbox" [checked]="resend()" (change)="resend.set(resendBox.checked)" />
+              {{ 'ref_tests.detail.edit_participant.resend' | translate }}
+            </label>
+          } @else {
+            {{ 'ref_tests.detail.edit_participant.queued' | translate }}
+          }
+        </div>
+      }
+
       <!-- Footer -->
       <div class="px-6 py-4 border-t border-neutral-200 flex gap-3 justify-end">
         <button

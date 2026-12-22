@@ -15,7 +15,7 @@ public class RefTestAnonymizationTests
             firstName: "John",
             lastName: "Doe",
             email: "john.doe@example.com",
-            numberOfQuestions: 20,
+            numberOfQuestions: 2,
             maxTimeInMinutes: 30,
             questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false,

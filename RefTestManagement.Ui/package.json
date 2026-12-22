@@ -8,6 +8,7 @@
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
     "check:i18n": "node scripts/check-i18n.mjs",
+    "check:reflow": "node --test scripts/check-reflow.mjs",
     "codegen": "cross-env NODE_TLS_REJECT_UNAUTHORIZED=0 graphql-codegen"
   },
   "prettier": {
@@ -55,6 +56,7 @@
     "@tailwindcss/postcss": "~4.3.5",
     "cross-env": "~10.1.0",
     "jsdom": "~31.3.0",
+    "playwright-core": "1.62.1",
     "postcss": "~8.5.35",
     "sharp": "~0.35.6",
     "tailwindcss": "~4.3.5",

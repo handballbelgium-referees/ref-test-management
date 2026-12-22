@@ -27,7 +27,7 @@ public sealed class RefTestTitleResolutionTests
     }
 
     [Fact]
-    public async Task ResolveOrCreateAsync_CreatesTitleWhenNoCaseInsensitiveMatchExists()
+    public async Task ResolveOrCreateAsync_StagesTitleUntilTheAssessmentIsSaved()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         using var database = SqliteTestDatabase.Create();
@@ -39,6 +39,8 @@ public sealed class RefTestTitleResolutionTests
             cancellationToken);
 
         Assert.Equal("New season", resolvedTitle.Value);
+        Assert.Empty(await context.RefTestTitles.ToListAsync(cancellationToken));
+        await context.SaveChangesAsync(cancellationToken);
         Assert.Equal(1, await context.RefTestTitles.CountAsync(cancellationToken));
     }
 }

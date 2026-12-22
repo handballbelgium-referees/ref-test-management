@@ -75,7 +75,7 @@ The standard administrative `deleteRefTests` operation and the participant-facin
 
 These are bounded, deliberate limits rather than gaps, and are disclosed here so the picture is complete:
 
-- **A provider handoff already in progress may still deliver.** Privacy challenge and export handlers recheck persisted state immediately before provider submission; if erasure committed before that check, the provider call is skipped. Erasure concurrent with or after the final check can still race with submission because no database lock is held across network I/O. A provider-accepted message cannot be recalled.
+- **A provider handoff already in progress may still deliver.** Invitation and result handlers reserve the handoff after preparing the message and attachments. They check both the job claim and the RefTest version in the same write. Privacy challenge and export handlers also recheck persisted state immediately before submission. If erasure committed before the final check, the provider call is skipped. Erasure concurrent with or after the final check can still race with submission because no database lock is held across network I/O. A provider-accepted message cannot be recalled. If erasure cancels a reserved invitation or result, the job payload is cleared and the cancellation records a redacted provider outcome. Reconcile unknown outcomes with the provider. Never resend a cancelled job.
 - **Completed jobs keep other payload data briefly.** Erasure removes rejection text from related approval-decision payloads, including completed jobs, but leaves their remaining payload (which may include names, email, and score) for normal cleanup — 7 days for completed jobs, 30 for failed ones.
 - **Audit events lose personal data on the audit retention schedule, not on request.** Erasing or deleting a specific RefTest redacts *that* RefTest's audit trail immediately. For other events, the daily audit cleanup redacts the payload and actor identity once the event passes `AuditLogConfiguration.RetentionDays` (90 days by default), keeping only what happened and when. It also repairs residual rejection reasons on aged `RefTestRejected` events in bounded batches, even if `RedactedAt` was already stamped or the related RefTest was deleted; it changes the event payload without resetting existing archive or redaction metadata.
 - **Application logs.** Logs no longer record participant names, email addresses, invitation tokens, test URLs, or scores; records are identified by their RefTest id, and recipient addresses are masked. Logs written before this change may still contain personal data and are subject to the hosting provider's own retention, not the application's.
@@ -196,3 +196,31 @@ For controller-owned operational evidence that sits outside application source c
 - [GDPR Record of Processing Activities (RoPA)](./GDPR-ROPA.md)
 - [GDPR Legal Basis Record](./GDPR-LEGAL-BASIS-RECORD.md)
 - [GDPR DSAR Operating Procedure](./GDPR-DSAR-PROCEDURE.md)
+
+### Short-lived operation receipts
+
+The API stores digests of the actor-scoped operation key and request, plus
+record identifiers, failed item positions or aggregate outcomes for replay.
+It does not store raw headers, request bodies, addresses, answers or links
+in these receipts. Restrict access as pseudonymous operational data. The
+worker sweeps hourly after the 24-hour validity period and a one-hour buffer.
+For up to 24 hours the organizer tab retains the operation kind, random
+timestamped key and pseudonymous account digest in session storage. It
+clears confirmed entries and discards records on sign-out or account change.
+The key timestamp determines expiration. No request body, participant ID,
+credential or answer is stored for recovery. Do not log keys or query variables.
+
+### Recipient corrections
+
+Changing the normalized email address revokes existing invitations and sessions and
+clears the active notice version and acceptance time in the same save. The recipient
+must accept the current notice again, even for an address typo. Case, surrounding
+whitespace and name corrections leave acceptance intact. Historical audit events
+remain subject to normal retention. Create a separate assessment for a different
+person who shares the same mailbox.
+
+Before rollout, have an authorized operator compare pending invitations with the
+latest acceptance and subsequent address-change events in the restricted audit
+view. Hold dispatch for uncertain records until identity and fresh acceptance can
+be established. Retain only aggregate counts outside that view. No historical
+records are changed automatically.

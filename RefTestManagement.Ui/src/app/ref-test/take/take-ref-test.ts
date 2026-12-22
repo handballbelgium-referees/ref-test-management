@@ -1,5 +1,5 @@
 import { Location } from '@angular/common';
-import { Component, effect, inject, signal } from '@angular/core';
+import { Component, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, CanDeactivate, Router } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
@@ -98,8 +98,13 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
 
   constructor() {
     effect(() => {
-      const lang = this._translate.getCurrentLang();
-      this.store.currentLanguage.set(lang);
+      const lang = this.currentLanguage();
+      if (this.store.readOnly()) return;
+      untracked(() => {
+        if (this.store.currentLanguage() === lang) return;
+        this.store.currentLanguage.set(lang);
+        if (this.store.startTime()) this._facade.triggerSave();
+      });
     });
 
     effect(() => {
@@ -117,16 +122,7 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
 
       if (!start || completed || currentTick < 0) return;
 
-      this.store.updateRemainingTime();
-
-      // Auto-submit when timer reaches 0
-      if (
-        this.store.timeRemainingSeconds() === 0 &&
-        !this.store.completed() &&
-        this.store.beginAutoSubmit()
-      ) {
-        this._facade.submit();
-      }
+      this._facade.tick();
     });
   }
 
@@ -137,23 +133,31 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
   };
 
   selectAnswer(qId: string, aId: string) {
-    this.store.selectAnswer(qId, aId);
-    this._facade.triggerSave();
+    if (this.store.selectAnswer(qId, aId)) this._facade.triggerSave();
   }
 
   next() {
-    this.store.nextQuestion();
-    this._facade.triggerSave();
+    if (this.store.nextQuestion()) this._facade.triggerSave();
   }
 
   previous() {
-    this.store.previousQuestion();
-    this._facade.triggerSave();
+    if (this.store.previousQuestion()) this._facade.triggerSave();
   }
 
   goTo(index: number) {
-    this.store.goToQuestion(index);
-    this._facade.triggerSave();
+    if (this.store.goToQuestion(index)) this._facade.triggerSave();
+  }
+
+  retryQuestions(): void {
+    const token = this._token();
+    if (token && !this.store.loading()) this._facade.start(token);
+  }
+
+  retryTiming(): void { this._facade.syncTiming(); }
+
+  retrySave(): void {
+    if (this.store.readOnly() || this.store.timingUncertain()) this.retryTiming();
+    else this._facade.save();
   }
 
   submit() {

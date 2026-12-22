@@ -383,6 +383,14 @@ export class CreateRefTests {
       .map((q) => q.trim())
       .filter((q) => q.length > 0);
 
+    if (!Number.isInteger(formData.numberOfQuestions) || formData.numberOfQuestions > 200 ||
+        (specificQuestions.length > 0 && (formData.randomQuestionsForEachUser ||
+          specificQuestions.length !== formData.numberOfQuestions ||
+          new Set(specificQuestions).size !== specificQuestions.length))) {
+      this._bannerService.error(this._translate.instant('ref_tests.detail.edit_configuration.invalid_set'));
+      return;
+    }
+
     runMutation(
       this._createRefTestsGQL.mutate({
         variables: {

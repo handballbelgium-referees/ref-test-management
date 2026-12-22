@@ -47,6 +47,12 @@ public class RefTestType : ObjectType<RefTestDto>
         descriptor.Field(x => x.Email)
             .Description("Email of the user who started the RefTest")
             .Authorize(viewRefTests);
+        descriptor.Field("delivery")
+            .Type<ObjectType<DeliveryState>>()
+            .Authorize(viewRefTests)
+            .Resolve((ctx, ct) => ctx.DataLoader<DeliveryByIdDataLoader>()
+                .LoadAsync(ctx.Parent<RefTestDto>().Id, ct));
+
         descriptor.Field(x => x.InvitationSent)
             .Description("Indication of invitation was sent")
             .Authorize(viewRefTests);

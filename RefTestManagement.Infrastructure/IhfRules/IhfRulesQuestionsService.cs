@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Services;
@@ -36,12 +37,10 @@ public class IhfRulesQuestionsService(
         var questionDict = nodes
             .ToDictionary(x => x.Number, x => x.Id);
 
-        // Return question IDs in the same order as the input numbers
-        return
-        [
-            .. numbers.Where(questionDict.ContainsKey)
-                .Select(number => questionDict[number])
-        ];
+        // Preserve the requested order without silently dropping unresolved numbers.
+        if (numbers.Any(number => !questionDict.ContainsKey(number)))
+            throw new RefTestValidationException("One or more selected question numbers are unavailable.");
+        return [.. numbers.Select(number => questionDict[number])];
     }
 
     public async Task<List<Question>> GetQuestionsByIdAsync(IReadOnlyList<string> ids, bool includeNumber = false,
@@ -65,7 +64,9 @@ public class IhfRulesQuestionsService(
                 throw new Exception(result.Errors[0].Message);
             var nodes = result.Data?.QuestionsById.OfType<GetQuestionsById_QuestionsById_Question>();
 
-            // Convert nodes to dictionary for fast lookup
+            // Reject missing, extra and duplicate nodes before reordering to the assignment.
+            if (result.Data?.QuestionsById.Count != ids.Count)
+                throw new InvalidDataException("Unexpected question count.");
             var questionDict = nodes?.ToDictionary(x => x.Id, x =>
             {
                 var questionPhrases = x.Translations?.Deserialize<Dictionary<string, string>>() ??
@@ -98,12 +99,9 @@ public class IhfRulesQuestionsService(
                 };
             }) ?? new Dictionary<string, Question>();
 
-            // Return questions in the same order as the input IDs
-            return
-            [
-                .. ids.Where(questionDict.ContainsKey)
-                    .Select(id => questionDict[id])
-            ];
+            if (questionDict.Count != ids.Count || ids.Any(id => !questionDict.ContainsKey(id)))
+                throw new InvalidDataException("Question identity mismatch.");
+            return [.. ids.Select(id => questionDict[id])];
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -178,7 +176,15 @@ public class IhfRulesQuestionsService(
 
         var scoreData = result.Data.CalculateScore;
 
-        var percentage = ScorePercentage.Parse(scoreData.Percentage);
+        double percentage;
+        try
+        {
+            percentage = ScorePercentage.Parse(scoreData.Percentage);
+        }
+        catch (FormatException)
+        {
+            throw new RefTestValidationException("The question bank returned an invalid score percentage.");
+        }
 
         // Calculate a question-based score (number of fully correct questions)
         var questionScore = questionIds.Count(id => !scoreData.WrongQuestionsIds.Contains(id));

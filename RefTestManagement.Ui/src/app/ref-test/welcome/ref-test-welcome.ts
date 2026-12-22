@@ -95,7 +95,7 @@ export class RefTestWelcome {
       switchMap((token) =>
         this._getRefTestByTokenGQL
           .watch({
-            variables: { token },
+            variables: { token, timingOnly: true },
             fetchPolicy: 'cache-and-network',
           })
           .valueChanges.pipe(

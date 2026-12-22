@@ -370,6 +370,19 @@ Unsupported non-empty `EnabledLanguages` values cause the API to fail startup wi
 | `NegativeScore`            | Allow a negative score per question             | `false` |
 | `PenalizeGuessingStrategy` | Zero the question score if all answers selected | `false` |
 
+The API and expiry worker must use the same scoring settings. Both verify the returned
+points, question and answer IDs, and percentage against the answer key and submitted
+selections before completing an attempt. The bank counts correct options for the
+denominator. Only selected incorrect options belong in the wrong-answer list.
+A missed correct option makes its question incorrect and earns the configured
+`NotAnswered` value. The negative-score floor applies to each question separately.
+
+The percentage must be finite and match the ratio of points to correct options, either
+unrounded or formatted with two or three decimal places by the bank. If the bank
+returns an inconsistent score, the attempt and saved progress remain unchanged.
+Check the deployed bank contract and settings before retrying. No result notification
+is queued for a rejected response.
+
 ### ReportConfiguration
 
 | Key               | Description                                | Default |
@@ -656,3 +669,72 @@ either required App credential is missing, and there is no personal-access-token
 
 Do not create a `GH_PAT` repository secret or a personal access token for releases. Preserve the App's least-privilege permissions and keep the
 workflow action references SHA-pinned.
+
+### Pending test window
+
+Use the same RefTestExpirationConfiguration:ExpirationIfNotStarted on API and
+worker. The pending period starts at the later of activation (creation or
+approval) and scheduled opening, in UTC. A seven-day period opening on day
+10 expires at the same time on day 17. Starting at the opening is allowed,
+starting at expiry is not. Soft reset retains creation time, hard reset and
+revival refresh it. Review already expired future schedules with organizers
+before any revival. Existing scores and terminal states are not rewritten.
+
+### Mutation replay
+
+Forward the Idempotency-Key HTTP header unchanged on /graphql. Creation,
+extension, invitation, result and report mutations accept a key consisting of
+13 Unix millisecond digits, a dot and a new UUID per confirmed action. The
+client marks these requests with `?requireOperationKey=true`. Preserve the
+query string as well as the header so the API rejects a stripped key. Older
+clients without either retain legacy behavior.
+
+In the same tab, re-enter the original input and confirm recovery after a
+lost response. A batch marker only means processing started. Confirming
+the same input resumes outstanding targets. For unknown or expired outcomes,
+a closed tab, unavailable storage or a different login, check the records
+manually before confirming a separate action. A new key can repeat the effect.
+Do not start a parallel retry in another tab.
+Keys older than 24 hours or more than five minutes ahead are rejected.
+Deploy the AddOperationReceipts migration and API before the new client.
+A concurrent database conflict can require repeating the same keyed request
+after the first commit. A retry returns the prior outcome with current entity
+data, subject to current authorization. Mail batches resume by target.
+
+### Scheduled mail and changes to automation
+
+Drain old consumers before upgrading. Inventory pending and processing invitation and result jobs by ID and origin without copying payloads. New payloads record automatic or manual origin. Result jobs also carry the completion timestamp. Review untagged jobs before changing settings. An unidentifiable completion or a legacy job conflicting with disabled automation is held as a failed job for review. Check provider acceptance before authorizing a replacement.
+
+Turning automation off cancels outstanding automatic work. Explicit requests survive unless the recipient, token, consent or attempt changes. Invitations keep their opening time. The first automatic result schedule uses completion plus the delay then in effect, including zero. A first opt-in on a new unscheduled completion uses the current delay. Disabling and re-enabling preserves the original UTC due time, even after configuration changes. Overdue work is eligible on the next cycle. An explicit manual send can advance delivery. Both mail types share the dispatch reservation described in DEPLOYMENT.md. A provider handoff with an uncertain outcome requires reconciliation before editing or retrying.
+
+### Participant question integrity
+
+A start or resume reads the full assigned set before returning questions. Initial
+bank latency occurs before the clock starts. A changed attempt during the read
+requires a fresh lookup. The server rejects missing, substituted or repeated IDs,
+empty questions and answers, and invalid selections. The timing-only query does
+not fetch the bank. Retry a failed load without replacing the assignment.
+
+Participant and worker scoring both re-read the assignment with the server-only
+answer key. The IHF scoring service returns the number of correct answers in
+`total`, which can exceed the number of questions. Each assigned question must
+have a correct answer and the returned total must match the verified key.
+The service must honor the supplied IDs and use a consistent bank and language
+for reads and scoring. Verify this against the deployed provider before opening
+a cohort. The API has no immutable content version. Keep the question set stable
+through the cohort. Hold disputed attempts if the provider cannot meet this
+contract or content changes, even when the answer count is unchanged.
+
+On an interrupted resume or disputed result, use the authorized assessment view
+to record the affected attempt, failure window and any time adjustment. Keep
+answers, keys and credentials out of support logs. Reconcile time with the
+organizer before retrying. Do not manually issue a partial result.
+
+Rotating a link or correcting an address revokes the old credential even
+when an untagged invitation is held. Changing automation settings does not
+release that hold. Tagged manual requests retain their original schedule.
+
+Enabling invitations saves the preference even when the pending window has
+closed. At or after the configured cutoff it leaves credentials unchanged
+and queues no new invitation. The expiration sweep finalizes the record.
+The same window starts at the later of activation and scheduled opening.

@@ -1,6 +1,7 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Lifecycle;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
+using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
@@ -31,7 +32,7 @@ public sealed class RefTestQueriesTests
             "Ada",
             "Lovelace",
             "ada@example.org",
-            numberOfQuestions: 10,
+            numberOfQuestions: 2,
             maxTimeInMinutes: 30,
             questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false,
@@ -126,6 +127,7 @@ public sealed class RefTestQueriesTests
             token,
             context,
             sessionTokenService,
+            new PrivacyConfiguration { NoticeVersion = "v1" },
             ct);
         var queryResult = await RefTestQueries.GetRefTestByTokenAsync(
             session.SessionToken,

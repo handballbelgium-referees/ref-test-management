@@ -1,4 +1,5 @@
 using System.Reflection;
+using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -23,6 +24,19 @@ public class AuthorizationSchemaTests
     private const string ResultQuestionId = "result-question-id";
     private const string ResultAnswerId = "result-answer-id";
     private const string SelectedAnswerId = "selected-answer-id";
+
+    [Theory]
+    [InlineData(nameof(OperationStatusQueries.GetCreateOperationStatusAsync), Permissions.RefTests.Create)]
+    [InlineData(nameof(OperationStatusQueries.GetExtensionOperationStatusAsync), Permissions.RefTests.ExtendTime)]
+    [InlineData(nameof(OperationStatusQueries.GetInvitationsOperationStatusAsync), Permissions.RefTests.SendInvitations)]
+    [InlineData(nameof(OperationStatusQueries.GetResultsOperationStatusAsync), Permissions.RefTests.SendResults)]
+    [InlineData(nameof(OperationStatusQueries.GetReportOperationStatusAsync), Permissions.RefTests.SendReport)]
+    public void OperationStatusRequiresOriginalLivePermission(string name, string permission)
+    {
+        var field = typeof(OperationStatusQueries).GetMethod(name)!;
+        Assert.Equal("live:" + permission, field.GetCustomAttribute<AuthorizeAttribute>()?.Policy);
+        Assert.Equal(typeof(Task<OperationReceiptStatus>), field.ReturnType);
+    }
 
     [Fact]
     public void PrivacyWithdrawalResolversArePublicMutationFields()
@@ -117,6 +131,8 @@ public class AuthorizationSchemaTests
         Assert.DoesNotContain("number", AnonymousFields(question));
         Assert.DoesNotContain("number", AnonymousFields(answer));
         Assert.DoesNotContain("isCorrect", AnonymousFields(answer));
+        Assert.DoesNotContain("delivery", AnonymousFields(refTest));
+        Assert.DoesNotContain("delivery", AnonymousFields(participantRefTest));
         Assert.Equal(
             refTest.Fields.Single(field => field.Name == "id").Type.ToString(),
             participantRefTest.Fields.Single(field => field.Name == "id").Type.ToString());
@@ -125,18 +141,22 @@ public class AuthorizationSchemaTests
                 "answerScore",
                 "answerTotal",
                 "currentQuestionIndex",
+                "deadlineUtc",
                 "email",
                 "id",
                 "maxTimeInMinutes",
                 "name",
                 "numberOfQuestions",
                 "percentage",
+                "progressLanguage",
+                "progressRevision",
                 "questionScore",
                 "questionTotal",
                 "questions",
                 "resultsSent",
                 "selectedAnswerIds",
                 "sendResultsAutomatically",
+                "serverUtc",
                 "startedAt",
                 "status"
             ],

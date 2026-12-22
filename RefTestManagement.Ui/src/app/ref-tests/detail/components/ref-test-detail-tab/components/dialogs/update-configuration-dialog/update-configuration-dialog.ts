@@ -17,7 +17,6 @@ interface IConfigurationData {
   id: string;
   title: { id?: string; name: string } | null;
   numberOfQuestions: number;
-  randomQuestionsForEachUser: boolean;
   maxTimeInMinutes: number;
 }
 
@@ -36,11 +35,13 @@ interface IConfigurationData {
 export class UpdateConfigurationDialog {
   private readonly _translate = inject(TranslateService);
 
+  protected readonly modes = ['keep', 'specific', 'random'] as const;
+  protected readonly mode = signal<'keep' | 'specific' | 'random'>('keep');
+
   protected readonly configurationModel = signal<IConfigurationData>({
     id: '',
     title: null,
     numberOfQuestions: 30,
-    randomQuestionsForEachUser: false,
     maxTimeInMinutes: 60,
   });
 
@@ -53,7 +54,7 @@ export class UpdateConfigurationDialog {
       message: 'ref_tests.detail.edit_configuration.number_of_questions_required',
       when: () => this.selectedQuestions().length === 0,
     });
-    disabled(schema.numberOfQuestions, () => this.selectedQuestions().length > 0);
+    disabled(schema.numberOfQuestions, () => this.mode() !== 'random');
     min(schema.numberOfQuestions, 1, {
       message: 'ref_tests.detail.edit_configuration.number_of_questions_min',
     });
@@ -68,10 +69,6 @@ export class UpdateConfigurationDialog {
   protected readonly selectedQuestions = signal<
     Array<{ number: string; phrase: Record<string, string> }>
   >([]);
-  private readonly previousSelectedQuestions = signal<
-    Array<{ number: string; phrase: Record<string, string> }>
-  >([]);
-
   readonly loading = input.required<boolean>();
   readonly show = input.required<boolean>();
   readonly initialData = input.required<RefTest | undefined>();
@@ -80,7 +77,10 @@ export class UpdateConfigurationDialog {
   protected readonly cancel = output<void>();
 
   protected readonly canSave = computed(() => {
-    return this.configurationForm().valid() && !this.loading();
+    const count = this.mode() === 'specific' ? this.selectedQuestions().length :
+      this.mode() === 'keep' ? this.initialData()?.numberOfQuestions : this.configurationModel().numberOfQuestions;
+    return !!count && Number.isInteger(count) && count > 0 && count <= 200 &&
+      this.configurationForm().valid() && !this.loading();
   });
 
   protected readonly specificQuestionNumbers = computed(() => {
@@ -104,36 +104,15 @@ export class UpdateConfigurationDialog {
       }
     });
 
-    // Save and restore selected questions when randomQuestionsForEachUser is toggled
-    effect(() => {
-      const config = this.configurationModel();
-      const currentSelected = this.selectedQuestions();
-
-      if (config.randomQuestionsForEachUser) {
-        // Checkbox is checked - save current questions and clear
-        if (currentSelected.length > 0) {
-          this.previousSelectedQuestions.set(currentSelected);
-          this.selectedQuestions.set([]);
-        }
-      } else {
-        // Checkbox is unchecked - restore previous questions
-        const previous = this.previousSelectedQuestions();
-        if (previous.length > 0 && currentSelected.length === 0) {
-          this.selectedQuestions.set(previous);
-          this.updateQuestionCount();
-        }
-      }
-    });
-
     effect(() => {
       const initial = this.initialData();
-      if (!initial) return;
+      if (!initial || !this.show()) return;
+      this.mode.set('keep');
       const titleValue = initial.title ? { id: initial.title.id, name: initial.title.value } : null;
       this.configurationModel.set({
         id: initial.id,
         title: titleValue,
         numberOfQuestions: initial.numberOfQuestions,
-        randomQuestionsForEachUser: false,
         maxTimeInMinutes: initial.maxTimeInMinutes,
       });
 
@@ -146,6 +125,15 @@ export class UpdateConfigurationDialog {
           })) ?? [],
       );
     });
+  }
+
+  protected choose(mode: 'keep' | 'specific' | 'random'): void {
+    this.mode.set(mode);
+    this.configurationModel.update((data) => ({
+      ...data,
+      numberOfQuestions: mode === 'specific' ? this.selectedQuestions().length :
+        (this.initialData()?.numberOfQuestions ?? 0),
+    }));
   }
 
   protected onQuestionSelect(question: { number: string; phrase: Record<string, string> }): void {
@@ -166,7 +154,7 @@ export class UpdateConfigurationDialog {
     const current = this.configurationModel();
     this.configurationModel.set({
       ...current,
-      numberOfQuestions: count > 0 ? count : 30,
+      numberOfQuestions: count,
     });
   }
 
@@ -179,7 +167,7 @@ export class UpdateConfigurationDialog {
   }
 
   protected onConfirm(): void {
-    if (this.configurationForm().invalid()) {
+    if (!this.canSave()) {
       this.configurationForm().markAsTouched();
       return;
     }
@@ -187,7 +175,7 @@ export class UpdateConfigurationDialog {
     const data = this.configurationModel();
 
     const questionNumbers =
-      this.selectedQuestions().length > 0 ? this.selectedQuestions().map((q) => q.number) : null;
+      this.mode() === 'specific' ? this.selectedQuestions().map((q) => q.number) : null;
 
     this.confirm.emit({
       id: data.id,
@@ -197,7 +185,7 @@ export class UpdateConfigurationDialog {
       },
       numberOfQuestions: questionNumbers ? questionNumbers.length : data.numberOfQuestions,
       maxTimeInMinutes: data.maxTimeInMinutes,
-      randomQuestions: data.randomQuestionsForEachUser,
+      randomQuestions: this.mode() === 'random',
       specificQuestionNumbers: questionNumbers || undefined,
     });
   }

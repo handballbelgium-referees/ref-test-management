@@ -1,6 +1,8 @@
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
+using Handball.Belgium.RefTestManagement.Application.Models;
+
 namespace Handball.Belgium.RefTestManagement.Application.RefTests;
 
 /// <summary>A requested RefTest that could not be reset or revived, and why.</summary>
@@ -43,8 +45,7 @@ public sealed class ResetRefTestsHandler(IRefTestSubscriptionService subscriptio
             {
                 refTest = refTests.FirstOrDefault(rt => rt.Id == id) ?? throw new RefTestNotFoundException(id);
 
-                // Results are cleared by both kinds of reset, so result emails always go. Invitation
-                // and expiration jobs only go when the token they carry is replaced.
+                // Every reset retires the previous attempt. Only invitations can survive it.
                 if (willRegenerateToken)
                     await unitOfWork.CancelPendingJobsAsync(id, cancellationToken);
                 else
@@ -60,7 +61,7 @@ public sealed class ResetRefTestsHandler(IRefTestSubscriptionService subscriptio
 
                 // A participant who already had an invitation needs one carrying the new token.
                 if (invitationWasSent && willRegenerateToken)
-                    await unitOfWork.StageInvitationEmailAsync(refTest, executeAfter: null, cancellationToken);
+                    await unitOfWork.StageInvitationEmailAsync(refTest, null, cancellationToken, DeliveryOrigin.Manual);
 
                 await unitOfWork.SaveChangesAsync(cancellationToken);
                 reset.Add(new ResetRefTest(refTest, oldStatus));
@@ -131,7 +132,7 @@ public sealed class ReviveRefTestsHandler(IRefTestSubscriptionService subscripti
 
                 // Revive always issues a new token, so a participant who had an invitation needs a new one.
                 if (invitationWasSent)
-                    await unitOfWork.StageInvitationEmailAsync(refTest, executeAfter: null, cancellationToken);
+                    await unitOfWork.StageInvitationEmailAsync(refTest, null, cancellationToken, DeliveryOrigin.Manual);
 
                 await unitOfWork.SaveChangesAsync(cancellationToken);
                 revived.Add(refTest);

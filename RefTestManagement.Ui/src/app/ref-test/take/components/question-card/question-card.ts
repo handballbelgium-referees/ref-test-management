@@ -23,6 +23,7 @@ interface IQuestion {
   },
 })
 export class QuestionCard {
+  readonly disabled = input(false);
   readonly question = input.required<IQuestion>();
   readonly currentIndex = input.required<number>();
   readonly totalQuestions = input.required<number>();

@@ -470,3 +470,53 @@ outside Development, with a one-year max-age and no subdomain scope.
 but CSP is intentionally response-header-only to avoid duplicate policies. Browsers ignore
 `X-Frame-Options` and `X-Content-Type-Options` in markup, and a meta `Referrer-Policy` applies
 only from the point the parser reaches it. The response headers are authoritative.
+
+### Delivery visibility
+
+The RefTest delivery field requires ViewList or ViewDetail, matching the existing sent flags.
+Only state labels are exposed. A queued count or ID acknowledges job creation. The legacy
+SuccessfullySent and SentRefTests fields have the same queue semantics. Acceptance requires
+the provider-confirmed timestamp. A later resend has its own queue state. After job retention
+expires, only recorded acceptance remains verifiable. Other statuses become unknown.
+Report queue acknowledgment does not confirm file generation or delivery.
+
+Participant lookups expose the server clock, visible deadline, saved language and an opaque
+progress revision only through the existing credential-validated participant contract.
+The revision is a concurrency precondition, never authorization. Saves with missing or stale
+revisions are rejected. Deploy the updated client and API together between cohorts and refresh
+cached clients before starting a new test. Active older clients cannot save progress under
+the new contract. Keep answer snapshots in memory only.
+
+Session exchange and initial start require the configured notice version and an
+acceptance timestamp for the current recipient. An address change clears both
+fields and invalidates earlier credentials. An old acceptance racing the correction
+cannot overwrite the new state because the write checks the assessment version.
+Review existing pending invitations as described in [Privacy](PRIVACY.md).
+
+### Participant progress at the deadline
+
+At local zero, answer and navigation controls lock until a fresh server sample
+confirms additional time. The server remains authoritative. Reconnect checks
+timing and remote progress before retrying an unacknowledged selection. A
+conflicting snapshot must be reconciled without overwriting the server copy.
+Only the latest confirmed snapshot displays as saved. If the server has already
+closed the test, the participant sees the server result and a warning when the
+local selection differed. Keep the tab open during recovery. No offline answer
+or credential cache is created.
+
+### Delivery evidence
+
+Organizer delivery status reports provider acceptance only. A cancellation or
+failure that conflicts with a recorded acceptance is shown as unknown. A later
+cancelled resend retains its own status. Restrict reconciliation to authorized
+operators and keep provider responses, job payloads and addresses out of the API.
+
+### Organizer recovery
+
+The recovery query checks the same live permission as each write and scopes
+the receipt to the authenticated issuer, actor, action and key. It reports
+only committed, batch review or unknown. Unknown does not prove failure.
+The batch marker does not establish completion. The server verifies the
+original input on replay and records each target separately. Keep the
+operation key header and required-key query flag intact through ingress.
+Never replay a write automatically after a transport or GraphQL error.

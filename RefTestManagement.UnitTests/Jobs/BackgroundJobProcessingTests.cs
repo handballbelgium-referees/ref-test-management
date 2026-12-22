@@ -107,6 +107,28 @@ public class BackgroundJobProcessingTests
         Assert.Null(jobExecution.CurrentJobId);
     }
 
+    [Theory]
+    [InlineData(JobType.InvitationEmail)]
+    [InlineData(JobType.ResultEmail)]
+    public async Task FailedPublisherCannotRequeueAcceptedMail(JobType type)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        var id = await SeedClaimedJobAsync(database, type);
+        await using var context = database.CreateContext();
+        var claimed = await context.Jobs.SingleAsync(ct);
+        var handler = new StubHandler(async job =>
+        {
+            job.MarkAsCompleted();
+            await context.SaveChangesAsync(ct);
+            throw new InvalidOperationException("Publisher unavailable");
+        });
+        await BackgroundJobService.ProcessJobAsync(claimed, ProviderFor(type, handler),
+            new EfJobQueueStore(context, NullLogger<EfJobQueueStore>.Instance), NullLogger.Instance, MaxAttempts, ct);
+        await using var verify = database.CreateContext();
+        Assert.Equal(JobStatus.Completed, (await verify.Jobs.FindAsync([id], ct))!.Status);
+    }
+
     [Fact]
     public async Task AHandlerThatReturnsMarksTheJobCompleted()
     {

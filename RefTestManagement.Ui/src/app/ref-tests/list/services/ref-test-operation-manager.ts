@@ -2,10 +2,14 @@ import { DestroyRef, inject, Service, signal, WritableSignal } from '@angular/co
 import { TranslateService } from '@ngx-translate/core';
 import { Banner } from '../../../services/banner';
 import { createDialogOperation } from '../../../shared/utils/dialog-utils';
-import { RefTestData } from '../../services/ref-test-data';
+import { RefTestData, QueueOutcome } from '../../services/ref-test-data';
 import { RefTestLocalStateManager } from './ref-test-local-state-manager';
 import { RefTestSelectionManager } from './ref-test-selection-manager';
 import { IResetOptions, RefTestNode } from './types';
+
+export function remainingSelection(selection: Set<string>, queued: Set<string>): Set<string> {
+  return new Set([...selection].filter((id) => !queued.has(id)));
+}
 
 /**
  * Service responsible for managing operations on ref tests
@@ -70,6 +74,17 @@ export class RefTestOperationManager {
     });
   }, this.getSelectedIds);
 
+  private acknowledgeMail(ids: string[], outcome: QueueOutcome): void {
+    const queued = new Set(outcome.queuedIds);
+    this._selectionManager.selectedIds.update((selection) =>
+      remainingSelection(selection, queued),
+    );
+    const rejected = ids.filter((id) => !queued.has(id)).length;
+    const message = this._translateService.instant('mail_queued', { queued: queued.size, rejected });
+    if (rejected || !queued.size) this._bannerService.warning(message);
+    else this._bannerService.success(message);
+  }
+
   readonly sendInvitationsDialog = createDialogOperation<RefTestNode[]>(
     (ids, allRefTests, bannerManager) => {
       const filtered = ids.filter(
@@ -77,13 +92,7 @@ export class RefTestOperationManager {
       );
       this.addIds(this._sendingInvitationIds, filtered);
       return this._dataService.sendInvitations(filtered, this._destroyRef, {
-        onSuccess: (sendIds) => {
-          this._localStateManager.markInvitationsSent(sendIds);
-          this._selectionManager.clearSelection();
-          this._bannerService.success(
-            this._translateService.instant('ref_tests.list.invitations_sent'),
-          );
-        },
+        onSuccess: (outcome) => this.acknowledgeMail(ids, outcome),
         onError: () =>
           bannerManager?.error(this._translateService.instant('ref_tests.list.invitations_error')),
         onComplete: () => this.removeIds(this._sendingInvitationIds, filtered),
@@ -99,12 +108,7 @@ export class RefTestOperationManager {
       );
       this.addIds(this._sendingResultsIds, filtered);
       return this._dataService.sendResults(filtered, this._destroyRef, {
-        onSuccess: () => {
-          this._selectionManager.clearSelection();
-          this._bannerService.success(
-            this._translateService.instant('ref_tests.list.results_sent'),
-          );
-        },
+        onSuccess: (outcome) => this.acknowledgeMail(ids, outcome),
         onError: () =>
           bannerManager?.error(this._translateService.instant('ref_tests.list.results_error')),
         onComplete: () => this.removeIds(this._sendingResultsIds, filtered),
@@ -119,7 +123,7 @@ export class RefTestOperationManager {
         if (result.success) {
           this._selectionManager.clearSelection();
           this._bannerService.success(
-            this._translateService.instant('ref_tests.list.report_success'),
+            this._translateService.instant('report_queued'),
             this._translateService.instant('ref_tests.list.report.ref_test_count', {
               count: result.refTestCount,
             }),

@@ -11,6 +11,7 @@ query GetRefTestById($id: ID!, $skipQuestions: Boolean! = false) {
       lastName
       name
       email
+      delivery { invitation result }
       invitationSent
       resultsSent
       sendInvitationsAutomatically

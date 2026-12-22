@@ -1,3 +1,6 @@
+using Handball.Belgium.RefTestManagement.Application.Configurations;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Lifecycle;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Subscriptions;
@@ -20,7 +23,7 @@ public sealed class RefTestSessionTokenTests
             "Ada",
             "Lovelace",
             "ada@example.org",
-            numberOfQuestions: 10,
+            numberOfQuestions: 2,
             maxTimeInMinutes: maxTimeInMinutes,
             questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false,
@@ -89,7 +92,7 @@ public sealed class RefTestSessionTokenTests
             "Ada",
             "Lovelace",
             "ada@example.org",
-            numberOfQuestions: 10,
+            numberOfQuestions: 2,
             maxTimeInMinutes: 800,
             questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false,
@@ -120,7 +123,7 @@ public sealed class RefTestSessionTokenTests
             "Ada",
             "Lovelace",
             "ada@example.org",
-            numberOfQuestions: 10,
+            numberOfQuestions: 2,
             maxTimeInMinutes: 800,
             questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false,
@@ -147,7 +150,7 @@ public sealed class RefTestSessionTokenTests
             "Ada",
             "Lovelace",
             "ada@example.org",
-            numberOfQuestions: 10,
+            numberOfQuestions: 2,
             maxTimeInMinutes: 800,
             questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false,
@@ -166,6 +169,74 @@ public sealed class RefTestSessionTokenTests
 
         clock.Advance(TimeSpan.FromHours(2) + TimeSpan.FromMinutes(21));
         Assert.False(service.IsValidFor(claims, refTest));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReplacingRecipientRequiresNewAcceptanceBeforeSessionAndStart(bool resend)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        var test = NewRefTest(await SeedTitleAsync(db));
+        test.AcceptPrivacyNotice("v1");
+        test.SendInvitation();
+        var sessions = NewSessionTokenService();
+        var oldLink = test.GetIssuedToken();
+        var oldSession = sessions.Create(test);
+        await using var edit = db.CreateContext();
+        edit.Add(test);
+        await edit.SaveChangesAsync(ct);
+        await using var stale = db.CreateContext();
+        var oldView = await stale.RefTests.SingleAsync(ct);
+
+        await RefTestUpdateHandler.UpdateDetailsAsync(test.Id, "New", "Recipient", "new@example.invalid",
+            resend, new EfRefTestUnitOfWork(edit, NewJobEnqueueService(edit)), ct);
+        var link = test.GetIssuedToken();
+        await using var current = db.CreateContext();
+        var replacement = await current.RefTests.SingleAsync(ct);
+        Assert.Null(replacement.PrivacyNoticeAcceptedAt);
+        Assert.Null(replacement.PrivacyNoticeVersion);
+        Assert.Equal(resend ? 1 : 0, await current.Jobs.CountAsync(ct));
+
+        oldView.AcceptPrivacyNotice("v2");
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => stale.SaveChangesAsync(ct));
+        var privacy = new PrivacyConfiguration { NoticeVersion = "v1" };
+        var events = System.Reflection.DispatchProxy.Create<IRefTestSubscriptionService,
+            InvitationEmailJobHandlerTests.NoOpSubscriptionProxy>();
+        Task Exchange(string token) => RefTestLifecycleMutations.CreateRefTestSessionAsync(
+            token, current, sessions, privacy, ct);
+        Task Start(string token) => RefTestLifecycleMutations.StartRefTestAsync(
+            token, current, new RefTestExpirationConfiguration(), privacy, sessions, events,
+            new CompleteRefTestHandlerTests.FakeScoring(), ct);
+        foreach (var credential in new[] { oldLink, oldSession })
+        {
+            await Assert.ThrowsAsync<RefTestNotFoundException>(() => Exchange(credential));
+            await Assert.ThrowsAsync<RefTestNotFoundException>(() => Start(credential));
+        }
+        await Assert.ThrowsAsync<RefTestValidationException>(() => Exchange(link));
+        await Assert.ThrowsAsync<RefTestValidationException>(() => Start(link));
+        replacement.AcceptPrivacyNotice("v1");
+        await current.SaveChangesAsync(ct);
+        await Assert.ThrowsAsync<RefTestValidationException>(() =>
+            RefTestLifecycleMutations.CreateRefTestSessionAsync(link, current, sessions,
+                new PrivacyConfiguration { NoticeVersion = "v2" }, ct));
+        await Exchange(link);
+        await Start(link);
+        Assert.Equal(RefTestStatus.InProgress, replacement.Status);
+    }
+
+    [Fact]
+    public void EquivalentAddressAndNameCorrectionPreserveAcceptance()
+    {
+        var test = NewRefTest(Guid.NewGuid());
+        test.AcceptPrivacyNotice("v1");
+        var accepted = test.PrivacyNoticeAcceptedAt;
+        var token = test.Token;
+        test.UpdateBasicDetails("Corrected", test.LastName, $"  {test.Email.ToUpperInvariant()}  ");
+        Assert.Equal(accepted, test.PrivacyNoticeAcceptedAt);
+        Assert.Equal("v1", test.PrivacyNoticeVersion);
+        Assert.Equal(token, test.Token);
     }
 
     [Fact]
@@ -190,6 +261,7 @@ public sealed class RefTestSessionTokenTests
                 token,
                 context,
                 NewSessionTokenService(),
+                new PrivacyConfiguration(),
                 ct));
     }
 
@@ -215,6 +287,7 @@ public sealed class RefTestSessionTokenTests
             invitationToken,
             context,
             sessionTokenService,
+            new PrivacyConfiguration { NoticeVersion = "v1" },
             ct);
 
         var result = await RefTestQueries.GetRefTestByTokenAsync(

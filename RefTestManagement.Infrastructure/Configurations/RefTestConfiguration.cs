@@ -80,6 +80,10 @@ public class RefTestConfiguration : IEntityTypeConfiguration<RefTest>
 
         builder.Property(x => x.SendResultsAutomatically);
         builder.Property(x => x.ResultsSentAt);
+        builder.Property(x => x.ResultScheduleKnown);
+        builder.Property(x => x.AutomaticResultDueAt)
+            .HasConversion(value => value, value => value.HasValue
+                ? DateTime.SpecifyKind(value.Value, DateTimeKind.Utc) : (DateTime?)null);
 
         builder.Property(x => x.PrivacyNoticeVersion)
             .HasMaxLength(32);

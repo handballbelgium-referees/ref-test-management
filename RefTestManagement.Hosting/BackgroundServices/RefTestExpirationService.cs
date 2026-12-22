@@ -18,13 +18,16 @@ public class RefTestExpirationService : PollingBackgroundService
     private readonly ILogger<RefTestExpirationService> _logger;
     private readonly TimeSpan _checkInterval;
     private readonly TimeSpan _startupDelay;
+    private readonly TimeProvider _clock;
     private readonly TimeSpan _expirationIfNotStarted;
 
     public RefTestExpirationService(
         IServiceProvider serviceProvider,
         ILogger<RefTestExpirationService> logger,
-        RefTestExpirationConfiguration? configuration = null)
+        RefTestExpirationConfiguration? configuration = null,
+        TimeProvider? timeProvider = null)
     {
+        _clock = timeProvider ?? TimeProvider.System;
         _serviceProvider = serviceProvider;
         _logger = logger;
 
@@ -58,14 +61,14 @@ public class RefTestExpirationService : PollingBackgroundService
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var jobEnqueueService = scope.ServiceProvider.GetRequiredService<IJobEnqueueService>();
 
-        var now = DateTime.UtcNow;
+        var now = _clock.GetUtcNow().UtcDateTime;
 
-        // The predicate runs in the database, so only rows that are genuinely due come back. Two
-        // columns are projected because the action depends on the status — nothing else about the
+        // The predicate runs in the database, so only rows that are genuinely due come back. Three
+        // columns capture identity, action and the version that was due — nothing else about the
         // row is needed to enqueue the job.
         var expiredTests = await context.RefTests
             .Where(RefTestExpirationQueries.IsDueForExpiration(now, _expirationIfNotStarted))
-            .Select(rt => new { rt.Id, rt.Status })
+            .Select(rt => new { rt.Id, rt.Status, rt.Version })
             .ToListAsync(cancellationToken);
 
         if (expiredTests.Count == 0)
@@ -84,7 +87,7 @@ public class RefTestExpirationService : PollingBackgroundService
                 : RefTestExpirationAction.MarkAsExpired;
 
             await jobEnqueueService.EnqueueRefTestExpirationAsync(
-                new RefTestExpirationPayload(test.Id, action),
+                new RefTestExpirationPayload(test.Id, action, test.Version),
                 executeAfter: null,
                 cancellationToken: cancellationToken);
 

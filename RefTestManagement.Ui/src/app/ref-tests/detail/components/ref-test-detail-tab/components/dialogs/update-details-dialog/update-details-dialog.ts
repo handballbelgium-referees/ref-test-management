@@ -61,12 +61,19 @@ export class UpdateDetailsDialog {
   protected readonly confirm = output<UpdateRefTestDetailsInput>();
   protected readonly cancel = output<void>();
 
+  protected readonly resend = signal(false);
+  protected readonly changingAddress = computed(() => {
+    const test = this.initialData();
+    return test?.status === 'PENDING' &&
+      test.email.trim().toUpperCase() !== this.participantModel().email.trim().toUpperCase();
+  });
   protected readonly canSave = computed(() => {
     return this.participantForm().valid() && !this.loading();
   });
 
   constructor() {
     effect(() => {
+      this.resend.set(false);
       if (this.show()) {
         document.body.style.overflow = 'hidden';
       } else {
@@ -98,6 +105,7 @@ export class UpdateDetailsDialog {
       firstName: data.firstName,
       lastName: data.lastName,
       email: data.email,
+      resendInvitation: this.changingAddress() && !!this.initialData()?.invitationSent && this.resend(),
     });
   }
 }

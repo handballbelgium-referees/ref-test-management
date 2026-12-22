@@ -36,6 +36,10 @@ public interface IJobEnqueueService
         IJobPersistenceContext? unitOfWorkContext = null,
         CancellationToken cancellationToken = default);
 
+    Task EnqueueInvitationEmailAsync(RefTest refTest, DeliveryOrigin origin, DateTime? executeAfter,
+        bool saveChanges, IJobPersistenceContext? unitOfWorkContext, CancellationToken cancellationToken) =>
+        EnqueueInvitationEmailAsync(refTest, executeAfter, saveChanges, unitOfWorkContext, cancellationToken);
+
     Task EnqueueResultEmailAsync(ResultEmailPayload payload, DateTime? executeAfter = null,
         bool saveChanges = true,
         IJobPersistenceContext? unitOfWorkContext = null,
@@ -108,10 +112,15 @@ public class JobEnqueueService(
     private IJobPersistenceContext ResolveContext(IJobPersistenceContext? unitOfWorkContext) =>
         unitOfWorkContext ?? context;
 
-    public async Task EnqueueInvitationEmailAsync(RefTest refTest, DateTime? executeAfter = null,
+    public Task EnqueueInvitationEmailAsync(RefTest refTest, DateTime? executeAfter = null,
         bool saveChanges = true,
         IJobPersistenceContext? unitOfWorkContext = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        EnqueueInvitationEmailAsync(refTest, DeliveryOrigin.Automatic, executeAfter, saveChanges,
+            unitOfWorkContext, cancellationToken);
+
+    public async Task EnqueueInvitationEmailAsync(RefTest refTest, DeliveryOrigin origin, DateTime? executeAfter,
+        bool saveChanges, IJobPersistenceContext? unitOfWorkContext, CancellationToken cancellationToken)
     {
         var dbContext = ResolveContext(unitOfWorkContext);
         var token = refTest.GetIssuedToken();
@@ -122,7 +131,7 @@ public class JobEnqueueService(
             refTest.Email,
             refTest.Token,
             refTest.NumberOfQuestions,
-            refTest.MaxTimeInMinutes);
+            refTest.MaxTimeInMinutes, origin);
         var payloadJson = JsonSerializer.Serialize(payload, _jsonOptions);
         var job = Job.Create(JobType.InvitationEmail, payloadJson, executeAfter, now: Now(), refTestId: refTest.Id);
 
@@ -332,7 +341,7 @@ public class JobEnqueueService(
     {
         var dbContext = ResolveContext(unitOfWorkContext);
         var pendingResultJobs = await dbContext.Jobs
-            .Where(j => j.JobType == JobType.ResultEmail
+            .Where(j => (j.JobType == JobType.ResultEmail || j.JobType == JobType.RefTestExpiration)
                         && (j.Status == JobStatus.Pending || j.Status == JobStatus.Processing)
                         && (j.RefTestId == refTestId || j.RefTestId == null))
             .ToListAsync(cancellationToken);

@@ -3,6 +3,7 @@ import { provideHttpClient, withXhr } from '@angular/common/http';
 import {
   ApplicationConfig,
   ErrorHandler,
+  effect,
   inject,
   isDevMode,
   LOCALE_ID,
@@ -17,7 +18,12 @@ import { GlobalErrorHandler } from './services/global-error-handler';
 import { ErrorReporter } from './services/error-reporter';
 
 import { provideServiceWorker } from '@angular/service-worker';
-import { ApolloLink, CombinedGraphQLErrors, InMemoryCache } from '@apollo/client';
+import { Banner } from './services/banner';
+import { TranslateService } from '@ngx-translate/core';
+import { Auth } from './auth/services/auth';
+import { OperationRecovery } from './ref-tests/services/operation-recovery';
+import { operationIdLink } from './ref-tests/services/operation-id';
+import { ApolloLink, InMemoryCache } from '@apollo/client';
 import { ErrorLink } from '@apollo/client/link/error';
 import { RetryLink } from '@apollo/client/link/retry';
 import { getMainDefinition, relayStylePagination } from '@apollo/client/utilities';
@@ -129,6 +135,15 @@ export function createAppApolloCache(): InMemoryCache {
   });
 }
 
+/** Token lookup can enqueue expiration. Only ordinary reads and idempotent start may replay. */
+export function mayRetry(count: number, operation: Pick<ApolloLink.Operation, 'operationName' | 'query'>) {
+  if (count > 3 || operation.operationName === 'GetRefTestByToken') return false;
+  const definition = getMainDefinition(operation.query);
+  return definition.kind === Kind.OPERATION_DEFINITION &&
+    (definition.operation === OperationTypeNode.QUERY ||
+      (definition.operation === OperationTypeNode.MUTATION && operation.operationName === 'StartRefTest'));
+}
+
 export const appConfig: ApplicationConfig = {
   providers: [
     provideZonelessChangeDetection(),
@@ -155,6 +170,22 @@ export const appConfig: ApplicationConfig = {
         suffix: '.json',
         enforceLoading: true,
       }),
+    }),
+    {
+      provide: OperationRecovery,
+      useFactory: () => {
+        const translate = inject(TranslateService);
+        return new OperationRecovery((key) => window.confirm(translate.instant('app.' + key)));
+      },
+    },
+    provideAppInitializer(() => {
+      const auth = inject(Auth);
+      const recovery = inject(OperationRecovery);
+      effect(() => {
+        const user = auth.user();
+        if (auth.authenticationState().status === 'unauthenticated') recovery.bind(null);
+        else if (user?.sub) recovery.bind(user.sub);
+      });
     }),
     provideApollo(
       () => {
@@ -189,21 +220,13 @@ export const appConfig: ApplicationConfig = {
 
         const sseLink = createSseLink(sseClient);
 
-        // Retries automatically on network errors for everything. Queries also retry on
-        // GraphQL execution errors since re-running a read is always safe, and so does
-        // StartRefTest specifically (it just returns the already-started session). Other
-        // mutations are left alone on GraphQL errors since they may not be idempotent.
+        const banner = inject(Banner);
+        const translate = inject(TranslateService);
+        const operationIds = operationIdLink(inject(OperationRecovery),
+          () => banner.warning(translate.instant('app.unknown_outcome')));
         const retryLink = new RetryLink({
           delay: { initial: 300, max: 3000, jitter: true },
-          attempts: (count, operation, error) => {
-            if (count > 3) return false;
-            if (operation.operationName === 'StartRefTest') return true;
-            const definition = getMainDefinition(operation.query);
-            const isQuery =
-              definition.kind === Kind.OPERATION_DEFINITION &&
-              definition.operation === OperationTypeNode.QUERY;
-            return isQuery || !CombinedGraphQLErrors.is(error);
-          },
+          attempts: mayRetry,
         });
 
         // Every GraphQL and network failure passes through here on its way back up the chain, so
@@ -246,7 +269,7 @@ export const appConfig: ApplicationConfig = {
             );
           },
           sseLink,
-          ApolloLink.from([retryLink, http]),
+          ApolloLink.from([operationIds, retryLink, http]),
         );
 
         // errorLink sits above the split so subscription failures are reported too, and above

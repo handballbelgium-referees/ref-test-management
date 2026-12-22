@@ -22,7 +22,7 @@ internal static class RefTestTitleResolution
 
         var title = RefTestTitle.Create(value);
         context.RefTestTitles.Add(title);
-        await context.SaveChangesWithRetryAsync(cancellationToken);
+        // The caller commits this title together with the validated assessment.
         return title;
     }
 }

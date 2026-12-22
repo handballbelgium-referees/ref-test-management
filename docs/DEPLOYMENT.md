@@ -147,3 +147,35 @@ Never put credentials, plans, state, database passwords, or certificate bytes in
 
 - Azure App Service: configured Web App names, runtime settings, database connectivity, and
   managed-identity access to required Azure services.
+
+### Invitation delivery reconciliation
+
+Stop old invitation consumers before enabling the updated API. A non-null
+InvitationDispatchJobId reserves the recipient during provider handoff. A
+definite rejection releases it. If the provider response or final save was
+lost, suspend that job and check provider records before retrying or changing
+the address. An authorized operator must reconcile the accepted timestamp or
+confirmed rejection and clear only the matching reservation in one audited,
+version-checked transaction with the worker stopped. Never replay a send of
+unknown outcome. Do not copy recipient data or invitation links into logs.
+
+For both invitations and results, acceptance, reservation release and job
+completion commit together. A missed subscription event can be recovered by
+refreshing the organizer list or detail view. Check conflicting historical
+timestamps against the specific attempt before authorizing a new send.
+
+For a failed invitation marked `Legacy delivery needs review`, restrict
+review to authorized operators. Match the job and prior acceptances with
+provider records before the retention period ends. Confirm the recipient
+and current test status. When delivery is still required, request one fresh
+manual invitation and verify acceptance. Never reactivate an old job or link.
+
+### Result schedules
+
+Drain all old workers and writers before applying `PreserveResultDueTime`.
+Deploy the compatible API and workers together. Keep automatic delivery paused
+during rollback and retain both additive columns. A completed record with
+`ResultScheduleKnown` false needs matching automatic job evidence for the
+same completion. Review missing, failed or conflicting history before an
+authorized manual send. A known schedule with a null due time identifies
+a new completion that has never opted in. Reset and erasure clear the schedule.

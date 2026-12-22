@@ -99,9 +99,9 @@
           <!-- Specific Questions Card -->
           <div class="bg-white rounded-xl shadow-sm border border-neutral-200 order-3 lg:order-0">
             <div class="border-b border-neutral-200 px-6 py-4">
-              <div class="flex items-center justify-between">
-                <div class="flex items-center gap-3">
-                  <div class="p-2 bg-primary-50 rounded-lg">
+              <div class="flex flex-wrap items-center gap-2">
+                <div class="flex min-w-0 items-center gap-3">
+                  <div class="shrink-0 p-2 bg-primary-50 rounded-lg">
                     <svg
                       class="w-5 h-5 text-primary-600"
                       fill="none"
@@ -116,7 +116,7 @@
                       />
                     </svg>
                   </div>
-                  <div>
+                  <div class="min-w-0 hyphens-auto wrap-anywhere">
                     <h2 class="text-lg font-bold text-neutral-900">
                       {{ 'ref_tests.create.form.specific_question_numbers.label' | translate }}
                     </h2>
@@ -131,7 +131,7 @@
                 <button
                   type="button"
                   (click)="toggleQuestionImport()"
-                  class="text-sm text-primary-600 hover:text-primary-700 font-medium flex items-center gap-1 px-3 py-2 hover:bg-primary-50 rounded-lg transition-colors"
+                  class="ms-auto text-sm text-primary-600 hover:text-primary-700 font-medium flex items-center gap-1 px-3 py-2 hover:bg-primary-50 rounded-lg transition-colors"
                 >
                   <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path

@@ -1,3 +1,5 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
@@ -105,4 +107,17 @@ describe('App language selector', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(toggle);
   }, 15_000);
+});
+
+describe('touch accessibility', () => {
+  it('keeps the responsive viewport zoomable after startup', async () => {
+    const index = readFileSync('src/index.html', 'utf8');
+    const startup = readFileSync('src/main.ts', 'utf8');
+    expect(startup).not.toMatch(/user-scalable|maximum-scale|documentElement\.style\.width/i);
+    const page = new DOMParser().parseFromString(index, 'text/html');
+    const viewports = page.querySelectorAll<HTMLMetaElement>('meta[name="viewport"]');
+    expect(viewports).toHaveLength(1);
+    expect(viewports[0].content).toContain('width=device-width');
+    expect(viewports[0].content).not.toMatch(/maximum-scale|user-scalable/i);
+  });
 });

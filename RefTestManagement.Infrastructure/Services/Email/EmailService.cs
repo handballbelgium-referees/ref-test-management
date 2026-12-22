@@ -34,7 +34,8 @@ public class EmailService(
     private static readonly Regex WhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
 
     public async Task<bool> SendRefTestInvitationAsync(Guid refTestId, string name, string email, string token, int numberOfQuestions,
-        int maxTimeInMinutes, CancellationToken cancellationToken)
+        int maxTimeInMinutes, Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
+        CancellationToken cancellationToken)
     {
         var enabledLanguages = GetEnabledLanguagesForInvitation(token);
 
@@ -46,13 +47,15 @@ public class EmailService(
         ServiceLoggerMessages.LogSendingRefTestInvitation(logger, refTestId, LogRedaction.MaskEmail(email),
             numberOfQuestions, maxTimeInMinutes);
 
-        return await SendEmailAsync(email, subject, emailBody, cancellationToken: cancellationToken);
+        return await SendEmailAsync(email, subject, emailBody, cancellationToken: cancellationToken,
+            finalDeliverabilityCheck: finalDeliverabilityCheck);
     }
 
     public async Task<bool> SendRefTestResultsAsync(Guid refTestId, string name, string email, int questionScore, int answerScore,
         int totalQuestions, int answerTotal, double percentage,
         List<string> selectedAnswerIds, List<string> wrongQuestionIds, List<string> wrongAnswerIds,
-        List<Question> questionsWithCorrectAnswers, bool scheduleEmail, CancellationToken cancellationToken)
+        List<Question> questionsWithCorrectAnswers, bool scheduleEmail, Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
+        CancellationToken cancellationToken)
     {
         const string subject = "Referees Handball Belgium RefTest - Results";
         var passed = percentage >= scoreConfiguration.PassingPercentage;
@@ -82,7 +85,8 @@ public class EmailService(
 
         ServiceLoggerMessages.LogSendingRefTestResults(logger, refTestId, LogRedaction.MaskEmail(email));
 
-        return await SendEmailAsync(email, subject, emailBody, attachments, scheduleEmail, cancellationToken);
+        return await SendEmailAsync(email, subject, emailBody, attachments, scheduleEmail, cancellationToken,
+            finalDeliverabilityCheck: finalDeliverabilityCheck);
     }
 
 
@@ -167,7 +171,7 @@ public class EmailService(
 
             var brevoUrl = $"{configuration.BrevoApiUrl}/smtp/email";
 
-            // Export delivery is revalidated after all message and attachment preparation, just
+            // Delivery is revalidated after all message and attachment preparation, just
             // before the provider handoff. No database transaction or lock spans the network call.
             if (finalDeliverabilityCheck is not null)
             {

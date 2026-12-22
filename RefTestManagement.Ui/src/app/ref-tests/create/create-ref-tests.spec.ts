@@ -106,6 +106,20 @@ describe('CreateRefTests', () => {
     expect(banner.error).toHaveBeenCalledWith('creation failed');
   });
 
+  it('rejects a count that does not match the selected questions', () => {
+    const { component } = render();
+    component.refTestModel.update((value) => ({
+      ...value,
+      title: { name: 'Training' },
+      users: [{ firstName: 'Test', lastName: 'Fixture', email: 'test@example.invalid' }],
+      specificQuestionNumbers: '1, 2',
+      numberOfQuestions: 30,
+    }));
+    component.onSubmit();
+    expect(mutate).not.toHaveBeenCalled();
+    expect(banner.error).toHaveBeenCalledWith('ref_tests.detail.edit_configuration.invalid_set');
+  });
+
   it('shows question lookup failures and retries the retained import', () => {
     const { component } = render();
     component.showQuestionImport.set(true);

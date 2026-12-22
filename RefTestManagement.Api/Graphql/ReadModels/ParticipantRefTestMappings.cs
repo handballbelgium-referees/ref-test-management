@@ -5,7 +5,13 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 
 public static class ParticipantRefTestMappings
 {
-    public static ParticipantRefTestDto ToParticipantDto(this RefTest refTest) =>
+    // Opaque optimistic version. Possession is never a substitute for session validation.
+    public static string ProgressRevision(this RefTest test) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(FormattableString.Invariant($"{test.Id:N}/{test.Version}"))));
+
+    public static ParticipantRefTestDto ToParticipantDto(this RefTest refTest, DateTime? serverUtc = null,
+        IReadOnlyList<Question>? loadedQuestions = null) =>
         new()
         {
             Id = refTest.Id,
@@ -14,6 +20,13 @@ public static class ParticipantRefTestMappings
             NumberOfQuestions = refTest.NumberOfQuestions,
             MaxTimeInMinutes = refTest.MaxTimeInMinutes,
             QuestionIds = refTest.QuestionIds,
+            LoadedQuestions = loadedQuestions,
+            ProgressRevision = refTest.ProgressRevision(),
+            ProgressLanguage = refTest.Language,
+            ServerUtc = serverUtc ?? DateTime.UtcNow,
+            DeadlineUtc = refTest.StartedAt is { } start && refTest.Status == RefTestStatus.InProgress
+                ? DateTime.SpecifyKind(start, DateTimeKind.Utc).AddMinutes(refTest.MaxTimeInMinutes)
+                : null,
             StartedAt = refTest.StartedAt,
             Status = refTest.Status,
             CurrentQuestionIndex = refTest.CurrentQuestionIndex,

@@ -20,7 +20,7 @@ public static class ResultEmailPayloadFactory
             refTest.Percentage ?? 0,
             [.. refTest.SelectedAnswerIds],
             [.. refTest.WrongQuestionIds],
-            [.. refTest.WrongAnswerIds]);
+            [.. refTest.WrongAnswerIds], DeliveryOrigin.Automatic, refTest.CompletedAt, refTest.ResultsSentAt);
 }
 
 /// <summary>
@@ -32,7 +32,8 @@ public sealed class CompleteRefTestHandler(
     IIhfRulesQuestionsService questionsService,
     IRefTestSubscriptionService subscriptionService,
     EmailConfiguration emailConfiguration,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    ScoreConfiguration scoreConfiguration)
 {
     /// <param name="source">
     /// Who completes the test. Only a participant is held to the time limit; the expiration service
@@ -49,7 +50,16 @@ public sealed class CompleteRefTestHandler(
         if (refTest.Status != RefTestStatus.InProgress)
             throw new InvalidRefTestStatusException(refTest.Status, RefTestStatus.InProgress);
 
+        if (source == RefTestCompletionSource.ExpirationService &&
+            !refTest.HasPassedDeadline(timeProvider.GetUtcNow().UtcDateTime))
+            throw new InvalidRefTestStatusException("This attempt is still open.");
+
+        RefTest.ValidateQuestions(refTest.NumberOfQuestions, refTest.QuestionIds);
+        var questions = await QuestionSetValidator.LoadAsync(questionsService, refTest.QuestionIds,
+            includeNumber: false, includeIsCorrect: true, cancellationToken);
+        QuestionSetValidator.ValidateSelections(questions, selectedAnswerIds);
         var score = await questionsService.CalculateScoreAsync(refTest.QuestionIds, selectedAnswerIds, cancellationToken);
+        QuestionSetValidator.ValidateScore(questions, selectedAnswerIds, score, scoreConfiguration);
         var now = timeProvider.GetUtcNow().UtcDateTime;
 
         refTest.Complete(
@@ -59,10 +69,9 @@ public sealed class CompleteRefTestHandler(
 
         if (refTest.SendResultsAutomatically)
         {
-            DateTime? executeAfter = emailConfiguration.ScheduledDelayMinutes > 0
-                ? now.AddMinutes(emailConfiguration.ScheduledDelayMinutes)
-                : null;
-            await unitOfWork.StageResultEmailAsync(ResultEmailPayloadFactory.For(refTest), executeAfter, cancellationToken);
+            refTest.RecordResultSchedule(now.AddMinutes(emailConfiguration.ScheduledDelayMinutes));
+            await unitOfWork.StageResultEmailAsync(
+                ResultEmailPayloadFactory.For(refTest), refTest.AutomaticResultDueAt, cancellationToken);
         }
 
         await unitOfWork.SaveChangesAsync(cancellationToken);

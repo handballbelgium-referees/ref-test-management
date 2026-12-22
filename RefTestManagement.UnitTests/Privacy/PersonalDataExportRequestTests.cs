@@ -147,7 +147,7 @@ public sealed class PersonalDataExportRequestTests
                 "Ada",
                 "Lovelace",
                 ParticipantEmail,
-                numberOfQuestions: 10,
+                numberOfQuestions: 1,
                 maxTimeInMinutes: 30,
                 questionIds: ["q1"],
                 sendInvitationAutomatically: false,
@@ -199,7 +199,7 @@ public sealed class PersonalDataExportRequestTests
             "Ada",
             "Lovelace",
             ParticipantEmail,
-            numberOfQuestions: 10,
+            numberOfQuestions: 1,
             maxTimeInMinutes: 30,
             questionIds: ["q1"],
             sendInvitationAutomatically: false,
@@ -631,7 +631,7 @@ public sealed class PersonalDataExportRequestTests
                 "Ada",
                 "Lovelace",
                 ParticipantEmail,
-                numberOfQuestions: 10,
+                numberOfQuestions: 1,
                 maxTimeInMinutes: 30,
                 questionIds: ["q1"],
                 sendInvitationAutomatically: false,
@@ -747,7 +747,7 @@ public sealed class PersonalDataExportRequestTests
                 "Ada",
                 "Lovelace",
                 ParticipantEmail,
-                numberOfQuestions: 10,
+                numberOfQuestions: 1,
                 maxTimeInMinutes: 30,
                 questionIds: ["q1"],
                 sendInvitationAutomatically: false,
@@ -810,7 +810,7 @@ public sealed class PersonalDataExportRequestTests
                 "Ada",
                 "Lovelace",
                 ParticipantEmail,
-                numberOfQuestions: 10,
+                numberOfQuestions: 1,
                 maxTimeInMinutes: 30,
                 questionIds: ["q1"],
                 sendInvitationAutomatically: false,
@@ -820,7 +820,7 @@ public sealed class PersonalDataExportRequestTests
                 "Grace",
                 "Hopper",
                 ParticipantEmail,
-                numberOfQuestions: 10,
+                numberOfQuestions: 1,
                 maxTimeInMinutes: 30,
                 questionIds: ["q2"],
                 sendInvitationAutomatically: false,
@@ -999,6 +999,7 @@ public sealed class PersonalDataExportRequestTests
             string token,
             int numberOfQuestions,
             int maxTimeInMinutes,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<bool> SendRefTestResultsAsync(
@@ -1015,6 +1016,7 @@ public sealed class PersonalDataExportRequestTests
             List<string> wrongAnswerIds,
             List<Question> questionsWithCorrectAnswers,
             bool scheduleEmail,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task SendReportEmailAsync(
