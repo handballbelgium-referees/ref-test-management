@@ -338,6 +338,9 @@ the revocation is observed, within about 30 seconds of the change.
 The current client reads identity and grants together from authenticated, non-cacheable
 `GET /Account/Session` at sign-in and every minute. Older clients retain their original
 `/Account/User` and `/Account/Permissions` endpoints. An unavailable snapshot returns 503.
+A cookie challenge or forbid on the matched Session action returns an empty, non-cacheable
+401 or 403 without a login redirect, regardless of the browser's request headers. A rejected
+cookie can cause a 401 before the controller runs. Interactive sign-in still uses Account/Login.
 A new client cannot use two unrelated responses as a fallback on an older API.
 
 A changed subject, reduced access or failed verification closes the organizer view, cancels

@@ -52,7 +52,7 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
     if (url.pathname === '/Account/Session') {
       state.checks++;
       const user = { name: state.subject, sub: state.subject };
-      const response = { status: state.status, json: { user, permissions: [...state.grants] } };
+      const response = { status: state.status, json: state.malformed ? { user } : { user, permissions: [...state.grants] } };
       const held = state.hold;
       if (held) {
         state.hold = undefined;
@@ -246,11 +246,35 @@ for (const locale of ['en', 'fr', 'nl', 'de']) {
 
 test('expired session offers sign-in without a redirect loop', async t => {
   const { page, state } = await open(t);
+  let logins = 0;
+  await page.route('**/Account/Login*', route => {
+    logins++;
+    return route.fulfill({ contentType: 'text/html', body: '<main>Sign in</main>' });
+  });
   await interrupt(page, state, 401);
-  await page.locator('app-home button').first().waitFor();
+  const login = page.locator('app-home button').first();
+  await login.waitFor();
   assert.equal(await page.locator('main [role=alert]').count(), 0);
   assert.equal(new URL(page.url()).pathname, '/');
   assert.equal(state.lists, 1);
+  assert.equal(logins, 0);
+  await login.click();
+  await page.waitForURL('**/Account/Login*');
+  assert.equal(new URL(page.url()).searchParams.get('returnUrl'), '/');
+  assert.equal(logins, 1);
+});
+
+test('a malformed Session response retires the view and requires an explicit retry', async t => {
+  const { page, state } = await open(t);
+  state.malformed = true;
+  await interrupt(page, state, 200);
+  await page.clock.fastForward(61000);
+  assert.equal(state.checks, 2);
+  state.malformed = false;
+  await page.locator('app-home [role=alert] button').first().click();
+  await page.locator('app-organizer').waitFor();
+  assert.equal(state.checks, 3);
+  assert.equal(state.writes, 0);
 });
 
 for (const scenario of ['denied', 'different account', 'revoked', 'cancel']) {
