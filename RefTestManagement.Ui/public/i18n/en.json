@@ -10,15 +10,26 @@
   "answers_not_submitted": "The test closed before all your changes were saved. The results show the answers received by the server. Contact the organizer.",
   "clock_warning": "Unable to confirm the remaining time. Check your connection. The test clock continues.",
   "retry_select": "Select for retry",
-  "delivery_previous": "Previously accepted",
-  "mail_queued": "Queued {{queued}} · Rejected {{rejected}}",
-  "report_queued": "Report request queued",
-  "delivery_queued": "Queued",
-  "delivery_processing": "Processing",
-  "delivery_cancelled": "Cancelled",
-  "delivery_failed": "Failed",
-  "delivery_accepted": "Accepted by provider",
-  "delivery_unknown": "Unconfirmed",
+  "mail_status": {
+    "invitation": {
+      "sent": "Invitation sent",
+      "pending": "Invitation pending",
+      "resending": "Invitation resend pending",
+      "failed": "Invitation failed",
+      "cancelled": "Invitation cancelled",
+      "unknown": "Invitation status unknown"
+    },
+    "result": {
+      "sent": "Results sent",
+      "pending": "Results pending",
+      "resending": "Results resend pending",
+      "failed": "Results email failed",
+      "cancelled": "Results email cancelled",
+      "unknown": "Results email status unknown"
+    }
+  },
+  "mail_queued": "Pending {{queued}} · Could not schedule {{rejected}}",
+  "report_queued": "Report pending",
   "delivery_settings_note": "Turning off automatic mail cancels scheduled automatic messages. Manual requests stay queued. Messages already accepted cannot be recalled.",
   "app": {
     "recover_committed": "The previous action was recorded. Choose OK to retrieve its result using the same input. Cancel to review other options.",

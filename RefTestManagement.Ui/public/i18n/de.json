@@ -10,15 +10,26 @@
   "answers_not_submitted": "Der Test endete, bevor alle \u00c4nderungen gespeichert wurden. Die Ergebnisse zeigen die empfangenen Antworten. Wenden Sie sich an den Veranstalter.",
   "clock_warning": "Restzeit konnte nicht bestätigt werden. Verbindung prüfen. Die Zeit läuft weiter.",
   "retry_select": "Für erneuten Versuch auswählen",
-  "delivery_previous": "Zuvor angenommen",
-  "mail_queued": "In Warteschlange {{queued}} · Abgelehnt {{rejected}}",
-  "report_queued": "Bericht angefordert",
-  "delivery_queued": "Vorgemerkt",
-  "delivery_processing": "In Bearbeitung",
-  "delivery_cancelled": "Storniert",
-  "delivery_failed": "Fehlgeschlagen",
-  "delivery_accepted": "Vom Anbieter angenommen",
-  "delivery_unknown": "Unbestätigt",
+  "mail_status": {
+    "invitation": {
+      "sent": "Einladung gesendet",
+      "pending": "Einladung ausstehend",
+      "resending": "Erneuter Einladungsversand ausstehend",
+      "failed": "Einladungsversand fehlgeschlagen",
+      "cancelled": "Einladungsversand abgebrochen",
+      "unknown": "Status der Einladung unbekannt"
+    },
+    "result": {
+      "sent": "Ergebnisse gesendet",
+      "pending": "Ergebnisversand ausstehend",
+      "resending": "Erneuter Ergebnisversand ausstehend",
+      "failed": "Ergebnisversand fehlgeschlagen",
+      "cancelled": "Ergebnisversand abgebrochen",
+      "unknown": "Status des Ergebnisversands unbekannt"
+    }
+  },
+  "mail_queued": "Ausstehend {{queued}} \u00b7 Nicht eingeplant {{rejected}}",
+  "report_queued": "Bericht ausstehend",
   "delivery_settings_note": "Beim Ausschalten entfallen geplante automatische Nachrichten. Manuelle Aufträge bleiben bestehen. Bereits angenommene Nachrichten können nicht zurückgerufen werden.",
   "app": {
     "recover_committed": "Die vorherige Aktion wurde erfasst. Mit OK rufen Sie das Ergebnis mit denselben Eingaben ab. Abbrechen zeigt weitere Optionen.",

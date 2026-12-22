@@ -10,15 +10,26 @@
   "answers_not_submitted": "De test werd afgesloten voordat alle wijzigingen waren opgeslagen. De resultaten tonen de ontvangen antwoorden. Neem contact op met de organisator.",
   "clock_warning": "De resterende tijd kan niet worden bevestigd. Controleer je verbinding. De klok loopt door.",
   "retry_select": "Selecteer om opnieuw te proberen",
-  "delivery_previous": "Eerder geaccepteerd",
-  "mail_queued": "In wachtrij {{queued}} · Geweigerd {{rejected}}",
-  "report_queued": "Rapportaanvraag in wachtrij",
-  "delivery_queued": "In wachtrij",
-  "delivery_processing": "In verwerking",
-  "delivery_cancelled": "Geannuleerd",
-  "delivery_failed": "Mislukt",
-  "delivery_accepted": "Geaccepteerd door provider",
-  "delivery_unknown": "Onbevestigd",
+  "mail_status": {
+    "invitation": {
+      "sent": "Uitnodiging verzonden",
+      "pending": "Uitnodiging in afwachting",
+      "resending": "Nieuwe uitnodiging in afwachting",
+      "failed": "Uitnodiging mislukt",
+      "cancelled": "Uitnodiging geannuleerd",
+      "unknown": "Status uitnodiging onbekend"
+    },
+    "result": {
+      "sent": "Resultaten verzonden",
+      "pending": "Resultaten in afwachting",
+      "resending": "Opnieuw verzenden in afwachting",
+      "failed": "Verzending resultaten mislukt",
+      "cancelled": "Verzending resultaten geannuleerd",
+      "unknown": "Verzendstatus resultaten onbekend"
+    }
+  },
+  "mail_queued": "In afwachting {{queued}} · Niet ingepland {{rejected}}",
+  "report_queued": "Rapport in afwachting",
   "delivery_settings_note": "Automatische e-mail uitschakelen annuleert geplande automatische berichten. Handmatige aanvragen blijven in de wachtrij. Geaccepteerde berichten kunnen niet worden teruggeroepen.",
   "app": {
     "recover_committed": "De vorige actie is geregistreerd. Kies OK om het resultaat met dezelfde gegevens op te halen of Annuleren voor andere opties.",

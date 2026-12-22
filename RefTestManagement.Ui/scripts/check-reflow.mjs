@@ -20,11 +20,20 @@ after(() => browser?.close());
 
 async function render(t, locale, path) {
   const page = await browser.newPage({
-    locale, viewport: { width: 320, height: 606 }, serviceWorkers: 'block',
+    locale, viewport: { width: 320, height: 606 }, serviceWorkers: 'block', hasTouch: true,
   });
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
-  const organizer = path === '/ref-tests/create';
+  const organizer = path.startsWith('/ref-tests');
+  const node = {
+    __typename: 'RefTest', id: 'one', title: null, firstName: 'Test', lastName: 'Fixture',
+    name: 'Test Fixture', email: 'test@example.invalid', status: 'COMPLETED', isAnonymized: false,
+    invitationSent: true, resultsSent: true, sendInvitationsAutomatically: true, sendResultsAutomatically: true,
+    delivery: { __typename: 'DeliveryState', invitation: 'accepted', result: 'queued' },
+    createdAt: '2026-01-01', numberOfQuestions: 2, maxTimeInMinutes: 45, scheduledAt: null,
+    startedAt: null, completedAt: null, questionScore: 2, answerScore: 2, questionTotal: 2,
+    answerTotal: 2, percentage: 100, language: locale, rejectionReason: null,
+  };
   // Serve the production bundle and synthetic read responses without a backend.
   await page.route('**/*', (route) => {
     const request = route.request();
@@ -37,10 +46,15 @@ async function render(t, locale, path) {
       case '/Account/User':
         return route.fulfill({ json: { name: 'Fixture', sub: 'test' } });
       case '/Account/Permissions':
-        return route.fulfill({ json: ['ref-tests:create'] });
+        return route.fulfill({ json: ['ref-tests:create', 'ref-tests:view-list', 'ref-tests:view-detail'] });
       case '/graphql':
         return route.fulfill({ json: { data: {
           identityProvider: 'Keycloak',
+          scoreConfiguration: { passingPercentage: 70 },
+          refTests: {
+            edges: [{ cursor: 'one', node }], totalCount: 1,
+            pageInfo: { hasNextPage: false, endCursor: 'one' },
+          },
           enabledLanguages: ['en', 'nl', 'de', 'fr'],
           privacyNotice: {
             controllerName: 'Fixture', controllerAddress: 'Test', contactEmail: 'test@example.invalid',
@@ -97,6 +111,41 @@ for (const locale of ['nl', 'de']) {
 }
 
 for (const locale of ['en', 'nl', 'fr', 'de']) {
+  test(locale + ' policy pages identify the configured sign-in service', async (t) => {
+    const text = JSON.parse(readFileSync(join(root, 'i18n', locale + '.json'), 'utf8'));
+    for (const [path, body] of [
+      ['/privacy', text.privacy.recipients.body], ['/cookies', text.cookies.thirdPartyBody],
+    ]) {
+      const page = await render(t, locale, path);
+      const paragraph = page.getByText(body.replaceAll('{{ provider }}', 'Keycloak'), { exact: true });
+      await checkWidth(page, paragraph);
+      assert.equal(await page.getByText('Auth0', { exact: false }).count(), 0);
+    }
+  });
+
+  test(locale + ' mail icons work on narrow screens and desktop without triggering row navigation', async (t) => {
+    const page = await render(t, locale, '/ref-tests');
+    const text = JSON.parse(readFileSync(join(root, 'i18n', locale + '.json'), 'utf8'));
+    for (const width of [320, 1440]) {
+      await page.setViewportSize({ width, height: 850 });
+      const row = page.locator(width === 320 ? 'app-ref-test-mobile-card:visible' : 'tr[app-ref-test-table-row]:visible');
+      const labels = [text.mail_status.invitation.sent, text.mail_status.result.resending];
+      for (const name of labels) {
+        const button = row.getByRole('button', { name, exact: true });
+        await button.waitFor();
+        if (width === 320) await button.tap();
+        else await button.press('Enter');
+        const hint = row.getByText(name, { exact: true });
+        await hint.waitFor();
+        const box = await hint.boundingBox();
+        assert.ok(box && box.x >= 0 && box.x + box.width <= width, 'mail hint must fit');
+        await page.keyboard.press('Escape');
+        await hint.waitFor({ state: 'hidden' });
+        assert.equal(new URL(page.url()).pathname, '/ref-tests');
+      }
+    }
+  });
+
   test(locale + ' randomization checkbox has a translated name and description', async (t) => {
     const page = await render(t, locale, '/ref-tests/create');
     const text = JSON.parse(readFileSync(join(root, 'i18n', locale + '.json'), 'utf8'));

@@ -105,36 +105,19 @@
 
     <div class="grid grid-cols-2 gap-2">
       @if (isColumnVisible('invitation')) {
-        <div class="flex items-center gap-1.5 py-1.5 px-2 bg-neutral-50 rounded">
+        <div class="flex flex-wrap items-center gap-1.5 py-1.5 px-2 bg-neutral-50 rounded">
           <span class="text-neutral-600 text-[11px]">{{
             'ref_tests.list.table.invitation' | translate
           }}</span>
-          @if (refTest().delivery?.invitation; as state) {
-          <span class="text-xs font-medium">{{ ('delivery_' + state) | translate }}</span>
-          @if (state !== 'accepted' && refTest().invitationSent ) {
-            <span class="text-xs">{{ 'delivery_previous' | translate }}</span>
-          }
-          @if (state === 'failed' && showCheckboxes() && !selected() && !refTest().isAnonymized) {
-            <button type="button" class="underline" (click)="$event.stopPropagation(); toggleSelection.emit(refTest().id)">
+          <app-mail-status kind="invitation" [delivery]="refTest().delivery" [sent]="refTest().invitationSent" />
+          @if (refTest().delivery?.invitation === 'failed' && showCheckboxes() && !selected() && !refTest().isAnonymized) {
+            <button
+              type="button"
+              class="underline"
+              (click)="$event.stopPropagation(); toggleSelection.emit(refTest().id)"
+            >
               {{ 'retry_select' | translate }}
             </button>
-          }
-        } @else if (refTest().invitationSent) {
-            <svg class="h-3.5 w-3.5 text-success-600" fill="currentColor" viewBox="0 0 20 20">
-              <path
-                fill-rule="evenodd"
-                d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
-                clip-rule="evenodd"
-              />
-            </svg>
-          } @else {
-            <svg class="h-3.5 w-3.5 text-neutral-400" fill="currentColor" viewBox="0 0 20 20">
-              <path
-                fill-rule="evenodd"
-                d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z"
-                clip-rule="evenodd"
-              />
-            </svg>
           }
           @if (refTest().sendInvitationsAutomatically) {
             <svg
@@ -156,36 +139,19 @@
         </div>
       }
       @if (isColumnVisible('results')) {
-        <div class="flex items-center gap-1.5 py-1.5 px-2 bg-neutral-50 rounded">
+        <div class="flex flex-wrap items-center gap-1.5 py-1.5 px-2 bg-neutral-50 rounded">
           <span class="text-neutral-600 text-[11px]">{{
             'ref_tests.list.table.results' | translate
           }}</span>
-          @if (refTest().delivery?.result; as state) {
-          <span class="text-xs font-medium">{{ ('delivery_' + state) | translate }}</span>
-          @if (state !== 'accepted' && refTest().resultsSent ) {
-            <span class="text-xs">{{ 'delivery_previous' | translate }}</span>
-          }
-          @if (state === 'failed' && showCheckboxes() && !selected() && !refTest().isAnonymized) {
-            <button type="button" class="underline" (click)="$event.stopPropagation(); toggleSelection.emit(refTest().id)">
+          <app-mail-status kind="result" [delivery]="refTest().delivery" [sent]="refTest().resultsSent" />
+          @if (refTest().delivery?.result === 'failed' && showCheckboxes() && !selected() && !refTest().isAnonymized) {
+            <button
+              type="button"
+              class="underline"
+              (click)="$event.stopPropagation(); toggleSelection.emit(refTest().id)"
+            >
               {{ 'retry_select' | translate }}
             </button>
-          }
-        } @else if (refTest().resultsSent) {
-            <svg class="h-3.5 w-3.5 text-success-600" fill="currentColor" viewBox="0 0 20 20">
-              <path
-                fill-rule="evenodd"
-                d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
-                clip-rule="evenodd"
-              />
-            </svg>
-          } @else {
-            <svg class="h-3.5 w-3.5 text-neutral-400" fill="currentColor" viewBox="0 0 20 20">
-              <path
-                fill-rule="evenodd"
-                d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z"
-                clip-rule="evenodd"
-              />
-            </svg>
           }
           @if (refTest().sendResultsAutomatically) {
             <svg

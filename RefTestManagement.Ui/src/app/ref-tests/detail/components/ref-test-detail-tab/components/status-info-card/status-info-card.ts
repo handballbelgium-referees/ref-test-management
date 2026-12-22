@@ -3,10 +3,11 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { RefTestStatus } from '../../../../../../../../graphql/generated';
 import { HasPermission } from '../../../../../../auth/directives/has-permission.directive';
 import { Permissions } from '../../../../../../auth/models/permissions';
+import { MailStatus } from '../../../../../shared/mail-status/mail-status';
 
 @Component({
   selector: 'app-status-info-card',
-  imports: [TranslatePipe, HasPermission],
+  imports: [MailStatus, TranslatePipe, HasPermission],
   templateUrl: './status-info-card.html',
   host: { class: 'block' },
 })

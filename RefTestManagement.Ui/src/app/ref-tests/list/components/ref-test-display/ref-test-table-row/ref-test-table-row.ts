@@ -4,10 +4,11 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { RefTestStatus } from '../../../../../../../graphql/generated';
 import { LocalizedDate } from '../../../../../shared/pipes/localized-date';
 import { RefTestNode } from '../../../services/types';
+import { MailStatus } from '../../../../shared/mail-status/mail-status';
 
 @Component({
   selector: 'tr[app-ref-test-table-row]',
-  imports: [TranslatePipe, LocalizedDate],
+  imports: [MailStatus, TranslatePipe, LocalizedDate],
   templateUrl: './ref-test-table-row.html',
   host: {
     '[class]':

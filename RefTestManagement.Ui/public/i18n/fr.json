@@ -10,15 +10,26 @@
   "answers_not_submitted": "Le test a pris fin avant la sauvegarde de toutes vos modifications. Les résultats indiquent les réponses reçues par le serveur. Contactez l’organisateur.",
   "clock_warning": "Impossible de confirmer le temps restant. Vérifiez votre connexion. Le chronomètre continue.",
   "retry_select": "Sélectionner pour réessayer",
-  "delivery_previous": "Accepté précédemment",
-  "mail_queued": "En attente {{queued}} · Refusés {{rejected}}",
-  "report_queued": "Demande de rapport en attente",
-  "delivery_queued": "En attente",
-  "delivery_processing": "En cours",
-  "delivery_cancelled": "Annulé",
-  "delivery_failed": "Échec",
-  "delivery_accepted": "Accepté par le fournisseur",
-  "delivery_unknown": "Non confirmé",
+  "mail_status": {
+    "invitation": {
+      "sent": "Invitation envoyée",
+      "pending": "Invitation en attente",
+      "resending": "Renvoi de l’invitation en attente",
+      "failed": "Échec de l’envoi de l’invitation",
+      "cancelled": "Envoi de l’invitation annulé",
+      "unknown": "Statut de l’invitation inconnu"
+    },
+    "result": {
+      "sent": "Résultats envoyés",
+      "pending": "Résultats en attente",
+      "resending": "Renvoi des résultats en attente",
+      "failed": "Échec de l’envoi des résultats",
+      "cancelled": "Envoi des résultats annulé",
+      "unknown": "Statut de l’envoi des résultats inconnu"
+    }
+  },
+  "mail_queued": "En attente {{queued}} · Non planifiés {{rejected}}",
+  "report_queued": "Rapport en attente",
   "delivery_settings_note": "La désactivation annule les envois automatiques prévus. Les demandes manuelles restent en attente. Un message déjà accepté ne peut plus être rappelé.",
   "app": {
     "recover_committed": "L’action précédente a été enregistrée. Choisissez OK pour retrouver le résultat avec les mêmes données ou Annuler pour examiner les autres options.",
