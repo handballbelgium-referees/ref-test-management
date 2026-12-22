@@ -105,8 +105,8 @@ public static class InfrastructureServiceCollectionExtensions
     public static IServiceCollection AddIhfRulesQuestionsHttpClient(this IServiceCollection services, string? baseAddress)
     {
         // This client sits on the test-creation path, so an upstream hang without a timeout fails
-        // test creation after a two-minute wait with nothing to show for it. It only issues GraphQL
-        // queries, never mutations, so retrying is safe.
+        // test creation after a two-minute wait with nothing to show for it.
+        services.AddTransient<ScoringAttemptHandler>();
         services.AddIHFRulesQuestionsClient(ExecutionStrategy.CacheFirst)
             .ConfigureHttpClient(
                 (sp, c) =>
@@ -114,11 +114,23 @@ public static class InfrastructureServiceCollectionExtensions
                     c.BaseAddress = new Uri(baseAddress!);
                     var langConfig = sp.GetRequiredService<LanguageConfiguration>();
                     c.DefaultRequestHeaders.Add("Accept-Language", langConfig.DefaultPhraseLanguage);
-                    c.Timeout = TimeSpan.FromSeconds(30);
+                    c.Timeout = ScoringAttemptHandler.RequestTimeout;
                 },
                 // StrawberryShake wraps the registration in its own builder, so the resilience handler has
                 // to be added through this hook rather than chained off the call.
-                clientBuilder => clientBuilder.AddStandardResilienceHandler());
+                clientBuilder =>
+                {
+                    clientBuilder.AddStandardResilienceHandler(options =>
+                    {
+                        // Only the durable claim may retry scoring. Ordinary question reads
+                        // keep their standard transport retries, circuit breaker and timeouts.
+                        var shouldRetry = options.Retry.ShouldHandle;
+                        options.Retry.ShouldHandle = args => ScoringAttemptHandler.IsScoring
+                            ? ValueTask.FromResult(false)
+                            : shouldRetry(args);
+                    });
+                    clientBuilder.AddHttpMessageHandler<ScoringAttemptHandler>();
+                });
 
         return services;
     }

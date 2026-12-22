@@ -1,5 +1,6 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Microsoft.EntityFrameworkCore;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
@@ -329,12 +330,14 @@ public static partial class RefTestLifecycleMutations
         }
 
         // If this request is interrupted the worker can recover only this frozen selection.
+        using var trace = ScoringDiagnostics.StartClaim(claim, "api");
         var ownership = new ExpirationCommit(context, claim, clock);
         await new CompleteRefTestHandler(ihfRulesQuestionsService, subscriptionService, emailConfiguration,
                 clock, scoreConfiguration)
             .HandleAsync(refTest, refTest.SelectedAnswerIds, refTest.Language, RefTestCompletionSource.ExpirationService,
                 new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken,
-                ct => ownership.VerifyAsync(refTest.Id, refTest.Version, ct), ownership.SaveAsync, questions);
+                ct => ownership.VerifyScoreAsync(refTest.Id, refTest.Version, ct), ownership.SaveScoreAsync, questions);
+        ScoringDiagnostics.Record("published");
         return refTest.ToParticipantDto();
     }
 }

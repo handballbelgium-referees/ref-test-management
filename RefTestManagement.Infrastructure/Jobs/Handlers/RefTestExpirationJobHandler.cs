@@ -58,6 +58,8 @@ public sealed class RefTestExpirationJobHandler(
             !reserved && (refTest.Version != version || !refTest.IsExpired(window, now)))
             return await commit.RetireAsync(cancellationToken);
 
+        using var trace = payload.Action == RefTestExpirationAction.AutoComplete
+            ? ScoringDiagnostics.StartClaim(job, "worker") : null;
         Task Verify(CancellationToken ct) => commit.VerifyAsync(refTest.Id, refTest.Version, ct);
         try
         {
@@ -70,7 +72,9 @@ public sealed class RefTestExpirationJobHandler(
                             emailConfiguration, clock, scoreConfiguration)
                         .HandleAsync(refTest, refTest.SelectedAnswerIds, refTest.Language,
                             RefTestCompletionSource.ExpirationService, new EfRefTestUnitOfWork(context, enqueue),
-                            cancellationToken, Verify, commit.SaveAsync);
+                            cancellationToken, token => commit.VerifyScoreAsync(refTest.Id, refTest.Version, token),
+                            commit.SaveScoreAsync);
+                    ScoringDiagnostics.Record("published");
                     ServiceLoggerMessages.LogAutoCompleted(logger, refTest.Id);
                     break;
                 case RefTestExpirationAction.MarkAsExpired when refTest.Status == RefTestStatus.Pending:

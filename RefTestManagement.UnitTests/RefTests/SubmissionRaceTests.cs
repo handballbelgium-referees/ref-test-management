@@ -103,7 +103,9 @@ public sealed class SubmissionRaceTests
     [Theory]
     [InlineData(-1, true)]
     [InlineData(-1, false)]
+    [InlineData(0, false)]
     [InlineData(0, true)]
+    [InlineData(1, false)]
     [InlineData(1, true)]
     public async Task ValidatedSubmissionWinsBeforeCutoffEvenWhenScoringFinishesLater(int offset, bool automatic)
     {
@@ -139,6 +141,10 @@ public sealed class SubmissionRaceTests
             var pending = await RefTestQueries.GetRefTestByTokenAsync(token, b,
                 new RefTestExpirationConfiguration(), sessions, Queue(b), ct, clock);
             Assert.True(pending!.SubmissionPending);
+            await Assert.ThrowsAsync<InvalidRefTestStatusException>(() =>
+                RefTestLifecycleMutations.CompleteRefTestAsync(new(token, ["a1"], "en"), b,
+                    new CompleteRefTestHandlerTests.FakeScoring(() => throw new InvalidOperationException("Replayed score")),
+                    Queue(b), new EmailConfiguration(), CompleteRefTestHandlerTests.Rules, events, sessions, ct, clock));
             Assert.Equal(["a1"], pending.SelectedAnswerIds);
             var held = await b.Jobs.AsNoTracking().SingleAsync(ct);
             Assert.Equal(JobStatus.Processing, held.Status);

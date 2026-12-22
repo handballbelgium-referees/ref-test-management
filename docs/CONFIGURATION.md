@@ -807,6 +807,25 @@ submission remains frozen, including when its retry budget runs out. Resolve
 bank incidents before retrying. Remote processing may repeat after a lost reply.
 Only one result and its automatic delivery may commit.
 
+The question-bank HTTP client keeps its usual retry policy for question reads. For
+calculateScore, the durable job owns retries. Each claim can issue one HTTP attempt
+through the resilience pipeline. Cache hits or an open circuit may yield none.
+Immediately before scoring, the claim must have more than the 30-second client timeout
+plus five seconds for commit. If time is insufficient, the same job remains recoverable
+after lease expiry under the normal attempt cap. Investigate slow lookups, clock skew and
+repeated claim rejections before increasing lock durations or retry budgets.
+
+Collect the .NET meter and activity source `RefTest.Scoring` on both hosts. Compare
+`reftest.scoring.events` by `stage` for reservation, expiration suppression, worker claim,
+recovery, invocation, HTTP attempt, status class, rejection, commit, automatic result
+staging and publication. A timeout and caller cancellation share one category. Restrict
+`scoring.claim` spans with opaque job IDs, versions, attempts and sources to authorized
+operators. Keep these out of metric labels. Compare attempts with bank-side counts
+when investigating a lost reply. Never include request bodies or answer IDs. Test
+one authorized submission and one expiry on beta after deployment and reconcile the
+trace with the winning job and any automatic mail. A repeated remote execution after
+loss of ownership is possible even though only one result can commit.
+
 For authorized offline recovery, record the incident, failed job ID and version,
 confirm the job still matches the pending attempt and reconcile any uncertain
 remote outcome. In a maintenance process using the matching Infrastructure build

@@ -191,12 +191,14 @@ public class JobEnqueueService(
         var job = Job.CreateExpiration(payload.RefTestId, payload.ObservedVersion.Value, (int)payload.Action,
             payloadJson, executeAfter, now);
         var key = job.ActiveExpirationKey!;
+        ScoringDiagnostics.Record("expiration_enqueue");
         // A sweep and an expired link can observe the same attempt before either commits.
         // The read avoids repeated writes. Only the unique index arbitrates concurrent inserts.
         var jobs = dbContext.Jobs;
         if (jobs.Local.Any(j => j.ActiveExpirationKey == key && jobs.Entry(j).State == EntityState.Added)
             || await jobs.AnyAsync(j => j.ActiveExpirationKey == key, cancellationToken))
         {
+            ScoringDiagnostics.Record("expiration_suppressed");
             logger.LogDebug("Coalesced active expiration for {RefTestId}", payload.RefTestId);
             return;
         }
@@ -206,6 +208,7 @@ public class JobEnqueueService(
         if (await jobs.AnyAsync(j => j.RefTestId == payload.RefTestId && j.JobType == JobType.RefTestExpiration
                 && j.Status == JobStatus.Failed && j.CompletedAt > cutoff && j.Payload == payloadJson, cancellationToken))
         {
+            ScoringDiagnostics.Record("expiration_exhausted");
             logger.LogWarning("Deferring recently exhausted expiration for {RefTestId}", payload.RefTestId);
             return;
         }
@@ -224,6 +227,7 @@ public class JobEnqueueService(
                 jobs.Entry(job).State = EntityState.Detached;
                 if (dbContext is DbContext db && db.ChangeTracker.HasChanges()) throw;
                 var active = await jobs.AnyAsync(j => j.ActiveExpirationKey == key, cancellationToken);
+                ScoringDiagnostics.Record("expiration_collision");
                 logger.LogInformation("Concurrent expiration coalesced for {RefTestId}, still active: {Active}",
                     payload.RefTestId, active);
                 return;
