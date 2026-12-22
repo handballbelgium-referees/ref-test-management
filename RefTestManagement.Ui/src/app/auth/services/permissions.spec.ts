@@ -2,11 +2,10 @@ import { HttpClient } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { defer, of, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Auth } from './auth';
 import { PermissionsService } from './permissions';
 
 describe('PermissionsService', () => {
-  let getPermissions: ReturnType<typeof vi.fn>;
+  let getPermissions: ReturnType<typeof vi.fn<() => unknown>>;
   let permissionRequests: number;
 
   beforeEach(() => {
@@ -21,8 +20,9 @@ describe('PermissionsService', () => {
     TestBed.configureTestingModule({
       providers: [
         PermissionsService,
-        { provide: HttpClient, useValue: { get: getPermissions } },
-        { provide: Auth, useValue: { isAuthenticated$: of(true) } },
+        { provide: HttpClient, useValue: { get: (url: string) =>
+          url.endsWith('/Permissions') ? getPermissions() :
+            url.endsWith('/User') ? of({ sub: 'one', name: 'Fixture' }) : of(true) } },
       ],
     });
   });
@@ -43,6 +43,15 @@ describe('PermissionsService', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(permissionRequests).toBe(2);
     expect(service.permissions()).toEqual([]);
+  });
+
+  it('fails closed on malformed grants and rechecks wildcards on refresh', () => {
+    getPermissions.mockReturnValueOnce(of(['ref-tests:*'])).mockReturnValueOnce(of([42]));
+    const service = TestBed.inject(PermissionsService);
+    expect(service.hasPermission('ref-tests:view-list')).toBe(true);
+    service.refresh();
+    expect(service.permissions()).toEqual([]);
+    expect(service.hasPermission('ref-tests:view-list')).toBe(false);
   });
 
   it('clears permissions when a refresh request fails', async () => {

@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { Observable, of, Subject, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RecoveryDestination } from './recovery-destination';
 import { Auth } from './auth';
 
 describe('Auth', () => {
@@ -11,11 +12,11 @@ describe('Auth', () => {
 
   beforeEach(() => {
     authenticationResponses = [];
-    userResponse = of({ name: 'Referee' });
+    userResponse = of({ name: 'Referee', sub: 'one' });
     get = vi.fn((url: string) =>
       url === '/Account/IsAuthenticated'
         ? (authenticationResponses.shift() ?? of(false))
-        : userResponse,
+        : url.endsWith('/Permissions') ? of([]) : userResponse,
     );
     TestBed.configureTestingModule({
       providers: [Auth, { provide: HttpClient, useValue: { get } }],
@@ -24,6 +25,21 @@ describe('Auth', () => {
 
   afterEach(() => {
     TestBed.resetTestingModule();
+  });
+
+  it('bounds a stalled authentication check and ignores its late success', async () => {
+    vi.useFakeTimers();
+    try {
+      const stalled = new Subject<boolean>();
+      authenticationResponses.push(stalled);
+      const auth = TestBed.inject(Auth);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(auth.authenticationState().status).toBe('error');
+      stalled.next(true);
+      expect(auth.authenticationState().status).toBe('error');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reports a pending check and authenticated success', () => {
@@ -37,9 +53,9 @@ describe('Auth', () => {
     response.next(true);
     response.complete();
 
-    expect(auth.authenticationState()).toEqual({ status: 'authenticated' });
+    expect(auth.authenticationState()).toMatchObject({ status: 'authenticated' });
     expect(auth.isAuthenticated()).toBe(true);
-    expect(auth.user()).toEqual({ name: 'Referee' });
+    expect(auth.user()).toEqual({ name: 'Referee', sub: 'one' });
   });
 
   it('distinguishes an unauthenticated response from a failed check', () => {
@@ -59,7 +75,7 @@ describe('Auth', () => {
 
     expect(auth.authenticationState()).toEqual({ status: 'error' });
     expect(auth.isAuthenticated()).toBeUndefined();
-    expect(auth.user()).toBeUndefined();
+    expect(auth.user()).toBeNull();
     expect(get).toHaveBeenCalledTimes(1);
 
     auth.retryAuthenticationCheck();
@@ -70,19 +86,70 @@ describe('Auth', () => {
     retryResponse.next(true);
     retryResponse.complete();
 
-    expect(auth.authenticationState()).toEqual({ status: 'authenticated' });
+    expect(auth.authenticationState()).toMatchObject({ status: 'authenticated' });
     expect(auth.isAuthenticated()).toBe(true);
-    expect(auth.user()).toEqual({ name: 'Referee' });
+    expect(auth.user()).toEqual({ name: 'Referee', sub: 'one' });
   });
 
-  it('keeps user-fetch failures separate from authentication-check failures', () => {
+  it('requires a valid identity before granting access', () => {
     authenticationResponses.push(of(true));
     userResponse = throwError(() => new Error('user unavailable'));
     const auth = TestBed.inject(Auth);
 
-    expect(auth.authenticationState()).toEqual({ status: 'authenticated' });
-    expect(auth.isAuthenticated()).toBe(true);
+    expect(auth.authenticationState()).toEqual({ status: 'error' });
+    expect(auth.isAuthenticated()).toBeUndefined();
     expect(auth.user()).toBeNull();
+  });
+
+  it.each(['User', 'Permissions'])('shares one deadline across auth and %s', async endpoint => {
+    vi.useFakeTimers();
+    try {
+      const first = new Subject<boolean>();
+      const stalled = new Subject<unknown>();
+      get.mockImplementation((url: string) => {
+        if (url.endsWith('IsAuthenticated')) return first;
+        if (url.endsWith(endpoint)) return stalled;
+        return url.endsWith('User') ? userResponse : of([]);
+      });
+      const auth = TestBed.inject(Auth);
+      await vi.advanceTimersByTimeAsync(8000);
+      first.next(true);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(auth.authenticationState().status).toBe('error');
+      expect(stalled.observed).toBe(false);
+      auth.retryAuthenticationCheck();
+      auth.retryAuthenticationCheck();
+      expect(get).toHaveBeenCalledTimes(4);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([[401, 'unauthenticated'], [403, 'denied'], [503, 'error']] as const)(
+    'handles HTTP %s', (status, expected) => {
+      authenticationResponses.push(throwError(() => ({ status })));
+      expect(TestBed.inject(Auth).authenticationState().status).toBe(expected);
+    });
+
+  it('clears a pending destination when a refresh fails and another identity retries', () => {
+    authenticationResponses.push(of(true), of(true));
+    const auth = TestBed.inject(Auth);
+    const recovery = TestBed.inject(RecoveryDestination);
+    userResponse = throwError(() => new Error('unavailable'));
+    auth.refreshPermissions();
+    expect(auth.user()).toBeNull();
+    recovery.remember('/audit-logs');
+    userResponse = of({ name: 'Other', sub: 'two' });
+    auth.retryAuthenticationCheck();
+    expect(auth.user()?.sub).toBe('two');
+    expect(recovery.destination()).toBeNull();
+  });
+
+  it('starts login once if the retry discovers that the session expired', () => {
+    authenticationResponses.push(throwError(() => ({ status: 503 })), of(false));
+    const auth = TestBed.inject(Auth);
+    const login = vi.spyOn(auth, 'login').mockImplementation(() => {});
+    TestBed.inject(RecoveryDestination).remember('/audit-logs?discard');
+    auth.retryAuthenticationCheck();
+    expect(login).toHaveBeenCalledExactlyOnceWith('/audit-logs');
   });
 
   it('does not trust an HTTP 200 response with a non-boolean body', () => {

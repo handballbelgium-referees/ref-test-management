@@ -1,78 +1,100 @@
 import { HttpClient } from '@angular/common/http';
-import { inject, Service } from '@angular/core';
+import { computed, inject, Service } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { catchError, filter, map, of, shareReplay, startWith, Subject, switchMap } from 'rxjs';
+import {
+  catchError, exhaustMap, forkJoin, map, of, shareReplay, startWith, Subject, switchMap, tap, timeout,
+} from 'rxjs';
 import { User } from '../models/user';
+import { RecoveryDestination } from './recovery-destination';
 
 type AuthenticationState =
-  | { status: 'checking' }
-  | { status: 'authenticated' }
-  | { status: 'unauthenticated' }
-  | { status: 'error' };
+  | { status: 'checking' | 'unauthenticated' | 'error' | 'denied' }
+  | { status: 'authenticated'; user: User; permissions: string[] };
+
+const checkBudget = 10_000;
 
 @Service()
 export class Auth {
-  private readonly _http = inject(HttpClient);
-  private readonly _retryAuthenticationCheck$ = new Subject<void>();
+  private readonly http = inject(HttpClient);
+  private readonly recovery = inject(RecoveryDestination);
+  private readonly retry = new Subject<void>();
+  private readonly refresh = new Subject<void>();
+  private subject?: string;
 
-  readonly authenticationState$ = this._retryAuthenticationCheck$.pipe(
-    startWith(undefined),
-    switchMap(() =>
-      this._http.get<boolean>('/Account/IsAuthenticated').pipe(
-        map(
-          (authenticated): AuthenticationState => typeof authenticated === 'boolean'
-            ? { status: authenticated ? 'authenticated' : 'unauthenticated' }
-            : { status: 'error' },
-        ),
-        catchError(() => of<AuthenticationState>({ status: 'error' })),
-        startWith<AuthenticationState>({ status: 'checking' }),
-      ),
-    ),
-    shareReplay(1),
-  );
-
-  readonly authenticationState = toSignal(this.authenticationState$, {
-    initialValue: { status: 'checking' } as AuthenticationState,
-  });
-
-  readonly isAuthenticated$ = this.authenticationState$.pipe(
-    filter(
-      (state) => state.status === 'authenticated' || state.status === 'unauthenticated',
-    ),
-    map((state) => state.status === 'authenticated'),
-  );
-
-  readonly isAuthenticated = toSignal(this.isAuthenticated$);
-
-  readonly user = toSignal(
-    this.isAuthenticated$.pipe(
-      switchMap((authenticated) => {
-        if (authenticated) {
-          // Fetch user data when authenticated
-          return this._http.get<User>('/Account/User').pipe(catchError(() => of(null)));
-        }
-        // Return null when not authenticated
-        return of(null);
-      }),
-    ),
-  );
-
-  /**
-   * Rechecks authentication after an authentication check fails.
-   */
-  retryAuthenticationCheck(): void {
-    this._retryAuthenticationCheck$.next();
+  private snapshot() {
+    return forkJoin({
+      user: this.http.get<User>('/Account/User'),
+      permissions: this.http.get<string[]>('/Account/Permissions'),
+    }).pipe(map(({ user, permissions }): AuthenticationState => {
+      if (typeof user?.sub !== 'string' || !user.sub.trim() || typeof user.name !== 'string' ||
+          !Array.isArray(permissions) || !permissions.every(value => typeof value === 'string')) {
+        throw new Error('Invalid account response');
+      }
+      if (this.subject && this.subject !== user.sub) this.recovery.clear();
+      this.subject = user.sub;
+      return { status: 'authenticated', user, permissions };
+    }));
   }
 
-  login(): void {
-    // Store full current URL to redirect back after login (including Angular dev server)
-    const returnUrl = encodeURIComponent(window.location.href);
-    window.location.href = `/Account/Login?returnUrl=${returnUrl}`;
+  // Identity and grants form one snapshot. Neither can survive a failed check.
+  readonly authenticationState$ = this.retry.pipe(
+    startWith(undefined),
+    switchMap(() => this.http.get<boolean>('/Account/IsAuthenticated').pipe(
+      switchMap(value => {
+        if (typeof value !== 'boolean') throw new Error('Invalid authentication response');
+        return value ? this.snapshot() : of<AuthenticationState>({ status: 'unauthenticated' });
+      }),
+      // Include the initial identity and permission reads in the same deadline.
+      timeout(checkBudget),
+      switchMap(initial => initial.status !== 'authenticated' ? of(initial) : this.refresh.pipe(
+        exhaustMap(() => this.snapshot().pipe(timeout(checkBudget))),
+        startWith(initial),
+      )),
+      catchError(error => of<AuthenticationState>({
+        status: error?.status === 401 ? 'unauthenticated' : error?.status === 403 ? 'denied' : 'error',
+      })),
+      tap(state => {
+        if (state.status === 'denied' || state.status === 'unauthenticated') {
+          this.subject = undefined;
+          const destination = this.recovery.destination();
+          this.recovery.clear();
+          if (state.status === 'unauthenticated' && destination) this.login(destination.toString());
+        }
+      }),
+      startWith<AuthenticationState>({ status: 'checking' }),
+    )),
+    shareReplay({ bufferSize: 1, refCount: true }),
+  );
+
+  readonly authenticationState = toSignal(this.authenticationState$, { requireSync: true });
+  readonly isAuthenticated = computed(() => {
+    const { status } = this.authenticationState();
+    return status === 'checking' || status === 'error' ? undefined : status === 'authenticated';
+  });
+  readonly user = computed(() => {
+    const state = this.authenticationState();
+    return state.status === 'authenticated' ? state.user : null;
+  });
+
+  refreshPermissions(): void {
+    this.refresh.next();
+  }
+
+  retryAuthenticationCheck(): void {
+    if (this.authenticationState().status !== 'error') return;
+    this.retry.next();
+  }
+
+  login(path = window.location.pathname): void {
+    const safePath = this.recovery.parse(path)?.toString() ?? '/';
+    this.recovery.clear();
+    const returnUrl = window.location.hostname === 'localhost' && window.location.port === '4200'
+      ? window.location.origin + safePath : safePath;
+    window.location.href = '/Account/Login?returnUrl=' + encodeURIComponent(returnUrl);
   }
 
   logout(): void {
-    // Pass the Angular app URL as returnUrl so backend redirects back here after logout
-    const returnUrl = encodeURIComponent(window.location.origin + '/');
-    window.location.href = `/Account/Logout?returnUrl=${returnUrl}`;
+    this.recovery.clear();
+    window.location.href = '/Account/Logout?returnUrl=' + encodeURIComponent('/');
   }
 }

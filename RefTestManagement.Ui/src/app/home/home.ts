@@ -1,7 +1,8 @@
-import { Component, computed, inject } from '@angular/core';
+import { Component, computed, DestroyRef, effect, inject } from '@angular/core';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { HasPermission } from '../auth/directives/has-permission.directive';
 import { Permissions } from '../auth/models/permissions';
+import { RecoveryDestination } from '../auth/services/recovery-destination';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
 import { LANGUAGE_NAMES } from '../services/language-config';
@@ -56,6 +57,16 @@ export class Home {
     }
     return false;
   });
+
+  protected readonly recovery = inject(RecoveryDestination);
+  protected readonly denied = computed(() => this._auth.authenticationState().status === 'denied');
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => this.recovery.clear());
+    effect(() => {
+      if (this.isLoggedIn()) this.recovery.resume();
+    });
+  }
 
   protected retryAuthenticationCheck(): void {
     this._auth.retryAuthenticationCheck();

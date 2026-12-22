@@ -91,7 +91,7 @@ export const routes: Routes = [
           import('./ref-tests/detail/components/ref-test-questions-tab/ref-test-questions-tab').then(
             (m) => m.RefTestQuestionsTab,
           ),
-        canActivate: [permissionGuard(Permissions.RefTests.ViewDetailQuestions)],
+        canActivate: [authGuard, permissionGuard(Permissions.RefTests.ViewDetailQuestions)],
       },
     ],
   },

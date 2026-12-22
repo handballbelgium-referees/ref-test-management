@@ -14,7 +14,7 @@
         {{ 'home.hero.subtitle' | translate }}
       </p>
       <div class="flex flex-col sm:flex-row gap-4 justify-center items-center pt-4">
-        @if (!isLoading() && !isLoggedIn() && !hasAuthenticationCheckError()) {
+        @if (!isLoading() && !isLoggedIn() && !hasAuthenticationCheckError() && !denied()) {
           <button
             type="button"
             (click)="login()"
@@ -54,7 +54,14 @@
         >
           {{ 'common.retry' | translate }}
         </button>
+        @if (recovery.destination()) {
+          <button type="button" class="p-3 underline" (click)="recovery.clear()">
+            {{ 'common.cancel' | translate }}
+          </button>
+        }
       </div>
+    } @else if (denied()) {
+      <p role="alert">{{ 'home.accessDenied' | translate }}</p>
     } @else if (isLoading()) {
       <div class="min-h-96 flex items-center justify-center">
         <div class="animate-spin rounded-full h-12 w-12 border-b-4 border-primary-600"></div>
