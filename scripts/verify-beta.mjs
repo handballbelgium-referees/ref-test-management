@@ -125,7 +125,7 @@ async function probe(request, candidate, budget, expected) {
   // Each browser stage must fit inside the remaining sample, including body
   // consumption. Bound even an adapter that never settles after cancellation.
   async function read(path, check, body, limit = budget) {
-    let stage = path;
+    let stage = path.split('?')[0];
     const end = Math.min(deadline, performance.now() + limit);
     const remaining = end - performance.now();
     if (remaining <= 0) throw failure(stage);
@@ -205,7 +205,9 @@ async function probe(request, candidate, budget, expected) {
     // A previous release can predate the language-switch error message.
     const keys = isCandidate ? requiredMessages : previousReleaseKeys;
     await Promise.all(startupLocales.map(async lang => {
-      const path = '/i18n/' + lang + '.json';
+      // Match the production translate loader. Keep the earlier build's contract.
+      const suffix = isCandidate ? '?enforceLoading=' + Date.now() : '';
+      const path = '/i18n/' + lang + '.json' + suffix;
       await json(path, undefined, 10_000, catalog => hasMessages(catalog, keys));
     }));
     if (expected) {

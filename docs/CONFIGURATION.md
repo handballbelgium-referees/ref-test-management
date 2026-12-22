@@ -116,7 +116,9 @@ index digest or the validated candidate pair may serve during replacement. Three
 candidate samples must finish within five minutes of the upload marker (30 minutes overall).
 Each sample has at most 12 seconds. Within that shared budget, the language lookup must
 finish in under five seconds and each parallel translation read in under ten seconds.
-Both checks include body consumption and validation, matching the browser limits. Sampling can miss shorter outages. A broken response, missing monitor result or
+Both checks include body consumption and validation, matching the browser limits.
+For each candidate locale both checks use the browser's timestamped catalog request
+without a bare-path fallback. The prior build retains its original catalog check. Sampling can miss shorter outages. A broken response, missing monitor result or
 failure to reach the candidate within five minutes after upload fails the continuity check, even if
 the later release probes pass. Inspect the deploy job's continuity log for UTC timestamps and traces.
 

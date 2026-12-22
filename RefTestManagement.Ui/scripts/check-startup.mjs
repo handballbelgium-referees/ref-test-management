@@ -138,3 +138,30 @@ for (const missing of locales) {
     });
   }
 }
+
+for (const locale of locales) {
+  test(locale + ' requires the timestamped catalog and recovers after repair', async t => {
+    const { page, state } = await fixture(t, locale, 200);
+    state.broken = false;
+    const target = '/i18n/' + locale + '.json';
+    const requests = [];
+    let repaired = false;
+    await page.route('**' + target + '*', route => {
+      const { search } = new URL(route.request().url());
+      requests.push(search);
+      if (search && !repaired) return route.fulfill({ status: 404, body: '' });
+      return route.fallback();
+    });
+    await page.goto('https://fixture.invalid/');
+    const retry = page.locator('app-root > main button');
+    await retry.waitFor();
+    assert.equal(await page.locator('app-home').count(), 0);
+    repaired = true;
+    await retry.click();
+    await page.locator('app-home h1').waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.lang), locale);
+    assert.ok(requests.length >= 2);
+    for (const search of requests) assert.match(search, /^\?enforceLoading=\d+$/);
+    assert.equal(state.writes, 0);
+  });
+}

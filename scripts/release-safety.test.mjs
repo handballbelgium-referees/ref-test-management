@@ -732,3 +732,45 @@ test('catalog reads share the remaining sample budget and retire together', asyn
   await assert.rejects(result, /i18n/);
   assert.ok(signals.every(signal => signal.aborted));
 });
+
+for (const [name, run] of Object.entries(probes)) {
+  for (const locale of Object.keys(localeFiles)) {
+    test(name + ' checks the browser catalog request for ' + locale, async () => {
+      const target = '/i18n/' + locale + '.json';
+      for (const fault of ['missing', 'incomplete', 'redirect', 'mime', 'healthy']) {
+        const requests = [];
+        const start = Date.now();
+        const result = run(async url => {
+          const { pathname, search } = new URL(url);
+          if (pathname !== target) return startupResponse(pathname);
+          requests.push(search);
+          if (!search) return fault === 'healthy' ? new Response(null, { status: 404 }) : asset(target);
+          if (fault === 'missing') return new Response(null, { status: 404 });
+          if (fault === 'incomplete') return Response.json({ home: {} });
+          if (fault === 'redirect') return new Response(null, { status: 302 });
+          if (fault === 'mime') return new Response(await asset(target).text());
+          return asset(target);
+        });
+        if (fault === 'healthy') await result;
+        else await assert.rejects(result, error => error.message.includes(target) && !error.message.includes('?'));
+        assert.equal(requests.length, 1);
+        assert.match(requests[0], /^\?enforceLoading=\d{13}$/);
+        const timestamp = Number(new URLSearchParams(requests[0]).get('enforceLoading'));
+        assert.ok(timestamp >= start && timestamp <= Date.now());
+      }
+    });
+  }
+}
+
+test('cutover retains the previous bare catalog check only until the candidate appears', async () => {
+  let revision = previous.revision;
+  const request = async url => {
+    const { pathname, search } = new URL(url);
+    if (pathname === '/health/ready') return Response.json({ revision });
+    if (pathname.startsWith('/i18n/') && search) return new Response(null, { status: 404 });
+    return startupResponse(pathname);
+  };
+  assert.equal((await servingRevision(candidate, 12000, request)).revision, previous.revision);
+  revision = candidate.revision;
+  await assert.rejects(servingRevision(candidate, 12000, request), /i18n/);
+});
