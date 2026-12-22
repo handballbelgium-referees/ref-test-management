@@ -1,4 +1,4 @@
-import { inject, Service } from '@angular/core';
+import { inject, Service, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { OrganizerSession } from '../../auth/services/organizer-session';
 import { ApolloCache, ApolloLink } from '@apollo/client';
@@ -8,6 +8,8 @@ import {
   RefTestStatus,
 } from '../../../../graphql/generated';
 import { MutationCallbacks } from '../../shared/utils/apollo-utils';
+import { RefTestSelectionManager } from '../list/services/ref-test-selection-manager';
+import { RefTestLocalStateManager } from '../list/services/ref-test-local-state-manager';
 import { RefTestFilterState } from '../list/services/ref-test-filter-state';
 import { defer, from, Observable, Subject, tap } from 'rxjs';
 import {
@@ -72,9 +74,44 @@ const CREATED_AT_REPLACING_EVENTS: ReadonlySet<string> = new Set([
   'RefTestReset',
 ]);
 
+// Like the normalized cache, this guard must outlive a trip through a public
+// route. Keep only irreversible outcomes and IDs, never the former record.
+@Service()
+export class RetiredRecords {
+  private readonly outcomes = signal(new Map<string, 'deleted' | 'anonymized'>());
+  private readonly changes = new Subject<string>();
+  readonly retired = this.changes.asObservable();
+
+  has(id: string): boolean {
+    return this.outcomes().has(id);
+  }
+
+  visible(record: {
+    id?: string; isAnonymized?: boolean | null; firstName?: string; lastName?: string;
+    name?: string; email?: string; rejectionReason?: string | null;
+  }): boolean {
+    if (!record.id) return false;
+    const outcome = this.outcomes().get(record.id);
+    if (outcome === 'deleted') return false;
+    if (!outcome && !record.isAnonymized) return true;
+    // A partial Apollo write can mix old fields with a newer flag. Only the
+    // complete redacted projection from RefTest.Anonymize may be displayed.
+    return record.isAnonymized === true && record.firstName === '***' && record.lastName === '***' &&
+      record.name === '*** ***' && record.email === '***' && record.rejectionReason == null;
+  }
+
+  confirm(id: string, outcome: 'deleted' | 'anonymized'): void {
+    const current = this.outcomes().get(id);
+    if (current === 'deleted' || current === outcome) return;
+    this.outcomes.update(previous => new Map(previous).set(id, outcome));
+    this.changes.next(id);
+  }
+}
+
 /** Applies RefTest subscription and deletion events to the production Apollo cache policy. */
 @Service()
 export class RefTestCacheUpdater {
+  readonly retirement = inject(RetiredRecords);
   private readonly _apollo = inject(Apollo);
   private readonly _cacheWriter = inject(RefTestCacheWriter);
   private readonly _filterState = inject(RefTestFilterState);
@@ -103,7 +140,23 @@ export class RefTestCacheUpdater {
 
   public readonly refreshRequests = this._refreshRequests.asObservable();
 
+  private readonly retiredSelection = new Subject<void>();
+  readonly selectionInvalidated = this.retiredSelection.asObservable();
+
   constructor() {
+    // These stores also survive while a sibling detail route is active.
+    const selection = inject(RefTestSelectionManager);
+    const pages = inject(RefTestLocalStateManager);
+    this.retirement.retired.pipe(takeUntilDestroyed()).subscribe(id => {
+      const extra = pages.getAdditionalLoadedRefTests();
+      if (extra.some(row => row.id === id)) {
+        pages.resetAllState();
+        pages.addLoadedRefTests(extra.filter(row => row.id !== id && this.retirement.visible(row)));
+      }
+      if (!selection.isSelected(id)) return;
+      selection.toggleSelection(id);
+      this.retiredSelection.next();
+    });
     inject(OrganizerSession).suspensionChanges.pipe(takeUntilDestroyed()).subscribe(paused => {
       if (!paused) return;
       // The next verified read supersedes events buffered behind a cancelled page read.
@@ -181,6 +234,7 @@ export class RefTestCacheUpdater {
     const deleted = data?.deleteRefTests?.deleteRefTestsResult?.deletedRefTests ?? [];
 
     for (const item of deleted) {
+      this.retirement.confirm(item.id, 'deleted');
       this._pendingDeleteIds.delete(item.id);
       this.applySubscriptionEvent(
         cache,
@@ -196,6 +250,10 @@ export class RefTestCacheUpdater {
     detailBefore?: unknown,
     source: RefTestSubscriptionSource = 'detail',
   ): boolean {
+    // Rendering must stop immediately. Count and cursor reconciliation can
+    // still wait for outstanding reads to settle.
+    if (event.__typename === 'RefTestDeleted') this.retirement.confirm(event.id, 'deleted');
+    if (event.__typename === 'RefTestAnonymized') this.retirement.confirm(event.id, 'anonymized');
     return this.applySubscriptionEvent(this._apollo.client.cache, event, detailBefore, source);
   }
 
@@ -318,6 +376,11 @@ export class RefTestCacheUpdater {
     cache: ApolloCache,
     queued: PendingRefTestSubscriptionEvent,
   ): boolean {
+    // A retired watch may have been destroyed before its very first response.
+    // Reconcile by invalidation instead of blocking subsequent queued events.
+    if (queued.event.__typename === 'RefTestDeleted' || queued.event.__typename === 'RefTestAnonymized') {
+      return true;
+    }
     if (queued.source === 'detail') {
       return Boolean(
         this._cacheWriter.readSnapshot(cache, queued.event.id).snapshot ||

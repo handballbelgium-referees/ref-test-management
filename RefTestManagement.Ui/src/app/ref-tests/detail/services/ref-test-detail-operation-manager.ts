@@ -1,4 +1,6 @@
 import { DestroyRef, inject, Service } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { RetiredRecords } from '../../services/ref-test-cache-updater';
 import { Router } from '@angular/router';
 import { TranslateService } from '@ngx-translate/core';
 import {
@@ -33,6 +35,23 @@ export class RefTestDetailOperationManager {
   // DIALOG OPERATIONS
   // ========================================================================
 
+  private readonly activeIds = () => {
+    const record = this._detailDataService.refTestData();
+    return record ? [record.id] : [];
+  };
+
+  constructor() {
+    inject(RetiredRecords).retired.pipe(takeUntilDestroyed()).subscribe(id => {
+      if (this._detailDataService.refTestId() && this._detailDataService.refTestId() !== id) return;
+      for (const dialog of [
+        this.deleteDialog, this.sendResultDialog, this.sendInvitationDialog, this.resetDialog,
+        this.reviveDialog, this.approveDialog, this.rejectDialog, this.updateRefTestDetailsDialog,
+        this.updateRefTestConfigurationDialog, this.updateRefTestNotificationSettingsDialog,
+        this.extendRefTestTimeDialog, this.regenerateRefTestTokenDialog,
+      ]) dialog.cancel();
+    });
+  }
+
   readonly deleteDialog = createDialogOperation(
     (ids, _, bannerManager) =>
       this._dataService.deleteRefTests(ids, this._destroyRef, {
@@ -40,14 +59,14 @@ export class RefTestDetailOperationManager {
           this._bannerService.success(
             this._translateService.instant('ref_tests.detail.delete_success'),
           );
-          // Navigate back to list after successful delete
-          this._router.navigate(['/ref-tests']);
+          // A confirmed retirement already navigates even if its event arrived first.
+          if (this._detailDataService.refTestId() === ids[0]) void this._router.navigate(['/ref-tests']);
         },
         onError: () => {
           bannerManager?.error(this._translateService.instant('ref_tests.detail.delete_error'));
         },
       }),
-    () => [this._detailDataService.refTestId()],
+    this.activeIds,
   );
 
   readonly sendResultDialog = createDialogOperation(
@@ -63,7 +82,7 @@ export class RefTestDetailOperationManager {
           bannerManager?.error(this._translateService.instant('ref_tests.detail.results_error'));
         },
       }),
-    () => [this._detailDataService.refTestId()],
+    this.activeIds,
   );
 
   readonly sendInvitationDialog = createDialogOperation(
@@ -79,7 +98,7 @@ export class RefTestDetailOperationManager {
           bannerManager?.error(this._translateService.instant('ref_tests.detail.invitation_error'));
         },
       }),
-    () => [this._detailDataService.refTestId()],
+    this.activeIds,
   );
 
   readonly resetDialog = createDialogOperation<IResetOptions>(
@@ -102,7 +121,7 @@ export class RefTestDetailOperationManager {
             bannerManager?.error(this._translateService.instant('ref_tests.list.reset_error')),
         },
       ),
-    () => [this._detailDataService.refTestId()],
+    this.activeIds,
   );
 
   readonly reviveDialog = createDialogOperation(
@@ -121,7 +140,7 @@ export class RefTestDetailOperationManager {
         onError: () =>
           bannerManager?.error(this._translateService.instant('ref_tests.list.revive_error')),
       }),
-    () => [this._detailDataService.refTestId()],
+    this.activeIds,
   );
 
   readonly approveDialog = createDialogOperation(
@@ -140,7 +159,7 @@ export class RefTestDetailOperationManager {
         onError: () =>
           bannerManager?.error(this._translateService.instant('ref_tests.list.approve_error')),
       }),
-    () => [this._detailDataService.refTestId()],
+    this.activeIds,
   );
 
   readonly rejectDialog = createDialogOperation<string>(
@@ -159,7 +178,7 @@ export class RefTestDetailOperationManager {
         onError: () =>
           bannerManager?.error(this._translateService.instant('ref_tests.list.reject_error')),
       }),
-    () => [this._detailDataService.refTestId()],
+    this.activeIds,
   );
 
   readonly updateRefTestDetailsDialog = createDialogOperation<UpdateRefTestDetailsInput, RefTest>(
@@ -176,6 +195,7 @@ export class RefTestDetailOperationManager {
           );
         },
       }),
+    this.activeIds,
   );
 
   readonly updateRefTestConfigurationDialog = createDialogOperation<
@@ -194,6 +214,7 @@ export class RefTestDetailOperationManager {
         );
       },
     }),
+    this.activeIds,
   );
 
   readonly updateRefTestNotificationSettingsDialog = createDialogOperation<
@@ -212,6 +233,7 @@ export class RefTestDetailOperationManager {
         );
       },
     }),
+    this.activeIds,
   );
 
   readonly extendRefTestTimeDialog = createDialogOperation<ExtendRefTestTimeInput, RefTest>(
@@ -228,6 +250,7 @@ export class RefTestDetailOperationManager {
           );
         },
       }),
+    this.activeIds,
   );
 
   readonly regenerateRefTestTokenDialog = createDialogOperation<RegenerateRefTestTokenInput>(
@@ -244,5 +267,6 @@ export class RefTestDetailOperationManager {
           );
         },
       }),
+    this.activeIds,
   );
 }

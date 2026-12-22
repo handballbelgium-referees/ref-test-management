@@ -1,5 +1,7 @@
 import {
+  afterNextRender,
   Component,
+  ElementRef,
   computed,
   DestroyRef,
   effect,
@@ -7,7 +9,8 @@ import {
   inject,
   signal,
 } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { RefTestCacheUpdater } from '../services/ref-test-cache-updater';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
 import { onlyCompleteData } from 'apollo-angular';
@@ -99,6 +102,8 @@ export class ListRefTests {
   protected readonly filterActions = inject(RefTestFilterActions);
   protected readonly queryBuilder = inject(RefTestQueryBuilder);
   protected readonly dataService = inject(RefTestData);
+  private readonly cacheUpdater = inject(RefTestCacheUpdater);
+  private readonly retirement = this.cacheUpdater.retirement;
   protected readonly selectionManager = inject(RefTestSelectionManager);
   protected readonly operationManager = inject(RefTestOperationManager);
   protected readonly localStateManager = inject(RefTestLocalStateManager);
@@ -138,7 +143,7 @@ export class ListRefTests {
                 ...baseIds,
                 ...this.localStateManager.getAdditionalLoadedRefTests().map((t) => t.id),
               ]);
-              const uniqueNew = newRefTests.filter((t) => !alreadyLoadedIds.has(t.id));
+              const uniqueNew = newRefTests.filter((t) => this.retirement.visible(t) && !alreadyLoadedIds.has(t.id));
 
               if (uniqueNew.length > 0) {
                 this.localStateManager.addLoadedRefTests(uniqueNew);
@@ -330,7 +335,7 @@ export class ListRefTests {
   // COMPUTED VALUES - Apollo Query Results
   // ========================================================================
 
-  protected readonly allLoadedRefTests = this.localStateManager.createApplyLocalStateComputed(
+  private readonly mergedRows = this.localStateManager.createApplyLocalStateComputed(
     () => {
       const queryData = this._queryData();
       if (!queryData) return [];
@@ -348,7 +353,31 @@ export class ListRefTests {
   // LIFECYCLE
   // ========================================================================
 
+  protected readonly allLoadedRefTests = computed(() =>
+    this.mergedRows().filter(record => this.retirement.visible(record)),
+  );
+
   constructor() {
+    if (this._router.currentNavigation()?.extras.state?.['retired']) {
+      const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+      afterNextRender(() => {
+        if (host.ownerDocument.activeElement !== host.ownerDocument.body) return;
+        const heading = host.querySelector('h1');
+        if (heading) {
+          heading.tabIndex = -1;
+          heading.focus();
+        }
+      });
+    }
+    this.cacheUpdater.selectionInvalidated.pipe(takeUntilDestroyed()).subscribe(() => {
+      // A bulk confirmation must never silently change its recipient set.
+      for (const dialog of [
+        this.operationManager.deleteDialog, this.operationManager.sendInvitationsDialog,
+        this.operationManager.sendResultsDialog, this.operationManager.generateReportDialog,
+        this.operationManager.resetDialog, this.operationManager.reviveDialog,
+        this.operationManager.approveDialog, this.operationManager.rejectDialog,
+      ]) dialog.cancel();
+    });
     // Subscribe to real-time updates
     this.dataService.subscribeToRefTestUpdates(this._destroyRef);
 

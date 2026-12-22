@@ -96,9 +96,11 @@ export class RefTestDetailData {
   private readonly _queryResult = toSignal(
     toObservable(this._refTestId).pipe(
       switchMap((id) => {
-        if (!id) return EMPTY;
+        if (!id) return of(initial);
 
         const ref = this._getRefTestByIdGQL.watch({
+          // A prior event patch is not an authoritative replacement on revisit.
+          fetchPolicy: this._cacheUpdater.retirement.has(id) ? 'network-only' : 'cache-first',
           variables: {
             id,
             skipQuestions: !this._permissions.hasPermission(
@@ -121,7 +123,8 @@ export class RefTestDetailData {
           scan((state, result) => detailState(state, {
             loading: result.loading,
             error: result.error,
-            data: result.dataState === 'partial' ? undefined : result.data,
+            data: result.dataState === 'partial' || (result.data?.refTest?.__typename === 'RefTest' &&
+              !this._cacheUpdater.retirement.visible(result.data.refTest)) ? undefined : result.data,
           }), initial),
           finalize(() => {
             this._cacheUpdater.setDetailQueryLoading(id, false);
@@ -131,7 +134,7 @@ export class RefTestDetailData {
       }),
       tap((state) => {
         this._cacheUpdater.replayPendingEvents();
-        if (!state.refreshing && !state.record) void this._router.navigate(['/ref-tests']);
+        if (this._refTestId() && !state.refreshing && !state.record) void this._router.navigate(['/ref-tests']);
       }),
       catchError(() => {
         void this._router.navigate(['/ref-tests']);
@@ -142,15 +145,23 @@ export class RefTestDetailData {
   );
 
   // A new route must not inherit the previous watch while toObservable switches IDs.
-  readonly loading = computed(() => this._queryResult().record?.id !== this._refTestId());
+  readonly loading = computed(() => !this.refTestData());
   readonly refTestData = computed(() => {
     const record = this._queryResult().record;
-    return (record?.id === this._refTestId() ? record : undefined) as RefTest;
+    return (record?.id === this._refTestId() && this._cacheUpdater.retirement.visible(record)
+      ? record : undefined) as RefTest;
   });
   readonly refreshing = computed(() => this._queryResult().refreshing);
   readonly refreshFailed = computed(() => this._queryResult().retry);
 
   constructor() {
+    this._cacheUpdater.retirement.retired.pipe(takeUntilDestroyed()).subscribe(id => {
+      if (id !== this._refTestId()) return;
+      this._refTestId.set('');
+      this._queryRef?.stopPolling?.();
+      this._queryRef = undefined;
+      void this._router.navigate(['/ref-tests'], { state: { retired: true } });
+    });
     inject(OrganizerSession).suspensionChanges.pipe(takeUntilDestroyed()).subscribe(paused => {
       if (paused) this._queryRef?.stopPolling();
       else this.refresh();
@@ -263,6 +274,8 @@ export class RefTestDetailData {
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     return runMutation(
       this._updateRefTestDetailsGQL.mutate({
+        // The confirmation lacks retirement state. Refresh the full record instead.
+        fetchPolicy: 'no-cache',
         variables: {
           input: {
             id: this._refTestId(),
@@ -354,7 +367,7 @@ export class RefTestDetailData {
     destroyRef: DestroyRef,
   ): Observable<Apollo.SubscribeResult<RefTestUpdatedSubscription>> {
     return toObservable(this._refTestId).pipe(
-      switchMap((id) =>
+      switchMap((id) => !id ? EMPTY :
         this._refTestUpdatedGQL.subscribe({ variables: { id } }).pipe(
           tap((result) => {
             const event = result.data?.refTestUpdated;
@@ -377,8 +390,6 @@ export class RefTestDetailData {
               this._errorReporter.report('ref-test-detail.subscription.unknown-event', event);
               return;
             }
-
-            if (event.__typename === 'RefTestDeleted') this._router.navigate(['/ref-tests']);
           }),
           catchError(() => EMPTY),
           takeUntilDestroyed(destroyRef),

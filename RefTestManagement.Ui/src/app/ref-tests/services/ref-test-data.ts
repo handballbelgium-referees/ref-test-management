@@ -155,7 +155,16 @@ export class RefTestData {
   readonly queryResult = computed(() => {
     const result = this._queryResult();
     const lastData = this._lastQueryData();
-    return result && !result.data && lastData ? { ...result, data: lastData } : result;
+    const current = result && !result.data && lastData ? { ...result, data: lastData } : result;
+    const connection = current?.data?.refTests;
+    const edges = connection?.edges;
+    if (!current?.data || !connection || !edges) return current;
+    const visible = edges.filter(({ node }) => !node || this._cacheUpdater.retirement.visible(node));
+    if (visible.length === edges.length) return current;
+    return {
+      ...current,
+      data: { ...current.data, refTests: { ...connection, edges: visible } },
+    };
   });
 
   readonly queryError = this._queryError.asReadonly();

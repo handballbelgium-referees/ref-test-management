@@ -15,7 +15,7 @@ const detail = 'ref-tests:view-detail';
 const questions = 'ref-tests:view-detail-questions';
 const id = 'deadbeef-0000-0000-0000-000000000001';
 
-async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasTouch = false, completed = false, holdFirst = false } = {}) {
+async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasTouch = false, completed = false, holdFirst = false, publish = false } = {}) {
   const page = await browser.newPage({ locale, hasTouch, serviceWorkers: 'block' });
   page.setDefaultTimeout(6000);
   t.after(() => page.close());
@@ -25,11 +25,23 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
       'ref-tests:send-results', 'ref-tests:update-details', 'ref-tests:create', 'audit-logs:view'],
     checks: 0, lists: 0, details: 0, writes: 0, status: 200, delivery,
   };
-  await page.addInitScript(() => {
+  if (publish) state.grants.push('ref-tests:update-configuration', 'ref-tests:update-notifications');
+  await page.addInitScript(publish => {
     const originalFetch = window.fetch;
     window.streams = { active: 0, opened: 0 };
     window.fetch = function(url, init) {
       if (!/RefTests?Updated/.test(init?.body)) return originalFetch.call(this, url, init);
+      if (publish && /RefTestUpdated/.test(init.body)) {
+        const stream = new ReadableStream({
+          start(controller) {
+            window.publishDetail = event => {
+              const data = JSON.stringify({ data: { refTestUpdated: event } });
+              controller.enqueue(new TextEncoder().encode('event: next\ndata: ' + data + '\n\n'));
+            };
+          },
+        });
+        return Promise.resolve(new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }));
+      }
       window.streams.active++;
       window.streams.opened++;
       return new Promise((_, reject) => init.signal.addEventListener('abort', () => {
@@ -42,7 +54,7 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
       const text = document.body?.innerText ?? '';
       if (text.includes('BetaViewer') && text.includes('Synthetic Record')) window.mixed = true;
     }).observe(document, { childList: true, subtree: true, characterData: true });
-  });
+  }, publish);
   await page.route('**/*', async route => {
     const req = route.request();
     const url = new URL(req.url());
@@ -86,6 +98,9 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
         createdAt: '2026-01-01', numberOfQuestions: 2, maxTimeInMinutes: 30,
         delivery: { __typename: 'Delivery', invitation: null, result: null, ...state.delivery }, questions: [], selectedAnswerIds: [],
       };
+      if (state.redacted) Object.assign(node, {
+        name: '*** ***', firstName: '***', lastName: '***', email: '***', isAnonymized: true,
+      });
       if (op.operationName === 'UpdateRefTestDetails') {
         state.firstName = op.variables.input.firstName;
         const refTest = { ...node, firstName: state.firstName, name: state.firstName + ' Record' };
@@ -883,4 +898,65 @@ for (const path of ['/', '/cookies']) {
       assert.ok(await page.locator('header').getByText('BetaViewer').isVisible());
     });
   }
+}
+
+for (const outcome of ['old response', 'temporary failure', 'deleted', 'idle', 'configuration', 'notifications', 'missing', 'idle deletion', 'timeout']) {
+  test('retirement precedes refresh completion: ' + outcome, { timeout: 20000 }, async t => {
+    const { page, state } = await open(t, '/ref-tests/' + id + '/details', 'en', { publish: true });
+    await page.locator('app-cookie-banner button').first().click();
+    const card = outcome === 'configuration' ? 'test-info' : outcome === 'notifications' ? 'status-info' : 'details';
+    await page.locator('app-' + card + '-card button').first().click();
+    const dialog = page.getByRole('dialog');
+    await dialog.waitFor();
+    if (card === 'details') await page.locator('#participantFirstName').fill('Draft');
+    const pending = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    t.after(() => pending.resolve());
+    if (!outcome.startsWith('idle')) {
+      await page.route('**/graphql', async route => {
+        if (route.request().postDataJSON().operationName === 'GetRefTestById') {
+          started.resolve();
+          await pending.promise;
+          if (outcome === 'timeout') return route.abort('timedout');
+          if (outcome === 'missing') return route.fulfill({ json: { data: { refTest: null } } });
+          if (outcome === 'temporary failure') return route.fulfill({ status: 503, json: {} });
+        }
+        return route.fallback();
+      });
+      await page.evaluate(() => window.publishDetail = undefined);
+      await transition(page, 'pagehide');
+      await transition(page, 'pageshow');
+      await started.promise;
+    }
+    await page.waitForFunction(() => !!window.publishDetail);
+    const firstFrame = await page.evaluate(async ([id, deleted]) => {
+      window.publishDetail({
+        __typename: deleted ? 'RefTestDeleted' : 'RefTestAnonymized',
+        id, status: 'PENDING', name: '*** ***', email: '***',
+      });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return !document.querySelector('[role=dialog]') && !document.body.innerText.includes('Synthetic Record');
+    }, [id, outcome === 'deleted' || outcome === 'idle deletion']);
+    assert.ok(firstFrame);
+    await dialog.waitFor({ state: 'detached', timeout: 1200 });
+    await page.waitForURL('**/ref-tests');
+    if (outcome === 'old response') await page.waitForTimeout(1200);
+    await page.waitForFunction(() => document.activeElement?.tagName === 'H1' && document.body.style.overflow === '');
+    const stale = page.getByText('Synthetic Record', { exact: false });
+    assert.equal(await stale.count(), 0);
+    pending.resolve();
+    await page.waitForLoadState('networkidle');
+    assert.equal(await stale.count(), 0);
+    if (outcome === 'old response') {
+      state.redacted = true;
+      const before = state.details;
+      await page.goBack();
+      await page.locator('app-details-card').waitFor();
+      assert.ok(state.details > before);
+      await page.waitForLoadState('networkidle');
+      assert.equal(await stale.count(), 0);
+      assert.equal(await dialog.count(), 0);
+    }
+    assert.equal(state.writes, 0);
+  });
 }
