@@ -182,12 +182,18 @@ a new completion that has never opted in. Reset and erasure clear the schedule.
 
 ### Beta configuration gate
 
-Before a beta release, maintain the approved controller fields independently as
-GitHub environment secrets in `testing`. The required names are
-`BETA_CONTROLLER_NAME`, `BETA_CONTROLLER_ADDRESS` and `BETA_CONTACT_EMAIL`.
-Use the exact published spelling. Review changes to the other expectations in
-`scripts/beta-expected.json` with the release and privacy owners. Keep the two-space
-JSON format. Never seed the expected values from the API under test.
+Both the deployment preflight and the public readiness check read `ControllerName`,
+`ControllerAddress` and `ContactEmail` from `PrivacyConfiguration` in the validated
+commit's `RefTestManagement.Api/appsettings.json`. These fields need no separate
+GitHub secrets. A runtime override that changes a published value fails the
+post-deployment check. Review the three values with the privacy owner when they
+change, since the probe cannot detect an incorrect value shared by the file and API.
+
+Keep the remaining approved beta expectations in `scripts/beta-expected.json`,
+including the notice version, effective date and retention period. Review changes
+with the release and privacy owners and preserve the two-space JSON format.
+Run `node scripts/verify-beta.mjs --preflight` from the repository root to
+validate both files locally without contacting beta.
 
 The deployment job checks the validated revision's expectations before Azure login.
 Missing or malformed inputs stop the deployment. The read-only verification job

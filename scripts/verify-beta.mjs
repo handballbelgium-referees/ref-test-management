@@ -54,7 +54,8 @@ function difference(data, expected) {
     (key !== 'enabledLanguages' && actual[key] !== target[key]));
 }
 
-export function expectations(env = process.env,
+export function expectations(
+  settings = readFileSync(new URL('../RefTestManagement.Api/appsettings.json', import.meta.url), 'utf8'),
   source = readFileSync(new URL('./beta-expected.json', import.meta.url), 'utf8')) {
   let data;
   try {
@@ -71,10 +72,19 @@ export function expectations(env = process.env,
       !shape(data.privacyNotice, ['noticeVersion', 'noticeEffectiveDate', 'retentionYears'])) {
     throw new Error('Invalid beta expectations schema');
   }
+
+  // Read only the controller details from the validated checkout. Keep policy expectations separate.
+  let privacy;
+  try {
+    privacy = JSON.parse(settings)?.PrivacyConfiguration;
+  } catch {
+    // JSON parser errors can include excerpts of the settings file.
+    throw new Error('Invalid beta API settings file');
+  }
   Object.assign(data.privacyNotice, {
-    controllerName: env.BETA_CONTROLLER_NAME,
-    controllerAddress: env.BETA_CONTROLLER_ADDRESS,
-    contactEmail: env.BETA_CONTACT_EMAIL,
+    controllerName: privacy?.ControllerName,
+    controllerAddress: privacy?.ControllerAddress,
+    contactEmail: privacy?.ContactEmail,
   });
   const invalid = difference(data, data);
   if (invalid) throw new Error('Missing or invalid beta expectation for ' + invalid);
