@@ -346,6 +346,12 @@ stores. Restored tabs revalidate before revealing a suspended organizer view. A 
 attempt and privacy flows have independent lifetimes. Revocation detection is bounded by the
 upstream snapshot and polling cadence while online. API policies still apply to every operation.
 
+If a mounted page loses verification, the client leaves it for Home. A 401 offers sign-in
+and a 403 shows denial. A temporary outage offers a manual retry with one ten-second
+deadline. Only a sanitized organizer path is kept in memory. Cancellation, changed identity,
+denial or leaving Home discards it. A successful retry runs the guards again and restarts
+periodic checks. No mutation is replayed.
+
 PermissionsService exposes a reactive `permissions` signal (`undefined` while loading) and a `hasPermission(permission)` helper.
 
 ```typescript

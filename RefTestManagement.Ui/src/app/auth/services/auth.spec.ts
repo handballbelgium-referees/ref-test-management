@@ -143,6 +143,24 @@ describe('Auth', () => {
     expect(recovery.destination()).toBeNull();
   });
 
+  it('coalesces keyboard retries and timer ticks and resumes one refresh stream', () => {
+    const checking = new Subject<boolean>();
+    authenticationResponses.push(of(true), checking);
+    const auth = TestBed.inject(Auth);
+    userResponse = throwError(() => ({ status: 503 }));
+    auth.refreshPermissions();
+    auth.retryAuthenticationCheck();
+    auth.retryAuthenticationCheck();
+    auth.refreshPermissions();
+    expect(get).toHaveBeenCalledTimes(4);
+    userResponse = of({ name: 'Referee', sub: 'one' });
+    checking.next(true);
+    checking.complete();
+    auth.refreshPermissions();
+    expect(get).toHaveBeenCalledTimes(6);
+    expect(auth.user()?.sub).toBe('one');
+  });
+
   it('starts login once if the retry discovers that the session expired', () => {
     authenticationResponses.push(throwError(() => ({ status: 503 })), of(false));
     const auth = TestBed.inject(Auth);

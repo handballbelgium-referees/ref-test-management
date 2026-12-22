@@ -8,6 +8,8 @@ const organizerPath = /^\/(?:audit-logs|ref-tests(?:\/create|\/[\da-f]{8}-(?:[\d
 export class RecoveryDestination {
   private readonly router = inject(Router);
   private readonly pending = signal<UrlTree | null>(null);
+  private readonly refused = signal(false);
+  readonly accessDenied = this.refused.asReadonly();
   readonly destination = this.pending.asReadonly();
 
   parse(url: string): UrlTree | null {
@@ -16,10 +18,17 @@ export class RecoveryDestination {
   }
 
   remember(url: string): void {
+    this.refused.set(false);
     this.pending.set(this.parse(url));
   }
 
+  deny(): void {
+    this.pending.set(null);
+    this.refused.set(true);
+  }
+
   clear(): void {
+    this.refused.set(false);
     this.pending.set(null);
   }
 

@@ -36,6 +36,7 @@ describe('protected route recovery', () => {
     await TestBed.inject(ApplicationRef).whenStable();
     expect(router.url).toBe(granted ? '/ref-tests' : '/');
     expect(recovery.destination()).toBeNull();
+    expect(recovery.accessDenied()).toBe(!granted);
     expect(calls).toBe(2);
   });
 });

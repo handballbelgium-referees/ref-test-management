@@ -56,7 +56,7 @@ export class Auth {
         status: error?.status === 401 ? 'unauthenticated' : error?.status === 403 ? 'denied' : 'error',
       })),
       tap(state => {
-        if (state.status !== 'authenticated') this.session.update();
+        if (state.status !== 'authenticated') this.session.update(undefined, [], state.status === 'error');
         if (state.status === 'denied' || state.status === 'unauthenticated') {
           this.subject = undefined;
           const destination = this.recovery.destination();

@@ -65,7 +65,7 @@ async function open(t, path = '/ref-tests', locale = 'en') {
   await page.goto('https://fixture.invalid' + path);
   await page.locator('app-organizer > router-outlet + *').first().waitFor({ state: 'attached' });
   if (path === '/ref-tests' || path.startsWith('/ref-tests/' + id)) {
-    await page.getByText('Synthetic Record', { exact: false }).first().waitFor();
+    await page.getByText('Synthetic Record', { exact: false }).filter({ visible: true }).first().waitFor();
   }
   // Detail operations initialize the list facade as well. Count all initial requests
   // before changing the grants so that only a post-revocation read fails the test.
@@ -115,3 +115,68 @@ test('reordered grants preserve the view and a restored page revalidates before 
   assert.equal(await old.isVisible(), false);
   assert.equal(state.writes, 0);
 });
+
+async function interrupt(page, state, status) {
+  state.status = status;
+  await Promise.all([page.waitForResponse('**/Account/Session'), page.clock.fastForward(61000)]);
+  await page.locator('app-home').waitFor();
+  assert.equal(await page.locator('app-organizer').count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Synthetic Record|fixture@example/);
+}
+
+for (const locale of ['en', 'fr', 'nl', 'de']) {
+  test(locale + ' keyboard retry restores only a fresh list and resumes periodic checks', async t => {
+    const { page, state } = await open(t, '/ref-tests', locale);
+    await page.setViewportSize({ width: 320, height: 760 });
+    for (let cycle = 0; cycle < 2; cycle++) {
+      await interrupt(page, state, 503);
+      const retry = page.locator('main [role=alert] button').first();
+      await retry.waitFor();
+      assert.equal(await retry.evaluate(el => document.activeElement === el), true);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      state.status = 200;
+      const previous = state.checks;
+      await page.clock.fastForward(61000);
+      assert.equal(state.checks, previous);
+      await page.keyboard.press('Enter');
+      await page.getByText('Synthetic Record', { exact: false }).filter({ visible: true }).first().waitFor();
+      assert.equal(state.checks, previous + 1);
+      assert.equal(state.lists, cycle + 2);
+    }
+    await Promise.all([page.waitForResponse('**/Account/Session'), page.clock.fastForward(61000)]);
+    assert.equal(state.writes, 0);
+    assert.equal(state.checks, 6);
+  });
+}
+
+test('expired session offers sign-in without a redirect loop', async t => {
+  const { page, state } = await open(t);
+  await interrupt(page, state, 401);
+  await page.locator('app-home button').first().waitFor();
+  assert.equal(await page.locator('main [role=alert]').count(), 0);
+  assert.equal(new URL(page.url()).pathname, '/');
+  assert.equal(state.lists, 1);
+});
+
+for (const scenario of ['denied', 'different account', 'revoked', 'cancel']) {
+  test('no automatic return after ' + scenario, async t => {
+    const { page, state } = await open(t);
+    await interrupt(page, state, scenario === 'denied' ? 403 : 503);
+    const alert = page.locator('main [role=alert]');
+    await alert.waitFor();
+    if (scenario !== 'denied') {
+      state.status = 200;
+      if (scenario === 'different account') state.subject = 'BetaViewer';
+      if (scenario === 'revoked') state.grants = [];
+      if (scenario === 'cancel') await alert.locator('button').last().click();
+      await alert.locator('button').first().click();
+      await page.getByText(state.subject, { exact: false }).first().waitFor();
+    }
+    if (scenario === 'revoked' || scenario === 'denied') {
+      await page.getByText('Access denied.', { exact: true }).waitFor();
+    }
+    assert.equal(state.lists, 1);
+    assert.equal(state.writes, 0);
+    assert.equal(new URL(page.url()).pathname, '/');
+  });
+}

@@ -56,7 +56,7 @@ export class OrganizerSession {
     });
   }
 
-  update(subject?: string, grants: string[] = []) {
+  update(subject?: string, grants: string[] = [], transient = false) {
     const changed = this.identity && this.identity !== subject;
     const reduced = this.grants.some(grant => !grantsAccess(grants, grant));
     const allowed = this.router.routerState.snapshot.root.children.every(function allowedChild(
@@ -86,7 +86,9 @@ export class OrganizerSession {
 
       const pending = this.router.currentNavigation()?.extractedUrl.toString();
       if (this.close || (pending && /^\/(ref-tests|audit-logs)(?:[/?#;]|$)/.test(pending))) {
-        if (!changed && subject && allowed) this.recovery.remember(this.router.url);
+        // An outage may resume only once. Auth clears the destination on subject change.
+        if (transient || (!changed && subject && allowed)) this.recovery.remember(this.router.url);
+        else if (subject && !allowed) this.recovery.deny();
         void this.router.navigateByUrl('/', { replaceUrl: true });
       }
     } else if (subject) {
