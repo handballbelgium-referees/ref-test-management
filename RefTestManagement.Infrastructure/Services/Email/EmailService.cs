@@ -58,7 +58,8 @@ public class EmailService(
         CancellationToken cancellationToken)
     {
         const string subject = "Referees Handball Belgium RefTest - Results";
-        var passed = percentage >= scoreConfiguration.PassingPercentage;
+        var passingPercentage = scoreConfiguration.PassingPercentage;
+        var passed = percentage >= passingPercentage;
         var resultColor = passed ? "#22c55e" : "#ef4444";
         var resultBgColor = passed ? "#dcfce7" : "#fee2e2";
         var resultIcon = passed ? "✓" : "✗";
@@ -69,7 +70,7 @@ public class EmailService(
 
         var emailBody = await templateService.BuildCompleteResultsEmailAsync(enabledLanguages, name, questionScore,
             answerScore,
-            totalQuestions, answerTotal, percentage, passed, resultColor, resultBgColor, resultIcon,
+            totalQuestions, answerTotal, percentage, passed, passingPercentage, resultColor, resultBgColor, resultIcon,
             enabledLanguagesDisplay);
 
         // Generate PDF attachments sequentially to reduce memory pressure

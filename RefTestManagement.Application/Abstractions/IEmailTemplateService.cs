@@ -11,7 +11,7 @@ public interface IEmailTemplateService
 
     Task<string> BuildCompleteResultsEmailAsync(List<LanguageContent> enabledLanguages,
         string name, int questionScore, int answerScore, int totalQuestions, int answerTotal, double percentage,
-        bool passed, string resultColor, string resultBgColor, string resultIcon, string enabledLanguagesDisplay);
+        bool passed, int passingPercentage, string resultColor, string resultBgColor, string resultIcon, string enabledLanguagesDisplay);
 
     Task<string> BuildCompleteReportEmailAsync(List<LanguageContent> enabledLanguages,
         DateTime reportDate, int refTestCount);
