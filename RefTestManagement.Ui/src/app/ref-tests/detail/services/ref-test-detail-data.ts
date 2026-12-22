@@ -2,7 +2,7 @@ import { computed, DestroyRef, inject, Service, Signal, signal } from '@angular/
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { Apollo, QueryRef } from 'apollo-angular';
-import { catchError, EMPTY, finalize, Observable, of, scan, switchMap, tap } from 'rxjs';
+import { catchError, EMPTY, finalize, map, Observable, of, scan, switchMap, tap } from 'rxjs';
 import {
   ExtendRefTestTimeGQL,
   ExtendRefTestTimeInput,
@@ -28,12 +28,28 @@ import {
 import { OrganizerSession } from '../../../auth/services/organizer-session';
 import { Permissions } from '../../../auth/models/permissions';
 import { PermissionsService } from '../../../auth/services/permissions';
+import { TranslateService } from '@ngx-translate/core';
+import { Banner } from '../../../services/banner';
 import { ErrorReporter } from '../../../services/error-reporter';
 import { MutationCallbacks, runMutation } from '../../../shared/utils/apollo-utils';
 import { QueueOutcome, deliveryOutstanding, queueOutcome } from '../../services/ref-test-data';
 import { RefTestCacheUpdater } from '../../services/ref-test-cache-updater';
 
 type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
+
+// Uncached network responses can be labelled complete even if the server omitted fields.
+function completeEdit(record: RefTest, skipQuestions: boolean): boolean {
+  return typeof record.editRevision === 'string' && record.editRevision.length > 0 &&
+    typeof record.isAnonymized === 'boolean' && !!record.status &&
+    typeof record.invitationSent === 'boolean' && typeof record.resultsSent === 'boolean' &&
+    typeof record.sendInvitationsAutomatically === 'boolean' &&
+    typeof record.sendResultsAutomatically === 'boolean' &&
+    (record.delivery === null || (record.delivery?.invitation !== undefined && record.delivery?.result !== undefined)) &&
+    (record.title === null || (!!record.title?.id && typeof record.title.value === 'string')) &&
+    Number.isInteger(record.maxTimeInMinutes) && Number.isInteger(record.numberOfQuestions) &&
+    (skipQuestions || record.questions === null || (Array.isArray(record.questions) &&
+      record.questions.every(question => question === null || (question?.id && question.number))));
+}
 
 interface DetailState {
   record?: RefTest;
@@ -48,14 +64,16 @@ export function detailState(previous: DetailState, result: {
   loading: boolean;
   data?: GetRefTestByIdQuery;
   error?: unknown;
+  incomplete?: boolean;
 }): DetailState {
   const record = result.data?.refTest;
   if (record?.__typename === 'RefTestNotFoundError') return initial;
   if (result.loading) return { ...previous, refreshing: true, retry: false };
+  if (result.incomplete && previous.record && !result.error) return { ...previous, refreshing: false, retry: true };
   if (result.error) {
     const failure = result.error as { status?: number; statusCode?: number };
     const status = failure.status ?? failure.statusCode;
-    if (previous.record && (status === 0 || status === 408 || status === 429 || (status && status >= 500))) {
+    if (previous.record && (result.error instanceof TypeError || status === 0 || status === 408 || status === 429 || (status && status >= 500))) {
       return { ...previous, refreshing: false, retry: true };
     }
     return initial;
@@ -91,6 +109,11 @@ export class RefTestDetailData {
   /* Query                                                                 */
   /* ------------------------------------------------------------------------ */
 
+  readonly editing = signal(false);
+  readonly editorReady = signal(false);
+  private readonly editingChanges = toObservable(this.editing);
+  private readonly banner = inject(Banner);
+  private readonly translate = inject(TranslateService);
   private _queryRef?: QueryRef<GetRefTestByIdQuery, GetRefTestByIdQueryVariables>;
 
   private readonly _queryResult = toSignal(
@@ -98,38 +121,45 @@ export class RefTestDetailData {
       switchMap((id) => {
         if (!id) return of(initial);
 
-        const ref = this._getRefTestByIdGQL.watch({
-          // A prior event patch is not an authoritative replacement on revisit.
-          fetchPolicy: this._cacheUpdater.retirement.has(id) ? 'network-only' : 'cache-first',
-          variables: {
-            id,
-            skipQuestions: !this._permissions.hasPermission(
-              Permissions.RefTests.ViewDetailQuestions,
-            ),
-          },
-        });
-        this._queryRef = ref;
-        this._cacheUpdater.setDetailQueryLoading(id, ref.getCurrentResult().loading);
-        return ref.valueChanges.pipe(
-          tap(({ loading, data }) => {
-            if (loading) return;
-            if (data?.refTest?.__typename === 'RefTest' && deliveryOutstanding(data.refTest.delivery)) {
-              ref.startPolling(10000);
-            } else {
-              ref.stopPolling?.();
-            }
+        return this.editingChanges.pipe(
+          switchMap(editing => {
+            this.editorReady.set(false);
+            const skipQuestions = !this._permissions.hasPermission(Permissions.RefTests.ViewDetailQuestions);
+            const ref = this._getRefTestByIdGQL.watch({
+              // A list response must never pair its fields with another read's edit revision.
+              fetchPolicy: editing ? 'no-cache' : 'network-only',
+              variables: { id, skipQuestions },
+            });
+            this._queryRef = ref;
+            this._cacheUpdater.setDetailQueryLoading(id, ref.getCurrentResult().loading);
+            return ref.valueChanges.pipe(
+              map(({ loading, data, dataState, error }) => {
+                if (dataState === 'partial') return { loading, error, incomplete: true, data: undefined };
+                const record = data?.refTest;
+                const visible = record?.__typename !== 'RefTest' ||
+                  (record.id === id && this._cacheUpdater.retirement.visible(record));
+                const incomplete = visible && editing &&
+                  record?.__typename === 'RefTest' && !completeEdit(record, skipQuestions);
+                return { loading, error, incomplete, data: visible && !incomplete ? data : undefined };
+              }),
+              tap(({ loading, data, error }) => {
+                this.editorReady.set(editing && !loading && !error && data?.refTest?.__typename === 'RefTest');
+                if (loading) return;
+                if (error && !data) this.banner.error(this.translate.instant('ref_tests.list.query_error'));
+                if (data?.refTest?.__typename === 'RefTest' && deliveryOutstanding(data.refTest.delivery)) {
+                  ref.startPolling(10000);
+                } else {
+                  ref.stopPolling?.();
+                }
+              }),
+              tap((result) => this._cacheUpdater.setDetailQueryLoading(id, result.loading)),
+              finalize(() => {
+                this._cacheUpdater.setDetailQueryLoading(id, false);
+                this._cacheUpdater.replayPendingEvents();
+              }),
+            );
           }),
-          tap((result) => this._cacheUpdater.setDetailQueryLoading(id, result.loading)),
-          scan((state, result) => detailState(state, {
-            loading: result.loading,
-            error: result.error,
-            data: result.dataState === 'partial' || (result.data?.refTest?.__typename === 'RefTest' &&
-              !this._cacheUpdater.retirement.visible(result.data.refTest)) ? undefined : result.data,
-          }), initial),
-          finalize(() => {
-            this._cacheUpdater.setDetailQueryLoading(id, false);
-            this._cacheUpdater.replayPendingEvents();
-          }),
+          scan(detailState, initial),
         );
       }),
       tap((state) => {
@@ -302,7 +332,9 @@ export class RefTestDetailData {
     callbacks: MutationCallbacks<void> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     return runMutation(
-      this._updateRefTestConfigurationGQL.mutate({ variables: { input } }),
+      this._updateRefTestConfigurationGQL.mutate({
+        fetchPolicy: 'no-cache', refetchQueries: ['GetRefTests'], variables: { input },
+      }),
       destroyRef,
       callbacks,
       (r) => {
@@ -317,12 +349,13 @@ export class RefTestDetailData {
     callbacks: MutationCallbacks<void> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     return runMutation(
-      this._updateRefTestNotificationSettingsGQL.mutate({ variables: { input } }),
+      this._updateRefTestNotificationSettingsGQL.mutate({
+        fetchPolicy: 'no-cache', refetchQueries: ['GetRefTests'], variables: { input },
+      }),
       destroyRef,
       callbacks,
       (r) => {
         if (!r.data?.updateRefTestNotificationSettings?.refTest) throw new Error('Change rejected');
-        void this._queryRef?.refetch();
       },
     );
   }
@@ -386,6 +419,7 @@ export class RefTestDetailData {
                 ? currentRefTest
                 : undefined;
             const handled = this._cacheUpdater.updateCacheFromSubscription(event, before, 'detail');
+            if (handled && this.editing() && this._refTestId() === id) this.refresh();
             if (!handled) {
               this._errorReporter.report('ref-test-detail.subscription.unknown-event', event);
               return;

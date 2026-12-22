@@ -22,3 +22,9 @@ it.each([0, 408, 429, 503])('offers retry for a temporary failure %i', status =>
 it.each([401, 403, 404, undefined])('retires the record on a terminal or unknown error %s', status => {
   expect(detailState(ready, { loading: false, error: { status } })).toEqual(empty);
 });
+
+it('retains the last good record without enabling save after an incomplete read or transport interruption', () => {
+  for (const result of [{ incomplete: true }, { error: new TypeError() }]) {
+    expect(detailState(ready, { loading: false, ...result })).toEqual({ ...ready, retry: true });
+  }
+});

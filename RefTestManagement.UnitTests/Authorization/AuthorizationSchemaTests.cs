@@ -125,6 +125,8 @@ public class AuthorizationSchemaTests
 
         Assert.Equal(["id"], AnonymousFields(refTest));
 
+        Assert.Contains(refTest.Fields, field => field.Name == "editRevision");
+        Assert.DoesNotContain(participantRefTest.Fields, field => field.Name == "editRevision");
         Assert.Empty(AnonymousFields(question));
         Assert.Equal(["id"], AnonymousFields(answer));
 
@@ -179,6 +181,14 @@ public class AuthorizationSchemaTests
             DispatchProxy.Create<IIhfRulesQuestionsService, QuestionAuthorizationQuestionsService>();
         await using var app = await BuildQuestionAuthorizationTestServer(questionsService);
         var client = app.GetTestClient();
+
+        using var deniedRevision = await ExecuteGraphQlAsync(client, "query { refTest { editRevision } }",
+            TestContext.Current.CancellationToken, Permissions.RefTests.ViewList);
+        Assert.NotEmpty(GraphQlErrors(deniedRevision));
+        using var revision = await ExecuteGraphQlAsync(client, "query { refTest { editRevision } }",
+            TestContext.Current.CancellationToken, Permissions.RefTests.ViewDetail);
+        Assert.Equal("9007199254740993", revision.RootElement.GetProperty("data")
+            .GetProperty("refTest").GetProperty("editRevision").GetString());
 
         using var deniedQuestionsExecution = await ExecuteGraphQlAsync(
             client,
@@ -355,6 +365,7 @@ public class AuthorizationSchemaTests
     {
         public RefTestDto RefTest => new()
         {
+            Version = 9007199254740993,
             Id = Guid.Empty,
             FirstName = "Test",
             LastName = "User",

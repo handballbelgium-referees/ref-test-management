@@ -881,3 +881,7 @@ A true return grants the same job one new bounded retry budget. A false return
 requires reinspection. Never reset answers or enqueue a replacement. Verify the
 pending marker clears, exactly one completion is recorded, and automatic delivery
 matches the assessment settings. Keep participant data out of operational logs.
+
+### Updating organizer clients
+
+Deploy the API and UI together. The test configuration and automatic email editors load the current edit revision with the full detail record. After an upgrade, reload any older open tabs before editing. A save from an old tab can report a conflict. Copy any unsaved changes before reloading, review the latest record and submit once. If a newer client cannot load details from an older API, finish the rollout or restore the matching pair before retrying. No new setting or migration is required.

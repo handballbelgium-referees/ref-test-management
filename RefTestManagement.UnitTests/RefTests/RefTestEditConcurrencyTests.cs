@@ -1,0 +1,173 @@
+using System.Reflection;
+using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
+using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Update;
+using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
+using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.AuditLog;
+using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
+using Handball.Belgium.RefTestManagement.Infrastructure;
+using Handball.Belgium.RefTestManagement.Infrastructure.Services;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Handball.Belgium.RefTestManagement.UnitTests;
+
+public sealed class RefTestEditConcurrencyTests
+{
+    private static async Task<Guid> Seed(SqliteTestDatabase database, CancellationToken ct)
+    {
+        await using var context = database.CreateContext();
+        var title = RefTestTitle.Create("Initial");
+        context.RefTestTitles.Add(title);
+        var test = RefTest.Create(title.Id, "One", "Test", "one@example.org", 2, 30, ["q1", "q2"], false, false);
+        context.RefTests.Add(test);
+        await context.SaveChangesAsync(ct);
+        return test.Id;
+    }
+
+    private static JobEnqueueService Jobs(RefTestManagementContext context) =>
+        new(context, new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
+            NullLogger<JobEnqueueService>.Instance);
+
+    private static Task<RefTestDto> Save(RefTestManagementContext context, Guid id, bool settings,
+        string? revision, CancellationToken ct) =>
+        settings
+            ? RefTestUpdateMutations.UpdateRefTestNotificationSettingsAsync(
+                new(id, true, true, revision), context, Jobs(context), ct)
+            : RefTestUpdateMutations.UpdateRefTestConfigurationAsync(
+                new(id, new Title(null, "New title"), 2, 45, ExpectedRevision: revision), context,
+                DispatchProxy.Create<IIhfRulesQuestionsService, RefTestAtomicMutationTests.QuestionServiceProxy>(),
+                Jobs(context), ct);
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("01")]
+    [InlineData("invalid")]
+    [InlineData("2")]
+    public async Task BothEditorsRejectMissingInvalidOrStaleRevisionsBeforeStaging(string? revision)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        var id = await Seed(database, ct);
+        foreach (var settings in new[] { true, false })
+        {
+            await using var editor = database.CreateContext();
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => Save(editor, id, settings, revision, ct));
+            Assert.False(editor.ChangeTracker.HasChanges());
+        }
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task WinnerSurvivesEarlierAndLateRacesAndFreshSaveSucceedsOnce(bool settings, bool late)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        var id = await Seed(database, ct);
+        await using var reader = database.CreateContext();
+        var snapshot = await reader.RefTests.Select(RefTestMappings.ToDto).SingleAsync(ct);
+        async Task Compete()
+        {
+            await using var winner = database.CreateContext(Audit());
+            var row = await winner.RefTests.SingleAsync(ct);
+            row.UpdateTestConfiguration(row.TitleId, 2, 40, row.QuestionIds);
+            await winner.SaveChangesAsync(ct);
+        }
+
+        if (!late) await Compete();
+        var race = new BeforeCommit(Compete, settings);
+        await using (var loser = database.CreateContext(
+            Audit(), race))
+        {
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() =>
+                Save(loser, id, settings, snapshot.Version.ToString(), ct));
+            Assert.Equal(late, race.Staged);
+        }
+
+        await using var check = database.CreateContext();
+        var current = await check.RefTests.SingleAsync(ct);
+        Assert.Equal(40, current.MaxTimeInMinutes);
+        Assert.False(current.SendInvitationsAutomatically);
+        Assert.False(current.SendResultsAutomatically);
+        Assert.Single(await check.RefTestTitles.ToListAsync(ct));
+        Assert.Single(await check.AuditEvents.ToListAsync(ct));
+        Assert.Empty(await check.Jobs.ToListAsync(ct));
+
+        await using var retry = database.CreateContext();
+        var saved = await Save(retry, id, settings, current.Version.ToString(), ct);
+        await using var verify = database.CreateContext();
+        var result = await verify.RefTests.Include(x => x.Title).SingleAsync(ct);
+        Assert.Equal(current.Version + 1, saved.Version);
+        Assert.Equal(saved.Version, result.Version);
+        Assert.Equal(settings ? 40 : 45, result.MaxTimeInMinutes);
+        Assert.Equal(settings ? "Initial" : "New title", result.Title!.Value);
+        Assert.Equal(settings, result.SendInvitationsAutomatically);
+        Assert.Equal(settings, result.SendResultsAutomatically);
+        var invitations = verify.Jobs.Where(x => x.JobType == JobType.InvitationEmail);
+        Assert.Equal(settings ? 1 : 0, await invitations.CountAsync(x => x.Status == JobStatus.Pending, ct));
+        if (!settings) return;
+
+        await RefTestUpdateMutations.UpdateRefTestNotificationSettingsAsync(
+            new(id, false, null, saved.Version.ToString()), verify, Jobs(verify), ct);
+        await using var final = database.CreateContext();
+        Assert.True((await final.RefTests.SingleAsync(ct)).SendResultsAutomatically);
+        Assert.Equal(JobStatus.Cancelled, (await final.Jobs.SingleAsync(x => x.JobType == JobType.InvitationEmail, ct)).Status);
+    }
+
+    private static AuditSaveChangesInterceptor Audit() =>
+        new(new HttpContextAccessor(), new AuditLogOptions());
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MatchingDraftStillChecksVersionAtCommit(bool settings)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        var id = await Seed(database, ct);
+        async Task Compete()
+        {
+            await using var winner = database.CreateContext(Audit());
+            var row = await winner.RefTests.SingleAsync(ct);
+            if (settings) row.UpdateNotificationSettings(false, true);
+            else row.UpdateTestConfiguration(row.TitleId, 2, 40, row.QuestionIds);
+            await winner.SaveChangesAsync(ct);
+        }
+        await using var editor = database.CreateContext(Audit(), new BeforeCommit(Compete, settings));
+        var titleId = await editor.RefTestTitles.Select(x => x.Id).SingleAsync(ct);
+        Task<RefTestDto> SaveUnchanged() => settings
+            ? RefTestUpdateMutations.UpdateRefTestNotificationSettingsAsync(
+                new(id, false, false, "1"), editor, Jobs(editor), ct)
+            : RefTestUpdateMutations.UpdateRefTestConfigurationAsync(
+                new(id, new Title(titleId, null), 2, 30, ExpectedRevision: "1"), editor,
+                DispatchProxy.Create<IIhfRulesQuestionsService, RefTestAtomicMutationTests.QuestionServiceProxy>(),
+                Jobs(editor), ct);
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(SaveUnchanged);
+        await using var verify = database.CreateContext();
+        Assert.Single(await verify.AuditEvents.ToListAsync(ct));
+        Assert.Empty(await verify.Jobs.ToListAsync(ct));
+    }
+
+    private sealed class BeforeCommit(Func<Task> compete, bool settings) : SaveChangesInterceptor
+    {
+        public bool Staged { get; private set; }
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            Staged = eventData.Context!.ChangeTracker.Entries().Any(e =>
+                e.State == EntityState.Added && (settings ? e.Entity is Job : e.Entity is RefTestTitle));
+            await compete();
+            return result;
+        }
+    }
+}

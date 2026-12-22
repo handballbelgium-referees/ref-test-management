@@ -15,7 +15,7 @@ const detail = 'ref-tests:view-detail';
 const questions = 'ref-tests:view-detail-questions';
 const id = 'deadbeef-0000-0000-0000-000000000001';
 
-async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasTouch = false, completed = false, holdFirst = false, publish = false } = {}) {
+async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasTouch = false, completed = false, holdFirst = false, publish = false, editing = false } = {}) {
   const page = await browser.newPage({ locale, hasTouch, serviceWorkers: 'block' });
   page.setDefaultTimeout(6000);
   t.after(() => page.close());
@@ -25,7 +25,7 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
       'ref-tests:send-results', 'ref-tests:update-details', 'ref-tests:create', 'audit-logs:view'],
     checks: 0, lists: 0, details: 0, writes: 0, status: 200, delivery,
   };
-  if (publish) state.grants.push('ref-tests:update-configuration', 'ref-tests:update-notifications');
+  if (publish || editing) state.grants.push('ref-tests:update-configuration', 'ref-tests:update-notifications');
   await page.addInitScript(publish => {
     const originalFetch = window.fetch;
     window.streams = { active: 0, opened: 0 };
@@ -89,7 +89,8 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
       // A partial result silently turns a cache hit on Back into a network request.
       const owner = state.subject === 'AlphaOrganizer';
       const node = {
-        __typename: 'RefTest', id, title: null, name: owner ? 'Synthetic Record' : 'Other Record',
+        __typename: 'RefTest', id, editRevision: state.revision ?? '1',
+        title: editing ? { __typename: 'RefTestTitle', id: state.title ?? 'Alpha', value: state.title ?? 'Alpha' } : null, name: owner ? 'Synthetic Record' : 'Other Record',
         firstName: owner ? (state.firstName ?? 'Synthetic') : 'Other', invitationSent: false, resultsSent: false,
         sendInvitationsAutomatically: false, sendResultsAutomatically: false, language: 'EN',
         scheduledAt: null, startedAt: null, completedAt: null, rejectionReason: null,
@@ -98,6 +99,25 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
         createdAt: '2026-01-01', numberOfQuestions: 2, maxTimeInMinutes: 30,
         delivery: { __typename: 'Delivery', invitation: null, result: null, ...state.delivery }, questions: [], selectedAnswerIds: [],
       };
+      Object.assign(node, state.changes);
+      if (op.operationName === 'GetRefTestById' && state.omit) delete node[state.omit];
+      if (op.operationName === 'GetRefTests' && state.staleList) {
+        node.title = { __typename: 'RefTestTitle', id: 'Alpha', value: 'Alpha' };
+        node.sendInvitationsAutomatically = node.sendResultsAutomatically = false;
+        await state.staleList.promise;
+      }
+      if (editing && op.query.startsWith('mutation')) {
+        state.lastInput = op.variables.input;
+        if (state.reject) {
+          state.revision = '3';
+          return route.fulfill({ json: { errors: [{ message: 'Conflict', extensions: { code: 'CONCURRENT_MODIFICATION' } }] } });
+        }
+        const field = op.operationName[0].toLowerCase() + op.operationName.slice(1);
+        state.revision = '4';
+        return route.fulfill({ json: { data: {
+          [field]: { refTest: { ...node, editRevision: state.revision }, errors: [] },
+        } } });
+      }
       if (state.redacted) Object.assign(node, {
         name: '*** ***', firstName: '***', lastName: '***', email: '***', isAnonymized: true,
       });
@@ -959,4 +979,143 @@ for (const outcome of ['old response', 'temporary failure', 'deleted', 'idle', '
     }
     assert.equal(state.writes, 0);
   });
+}
+
+async function openEditor(t, config, locale = 'en') {
+  const { page, state } = await open(t, '/ref-tests/' + id + '/details', locale, { editing: true });
+  await page.locator('app-cookie-banner button').first().click();
+  const opener = page.locator(config ? 'app-test-info-card button' : 'app-status-info-card button').first();
+  await opener.click();
+  const dialog = page.getByRole('dialog');
+  const save = dialog.locator('button').last();
+  await dialog.waitFor();
+  await page.waitForLoadState('networkidle');
+  return { page, state, dialog, save, opener };
+}
+
+async function refreshEditor(page, state, changes = {}) {
+  Object.assign(state, { changes, title: 'Beta', revision: '2' });
+  await transition(page, 'pagehide');
+  await transition(page, 'pageshow');
+  await page.locator('app-test-info-card').getByText('Beta', { exact: true }).waitFor();
+}
+
+for (const field of ['duration', 'results', 'invitations']) {
+  test('editor reconciles untouched values before saving ' + field, async t => {
+    const config = field === 'duration';
+    const { page, state, dialog, save } = await openEditor(t, config);
+    if (config) await dialog.locator('#maxTimeInMinutes').fill('40');
+    else await dialog.locator(field === 'results' ? '#sendResultsAutomatically' : '#sendInvitationsAutomatically').check();
+    state.staleList = Promise.withResolvers();
+    t.after(() => state.staleList.resolve());
+    await refreshEditor(page, state, config ? {} : field === 'results'
+      ? { sendInvitationsAutomatically: true } : { sendResultsAutomatically: true });
+    state.staleList.resolve();
+    await page.waitForLoadState('networkidle');
+    if (config) assert.equal(await dialog.locator('#title-autocomplete-input').inputValue(), 'Beta');
+    await save.click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(state.writes, 1);
+    assert.equal(state.lastInput.expectedRevision, '2');
+    if (config) {
+      assert.equal(state.lastInput.title.id, 'Beta');
+      assert.equal(state.lastInput.maxTimeInMinutes, 40);
+    } else {
+      assert.ok(state.lastInput.sendInvitationsAutomatically && state.lastInput.sendResultsAutomatically);
+    }
+  });
+}
+
+for (const config of [true, false]) {
+  const name = config ? 'configuration' : 'notifications';
+  test('editor blocks during failed and pending reads and never replays ' + name, async t => {
+    const { page, state, dialog, save } = await openEditor(t, config);
+    const field = dialog.locator(config ? '#maxTimeInMinutes' : '#sendResultsAutomatically');
+    if (config) await field.fill('40');
+    else await field.check();
+    const held = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    t.after(() => held.resolve());
+    let broken = true;
+    await page.route('**/graphql', async route => {
+      if (broken && route.request().postDataJSON().operationName === 'GetRefTestById') {
+        entered.resolve();
+        await held.promise;
+        return route.fulfill({ status: 503, json: {} });
+      }
+      return route.fallback();
+    });
+    await transition(page, 'pagehide');
+    await transition(page, 'pageshow');
+    await entered.promise;
+    await dialog.locator('button:disabled').last().waitFor();
+    assert.ok(await save.isDisabled());
+    await field.press('Enter');
+    held.resolve();
+    const retry = dialog.getByRole('alert').getByRole('button');
+    await retry.waitFor();
+    assert.ok(await save.isDisabled());
+    assert.equal(state.writes, 0);
+    broken = false;
+    state.reject = true;
+    state.title = 'Beta';
+    await retry.click();
+    await retry.waitFor({ state: 'hidden' });
+    await save.click();
+    await page.waitForLoadState('networkidle');
+    assert.equal(state.writes, 1);
+    assert.ok(await dialog.isVisible());
+    assert.ok(config ? await field.inputValue() === '40' : await field.isChecked());
+    state.reject = false;
+    await save.click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(state.writes, 2);
+    assert.equal(state.lastInput.expectedRevision, '3');
+  });
+
+  test('editor refuses an incomplete response and retains the draft ' + name, async t => {
+    const { page, state, dialog, save } = await openEditor(t, config);
+    const field = dialog.locator(config ? '#maxTimeInMinutes' : '#sendResultsAutomatically');
+    if (config) await field.fill('40');
+    else await field.check();
+    state.omit = config ? 'editRevision' : 'invitationSent';
+    await transition(page, 'pagehide');
+    await transition(page, 'pageshow');
+    const retry = dialog.getByRole('alert').getByRole('button');
+    await retry.waitFor();
+    assert.ok(await save.isDisabled());
+    assert.equal(state.writes, 0);
+    state.omit = undefined;
+    await retry.click();
+    await retry.waitFor({ state: 'hidden' });
+    assert.ok(config ? await field.inputValue() === '40' : await field.isChecked());
+    await save.click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(state.writes, 1);
+  });
+
+  for (const locale of ['en', 'fr', 'nl', 'de']) {
+    test('editor conflict stays readable ' + name + ' ' + locale, async t => {
+      const { page, state, dialog, save, opener } = await openEditor(t, config, locale);
+      if (config) await dialog.locator('#maxTimeInMinutes').fill('40');
+      else await dialog.locator('#sendResultsAutomatically').check();
+      await refreshEditor(page, state, config ? { maxTimeInMinutes: 45 } : { resultsSent: true });
+      const alert = dialog.getByRole('alert').first();
+      await alert.waitFor();
+      assert.ok(await save.isDisabled());
+      assert.ok(!(await alert.innerText()).includes('ref_tests.'));
+      for (const width of [320, 360, 1280]) {
+        await page.setViewportSize({ width, height: width < 400 ? 580 : 800 });
+        await alert.scrollIntoViewIfNeeded();
+        assert.ok(await alert.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      }
+      await alert.getByRole('button').focus();
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+      await opener.click();
+      await dialog.waitFor();
+      assert.equal(await dialog.getByRole('alert').count(), 0);
+      assert.equal(state.writes, 0);
+    });
+  }
 }

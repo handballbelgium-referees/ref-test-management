@@ -9,6 +9,7 @@ public static class RefTestExtensions
         return new RefTestDto
         {
             Id = refTest.Id,
+            Version = refTest.Version,
             Title = refTest.Title is null
                 ? null
                 : new RefTestTitleDto

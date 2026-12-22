@@ -1,7 +1,7 @@
+import { editBaseline, reconcile, type EditSnapshot as RefTest } from '../../../../../services/edit-baseline';
 import {
   Component,
   computed,
-  effect,
   input,
   output,
   signal,
@@ -9,15 +9,12 @@ import {
 import { disabled, form, FormField, required } from '@angular/forms/signals';
 import { TranslatePipe } from '@ngx-translate/core';
 import {
-  GetRefTestByIdQuery,
   RefTestStatus,
   UpdateRefTestNotificationSettingsInput,
 } from '../../../../../../../../../graphql/generated';
 import { IsolatedBannerManager } from '../../../../../../../services/banner';
 import { Banner } from '../../../../../../../shared/components/banner/banner';
 import { Dialog } from '../../../../../../../shared/components/dialog/dialog';
-
-type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
 
 interface INotificationSettings {
   id: string;
@@ -49,12 +46,27 @@ export class UpdateNotificationSettingsDialog {
     disabled(schema.sendResultsAutomatically, () => !this.canEditResults());
   });
 
+  readonly refreshing = input(false);
+  readonly failed = input(false);
+  readonly allowed = input.required<boolean>();
+  protected readonly retry = output<void>();
   readonly loading = input.required<boolean>();
   readonly show = input.required<boolean>();
   readonly initialData = input.required<RefTest | undefined>();
   readonly bannerManager = input.required<IsolatedBannerManager>();
   protected readonly confirm = output<UpdateRefTestNotificationSettingsInput>();
   protected readonly cancel = output<void>();
+  protected readonly edit = editBaseline(
+    () => this.show() ? this.initialData() : undefined,
+    (latest, previous) => this.merge(latest, previous),
+  );
+
+  protected readonly ready = computed(() => {
+    const current = this.edit.baseline();
+    return !!current?.editRevision && current === this.initialData() && !current.isAnonymized &&
+      this.show() && this.allowed() && !this.edit.conflict() && !this.loading() &&
+      !this.refreshing() && !this.failed();
+  });
 
   protected readonly canEditInvitations = computed(() => {
     // Can update sendInvitationsAutomatically only if pending and invitation not yet sent
@@ -66,23 +78,30 @@ export class UpdateNotificationSettingsDialog {
     return this.settingsModel().status !== 'EXPIRED' && !this.settingsModel().resultsSent;
   });
 
-  constructor() {
-    effect(() => {
-      const data = this.initialData();
-      if (!data) return;
-      this.settingsModel.set({
-        id: data.id,
-        sendInvitationsAutomatically: data.sendInvitationsAutomatically,
-        sendResultsAutomatically: data.sendResultsAutomatically,
-        status: data.status,
-        invitationSent: data.invitationSent,
-        resultsSent: data.resultsSent,
-      });
+  private merge(latest: RefTest, previous?: RefTest): boolean {
+    const draft = previous ? this.settingsModel() : latest;
+    const base = previous ?? latest;
+    const invitations = reconcile(base.sendInvitationsAutomatically,
+      draft.sendInvitationsAutomatically, latest.sendInvitationsAutomatically);
+    const results = reconcile(base.sendResultsAutomatically,
+      draft.sendResultsAutomatically, latest.sendResultsAutomatically);
+    this.settingsModel.set({
+      id: latest.id, status: latest.status,
+      invitationSent: latest.invitationSent, resultsSent: latest.resultsSent,
+      sendInvitationsAutomatically: invitations.value, sendResultsAutomatically: results.value,
     });
+    return !invitations.conflict && !results.conflict &&
+      (this.canEditInvitations() || invitations.value === latest.sendInvitationsAutomatically) &&
+      (this.canEditResults() || results.value === latest.sendResultsAutomatically);
   }
 
+  protected readonly canSave = computed(() => this.ready() &&
+    this.initialData()?.delivery?.invitation !== 'processing' &&
+    this.initialData()?.delivery?.result !== 'processing' && this.settingsForm().valid() &&
+    (this.canEditInvitations() || this.canEditResults()));
+
   protected onSave(): void {
-    if (this.settingsForm().invalid()) {
+    if (!this.canSave()) {
       this.settingsForm().markAsTouched();
       return;
     }
@@ -90,9 +109,10 @@ export class UpdateNotificationSettingsDialog {
     const data = this.settingsModel();
 
     this.confirm.emit({
+      expectedRevision: this.edit.baseline()?.editRevision,
       id: data.id,
-      sendInvitationsAutomatically: data.sendInvitationsAutomatically,
-      sendResultsAutomatically: data.sendResultsAutomatically,
+      sendInvitationsAutomatically: this.canEditInvitations() ? data.sendInvitationsAutomatically : undefined,
+      sendResultsAutomatically: this.canEditResults() ? data.sendResultsAutomatically : undefined,
     });
   }
 

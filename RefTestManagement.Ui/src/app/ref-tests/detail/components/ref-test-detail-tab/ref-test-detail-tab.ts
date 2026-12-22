@@ -1,10 +1,13 @@
 import {
   Component,
   computed,
+  effect,
   inject,
   signal,
   viewChild,
 } from '@angular/core';
+import { Permissions } from '../../../../auth/models/permissions';
+import { PermissionsService } from '../../../../auth/services/permissions';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { onlyCompleteData } from 'apollo-angular';
 import { map } from 'rxjs';
@@ -51,7 +54,9 @@ import { TimelineCard } from './components/timeline-card/timeline-card';
   templateUrl: './ref-test-detail-tab.html',
 })
 export class RefTestDetailTab {
-  private readonly _dataService = inject(RefTestDetailData);
+  protected readonly _dataService = inject(RefTestDetailData);
+  protected readonly permissions = inject(PermissionsService);
+  protected readonly Permissions = Permissions;
   protected readonly operationManager = inject(RefTestDetailOperationManager);
 
   protected readonly refTest = this._dataService.refTestData;
@@ -68,6 +73,17 @@ export class RefTestDetailTab {
       ),
     { initialValue: 0 },
   );
+
+  constructor() {
+    effect(() => {
+      this._dataService.editing.set(this.operationManager.updateRefTestConfigurationDialog.show() ||
+        this.operationManager.updateRefTestNotificationSettingsDialog.show());
+    });
+  }
+
+  ngOnDestroy(): void {
+    this._dataService.editing.set(false);
+  }
 
   protected readonly hasScore = computed(() => {
     const refTest = this.refTest();

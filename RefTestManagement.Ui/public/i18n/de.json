@@ -421,6 +421,8 @@
         "success": "Teilnehmerdaten erfolgreich aktualisiert",
         "error": "Teilnehmerdaten konnten nicht aktualisiert werden"
       },
+      "review_edit": "Die Daten haben sich geändert. Prüfen Sie Ihre Änderungen vor dem Speichern.",
+      "discard_edits": "Änderungen verwerfen und neu laden",
       "edit_configuration": {
         "mode": "Fragenauswahl",
         "keep": "Bisherige Fragen behalten",

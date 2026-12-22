@@ -26,6 +26,21 @@
 
       <!-- Form Content -->
       <div class="px-6 py-6 overflow-y-auto flex-1 scrollbar-hide">
+        @if (failed()) {
+          <p role="alert" class="mb-4">
+            {{ 'ref_tests.detail.edit_participant.refresh_failed' | translate }}
+            <button type="button" class="underline" (click)="retry.emit()">{{ 'common.retry' | translate }}</button>
+          </p>
+        } @else if (edit.conflict() || !allowed()) {
+          <p role="alert" class="mb-4">
+            {{ 'ref_tests.detail.review_edit' | translate }}
+            @if (allowed()) {
+              <button type="button" class="underline" [disabled]="refreshing()" (click)="edit.reload()">
+                {{ 'ref_tests.detail.discard_edits' | translate }}
+              </button>
+            }
+          </p>
+        }
         <div class="space-y-6">
           <!-- Title Field -->
           <div>

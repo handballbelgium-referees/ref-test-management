@@ -1,9 +1,9 @@
+import { editBaseline, reconcile, type EditSnapshot as RefTest } from '../../../../../services/edit-baseline';
 import { durationError } from '../../../../../../shared/ref-test-duration';
-import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
+import { Component, computed, inject, input, output, signal } from '@angular/core';
 import { disabled, form, FormField, min, required, validate } from '@angular/forms/signals';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import {
-  GetRefTestByIdQuery,
   UpdateRefTestConfigurationInput,
 } from '../../../../../../../../../graphql/generated';
 import { IsolatedBannerManager } from '../../../../../../../services/banner';
@@ -11,8 +11,6 @@ import { Banner } from '../../../../../../../shared/components/banner/banner';
 import { Dialog } from '../../../../../../../shared/components/dialog/dialog';
 import { QuestionSearchAutocomplete } from '../../../../../../create/components/question-search-autocomplete/question-search-autocomplete';
 import { TitleAutocomplete } from '../../../../../../create/components/title-autocomplete/title-autocomplete';
-
-type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
 
 interface IConfigurationData {
   id: string;
@@ -65,18 +63,34 @@ export class UpdateConfigurationDialog {
   protected readonly selectedQuestions = signal<
     Array<{ number: string; phrase: Record<string, string> }>
   >([]);
+  readonly refreshing = input(false);
+  readonly failed = input(false);
+  readonly allowed = input.required<boolean>();
+  protected readonly retry = output<void>();
   readonly loading = input.required<boolean>();
   readonly show = input.required<boolean>();
   readonly initialData = input.required<RefTest | undefined>();
   readonly bannerManager = input.required<IsolatedBannerManager>();
   protected readonly confirm = output<UpdateRefTestConfigurationInput>();
   protected readonly cancel = output<void>();
+  protected readonly edit = editBaseline(
+    () => this.show() ? this.initialData() : undefined,
+    (latest, previous) => this.merge(latest, previous),
+  );
+
+  protected readonly ready = computed(() => {
+    const current = this.edit.baseline();
+    return !!current?.editRevision && current === this.initialData() && !current.isAnonymized &&
+      this.show() && this.allowed() && !this.edit.conflict() && !this.loading() &&
+      !this.refreshing() && !this.failed();
+  });
 
   protected readonly canSave = computed(() => {
     const count = this.mode() === 'specific' ? this.selectedQuestions().length :
       this.mode() === 'keep' ? this.initialData()?.numberOfQuestions : this.configurationModel().numberOfQuestions;
-    return !!count && Number.isInteger(count) && count > 0 && count <= 200 &&
-      this.configurationForm().valid() && !this.loading();
+    const status = this.initialData()?.status;
+    return this.ready() && status !== 'IN_PROGRESS' && status !== 'COMPLETED' && !!count && Number.isInteger(count) && count > 0 && count <= 200 &&
+      this.configurationForm().valid();
   });
 
   protected readonly specificQuestionNumbers = computed(() => {
@@ -91,28 +105,40 @@ export class UpdateConfigurationDialog {
 
   protected readonly currentLanguage = this._translate.currentLang;
 
-  constructor() {
-    effect(() => {
-      const initial = this.initialData();
-      if (!initial || !this.show()) return;
-      this.mode.set('keep');
-      const titleValue = initial.title ? { id: initial.title.id, name: initial.title.value } : null;
-      this.configurationModel.set({
-        id: initial.id,
-        title: titleValue,
-        numberOfQuestions: initial.numberOfQuestions,
-        maxTimeInMinutes: initial.maxTimeInMinutes,
-      });
+  private merge(latest: RefTest, previous?: RefTest): boolean {
+    const titleOf = (record: RefTest) => record.title ? { id: record.title.id, name: record.title.value } : null;
+    const draft = this.configurationModel();
+    const base = previous ?? latest;
+    const title = reconcile(titleOf(base), previous ? draft.title : titleOf(latest), titleOf(latest),
+      (a, b) => a?.id === b?.id && a?.name === b?.name);
+    const duration = reconcile(base.maxTimeInMinutes,
+      previous ? draft.maxTimeInMinutes : latest.maxTimeInMinutes, latest.maxTimeInMinutes);
 
-      this.selectedQuestions.set(
-        initial.questions
-          ?.filter((q) => !!q)
-          .map((q) => ({
-            number: q.number,
-            phrase: q.phrase as Record<string, string>,
-          })) ?? [],
-      );
+    // Keep the entire selection together. A random choice is a new intent even at the same count.
+    const group = (record: RefTest) => JSON.stringify([record.numberOfQuestions,
+      record.questions?.map(q => q?.number)]);
+    const local = !previous || this.mode() === 'keep' ? group(base) :
+      this.mode() === 'random' ? 'random' :
+        JSON.stringify([this.selectedQuestions().length, this.selectedQuestions().map(q => q.number)]);
+    if (previous && this.mode() !== 'keep' && previous.editRevision !== latest.editRevision &&
+        (previous.questions?.length !== previous.numberOfQuestions ||
+          latest.questions?.length !== latest.numberOfQuestions)) return false;
+    const selection = reconcile(group(base), local, group(latest));
+    if (title.conflict || duration.conflict || selection.conflict) return false;
+
+    const keep = selection.value === group(latest) && (!previous || this.mode() === 'keep' ||
+      group(base) !== group(latest));
+    if (keep) {
+      this.mode.set('keep');
+      this.selectedQuestions.set(latest.questions?.filter(q => !!q).map(q => ({
+        number: q.number, phrase: q.phrase as Record<string, string>,
+      })) ?? []);
+    }
+    this.configurationModel.set({
+      id: latest.id, title: title.value, maxTimeInMinutes: duration.value,
+      numberOfQuestions: keep ? latest.numberOfQuestions : draft.numberOfQuestions,
     });
+    return true;
   }
 
   protected choose(mode: 'keep' | 'specific' | 'random'): void {
@@ -166,6 +192,7 @@ export class UpdateConfigurationDialog {
       this.mode() === 'specific' ? this.selectedQuestions().map((q) => q.number) : null;
 
     this.confirm.emit({
+      expectedRevision: this.edit.baseline()?.editRevision,
       id: data.id,
       title: {
         id: data.title?.id,

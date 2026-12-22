@@ -136,7 +136,8 @@ public sealed class RefTestClockTests
             NullLogger<JobEnqueueService>.Instance, clock);
         foreach (var enabled in new[] { true, false, true })
             await RefTestUpdateMutations.UpdateRefTestNotificationSettingsAsync(
-                new(test.Id, enabled), context, queue, ct,
+                new(test.Id, enabled, ExpectedRevision: test.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                context, queue, ct,
                 expiration: days == 7 ? null : new RefTestExpirationConfiguration { ExpirationIfNotStarted = TimeSpan.FromDays(days) },
                 timeProvider: clock);
 

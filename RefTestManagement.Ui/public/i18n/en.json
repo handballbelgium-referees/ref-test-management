@@ -421,6 +421,8 @@
         "success": "Participant details updated successfully",
         "error": "Failed to update participant details"
       },
+      "review_edit": "This record changed. Review your edits before saving.",
+      "discard_edits": "Discard edits and reload",
       "edit_configuration": {
         "mode": "Question selection",
         "keep": "Keep existing questions",

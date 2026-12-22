@@ -198,6 +198,12 @@ export class RefTestDetailOperationManager {
     this.activeIds,
   );
 
+  private editError(error: unknown, fallback: string): string {
+    const failure = error as { errors?: Array<{ extensions?: { code?: string } }> };
+    const conflict = failure?.errors?.some(item => item.extensions?.code === 'CONCURRENT_MODIFICATION');
+    return this._translateService.instant(conflict ? 'ref_tests.detail.review_edit' : fallback);
+  }
+
   readonly updateRefTestConfigurationDialog = createDialogOperation<
     UpdateRefTestConfigurationInput,
     RefTest
@@ -208,10 +214,9 @@ export class RefTestDetailOperationManager {
           this._translateService.instant('ref_tests.detail.edit_configuration.success'),
         );
       },
-      onError: () => {
-        bannerManager?.error(
-          this._translateService.instant('ref_tests.detail.edit_configuration.error'),
-        );
+      onError: error => {
+        this._detailDataService.refresh();
+        bannerManager?.error(this.editError(error, 'ref_tests.detail.edit_configuration.error'));
       },
     }),
     this.activeIds,
@@ -227,10 +232,9 @@ export class RefTestDetailOperationManager {
           this._translateService.instant('ref_tests.detail.edit_notification_settings.success'),
         );
       },
-      onError: () => {
-        bannerManager?.error(
-          this._translateService.instant('ref_tests.detail.edit_notification_settings.error'),
-        );
+      onError: error => {
+        this._detailDataService.refresh();
+        bannerManager?.error(this.editError(error, 'ref_tests.detail.edit_notification_settings.error'));
       },
     }),
     this.activeIds,

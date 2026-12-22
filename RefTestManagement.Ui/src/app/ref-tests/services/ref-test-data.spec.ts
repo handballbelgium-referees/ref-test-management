@@ -1,3 +1,4 @@
+import { provideTranslateService } from '@ngx-translate/core';
 import { DestroyRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ApolloCache, ApolloClient, ApolloLink, gql } from '@apollo/client';
@@ -397,6 +398,7 @@ function createHarness(
       RefTestCacheUpdater,
       RefTestData,
       RefTestDetailData,
+      provideTranslateService(),
       RefTestFilterState,
       RefTestQueryBuilder,
       { provide: Apollo, useValue: { client } },

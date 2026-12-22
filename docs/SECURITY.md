@@ -553,3 +553,7 @@ checks its lease again after remote scoring. The conditional job update and the
 versioned assessment, audit and result dispatch commit together. Only the original
 pending job may recover a submitted attempt. Failed-job recovery is an offline
 operator action with a version check and is unavailable to participant clients.
+
+### Concurrent organizer edits
+
+Only organizers with detail access can read the edit revision. Treat it as an opaque string scoped to the current record. Both configuration and notification updates require the revision from the complete detail read. The input remains optional in the schema so older documents still validate. Missing, malformed and stale values produce a conflict before changes are staged. The database checks the version again at commit, including for unchanged submissions. A conflict requires a new read and explicit user confirmation. Never automatically replay the original change with a replacement revision.

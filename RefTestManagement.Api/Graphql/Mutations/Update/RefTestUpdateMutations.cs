@@ -73,6 +73,8 @@ public static partial class RefTestUpdateMutations
             throw new GraphQLException(ErrorBuilder.New().SetCode("INVALID_DURATION").SetMessage(ex.Message).Build());
         }
 
+        var version = await CheckEditRevisionAsync(context, input.Id, input.ExpectedRevision, cancellationToken);
+
         // Title resolution is shared with creation and may stage a new title in this context, so it
         // runs here, before the use case saves.
         var titleId = input.Title.Id
@@ -83,10 +85,11 @@ public static partial class RefTestUpdateMutations
         RefTest refTest;
         try
         {
-            refTest = await RefTestUpdateHandler.UpdateConfigurationAsync(
-                input.Id, titleId, input.NumberOfQuestions, input.MaxTimeInMinutes,
-                input.SpecificQuestionNumbers, input.RandomQuestions, ihfRulesQuestionsService,
-                new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
+            refTest = await CommitEditAsync(context, input.Id, version, cancellationToken, () =>
+                RefTestUpdateHandler.UpdateConfigurationAsync(
+                    input.Id, titleId, input.NumberOfQuestions, input.MaxTimeInMinutes,
+                    input.SpecificQuestionNumbers, input.RandomQuestions, ihfRulesQuestionsService,
+                    new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken));
         }
         catch (RefTestValidationException ex)
         {
@@ -167,10 +170,13 @@ public static partial class RefTestUpdateMutations
         [Service] RefTestExpirationConfiguration? expiration = null,
         [Service] TimeProvider? timeProvider = null)
     {
-        var refTest = await RefTestUpdateHandler.UpdateNotificationSettingsAsync(
-            input.Id, input.SendInvitationsAutomatically, input.SendResultsAutomatically,
-            new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken, email?.ScheduledDelayMinutes ?? 0,
-            expiration?.ExpirationIfNotStarted, (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime);
+        var version = await CheckEditRevisionAsync(context, input.Id, input.ExpectedRevision, cancellationToken);
+
+        var refTest = await CommitEditAsync(context, input.Id, version, cancellationToken, () =>
+            RefTestUpdateHandler.UpdateNotificationSettingsAsync(
+                input.Id, input.SendInvitationsAutomatically, input.SendResultsAutomatically,
+                new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken, email?.ScheduledDelayMinutes ?? 0,
+                expiration?.ExpirationIfNotStarted, (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime));
         return refTest.ToDto();
     }
 
@@ -196,5 +202,37 @@ public static partial class RefTestUpdateMutations
         var refTest = await RefTestUpdateHandler.RegenerateTokenAsync(
             refTestId, new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
         return refTest.ToDto();
+    }
+
+    private static async Task<long> CheckEditRevisionAsync(
+        RefTestManagementContext context, Guid id, string? expectedRevision, CancellationToken cancellationToken)
+    {
+        // The unit of work uses the same tracked instance. EF checks its original version again at commit.
+        var current = await context.RefTests.AsTracking().SingleOrDefaultAsync(test => test.Id == id, cancellationToken)
+            ?? throw new RefTestNotFoundException(id);
+        if (expectedRevision != current.Version.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            throw new DbUpdateConcurrencyException();
+
+        // Even a matching draft must execute a guarded UPDATE when the only other write is an audit.
+        context.Entry(current).Property(test => test.Version).IsModified = true;
+        return current.Version;
+    }
+
+    private static async Task<RefTest> CommitEditAsync(RefTestManagementContext context, Guid id, long version,
+        CancellationToken cancellationToken, Func<Task<RefTest>> save)
+    {
+        try
+        {
+            return await save();
+        }
+        catch (DbUpdateException error) when (error is not DbUpdateConcurrencyException)
+        {
+            // A competing audit insert can fail before the guarded update. Check the persisted
+            // revision after rollback and keep the original failure for unrelated write errors.
+            if (await context.RefTests.AsNoTracking().AnyAsync(row => row.Id == id && row.Version == version,
+                    cancellationToken))
+                throw;
+            throw new DbUpdateConcurrencyException("The edit revision has changed.", error);
+        }
     }
 }
