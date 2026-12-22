@@ -16,6 +16,24 @@ public sealed class PrivacyWithdrawalGetRequestTests
     private const string TestIndexHtml = "<!doctype html><html><body><app-root></app-root></body></html>";
 
     [Fact]
+    public async Task UnmigratedApiIsLiveButNotReadyAndNeverReturnsTheSpaForProbes()
+    {
+        using var environment = new TestApiEnvironment();
+        using var factory = new ProductionApiFactory(environment.WebRootPath);
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://readiness.example")
+        });
+        var token = TestContext.Current.CancellationToken;
+        using var live = await client.GetAsync("/health/live", token);
+        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+        using var ready = await client.GetAsync("/health/ready", token);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, ready.StatusCode);
+        Assert.True(ready.Headers.CacheControl?.NoStore);
+        Assert.Empty(await ready.Content.ReadAsStringAsync(token));
+    }
+
+    [Fact]
     public async Task ProductionApiSetsSecurityHeadersAndRejectsGraphQlGetMutations()
     {
         using var testEnvironment = new TestApiEnvironment();

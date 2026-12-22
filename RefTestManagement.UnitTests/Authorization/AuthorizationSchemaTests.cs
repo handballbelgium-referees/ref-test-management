@@ -158,7 +158,9 @@ public class AuthorizationSchemaTests
                 "sendResultsAutomatically",
                 "serverUtc",
                 "startedAt",
-                "status"
+                "status",
+                "submissionFailed",
+                "submissionPending"
             ],
             AnonymousFields(participantRefTest));
         Assert.Equal(["answers", "id", "number", "phrase"], AnonymousFields(participantQuestion));

@@ -1,4 +1,11 @@
 {
+  "submission_cutoff": "Submit before time runs out. Once the server validates and saves your answers in time, later scoring will use them.",
+  "submission_check": "Check results",
+  "submission_failed": "Your answers were saved, but scoring needs attention. Contact the organizer.",
+  "submission_pending": "Your answers were received. We’re calculating your score. You can return later using your link.",
+  "duration_extra": "Enter whole minutes within the available limit.",
+  "duration_available": "Minutes available to add",
+  "duration_limit": "Enter 1 to 1440 whole minutes (24 hours maximum).",
   "questions_unavailable": "We could not load the full test. Retry now. If the test was already running, contact the organizer about lost time.",
   "questions_retry": "Retry loading questions",
   "save_unsaved": "Unsaved changes. Keep this page open.",
@@ -10,15 +17,26 @@
   "answers_not_submitted": "The test closed before all your changes were saved. The results show the answers received by the server. Contact the organizer.",
   "clock_warning": "Unable to confirm the remaining time. Check your connection. The test clock continues.",
   "retry_select": "Select for retry",
-  "delivery_previous": "Previously accepted",
-  "mail_queued": "Queued {{queued}} · Rejected {{rejected}}",
-  "report_queued": "Report request queued",
-  "delivery_queued": "Queued",
-  "delivery_processing": "Processing",
-  "delivery_cancelled": "Cancelled",
-  "delivery_failed": "Failed",
-  "delivery_accepted": "Accepted by provider",
-  "delivery_unknown": "Unconfirmed",
+  "mail_status": {
+    "invitation": {
+      "sent": "Invitation sent",
+      "pending": "Invitation pending",
+      "resending": "Invitation resend pending",
+      "failed": "Invitation failed",
+      "cancelled": "Invitation cancelled",
+      "unknown": "Invitation status unknown"
+    },
+    "result": {
+      "sent": "Results sent",
+      "pending": "Results pending",
+      "resending": "Results resend pending",
+      "failed": "Results email failed",
+      "cancelled": "Results email cancelled",
+      "unknown": "Results email status unknown"
+    }
+  },
+  "mail_queued": "Pending {{queued}} · Could not schedule {{rejected}}",
+  "report_queued": "Report pending",
   "delivery_settings_note": "Turning off automatic mail cancels scheduled automatic messages. Manual requests stay queued. Messages already accepted cannot be recalled.",
   "app": {
     "recover_committed": "The previous action was recorded. Choose OK to retrieve its result using the same input. Cancel to review other options.",
@@ -773,7 +791,7 @@
     },
     "recipients": {
       "title": "Recipients and service providers",
-      "body": "Participant data is shared with Handball Belgium assessment administrators who manage assessments and receive result reports, and, where approval is required, with designated approvers who receive approval notifications. We also use Auth0 for authentication, Brevo to deliver emails, and the IHF Rules Questions service to retrieve assessment content and calculate results. These recipients and providers receive data only as needed for these purposes."
+      "body": "Participant data is shared with Handball Belgium assessment administrators who manage assessments and receive result reports, and, where approval is required, with designated approvers who receive approval notifications. We also use {{ provider }} for authentication, Brevo to deliver emails, and the IHF Rules Questions service to retrieve assessment content and calculate results. These recipients and providers receive data only as needed for these purposes."
     },
     "retention": {
       "title": "Retention",
@@ -833,6 +851,8 @@
     "storageTitle": "Browser storage",
     "storageBody": "We store your language choice (app-language) and whether you have dismissed this cookie notice (cookie-notice-acknowledged) in local storage. These values never leave your browser.",
     "thirdPartyTitle": "Identity provider",
+    "providerFallback": "our sign-in service",
+    "providerUnavailable": "We could not load the name of the sign-in service.",
     "thirdPartyBody": "Sign-in is handled by {{ provider }}. When you sign in, {{ provider }} may set its own cookies on its domain under its own policy. We do not control those cookies."
   },
   "audit-logs": {

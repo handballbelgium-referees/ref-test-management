@@ -4,18 +4,20 @@ import { RouterLink } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
 import { catchError, map, of, startWith, Subject, switchMap } from 'rxjs';
 import { GetPrivacyNoticeGQL } from '../../../graphql/generated';
+import { IdentityProviderConfig } from '../cookie-policy/identity-provider-config';
 import { LocalizedDate } from '../shared/pipes/localized-date';
 
 @Component({
   selector: 'app-privacy-notice',
   imports: [RouterLink, TranslatePipe],
-  providers: [LocalizedDate],
+  providers: [LocalizedDate, IdentityProviderConfig],
   templateUrl: './privacy-notice.html',
   host: {
     class: 'block',
   },
 })
 export class PrivacyNotice {
+  readonly provider = inject(IdentityProviderConfig);
   private readonly _getPrivacyNoticeGQL = inject(GetPrivacyNoticeGQL);
   private readonly _localizedDate = inject(LocalizedDate);
   private readonly _retry = new Subject<void>();

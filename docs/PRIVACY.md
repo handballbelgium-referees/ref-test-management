@@ -43,7 +43,7 @@ No participant data is disclosed to any other recipient, and none is sold or use
 The notice identifies the following service providers:
 
 - **Brevo**: email delivery. Brevo's DPA is entered into by the organization on subscription and applies to all accounts; it is listed under My Profile > Legal Documents in the Brevo account and is Appendix 3 of Brevo's Terms of Use. Brevo's sub-processors include US-based providers, so transfers rely on the Standard Contractual Clauses and the EU-US Data Privacy Framework (Annex 2 of the Terms).
-- **Auth0 / Keycloak**: authentication. Auth0 is the current identity provider. The application plans to move to Keycloak; this notice will be updated when that switch takes effect, including the new provider's data-processing terms.
+- **Auth0 / Keycloak**: authentication. The privacy and cookie pages request the active sign-in provider for this deployment. If unavailable, both show a generic service description and a retry option. Before a switch, review the data-processing terms, notice version and consent requirements with the privacy owner. Purge earlier cached configuration and verify both pages after refreshing the app.
 - **IHF Rules Questions**: operated by the controller; not a third-party service provider.
 
 Before production use, the controller must confirm each third-party provider's data-processing agreement, hosting location, and any required safeguards for international transfers.
@@ -58,7 +58,7 @@ The public cookie policy lives on its own page (`/cookies`), with a summary and 
 | `.AspNetCore.Correlation.*` | OIDC sign-in correlation | Management API (OIDC handler) | ASP.NET Core defaults | Short-lived; sign-in only |
 | `.AspNetCore.OpenIdConnect.Nonce.*` | OIDC nonce replay protection | Management API (OIDC handler) | ASP.NET Core defaults | Short-lived; sign-in only |
 
-Strictly necessary cookies do not require consent under GDPR/ePrivacy, so there is no optional-cookie setting. The language preference (`app-language`) is stored in `localStorage`, not a cookie. Auth0 may set its own cookies on its domain during login. The policy text requires legal review before publication.
+Strictly necessary cookies do not require consent under GDPR/ePrivacy, so there is no optional-cookie setting. The language preference (`app-language`) is stored in `localStorage`, not a cookie. The configured provider may set its own cookies on its domain during login. The policy text requires legal review before publication.
 
 ## Retention and Erasure
 
@@ -224,3 +224,11 @@ latest acceptance and subsequent address-change events in the restricted audit
 view. Hold dispatch for uncertain records until identity and fresh acceptance can
 be established. Retain only aggregate counts outside that view. No historical
 records are changed automatically.
+
+### Submitted answers awaiting scoring
+
+An accepted submission freezes the existing answer and language fields. A temporary
+server timestamp and a job identifier link it to scoring until completion, reset
+or erasure. The scoring job contains the assessment reference, version and action.
+Withdrawal cancels pending work. Existing retention and participant access rules
+apply throughout recovery.

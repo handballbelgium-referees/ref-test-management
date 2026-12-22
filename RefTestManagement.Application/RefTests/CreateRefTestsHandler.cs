@@ -65,6 +65,7 @@ public sealed class CreateRefTestsHandler(
         CancellationToken cancellationToken)
     {
         var failures = new List<CreateRefTestsFailure>();
+        RefTestDuration.Validate(command.MaxTimeInMinutes, command.ScheduledAt);
         RefTest.ValidateSelection(command.NumberOfQuestions, command.SpecificQuestionNumbers, command.RandomQuestionsForEachUser);
         var sharedQuestionIds = await ResolveSharedQuestionIdsAsync(command, cancellationToken);
         if (!command.RandomQuestionsForEachUser)

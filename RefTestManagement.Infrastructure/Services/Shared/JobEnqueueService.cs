@@ -182,15 +182,65 @@ public class JobEnqueueService(
         IJobPersistenceContext? unitOfWorkContext = null,
         CancellationToken cancellationToken = default)
     {
+        if (payload.ObservedVersion is not > 0 || !Enum.IsDefined(payload.Action))
+            throw new ArgumentException("Expiration requires an observed version and action.", nameof(payload));
+
         var dbContext = ResolveContext(unitOfWorkContext);
         var payloadJson = JsonSerializer.Serialize(payload, _jsonOptions);
-        var job = Job.Create(JobType.RefTestExpiration, payloadJson, executeAfter, now: Now(), refTestId: payload.RefTestId);
+        var now = Now() ?? DateTime.UtcNow;
+        var job = Job.CreateExpiration(payload.RefTestId, payload.ObservedVersion.Value, (int)payload.Action,
+            payloadJson, executeAfter, now);
+        var key = job.ActiveExpirationKey!;
+        // A sweep and an expired link can observe the same attempt before either commits.
+        // The read avoids repeated writes. Only the unique index arbitrates concurrent inserts.
+        var jobs = dbContext.Jobs;
+        if (jobs.Local.Any(j => j.ActiveExpirationKey == key && jobs.Entry(j).State == EntityState.Added)
+            || await jobs.AnyAsync(j => j.ActiveExpirationKey == key, cancellationToken))
+        {
+            logger.LogDebug("Coalesced active expiration for {RefTestId}", payload.RefTestId);
+            return;
+        }
 
-        dbContext.Jobs.Add(job);
+        // Reopening an expired link must not reset the retry budget on every request.
+        var cutoff = now.AddMinutes(-5);
+        if (await jobs.AnyAsync(j => j.RefTestId == payload.RefTestId && j.JobType == JobType.RefTestExpiration
+                && j.Status == JobStatus.Failed && j.CompletedAt > cutoff && j.Payload == payloadJson, cancellationToken))
+        {
+            logger.LogWarning("Deferring recently exhausted expiration for {RefTestId}", payload.RefTestId);
+            return;
+        }
+
+        jobs.Add(job);
         if (saveChanges)
-            await dbContext.SaveChangesWithRetryAsync(cancellationToken);
+        {
+            try
+            {
+                await dbContext.SaveChangesWithRetryAsync(cancellationToken);
+            }
+            catch (DbUpdateException error) when (IsExpirationCollision(error, job))
+            {
+                // EF rolled back the insert (or its savepoint). Never accept unrelated writes
+                // as saved. A winner already finalized is re-evaluated by the next due sweep.
+                jobs.Entry(job).State = EntityState.Detached;
+                if (dbContext is DbContext db && db.ChangeTracker.HasChanges()) throw;
+                var active = await jobs.AnyAsync(j => j.ActiveExpirationKey == key, cancellationToken);
+                logger.LogInformation("Concurrent expiration coalesced for {RefTestId}, still active: {Active}",
+                    payload.RefTestId, active);
+                return;
+            }
+        }
 
         ServiceLoggerMessages.LogJobEnqueued(logger, JobType.RefTestExpiration, job.Id);
+    }
+
+    private static bool IsExpirationCollision(DbUpdateException error, Job job)
+    {
+        if (error.Entries.Count != 1 || error.Entries[0].Entity != job ||
+            error.InnerException is not System.Data.Common.DbException cause) return false;
+
+        // SQLite reports column names. The other providers report the index name.
+        return cause.Message.Contains("UNIQUE constraint failed: Jobs.ActiveExpirationKey", StringComparison.Ordinal)
+            || cause.Message.Contains("IX_Jobs_ActiveExpirationKey", StringComparison.OrdinalIgnoreCase);
     }
 
     public async Task EnqueueApprovalNotificationAsync(

@@ -1,6 +1,16 @@
 <div class="bg-neutral-50 py-8 px-4">
   @if (store.withdrawalQueued()) {
     <app-ref-test-withdrawal-queued />
+  } @else if (store.submissionState(); as state) {
+    <div class="mx-auto max-w-xl p-6 text-center">
+      <p role="status">{{ (state === 'pending' ? 'submission_pending' : 'submission_failed') | translate }}</p>
+      <button type="button" class="mt-4 p-3 underline" (click)="checkSubmission()">
+        {{ 'submission_check' | translate }}
+      </button>
+      <button type="button" class="p-3 underline" (click)="store.showWithdrawDialog.set(true)">
+        {{ 'ref_test.withdraw_link' | translate }}
+      </button>
+    </div>
   } @else if (store.loading()) {
     <div class="flex items-center justify-center min-h-[60vh]">
       <div class="text-center">
@@ -141,6 +151,7 @@
         />
       }
 
+      <p class="my-3 text-sm text-neutral-700">{{ 'submission_cutoff' | translate }}</p>
       <app-ref-test-navigation
         [disabled]="store.readOnly()"
         [questions]="store.questions()"

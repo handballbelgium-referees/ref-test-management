@@ -16,7 +16,7 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222100639_PreserveResultDueTime";
+    public override string LastMigrationId => "20261222134312_RecordFinalSubmission";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -100,6 +100,10 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("uuid");
 
+                b.Property<string>("ActiveExpirationKey")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
                 b.Property<int>("Attempts")
                     .HasColumnType("integer");
 
@@ -141,6 +145,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .HasColumnType("bigint");
 
                 b.HasKey("Id");
+
+                b.HasIndex("ActiveExpirationKey")
+                    .IsUnique();
 
                 b.HasIndex("CreatedAt")
                     .HasDatabaseName("IX_Jobs_CreatedAt");
@@ -474,6 +481,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<int>("NumberOfQuestions")
                     .HasColumnType("integer");
 
+                b.Property<Guid?>("PendingSubmissionId")
+                    .HasColumnType("uuid");
+
                 b.Property<double?>("Percentage")
                     .HasColumnType("double precision");
 
@@ -526,6 +536,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<string>("Status")
                     .IsRequired()
                     .HasColumnType("text");
+
+                b.Property<DateTime?>("SubmittedAt")
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<Guid>("TitleId")
                     .HasColumnType("uuid");

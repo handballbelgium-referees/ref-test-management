@@ -83,12 +83,15 @@ public sealed class CompleteRefTestHandlerTests
     [Fact]
     public async Task OnlyTheExpirationServiceMayCompleteAfterTheDeadline()
     {
-        var (handler, _) = Handler();
+        var bank = new FakeScoring();
+        var (events, _) = Recorder.Create();
+        var handler = new CompleteRefTestHandler(bank, events, new EmailConfiguration(), new FixedTime(Now), Rules);
         var participant = InProgress(sendResults: false, Now.AddHours(-2));
         var expired = InProgress(sendResults: false, Now.AddHours(-2));
 
         await Assert.ThrowsAsync<InvalidRefTestStatusException>(() => handler.HandleAsync(
             participant, [], null, RefTestCompletionSource.Participant, new FakeUnitOfWork(), CancellationToken.None));
+        Assert.Equal(0, bank.Reads);
         await handler.HandleAsync(
             expired, [], null, RefTestCompletionSource.ExpirationService, new FakeUnitOfWork(), CancellationToken.None);
 

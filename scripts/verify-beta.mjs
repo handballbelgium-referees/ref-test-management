@@ -1,0 +1,151 @@
+import { readFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const origin = 'https://reftest-beta.referees-handballbelgium.be';
+const query = `query BetaReadiness {
+  enabledLanguages identityProvider resultsEmailDelayMinutes scoreConfiguration { passingPercentage }
+  privacyNotice { noticeVersion noticeEffectiveDate retentionYears controllerName controllerAddress contactEmail }
+}`;
+
+function validDate(date) {
+  return typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
+}
+
+const rules = {
+  identityProvider: value => ['Keycloak', 'Auth0'].includes(value),
+  enabledLanguages: values => Array.isArray(values) && values.length === 4 &&
+    ['en', 'fr', 'de', 'nl'].every(lang => values.includes(lang)),
+  resultsEmailDelayMinutes: value => Number.isSafeInteger(value) && value >= 0,
+  passingPercentage: value => Number.isFinite(value) && value >= 0 && value <= 100,
+  retentionYears: value => Number.isInteger(value) && value >= 1 && value <= 3,
+  noticeEffectiveDate: validDate,
+  noticeVersion: nonempty,
+  controllerName: nonempty,
+  controllerAddress: nonempty,
+  contactEmail: value => nonempty(value) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value),
+};
+
+function nonempty(value) {
+  return typeof value === 'string' && value.trim().length > 0 && value.trim() === value;
+}
+
+function fields(data) {
+  const notice = data?.privacyNotice;
+  return {
+    enabledLanguages: data?.enabledLanguages,
+    identityProvider: data?.identityProvider,
+    resultsEmailDelayMinutes: data?.resultsEmailDelayMinutes,
+    passingPercentage: data?.scoreConfiguration?.passingPercentage,
+    retentionYears: notice?.retentionYears,
+    noticeEffectiveDate: notice?.noticeEffectiveDate,
+    noticeVersion: notice?.noticeVersion,
+    controllerName: notice?.controllerName,
+    controllerAddress: notice?.controllerAddress,
+    contactEmail: notice?.contactEmail,
+  };
+}
+
+function difference(data, expected) {
+  const actual = fields(data);
+  const target = fields(expected);
+  return Object.keys(rules).find(key => !rules[key](actual[key]) ||
+    (key !== 'enabledLanguages' && actual[key] !== target[key]));
+}
+
+export function expectations(env = process.env,
+  source = readFileSync(new URL('./beta-expected.json', import.meta.url), 'utf8')) {
+  let data;
+  try {
+    data = JSON.parse(source);
+  } catch {
+    throw new Error('Invalid beta expectations file');
+  }
+  // Require canonical JSON to reject duplicate keys before they can silently override a value.
+  const shape = (obj, keys) => obj && Object.keys(obj).length === keys.length &&
+    keys.every(key => Object.hasOwn(obj, key));
+  if (source.trim() !== JSON.stringify(data, null, 2) ||
+      !shape(data, ['enabledLanguages', 'identityProvider', 'resultsEmailDelayMinutes', 'scoreConfiguration', 'privacyNotice']) ||
+      !shape(data.scoreConfiguration, ['passingPercentage']) ||
+      !shape(data.privacyNotice, ['noticeVersion', 'noticeEffectiveDate', 'retentionYears'])) {
+    throw new Error('Invalid beta expectations schema');
+  }
+  Object.assign(data.privacyNotice, {
+    controllerName: env.BETA_CONTROLLER_NAME,
+    controllerAddress: env.BETA_CONTROLLER_ADDRESS,
+    contactEmail: env.BETA_CONTACT_EMAIL,
+  });
+  const invalid = difference(data, data);
+  if (invalid) throw new Error('Missing or invalid beta expectation for ' + invalid);
+  return data;
+}
+
+// A sample is read-only. Never print response bodies, redirect targets or exception messages.
+export async function sample(revision, indexHash, request = fetch, expected = expectations()) {
+  const signal = AbortSignal.timeout(12_000);
+  const trace = randomUUID().replaceAll('-', '');
+  let stage;
+  async function read(path, body) {
+    stage = path;
+    const response = await request(origin + path, {
+      method: body ? 'POST' : 'GET', body, redirect: 'error', signal,
+      headers: {
+        'cache-control': 'no-cache', traceparent: '00-' + trace + '-' + randomUUID().replaceAll('-', '').slice(0, 16) + '-01',
+        ...(body && { 'content-type': 'application/json', origin }),
+      },
+    });
+    stage += ' HTTP ' + response.status;
+    if (response.status !== 200) throw new Error();
+    return response;
+  }
+
+  try {
+    const ready = await (await read('/health/ready')).json();
+    if (ready?.revision !== revision) throw new Error();
+    const index = await (await read('/index.html')).arrayBuffer();
+    if (createHash('sha256').update(new Uint8Array(index)).digest('hex') !== indexHash) throw new Error();
+    if (await (await read('/Account/IsAuthenticated')).json() !== false) throw new Error();
+    const response = await (await read('/graphql', JSON.stringify({ query }))).json();
+    if (response?.errors || !response?.data) throw new Error();
+    const mismatch = difference(response.data, expected);
+    if (mismatch) {
+      stage += ' field ' + mismatch;
+      throw new Error();
+    }
+  } catch {
+    throw new Error('Unhealthy beta sample at ' + stage + ' ' + new Date().toISOString() + ' (trace ' + trace + ')');
+  }
+}
+
+export async function verify(probe, wait = sleep, now = Date.now) {
+  const deadline = now() + 300_000;
+  let consecutive = 0;
+  while (consecutive < 3) {
+    if (now() >= deadline) throw new Error('Beta readiness timed out');
+    try {
+      await probe();
+      consecutive++;
+    } catch (failure) {
+      console.warn(new Date().toISOString(), failure.message);
+      consecutive = 0;
+    }
+    if (now() > deadline) throw new Error('Beta readiness timed out');
+    if (consecutive < 3) await wait(15_000);
+  }
+  console.log('Three successful beta samples. Observing for ten minutes.');
+  for (let minute = 1; minute <= 10; minute++) {
+    await wait(60_000);
+    await probe();
+  }
+}
+
+if (import.meta.main) {
+  const expected = expectations();
+  if (process.argv[2] === '--preflight') process.exit(0);
+  const { VALIDATED_SHA, INDEX_SHA256 } = process.env;
+  if (!/^[a-f0-9]{40}$/.test(VALIDATED_SHA) || !/^[a-f0-9]{64}$/.test(INDEX_SHA256)) {
+    throw new Error('Missing validated deployment identifiers');
+  }
+  await verify(() => sample(VALIDATED_SHA, INDEX_SHA256, fetch, expected));
+}

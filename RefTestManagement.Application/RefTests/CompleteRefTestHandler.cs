@@ -45,19 +45,19 @@ public sealed class CompleteRefTestHandler(
         string? language,
         RefTestCompletionSource source,
         IRefTestUnitOfWork unitOfWork,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task>? verifyClaim = null,
+        Func<CancellationToken, Task>? commit = null,
+        IReadOnlyList<Question>? validatedQuestions = null)
     {
-        if (refTest.Status != RefTestStatus.InProgress)
-            throw new InvalidRefTestStatusException(refTest.Status, RefTestStatus.InProgress);
-
-        if (source == RefTestCompletionSource.ExpirationService &&
-            !refTest.HasPassedDeadline(timeProvider.GetUtcNow().UtcDateTime))
-            throw new InvalidRefTestStatusException("This attempt is still open.");
-
+        refTest.EnsureCanComplete(source, timeProvider.GetUtcNow().UtcDateTime);
         RefTest.ValidateQuestions(refTest.NumberOfQuestions, refTest.QuestionIds);
-        var questions = await QuestionSetValidator.LoadAsync(questionsService, refTest.QuestionIds,
+        var questions = validatedQuestions ?? await QuestionSetValidator.LoadAsync(questionsService, refTest.QuestionIds,
             includeNumber: false, includeIsCorrect: true, cancellationToken);
         QuestionSetValidator.ValidateSelections(questions, selectedAnswerIds);
+        // The question lookup may outlast a participant deadline or worker lease.
+        refTest.EnsureCanComplete(source, timeProvider.GetUtcNow().UtcDateTime);
+        if (verifyClaim is not null) await verifyClaim(cancellationToken);
         var score = await questionsService.CalculateScoreAsync(refTest.QuestionIds, selectedAnswerIds, cancellationToken);
         QuestionSetValidator.ValidateScore(questions, selectedAnswerIds, score, scoreConfiguration);
         var now = timeProvider.GetUtcNow().UtcDateTime;
@@ -74,7 +74,7 @@ public sealed class CompleteRefTestHandler(
                 ResultEmailPayloadFactory.For(refTest), refTest.AutomaticResultDueAt, cancellationToken);
         }
 
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await (commit ?? unitOfWork.SaveChangesAsync)(cancellationToken);
 
         await subscriptionService.PublishRefTestCompletedAsync(
             refTest.Id,

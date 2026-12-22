@@ -15,7 +15,7 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222100626_PreserveResultDueTime";
+    public override string LastMigrationId => "20261222134308_RecordFinalSubmission";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -95,6 +95,10 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("char(36)");
 
+                b.Property<string>("ActiveExpirationKey")
+                    .HasMaxLength(64)
+                    .HasColumnType("varchar(64)");
+
                 b.Property<int>("Attempts")
                     .HasColumnType("int");
 
@@ -136,6 +140,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .HasColumnType("bigint");
 
                 b.HasKey("Id");
+
+                b.HasIndex("ActiveExpirationKey")
+                    .IsUnique();
 
                 b.HasIndex("CreatedAt")
                     .HasDatabaseName("IX_Jobs_CreatedAt");
@@ -469,6 +476,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<int>("NumberOfQuestions")
                     .HasColumnType("int");
 
+                b.Property<Guid?>("PendingSubmissionId")
+                    .HasColumnType("char(36)");
+
                 b.Property<double?>("Percentage")
                     .HasColumnType("double");
 
@@ -521,6 +531,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<string>("Status")
                     .IsRequired()
                     .HasColumnType("varchar(255)");
+
+                b.Property<DateTime?>("SubmittedAt")
+                    .HasColumnType("datetime(6)");
 
                 b.Property<Guid>("TitleId")
                     .HasColumnType("char(36)");

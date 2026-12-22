@@ -1,4 +1,6 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
+using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
+using Microsoft.EntityFrameworkCore;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
@@ -56,6 +58,8 @@ public static partial class RefTestLifecycleMutations
 
         var clock = timeProvider ?? TimeProvider.System;
         var now = clock.GetUtcNow().UtcDateTime;
+        if (refTest.PendingSubmissionId.HasValue)
+            throw new InvalidRefTestStatusException("Final answers have already been submitted.");
         var resume = refTest.Status == RefTestStatus.InProgress;
         if (refTest.IsExpired(configuration.ExpirationIfNotStarted, now))
         {
@@ -269,23 +273,68 @@ public static partial class RefTestLifecycleMutations
         [Service] IRefTestSubscriptionService subscriptionService,
         [Service] IRefTestSessionTokenService sessionTokenService,
         CancellationToken cancellationToken,
-        [Service] TimeProvider? timeProvider = null)
+        [Service] TimeProvider? timeProvider = null,
+        [Service] BackgroundJobConfiguration? jobs = null,
+        [Service] PrivacyConfiguration? privacy = null)
     {
+        var clock = timeProvider ?? TimeProvider.System;
         var token = ParticipantInput.Token(input.Token);
         var selectedAnswerIds = ParticipantInput.AnswerIds(input.SelectedAnswerIds);
         var language = ParticipantInput.Language(input.Language);
-
         var refTest = await context.RefTests
             .FindByParticipantCredentialAsync(token, sessionTokenService, cancellationToken)
             ?? throw new RefTestNotFoundException();
 
-        // The completion source is fixed here: whether the time limit is enforced is not something
-        // a caller of the API may choose.
-        await new CompleteRefTestHandler(
-                ihfRulesQuestionsService, subscriptionService, emailConfiguration,
-                timeProvider ?? TimeProvider.System, scoreConfiguration)
-            .HandleAsync(refTest, selectedAnswerIds, language, RefTestCompletionSource.Participant,
-                new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
+        ParticipantRefTestDto Replay(RefTest current)
+        {
+            if (current.IsAnonymized || current.Language != language ||
+                current.SelectedAnswerIds.Count != selectedAnswerIds.Count ||
+                !current.SelectedAnswerIds.ToHashSet(StringComparer.Ordinal).SetEquals(selectedAnswerIds))
+                throw new RefTestValidationException("The saved answers differ from this submission.");
+            if (current.Status == RefTestStatus.Completed) return current.ToParticipantDto();
+            // Older clients treat every non-null completion payload as a scored result.
+            throw new InvalidRefTestStatusException("Submission in progress. Check the assessment for results.");
+        }
+
+        if (refTest.PendingSubmissionId.HasValue || refTest.Status == RefTestStatus.Completed)
+            return Replay(refTest);
+        refTest.EnsureCanComplete(RefTestCompletionSource.Participant, clock.GetUtcNow().UtcDateTime);
+        if (refTest.PrivacyNoticeVersion != (privacy ?? new PrivacyConfiguration()).NoticeVersion ||
+            refTest.PrivacyNoticeAcceptedAt == null)
+            throw new RefTestValidationException("The current privacy notice must be accepted before submission.");
+        RefTest.ValidateQuestions(refTest.NumberOfQuestions, refTest.QuestionIds);
+        var questions = await QuestionSetValidator.LoadAsync(ihfRulesQuestionsService, refTest.QuestionIds,
+            includeNumber: false, includeIsCorrect: true, cancellationToken);
+        QuestionSetValidator.ValidateSelections(questions, selectedAnswerIds);
+        if (!RefTest.IsValidTokenFormat(token) &&
+            (!sessionTokenService.TryUnprotect(token, out var claims) || claims == null ||
+             !sessionTokenService.IsValidFor(claims, refTest)))
+            throw new RefTestNotFoundException();
+
+        Domain.Jobs.Job claim;
+        try
+        {
+            claim = await SubmissionStore.ReserveAsync(context, refTest, selectedAnswerIds, language, clock,
+                TimeSpan.FromMinutes((jobs ?? new BackgroundJobConfiguration()).LockDurationMinutes), cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            context.ChangeTracker.Clear();
+            var winner = await context.RefTests.AsNoTracking()
+                .FindByParticipantCredentialAsync(token, sessionTokenService, cancellationToken);
+            if (winner == null) throw new RefTestNotFoundException();
+            if (winner.PendingSubmissionId.HasValue || winner.Status == RefTestStatus.Completed)
+                return Replay(winner);
+            throw;
+        }
+
+        // If this request is interrupted the worker can recover only this frozen selection.
+        var ownership = new ExpirationCommit(context, claim, clock);
+        await new CompleteRefTestHandler(ihfRulesQuestionsService, subscriptionService, emailConfiguration,
+                clock, scoreConfiguration)
+            .HandleAsync(refTest, refTest.SelectedAnswerIds, refTest.Language, RefTestCompletionSource.ExpirationService,
+                new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken,
+                ct => ownership.VerifyAsync(refTest.Id, refTest.Version, ct), ownership.SaveAsync, questions);
         return refTest.ToParticipantDto();
     }
 }

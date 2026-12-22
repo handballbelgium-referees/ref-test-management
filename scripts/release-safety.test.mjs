@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { expectations, sample, verify } from './verify-beta.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -295,4 +297,131 @@ test('CODEOWNERS and README match the active conditional semantic-release config
   );
   assert.match(releaseConfig, /'@semantic-release\/commit-analyzer'/);
   assert.match(releaseConfig, /releaseRules:/);
+});
+
+test('beta verifies the deployed candidate from a read-only job', () => {
+  const jobs = WORKFLOWS['beta-release'].workflow.jobs;
+  const gate = jobs['verify-beta'];
+  assert.ok(gate.needs.includes('deploy-testing'));
+  assert.deepEqual(gate.permissions, { contents: 'read' });
+  assert.equal(gate.steps[0].with.ref, '${{ needs.validate.outputs.validated-sha }}');
+  assert.equal(gate.steps.at(-1).run, 'node scripts/verify-beta.mjs');
+  assert.equal(gate.steps.at(-1).env.INDEX_SHA256, '${{ needs.build.outputs.index-sha256 }}');
+  assert.ok(jobs.build.outputs['index-sha256']);
+  const deploy = jobs['deploy-testing'];
+  const check = deploy.steps.findIndex(step => step.run === 'node scripts/verify-beta.mjs --preflight');
+  assert.ok(check > 0 && check < deploy.steps.findIndex(step => step.id === 'deploy'));
+  assert.equal(deploy.steps[0].with.ref, gate.steps[0].with.ref);
+  assert.equal(gate.environment, deploy.environment.name);
+  for (const name of ['BETA_CONTROLLER_NAME', 'BETA_CONTROLLER_ADDRESS', 'BETA_CONTACT_EMAIL']) {
+    assert.equal(deploy.steps[check].env[name], '${{ secrets.' + name + ' }}');
+    assert.equal(gate.steps.at(-1).env[name], deploy.steps[check].env[name]);
+  }
+});
+
+test('beta rejects stale builds, missing dependencies and null HTTP 200 configuration', async () => {
+  const data = {
+    enabledLanguages: ['en', 'fr', 'nl', 'de'], identityProvider: 'Keycloak',
+    resultsEmailDelayMinutes: 0, scoreConfiguration: { passingPercentage: 0 },
+    privacyNotice: { noticeVersion: '1', noticeEffectiveDate: '2026-01-01', retentionYears: 3,
+      controllerName: 'Fixture', controllerAddress: 'Fixture', contactEmail: 'fixture@example.invalid' },
+  };
+  const expected = createHash('sha256').update('index').digest('hex');
+  function probe(overrides) {
+    return sample('sha', expected, async (url, options) => {
+      const path = new URL(url).pathname;
+      assert.equal(options.redirect, 'error');
+      if (path === '/graphql') assert.match(JSON.parse(options.body).query, /^query BetaReadiness/);
+      else assert.equal(options.method, 'GET');
+      const responses = {
+        '/health/ready': Response.json({ revision: 'sha' }),
+        '/index.html': new Response('index'),
+        '/Account/IsAuthenticated': Response.json(false),
+        '/graphql': Response.json({ data }),
+        ...overrides,
+      };
+      return responses[path];
+    }, data);
+  }
+  await probe({});
+  const changes = {
+    identityProvider: 'Auth0', enabledLanguages: ['en', 'fr', 'nl', 'nl'],
+    resultsEmailDelayMinutes: 30, passingPercentage: 70, noticeVersion: '1.0',
+    noticeEffectiveDate: '2026-02-01', retentionYears: 2, controllerName: 'Private name',
+    controllerAddress: 'Private address', contactEmail: 'private@example.invalid',
+  };
+  for (const [field, value] of Object.entries(changes)) {
+    const changed = structuredClone(data);
+    const target = field in data ? changed : field === 'passingPercentage' ? changed.scoreConfiguration : changed.privacyNotice;
+    target[field] = value;
+    await assert.rejects(probe({ '/graphql': Response.json({ data: changed }) }), error => {
+      assert.match(error.message, new RegExp(field));
+      assert.doesNotMatch(error.message, /private|fixture/i);
+      return true;
+    });
+  }
+  await probe({ '/graphql': Response.json({ data: { ...data, enabledLanguages: ['nl', 'fr', 'en', 'de'] } }) });
+  for (const bad of [
+    { '/health/ready': new Response(null, { status: 503 }) },
+    { '/health/ready': Response.json({ revision: 'old' }) },
+    { '/index.html': new Response('old') },
+    { '/Account/IsAuthenticated': Response.json(true) },
+    { '/graphql': new Response(null, { status: 502 }) },
+    { '/graphql': new Response('<html>') },
+    { '/graphql': new Response(null, { status: 302 }) },
+    { '/graphql': Response.json({ data: null }) },
+    { '/Account/IsAuthenticated': new Response(null, { status: 401 }) },
+    { '/graphql': Response.json({ data, errors: [{ message: 'private' }] }) },
+    ...Object.keys(data).map(key => ({ '/graphql': Response.json({ data: { ...data, [key]: null } }) })),
+  ]) await assert.rejects(probe(bad), /^Error: Unhealthy beta sample at .*trace [a-f0-9]{32}\)$/);
+  await assert.rejects(sample('sha', expected, () => { throw new Error('timeout'); }, data), /health\/ready/);
+});
+
+test('beta resets the warmup count, bounds retries and fails on observation errors', async () => {
+  let time = 0;
+  let calls = 0;
+  const wait = async ms => { time += ms; };
+  const clock = () => time;
+  await verify(async () => { if (++calls === 3) throw new Error('cold'); }, wait, clock);
+  assert.equal(calls, 16);
+  assert.equal(time, 675000);
+  const delays = [];
+  calls = 0;
+  await verify(async () => { calls++; }, async ms => { delays.push(ms); time += ms; }, clock);
+  assert.deepEqual(delays, [15000, 15000, ...Array(10).fill(60000)]);
+  assert.equal(calls, 13);
+  await assert.rejects(verify(async () => { time += 300001; }, wait, clock), /timed out/);
+  for (let failure = 4; failure <= 13; failure++) {
+    calls = 0;
+    await assert.rejects(verify(async () => { if (++calls === failure) throw new Error('lost'); }, wait, clock), /lost/);
+    assert.equal(calls, failure);
+  }
+});
+
+
+test('beta expectations are independently reviewed, unambiguous and complete', () => {
+  const env = {
+    BETA_CONTROLLER_NAME: 'Fixture', BETA_CONTROLLER_ADDRESS: 'Fixture',
+    BETA_CONTACT_EMAIL: 'fixture@example.invalid',
+  };
+  const expected = expectations(env);
+  assert.equal(expected.identityProvider, 'Keycloak');
+  assert.equal(expected.resultsEmailDelayMinutes, 30);
+  assert.equal(expected.scoreConfiguration.passingPercentage, 70);
+  assert.equal(expected.privacyNotice.noticeVersion, '1.0');
+  assert.equal(expected.privacyNotice.noticeEffectiveDate, '2026-08-03');
+  assert.equal(expected.privacyNotice.retentionYears, 3);
+  const source = readFileSync(join(ROOT, 'scripts/beta-expected.json'), 'utf8');
+  for (const key of Object.keys(env)) {
+    assert.throws(() => expectations({ ...env, [key]: ' ' }), /invalid beta expectation/);
+  }
+  for (const invalid of [
+    '', '{}', source.replace('2026-08-03', '2026-02-31'), source.replace('Keycloak', 'Unsupported'),
+    source.replace('70', '101'), source.replace('30', '-1'), source.replace('1.0', ' '),
+    source.replace('Years": 3', 'Years": 7'), source.replace('"fr"', '"de"'),
+    source.replace('"fr",', ''), source.replace('"fr",', '"es", "fr",'),
+    source.replace('"identityProvider"', '"identityProvider": "Auth0", "identityProvider"'),
+  ]) assert.throws(() => expectations(env, invalid));
+  const approved = source.replace('70', '40').replace('30', '2');
+  assert.equal(expectations(env, approved).scoreConfiguration.passingPercentage, 40);
 });

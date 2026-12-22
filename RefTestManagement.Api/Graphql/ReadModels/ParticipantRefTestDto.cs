@@ -16,6 +16,8 @@ public sealed class ParticipantRefTestDto
     public int MaxTimeInMinutes { get; init; }
     public IReadOnlyList<string> QuestionIds { get; init; } = [];
 
+    public bool SubmissionPending { get; init; }
+    public bool SubmissionFailed { get; init; }
     public string ProgressRevision { get; init; } = string.Empty;
     public string? ProgressLanguage { get; init; }
     public DateTime ServerUtc { get; init; }

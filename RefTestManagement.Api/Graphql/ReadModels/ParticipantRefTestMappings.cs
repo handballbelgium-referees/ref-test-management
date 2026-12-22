@@ -11,7 +11,7 @@ public static class ParticipantRefTestMappings
             System.Text.Encoding.UTF8.GetBytes(FormattableString.Invariant($"{test.Id:N}/{test.Version}"))));
 
     public static ParticipantRefTestDto ToParticipantDto(this RefTest refTest, DateTime? serverUtc = null,
-        IReadOnlyList<Question>? loadedQuestions = null) =>
+        IReadOnlyList<Question>? loadedQuestions = null, bool submissionFailed = false) =>
         new()
         {
             Id = refTest.Id,
@@ -21,10 +21,13 @@ public static class ParticipantRefTestMappings
             MaxTimeInMinutes = refTest.MaxTimeInMinutes,
             QuestionIds = refTest.QuestionIds,
             LoadedQuestions = loadedQuestions,
+            SubmissionPending = refTest.PendingSubmissionId.HasValue && !submissionFailed,
+            SubmissionFailed = submissionFailed,
             ProgressRevision = refTest.ProgressRevision(),
             ProgressLanguage = refTest.Language,
             ServerUtc = serverUtc ?? DateTime.UtcNow,
             DeadlineUtc = refTest.StartedAt is { } start && refTest.Status == RefTestStatus.InProgress
+                && RefTestDuration.CanProject(start, refTest.MaxTimeInMinutes)
                 ? DateTime.SpecifyKind(start, DateTimeKind.Utc).AddMinutes(refTest.MaxTimeInMinutes)
                 : null,
             StartedAt = refTest.StartedAt,

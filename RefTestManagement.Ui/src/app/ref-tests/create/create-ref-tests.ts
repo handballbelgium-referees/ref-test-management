@@ -1,3 +1,4 @@
+import { durationError } from '../shared/ref-test-duration';
 import {
   Component,
   computed,
@@ -8,7 +9,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { applyEach, disabled, email, form, FormField, min, required } from '@angular/forms/signals';
+import { applyEach, disabled, email, form, FormField, min, required, validate } from '@angular/forms/signals';
 import { Router } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { catchError, map, of, tap } from 'rxjs';
@@ -125,12 +126,7 @@ export class CreateRefTests {
       message: 'ref_tests.create.form.number_of_questions.min',
     });
 
-    required(schemaPath.maxTimeInMinutes, {
-      message: 'ref_tests.create.form.max_time_in_minutes.required',
-    });
-    min(schemaPath.maxTimeInMinutes, 1, {
-      message: 'ref_tests.create.form.max_time_in_minutes.min',
-    });
+    validate(schemaPath.maxTimeInMinutes, ({ value }) => durationError(value()));
   });
 
   // Additional state signals

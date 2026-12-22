@@ -143,10 +143,15 @@ graphQlBuilder
         await Task.CompletedTask;
     });
 
+services.AddSingleton<ApiReadiness>();
 var app = builder.Build();
+app.Logger.LogInformation("API initialized in {Mode} mode at revision {Revision}", hostingMode, ApiReadiness.Revision);
 
 if (hostingMode == HostingMode.All)
+{
     await app.Services.MigrateRefTestManagementDatabase();
+    app.Logger.LogInformation("Database migration completed");
+}
 
 var hasUnsafeForwardedHeadersRateLimitConfig =
     graphQlLimitsConfig.EnableRateLimiting &&
@@ -274,6 +279,20 @@ if (graphQlLimitsConfig.EnableRateLimiting)
 {
     graphQlEndpoint.RequireRateLimiting(graphQlRateLimiterPolicy);
 }
+
+app.MapGet("/health/live", (HttpContext context) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return Results.Ok();
+}).AllowAnonymous();
+
+app.MapGet("/health/ready", async (HttpContext context, ApiReadiness readiness) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return await readiness.CheckAsync()
+        ? Results.Ok(new { revision = ApiReadiness.Revision })
+        : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+}).AllowAnonymous();
 
 app.MapFallbackToFile("index.html");
 

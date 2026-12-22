@@ -81,6 +81,25 @@ describe('CreateRefTests', () => {
     return { fixture, component };
   }
 
+  it('requires whole minutes up to 24 hours', () => {
+    const field = render().fixture.componentInstance['refTestForm'].maxTimeInMinutes;
+    for (const value of [1441, 1.5, 1440]) {
+      field().value.set(value);
+      expect(field().valid()).toBe(value === 1440);
+    }
+  });
+
+  it('disables randomization only while specific questions are selected', () => {
+    const { fixture } = render();
+    const component = fixture.componentInstance;
+    const field = component['refTestForm'].randomQuestionsForEachUser;
+    expect(field().disabled()).toBe(false);
+    component['onQuestionSelect']({ number: '1', phrase: { en: 'Question' } });
+    expect(field().disabled()).toBe(true);
+    component['onQuestionRemove']('1');
+    expect(field().disabled()).toBe(false);
+  });
+
   it('keeps mutation loading active and ignores duplicate submits until the request completes', () => {
     const { component } = render();
     component.refTestModel.set({

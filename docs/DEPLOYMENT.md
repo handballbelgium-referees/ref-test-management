@@ -179,3 +179,20 @@ during rollback and retain both additive columns. A completed record with
 same completion. Review missing, failed or conflicting history before an
 authorized manual send. A known schedule with a null due time identifies
 a new completion that has never opted in. Reset and erasure clear the schedule.
+
+### Beta configuration gate
+
+Before a beta release, maintain the approved controller fields independently as
+GitHub environment secrets in `testing`. The required names are
+`BETA_CONTROLLER_NAME`, `BETA_CONTROLLER_ADDRESS` and `BETA_CONTACT_EMAIL`.
+Use the exact published spelling. Review changes to the other expectations in
+`scripts/beta-expected.json` with the release and privacy owners. Keep the two-space
+JSON format. Never seed the expected values from the API under test.
+
+The deployment job checks the validated revision's expectations before Azure login.
+Missing or malformed inputs stop the deployment. The read-only verification job
+uses the same environment and revision. It requires three consecutive healthy
+samples 15 seconds apart within five minutes and ten further one-minute observations.
+A mismatch reports the field, stage, UTC time and trace ID. Pause promotion, check
+the trace against application and ingress logs and reconcile with approved settings.
+A failed observation does not undo a deployment.

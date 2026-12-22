@@ -102,6 +102,21 @@ Full reference for `RefTestManagement.Api/appsettings.json`. For local developme
 }
 ```
 
+### Beta deployment checks
+
+Use `/health/live` for liveness and `/health/ready` for routing. Both are anonymous and uncached.
+Readiness checks the migration history and any registered Redis connection. A ready API returns its
+build revision. Dependency errors and pending migrations return 503. Probes share work for three seconds.
+Configure ingress to wait for readiness before routing. In split mode migrate before starting new processes.
+
+After Azure deploys, the read-only beta job checks the validated revision, exact index digest, anonymous
+session and public GraphQL configuration. It requires three successful samples 15 seconds apart within
+five minutes and checks once a minute for ten further minutes. A failed gate does not undo deployment.
+Pause new cohorts and correlate the trace ID and UTC time with proxy status, instance restarts, migration
+logs and resolver failures. Keep request bodies, tokens and personal data out of diagnostics. Compare an
+independent path before attributing a transient failure. Recover using a schema-compatible artifact.
+Refresh a cached browser and verify sign-in and an organizer read separately before promotion.
+
 ### Hosting mode and shared state
 
 `Hosting:Mode` controls which processes run the background services. The API accepts `All` or
@@ -680,6 +695,17 @@ starting at expiry is not. Soft reset retains creation time, hard reset and
 revival refresh it. Review already expired future schedules with organizers
 before any revival. Existing scores and terminal states are not rewritten.
 
+### Expiration queue upgrade
+
+Drain old producers and workers before applying `CoalesceActiveExpirations`. Keep the additive
+schema for rollback and avoid mixing writer versions. Reconcile outstanding leases before restarting.
+Older unkeyed expiry rows are skipped when claimed. The next sweep checks eligibility again.
+The unique key covers the assessment ID, observed version and action. Retries and lease recovery
+keep it until a terminal transition. Failed work has a five-minute cooldown for the same payload.
+Monitor repeated exhaustion, overdue attempts, coalesced jobs and scoring calls per version. If
+processing stalls, pause producers and reconcile jobs before restarting compatible workers. Never
+replay unrelated mail. A lost remote response or lease expiry can still require another bank call.
+
 ### Mutation replay
 
 Forward the Idempotency-Key HTTP header unchanged on /graphql. Creation,
@@ -738,3 +764,40 @@ Enabling invitations saves the preference even when the pending window has
 closed. At or after the configured cutoff it leaves credentials unchanged
 and queues no new invitation. The expiration sweep finalizes the record.
 The same window starts at the later of activation and scheduled opening.
+
+### Test duration
+
+Creation, editing, start and extensions allow 1–1,440 whole minutes in total.
+Before rollout, inventory assessments outside that range by status and duration.
+Correct pending tests with their organizer before start. Running tests with valid
+longer schedules keep their deadlines and cannot be extended. Investigate nonpositive
+durations or dates without room for the session's additional hour separately.
+Do not truncate them or automatically score corrupt attempts.
+
+### Final submissions and scoring recovery
+
+Drain older API and worker instances, back up the database, and apply
+`RecordFinalSubmission` once before starting compatible instances together. Do
+not roll back writers while any `PendingSubmissionId` remains. The participant
+timer is unchanged. The server validates the session, consent, assignment and
+answer IDs before accepting an attempt. Admission uses server UTC immediately
+before the conditional save. The cutoff is exclusive, including the 60-second
+transport grace. A validated submission recorded at 30:59 counts for a 30-minute
+test even if scoring finishes after 31:00. At 31:00 expiry uses saved progress.
+
+The first scoring lease belongs to the API. An interrupted request consumes a
+normal attempt. Workers reclaim the same job after the configured lock duration.
+Monitor permanent expiration failures and expired final attempts. An unresolved
+submission remains frozen, including when its retry budget runs out. Resolve
+bank incidents before retrying. Remote processing may repeat after a lost reply.
+Only one result and its automatic delivery may commit.
+
+For authorized offline recovery, record the incident, failed job ID and version,
+confirm the job still matches the pending attempt and reconcile any uncertain
+remote outcome. In a maintenance process using the matching Infrastructure build
+and a fresh context, call
+`SubmissionStore.RecoverFailedAsync(context, jobId, failedVersion, cancellationToken)`.
+A true return grants the same job one new bounded retry budget. A false return
+requires reinspection. Never reset answers or enqueue a replacement. Verify the
+pending marker clears, exactly one completion is recorded, and automatic delivery
+matches the assessment settings. Keep participant data out of operational logs.

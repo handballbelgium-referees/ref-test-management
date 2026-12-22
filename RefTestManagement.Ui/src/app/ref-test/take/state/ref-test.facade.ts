@@ -71,6 +71,8 @@ export class RefTestFacade {
   private readonly _saveProgressTrigger = new Subject<SaveProgressRequest>();
   private _sessionStarted = false;
   private _submission?: { token: string; selectedAnswerIds: string[]; language: string };
+  private _submissionTimer?: ReturnType<typeof setTimeout>;
+  private _polls = 0;
   private _submissionInProgress = false;
   private _submissionReconciliationInProgress = false;
 
@@ -86,7 +88,10 @@ export class RefTestFacade {
   private _awaitingTiming = false;
 
   constructor() {
-    this._destroyRef.onDestroy(() => clearTimeout(this._retryTimer));
+    this._destroyRef.onDestroy(() => {
+      clearTimeout(this._retryTimer);
+      clearTimeout(this._submissionTimer);
+    });
     merge(fromEvent(window, 'online'), fromEvent(document, 'visibilitychange'))
       .pipe(takeUntilDestroyed(this._destroyRef))
       .subscribe(() => {
@@ -153,6 +158,7 @@ export class RefTestFacade {
             return;
           }
 
+          if (this.showReservation(token, refTest)) return;
           if (refTest.status === 'COMPLETED') {
             this.restoreCompleted(token, refTest);
             this._store.loading.set(false);
@@ -291,7 +297,7 @@ export class RefTestFacade {
 
   syncTiming(): void {
     const token = this._store.token();
-    if (!token || !this._store.startTime() || this._store.completed() || this._store.withdrawalQueued() ||
+    if (this._store.submissionState() || !token || !this._store.startTime() || this._store.completed() || this._store.withdrawalQueued() ||
         this._store.error() || this._submission) return;
     if (this._store.readOnly()) this.pauseSaves();
     const sample = ++this._sample;
@@ -324,6 +330,7 @@ export class RefTestFacade {
           this._store.error.set(toSnakeCase(test.__typename));
           return;
         }
+        if (this.showReservation(token, test)) return;
         if (test.status === 'COMPLETED') {
           this.reconcileSubmission(token);
           return;
@@ -379,6 +386,7 @@ export class RefTestFacade {
 
   submit(): void {
     if (
+      this._store.submissionState() ||
       this._submissionInProgress ||
       this._submissionReconciliationInProgress ||
       this._store.completed()
@@ -467,6 +475,28 @@ export class RefTestFacade {
     this._submission = undefined;
   }
 
+  private showReservation(token: string, test: ParticipantRefTestByToken): boolean {
+    if (!test.submissionPending && !test.submissionFailed) return false;
+    this.pauseSaves();
+    this._store.token.set(token);
+    this._store.loading.set(false);
+    this._store.error.set(null);
+    this._store.submissionState.set(test.submissionFailed ? 'failed' : 'pending');
+    clearTimeout(this._submissionTimer);
+    if (test.submissionPending && this._polls++ < 5) {
+      this._submissionTimer = setTimeout(() => this.checkSubmission(), 5000);
+    }
+    return true;
+  }
+
+  checkSubmission(): void {
+    const token = this._store.token();
+    if (!token || !this._store.submissionState() || this._submissionReconciliationInProgress ||
+        this._store.withdrawalQueued()) return;
+    clearTimeout(this._submissionTimer);
+    this.reconcileSubmission(token);
+  }
+
   private reconcileSubmission(token: string): void {
     this._submissionReconciliationInProgress = true;
     this._store.error.set(null);
@@ -478,19 +508,22 @@ export class RefTestFacade {
         fetchPolicy: 'no-cache',
       })
       .pipe(
+        timeout(8000),
         map((result) => result.data?.refTestByToken),
         tap((refTest) => {
-          if (
-            refTest?.__typename === 'ParticipantRefTest' &&
-            refTest.status === 'COMPLETED'
-          ) {
+          if (this._store.withdrawalQueued()) return;
+          if (refTest?.__typename === 'ParticipantRefTest' && this.showReservation(token, refTest)) return;
+          if (refTest?.__typename === 'ParticipantRefTest' && refTest.status === 'COMPLETED') {
             this.restoreCompleted(token, refTest);
           } else {
-            this._store.error.set('submit_failed');
+            if (this._store.submissionState()) {
+              this._store.submissionState.set(null);
+              this._store.error.set('general');
+            } else this._store.error.set('submit_failed');
           }
         }),
         catchError(() => {
-          this._store.error.set('submit_failed');
+          if (!this._store.submissionState()) this._store.error.set('submit_failed');
           return EMPTY;
         }),
         finalize(() => {
@@ -597,6 +630,7 @@ export class RefTestFacade {
           this._store.error.set(toSnakeCase(remote.__typename));
           return of(false);
         }
+        if (this.showReservation(token, remote)) return of(false);
         if (remote.status === 'COMPLETED') {
           this.reconcileSubmission(token);
           return of(false);

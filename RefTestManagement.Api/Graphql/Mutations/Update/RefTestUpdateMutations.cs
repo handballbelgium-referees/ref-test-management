@@ -64,6 +64,15 @@ public static partial class RefTestUpdateMutations
         [Service] IJobEnqueueService jobEnqueueService,
         CancellationToken cancellationToken)
     {
+        try
+        {
+            RefTestDuration.Validate(input.MaxTimeInMinutes, null);
+        }
+        catch (RefTestValidationException ex)
+        {
+            throw new GraphQLException(ErrorBuilder.New().SetCode("INVALID_DURATION").SetMessage(ex.Message).Build());
+        }
+
         // Title resolution is shared with creation and may stage a new title in this context, so it
         // runs here, before the use case saves.
         var titleId = input.Title.Id
@@ -115,13 +124,17 @@ public static partial class RefTestUpdateMutations
             nameof(ExtendRefTestTimeAsync), input, cancellationToken, timeProvider);
         if (previous == null)
         {
-            receipt?.Stage("extended");
             try
             {
                 var refTest = await RefTestUpdateHandler.ExtendTimeAsync(
                     input.Id, input.AdditionalMinutes, subscriptionService, timeProvider ?? TimeProvider.System,
-                    new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
+                    new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken,
+                    () => receipt?.Stage("extended"));
                 return refTest.ToDto();
+            }
+            catch (RefTestValidationException ex)
+            {
+                throw new GraphQLException(ErrorBuilder.New().SetCode("INVALID_DURATION").SetMessage(ex.Message).Build());
             }
             catch (DbUpdateException) when (receipt != null)
             {

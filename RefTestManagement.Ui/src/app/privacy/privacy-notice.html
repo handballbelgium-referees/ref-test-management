@@ -81,7 +81,17 @@
 
   <section>
     <h2 class="text-xl font-bold text-neutral-900">{{ 'privacy.recipients.title' | translate }}</h2>
-    <p>{{ 'privacy.recipients.body' | translate }}</p>
+    <p>
+      {{ 'privacy.recipients.body' | translate: { provider: provider.name() ?? ('cookies.providerFallback' | translate) } }}
+    </p>
+    @if (provider.name() === null) {
+      <p role="status">
+        {{ 'cookies.providerUnavailable' | translate }}
+        <button type="button" class="font-medium underline" (click)="provider.retry()">
+          {{ 'common.retry' | translate }}
+        </button>
+      </p>
+    }
   </section>
 
   @if (privacyNotice(); as notice) {
