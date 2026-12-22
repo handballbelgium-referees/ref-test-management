@@ -15,7 +15,7 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222100626_PreserveResultDueTime";
+    public override string LastMigrationId => "20261222124329_CoalesceActiveExpirations";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -95,6 +95,10 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("char(36)");
 
+                b.Property<string>("ActiveExpirationKey")
+                    .HasMaxLength(64)
+                    .HasColumnType("varchar(64)");
+
                 b.Property<int>("Attempts")
                     .HasColumnType("int");
 
@@ -136,6 +140,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .HasColumnType("bigint");
 
                 b.HasKey("Id");
+
+                b.HasIndex("ActiveExpirationKey")
+                    .IsUnique();
 
                 b.HasIndex("CreatedAt")
                     .HasDatabaseName("IX_Jobs_CreatedAt");

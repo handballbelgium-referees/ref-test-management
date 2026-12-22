@@ -695,6 +695,17 @@ starting at expiry is not. Soft reset retains creation time, hard reset and
 revival refresh it. Review already expired future schedules with organizers
 before any revival. Existing scores and terminal states are not rewritten.
 
+### Expiration queue upgrade
+
+Drain old producers and workers before applying `CoalesceActiveExpirations`. Keep the additive
+schema for rollback and avoid mixing writer versions. Reconcile outstanding leases before restarting.
+Older unkeyed expiry rows are skipped when claimed. The next sweep checks eligibility again.
+The unique key covers the assessment ID, observed version and action. Retries and lease recovery
+keep it until a terminal transition. Failed work has a five-minute cooldown for the same payload.
+Monitor repeated exhaustion, overdue attempts, coalesced jobs and scoring calls per version. If
+processing stalls, pause producers and reconcile jobs before restarting compatible workers. Never
+replay unrelated mail. A lost remote response or lease expiry can still require another bank call.
+
 ### Mutation replay
 
 Forward the Idempotency-Key HTTP header unchanged on /graphql. Creation,

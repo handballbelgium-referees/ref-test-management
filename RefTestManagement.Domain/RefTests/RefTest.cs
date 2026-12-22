@@ -368,11 +368,8 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         Language = language;
     }
 
-    public void Complete(int questionScore, int answerScore, int answerTotal, double percentage,
-        IEnumerable<string> selectedAnswerIds, IEnumerable<string> wrongQuestionIds, IEnumerable<string> wrongAnswerIds,
-        string? language = null,
-        RefTestCompletionSource source = RefTestCompletionSource.Participant,
-        DateTime? now = null)
+    /// <summary>Check before contacting the scoring service and again when applying its response.</summary>
+    public void EnsureCanComplete(RefTestCompletionSource source, DateTime? now)
     {
         if (IsAnonymized)
             throw new InvalidRefTestStatusException("Cannot complete a RefTest whose consent has been withdrawn");
@@ -385,6 +382,15 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
         if (source == RefTestCompletionSource.Participant && HasPassedDeadline(now))
             throw new InvalidRefTestStatusException("The time limit for this RefTest has passed");
+    }
+
+    public void Complete(int questionScore, int answerScore, int answerTotal, double percentage,
+        IEnumerable<string> selectedAnswerIds, IEnumerable<string> wrongQuestionIds, IEnumerable<string> wrongAnswerIds,
+        string? language = null,
+        RefTestCompletionSource source = RefTestCompletionSource.Participant,
+        DateTime? now = null)
+    {
+        EnsureCanComplete(source, now);
 
         Status = RefTestStatus.Completed;
         CompletedAt = Clock(now);

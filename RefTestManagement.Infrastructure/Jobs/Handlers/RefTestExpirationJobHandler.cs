@@ -70,10 +70,24 @@ public sealed class RefTestExpirationJobHandler(
             return;
         }
 
+        // Jobs claimed before a reset, cancellation or lease recovery no longer own the work.
+        // Older unkeyed queue rows are retired and replaced by the next due sweep.
+        async Task VerifyClaimAsync(CancellationToken ct)
+        {
+            var current = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+            if (job.ActiveExpirationKey is null || !await context.Jobs.AsNoTracking().AnyAsync(
+                    j => j.Id == job.Id && j.Version == job.Version && j.Status == JobStatus.Processing
+                        && j.ActiveExpirationKey == job.ActiveExpirationKey && j.LockedUntil > current
+                        && context.RefTests.Any(t => t.Id == refTest.Id && t.Version == refTest.Version), ct))
+                throw new DbUpdateConcurrencyException("Expiration claim or assessment version changed.");
+        }
+
         ServiceLoggerMessages.LogRefTestExpirationCheck(logger, refTest.Id, true, refTest.Status);
 
         try
         {
+            var checkClaim = job.Status == JobStatus.Processing || job.ActiveExpirationKey is not null;
+            if (checkClaim) await VerifyClaimAsync(cancellationToken);
             switch (payload.Action)
             {
                 case RefTestExpirationAction.AutoComplete when refTest.Status == RefTestStatus.InProgress:
@@ -88,7 +102,8 @@ public sealed class RefTestExpirationJobHandler(
                             refTest.Language,
                             RefTestCompletionSource.ExpirationService,
                             new EfRefTestUnitOfWork(context, jobEnqueueService),
-                            cancellationToken);
+                            cancellationToken,
+                            checkClaim ? VerifyClaimAsync : null);
 
                     ServiceLoggerMessages.LogAutoCompleted(logger, refTest.Id);
                     break;
@@ -127,7 +142,7 @@ public sealed class RefTestExpirationJobHandler(
         {
             // An edit or submission won during scoring. The save (including mail) rolled back.
             // Never reapply the previous score to a freshly loaded attempt.
-            logger.LogInformation("Expiration superseded during save for job {JobId}", job.Id);
+            logger.LogInformation("Expiration superseded for job {JobId}", job.Id);
         }
         catch (Exception ex)
         {

@@ -55,6 +55,18 @@ public class Job
     /// </summary>
     public Guid? RefTestId { get; private set; }
 
+    /// <summary>Unique only while an expiry for this attempt version and action is outstanding.</summary>
+    public string? ActiveExpirationKey { get; private set; }
+
+    public static Job CreateExpiration(Guid refTestId, long version, int action, string payload,
+        DateTime? executeAfter = null, DateTime? now = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(version);
+        var job = Create(JobType.RefTestExpiration, payload, executeAfter, now: now, refTestId: refTestId);
+        job.ActiveExpirationKey = FormattableString.Invariant($"{refTestId:N}:{version}:{action}");
+        return job;
+    }
+
     /// <summary>
     /// Creates a new job
     /// </summary>
@@ -133,6 +145,7 @@ public class Job
         if (Status is JobStatus.Cancelled or JobStatus.Failed)
             return;
 
+        ActiveExpirationKey = null;
         Status = JobStatus.Completed;
         CompletedAt = Clock(now);
         LockedUntil = null;
@@ -158,7 +171,10 @@ public class Job
         // Stamp the terminal transition: cleanup keys its retention window off CompletedAt, so a
         // failed job that never sets it is retained forever.
         if (Status == JobStatus.Failed)
+        {
+            ActiveExpirationKey = null;
             CompletedAt = Clock(now);
+        }
 
         LockedUntil = null;
     }
@@ -174,6 +190,7 @@ public class Job
 
         Attempts++;
         ErrorMessage = errorMessage;
+        ActiveExpirationKey = null;
         Status = JobStatus.Failed;
         CompletedAt = Clock(now);
         LockedUntil = null;
@@ -190,6 +207,7 @@ public class Job
             return false;
 
         Attempts++;
+        ActiveExpirationKey = null;
         Status = JobStatus.Failed;
         CompletedAt = failedAt;
         ErrorMessage = errorMessage;
@@ -205,6 +223,7 @@ public class Job
     /// </summary>
     public void Cancel(string reason, DateTime? now = null)
     {
+        ActiveExpirationKey = null;
         Status = JobStatus.Cancelled;
         ErrorMessage = reason;
         LockedUntil = null;

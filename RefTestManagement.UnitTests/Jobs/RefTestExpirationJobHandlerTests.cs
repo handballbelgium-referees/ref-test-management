@@ -1,4 +1,7 @@
 using System.Text.Json;
+using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
+using Handball.Belgium.RefTestManagement.Hosting.BackgroundServices;
+using Microsoft.Extensions.DependencyInjection;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
@@ -24,6 +27,114 @@ public sealed class RefTestExpirationJobHandlerTests
     {
         public int Minutes { get; set; } = 32;
         public override DateTimeOffset GetUtcNow() => start.AddMinutes(Minutes);
+    }
+
+    private sealed class Sweep(IServiceProvider services, TimeProvider clock)
+        : RefTestExpirationService(services, NullLogger<RefTestExpirationService>.Instance, timeProvider: clock)
+    {
+        public Task RunAsync(CancellationToken ct) => RunOnceAsync(ct);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task RepeatedExpiryWhileScoringMakesOneBankRequestAndOneResult(bool firstSweep, bool secondSweep)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var producer = db.CreateContext();
+        await using var competitor = db.CreateContext();
+        var title = RefTestTitle.Create("Timing");
+        // The minute-46 cutoff includes the full grace minute. SQLite date arithmetic
+        // rounds fractional seconds, so align the test clock to a whole second.
+        var start = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 3600).UtcDateTime;
+        var test = RefTest.Create(title.Id, "Test", "Fixture", "test@example.invalid", 2, 30,
+            ["q1", "q2"], false, true, now: start);
+        test.AcceptPrivacyNotice("v1", start);
+        test.Start("v1", start);
+        var token = test.GetIssuedToken();
+        test.ExtendTime(15);
+        producer.AddRange(title, test);
+        await producer.SaveChangesAsync(ct);
+        var clock = new Clock(start) { Minutes = 46 };
+        var protection = new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider());
+        var sessions = new RefTestSessionTokenService(new EphemeralDataProtectionProvider(), clock);
+        await using var services = new ServiceCollection()
+            .AddSingleton<IDbContextFactory<RefTestManagementContext>>(new Factory(db))
+            .AddScoped(sp => sp.GetRequiredService<IDbContextFactory<RefTestManagementContext>>().CreateDbContext())
+            .AddScoped<IJobEnqueueService>(sp => new JobEnqueueService(sp.GetRequiredService<RefTestManagementContext>(),
+                protection, NullLogger<JobEnqueueService>.Instance, clock))
+            .BuildServiceProvider();
+        using var sweep = new Sweep(services, clock);
+        async Task Queue(bool useSweep)
+        {
+            if (useSweep)
+            {
+                await sweep.RunAsync(ct);
+                return;
+            }
+
+            var enqueue = new JobEnqueueService(competitor, protection, NullLogger<JobEnqueueService>.Instance, clock);
+            await Assert.ThrowsAsync<RefTestExpiredException>(() => RefTestQueries.GetRefTestByTokenAsync(
+                token, competitor, new RefTestExpirationConfiguration(), sessions, enqueue, ct, clock));
+        }
+        clock.Minutes = 45;
+        await sweep.RunAsync(ct);
+        Assert.Empty(await producer.Jobs.ToListAsync(ct));
+        clock.Minutes = 46;
+        await Queue(firstSweep);
+        var id = await producer.Jobs.Select(j => j.Id).SingleAsync(ct);
+        var store = new EfJobQueueStore(producer, NullLogger<EfJobQueueStore>.Instance);
+        var lease = TimeSpan.FromMinutes(1);
+        var claimed = await store.ClaimJobAsync(id, 3, lease, ct);
+        Assert.NotNull(claimed);
+
+        var calls = 0;
+        var (events, recorder) = CompleteRefTestHandlerTests.Recorder.Create();
+        var bank = new CompleteRefTestHandlerTests.FakeScoring(async () =>
+        {
+            calls++;
+            // The token lookup or sweep can run after a worker already started scoring.
+            await Queue(secondSweep);
+            var second = new EfJobQueueStore(competitor, NullLogger<EfJobQueueStore>.Instance);
+            Assert.Empty(await second.GetReadyJobIdsAsync(DateTime.UtcNow, 3, 10, ct));
+            Assert.Null(await second.ClaimJobAsync(id, 3, lease, ct));
+        });
+        var handler = new RefTestExpirationJobHandler(new Factory(db), events, bank, new EmailConfiguration(),
+            protection, NullLogger<RefTestExpirationJobHandler>.Instance, NullLogger<JobEnqueueService>.Instance,
+            CompleteRefTestHandlerTests.Rules, clock);
+        // A re-claim increments the version. An old worker must stop before contacting the bank.
+        await competitor.Jobs.Where(j => j.Id == id).ExecuteUpdateAsync(
+            update => update.SetProperty(j => j.LockedUntil, DateTime.UtcNow.AddSeconds(-1)), ct);
+        var next = new EfJobQueueStore(competitor, NullLogger<EfJobQueueStore>.Instance);
+        var replacement = await next.ClaimJobAsync(id, 3, lease, ct);
+        Assert.NotNull(replacement);
+        await handler.HandleAsync(claimed, ct);
+        Assert.Equal(0, calls);
+        bank.DuringRead = async () =>
+        {
+            await competitor.Jobs.Where(j => j.Id == id).ExecuteUpdateAsync(
+                update => update.SetProperty(j => j.LockedUntil, DateTime.UtcNow.AddSeconds(-1)), ct);
+            await competitor.Entry(replacement).ReloadAsync(ct);
+        };
+        // Use the real current time for the lease check after the read.
+        var late = new RefTestExpirationJobHandler(new Factory(db), events, bank, new EmailConfiguration(),
+            protection, NullLogger<RefTestExpirationJobHandler>.Instance, NullLogger<JobEnqueueService>.Instance,
+            CompleteRefTestHandlerTests.Rules);
+        await late.HandleAsync(replacement, ct);
+        Assert.Equal(0, calls);
+        bank.DuringRead = null;
+        var last = await store.ClaimJobAsync(id, 3, lease, ct);
+        Assert.NotNull(last);
+        await handler.HandleAsync(last, ct);
+        await producer.Entry(test).ReloadAsync(ct);
+        Assert.Equal(RefTestStatus.Completed, test.Status);
+        Assert.Equal(1, calls);
+        Assert.Equal(1, recorder.Count);
+        Assert.Equal(1, await producer.Jobs.CountAsync(j => j.JobType == JobType.ResultEmail, ct));
+        Assert.Equal(1, await producer.Jobs.CountAsync(j => j.JobType == JobType.RefTestExpiration, ct));
     }
 
     [Theory]
