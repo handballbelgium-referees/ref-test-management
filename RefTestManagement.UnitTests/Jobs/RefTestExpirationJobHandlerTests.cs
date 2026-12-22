@@ -18,6 +18,17 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public sealed class RefTestExpirationJobHandlerTests
 {
+    private static async Task<Job> Claim(RefTestManagementContext db, RefTest test, CancellationToken ct)
+    {
+        var payload = new RefTestExpirationPayload(test.Id, RefTestExpirationAction.AutoComplete, test.Version);
+        var job = Job.CreateExpiration(test.Id, test.Version, (int)payload.Action, JsonSerializer.Serialize(payload));
+        job.MarkAsProcessing(TimeSpan.FromHours(2));
+        db.Add(job);
+        await db.SaveChangesAsync(ct);
+        db.Entry(job).State = EntityState.Detached;
+        return job;
+    }
+
     private sealed class Factory(SqliteTestDatabase db) : IDbContextFactory<RefTestManagementContext>
     {
         public RefTestManagementContext CreateDbContext() => db.CreateContext();
@@ -33,6 +44,109 @@ public sealed class RefTestExpirationJobHandlerTests
         : RefTestExpirationService(services, NullLogger<RefTestExpirationService>.Instance, timeProvider: clock)
     {
         public Task RunAsync(CancellationToken ct) => RunOnceAsync(ct);
+    }
+
+    [Fact]
+    public async Task ExpiringUnopenedTestCommitsClaimEvenIfPublicationFails()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var a = db.CreateContext();
+        var title = RefTestTitle.Create("Timing");
+        var test = RefTest.Create(title.Id, "Test", "Fixture", "test@example.invalid", 2, 30,
+            ["q1", "q2"], false, false, now: DateTime.UtcNow.AddYears(-1));
+        var payload = new RefTestExpirationPayload(test.Id, RefTestExpirationAction.MarkAsExpired, test.Version);
+        var job = Job.CreateExpiration(test.Id, test.Version, (int)payload.Action, JsonSerializer.Serialize(payload));
+        job.MarkAsProcessing(TimeSpan.FromMinutes(1));
+        a.AddRange(title, test, job);
+        await a.SaveChangesAsync(ct);
+        // This recorder throws for every publication except completion.
+        var (events, _) = CompleteRefTestHandlerTests.Recorder.Create();
+        var handler = new RefTestExpirationJobHandler(new Factory(db), events,
+            new CompleteRefTestHandlerTests.FakeScoring(), new EmailConfiguration(),
+            new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
+            NullLogger<RefTestExpirationJobHandler>.Instance, NullLogger<JobEnqueueService>.Instance,
+            CompleteRefTestHandlerTests.Rules);
+        Assert.Equal(ExpirationOutcome.Committed, await handler.ProcessClaimAsync(job, ct));
+        Assert.Equal(ExpirationOutcome.LostClaim, await handler.ProcessClaimAsync(job, ct));
+        Assert.Equal(RefTestStatus.Expired, await a.RefTests.Select(t => t.Status).SingleAsync(ct));
+        Assert.Equal(JobStatus.Completed, await a.Jobs.Select(j => j.Status).SingleAsync(ct));
+    }
+
+    [Theory]
+    [InlineData("read")]
+    [InlineData("score")]
+    [InlineData("replacement-held")]
+    [InlineData("replacement-first")]
+    public async Task OnlyCurrentLeaseCanFinalizeThroughWorker(string scenario)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var a = db.CreateContext();
+        await using var b = db.CreateContext();
+        var title = RefTestTitle.Create("Timing");
+        var start = DateTime.UtcNow.AddMinutes(-32);
+        var test = RefTest.Create(title.Id, "Test", "Fixture", "test@example.invalid", 2, 30,
+            ["q1", "q2"], false, true, now: start);
+        test.AcceptPrivacyNotice("v1", start);
+        test.Start("v1", start);
+        a.AddRange(title, test);
+        await a.SaveChangesAsync(ct);
+        var protection = new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider());
+        var logger = NullLogger<JobEnqueueService>.Instance;
+        var producer = new JobEnqueueService(a, protection, logger);
+        await producer.EnqueueRefTestExpirationAsync(
+            new RefTestExpirationPayload(test.Id, RefTestExpirationAction.AutoComplete, test.Version), cancellationToken: ct);
+        var id = await a.Jobs.Select(j => j.Id).SingleAsync(ct);
+        var owner = new EfJobQueueStore(a, NullLogger<EfJobQueueStore>.Instance);
+        var other = new EfJobQueueStore(b, NullLogger<EfJobQueueStore>.Instance);
+        var lease = TimeSpan.FromMinutes(1);
+        var first = await owner.ClaimJobAsync(id, 3, lease, ct);
+        Assert.NotNull(first);
+        var (events, recorder) = CompleteRefTestHandlerTests.Recorder.Create();
+        var calls = 0;
+        Job? replacement = null;
+        IServiceProvider? services = null;
+        Task Process(Job job, EfJobQueueStore queue) =>
+            BackgroundJobService.ProcessJobAsync(job, services!, queue, NullLogger.Instance, 3, ct);
+        Task LoseLease() => b.Jobs.Where(j => j.Id == id).ExecuteUpdateAsync(
+            update => update.SetProperty(j => j.LockedUntil, DateTime.UtcNow.AddSeconds(-1)), ct);
+        var bank = new CompleteRefTestHandlerTests.FakeScoring(async () =>
+        {
+            if (++calls != 1 || scenario == "read") return;
+            await LoseLease();
+            if (scenario == "score") return;
+            replacement = await other.ClaimJobAsync(id, 3, lease, ct);
+            if (scenario == "replacement-first") await Process(replacement!, other);
+        });
+        if (scenario == "read") bank.DuringRead = LoseLease;
+        var handler = new RefTestExpirationJobHandler(new Factory(db), events, bank, new EmailConfiguration(),
+            protection, NullLogger<RefTestExpirationJobHandler>.Instance, logger, CompleteRefTestHandlerTests.Rules);
+        await using var container = new ServiceCollection()
+            .AddKeyedSingleton<IJobHandler>(JobType.RefTestExpiration, handler).BuildServiceProvider();
+        services = container;
+        await Process(first, owner);
+        await using var check = db.CreateContext();
+        if (scenario != "replacement-first")
+        {
+            Assert.Equal(0, recorder.Count);
+            Assert.Equal(RefTestStatus.InProgress, await check.RefTests.Select(t => t.Status).SingleAsync(ct));
+            var held = await check.Jobs.AsNoTracking().SingleAsync(ct);
+            Assert.Equal(JobStatus.Processing, held.Status);
+            Assert.NotNull(held.ActiveExpirationKey);
+            Assert.Equal(scenario == "read" ? 0 : 1, calls);
+            bank.DuringRead = null;
+            replacement ??= await other.ClaimJobAsync(id, 3, lease, ct);
+            Assert.NotNull(replacement);
+            await Process(replacement, other);
+        }
+        Assert.Equal(1, recorder.Count);
+        Assert.Equal(scenario == "read" ? 1 : 2, calls);
+        Assert.Equal(1, await check.Jobs.CountAsync(j => j.JobType == JobType.ResultEmail, ct));
+        var finished = await check.Jobs.SingleAsync(j => j.Id == id, ct);
+        Assert.Equal(JobStatus.Completed, finished.Status);
+        Assert.Equal(1, finished.Attempts);
+        Assert.Null(finished.ActiveExpirationKey);
     }
 
     [Theory]
@@ -164,14 +278,13 @@ public sealed class RefTestExpirationJobHandlerTests
             new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
             NullLogger<RefTestExpirationJobHandler>.Instance, NullLogger<JobEnqueueService>.Instance,
             CompleteRefTestHandlerTests.Rules, new Clock(start));
-        var job = Job.Create(JobType.RefTestExpiration, JsonSerializer.Serialize(
-            new RefTestExpirationPayload(test.Id, RefTestExpirationAction.AutoComplete, test.Version)));
+        var job = await Claim(context, test, ct);
         await Assert.ThrowsAsync<RefTestValidationException>(() => handler.HandleAsync(job, ct));
         await context.Entry(test).ReloadAsync(ct);
         Assert.Equal(RefTestStatus.InProgress, test.Status);
         Assert.Equal(["a1"], test.SelectedAnswerIds);
         Assert.Null(test.CompletedAt);
-        Assert.Empty(await context.Jobs.ToListAsync(ct));
+        Assert.Empty(await context.Jobs.Where(j => j.JobType == JobType.ResultEmail).ToListAsync(ct));
         Assert.Equal(0, recorder.Count);
 
         if (incomplete) bank.Questions.Add(CompleteRefTestHandlerTests.FakeScoring.Item(2));
@@ -181,7 +294,7 @@ public sealed class RefTestExpirationJobHandlerTests
         await context.Entry(test).ReloadAsync(ct);
         Assert.Equal(RefTestStatus.Completed, test.Status);
         Assert.Equal(50, test.Percentage);
-        Assert.Equal(JobType.ResultEmail, (await context.Jobs.SingleAsync(ct)).JobType);
+        Assert.Equal(JobType.ResultEmail, (await context.Jobs.SingleAsync(j => j.JobType == JobType.ResultEmail, ct)).JobType);
         Assert.Equal(1, recorder.Count);
     }
 
@@ -227,7 +340,7 @@ public sealed class RefTestExpirationJobHandlerTests
             new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
             NullLogger<RefTestExpirationJobHandler>.Instance, NullLogger<JobEnqueueService>.Instance,
             CompleteRefTestHandlerTests.Rules, clock);
-        var original = Due(test.Version);
+        var original = await Claim(editor, test, ct);
         if (restart)
         {
             test.SoftReset();
@@ -237,11 +350,11 @@ public sealed class RefTestExpirationJobHandlerTests
             await handler.HandleAsync(original, ct);
             await editor.Entry(test).ReloadAsync(ct);
             Assert.Equal(RefTestStatus.InProgress, test.Status);
-            Assert.Empty(await editor.Jobs.ToListAsync(ct));
+            Assert.Empty(await editor.Jobs.Where(j => j.JobType == JobType.ResultEmail).ToListAsync(ct));
             Assert.Equal(0, recorder.Count);
-            await handler.HandleAsync(Due(test.Version), ct);
+            await handler.HandleAsync(await Claim(editor, test, ct), ct);
             Assert.Equal(1, recorder.Count);
-            Assert.Equal(JobType.ResultEmail, (await editor.Jobs.SingleAsync(ct)).JobType);
+            Assert.Equal(JobType.ResultEmail, (await editor.Jobs.SingleAsync(j => j.JobType == JobType.ResultEmail, ct)).JobType);
             return;
         }
 
@@ -249,20 +362,20 @@ public sealed class RefTestExpirationJobHandlerTests
         await handler.HandleAsync(original, ct);
         Assert.Equal(45, test.MaxTimeInMinutes);
         Assert.Equal(0, recorder.Count);
-        var current = Due(test.Version);
-        await handler.HandleAsync(current, ct);
-        Assert.Empty(await editor.Jobs.ToListAsync(ct));
+        await handler.HandleAsync(await Claim(editor, test, ct), ct);
+        Assert.Empty(await editor.Jobs.Where(j => j.JobType == JobType.ResultEmail).ToListAsync(ct));
 
         clock.Minutes = 46;
         await handler.HandleAsync(original, ct);
         await handler.HandleAsync(Due(null), ct);
         await editor.Entry(test).ReloadAsync(ct);
         Assert.Equal(RefTestStatus.InProgress, test.Status);
+        var current = await Claim(editor, test, ct);
         await handler.HandleAsync(current, ct);
         await handler.HandleAsync(current, ct);
         await editor.Entry(test).ReloadAsync(ct);
         Assert.Equal(RefTestStatus.Completed, test.Status);
         Assert.Equal(1, recorder.Count);
-        Assert.Equal(JobType.ResultEmail, (await editor.Jobs.SingleAsync(ct)).JobType);
+        Assert.Equal(JobType.ResultEmail, (await editor.Jobs.SingleAsync(j => j.JobType == JobType.ResultEmail, ct)).JobType);
     }
 }

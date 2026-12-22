@@ -216,6 +216,13 @@ public class BackgroundJobService : PollingBackgroundService
                 jobExecution.CurrentJobId = job.Id;
             try
             {
+                if (handler is IExpirationJobHandler expiration)
+                {
+                    var outcome = await expiration.ProcessClaimAsync(job, cancellationToken);
+                    jobQueueStore.DetachClaim(job);
+                    logger.LogDebug("Expiration job {JobId} finished with {Outcome}", job.Id, outcome);
+                    return;
+                }
                 await handler.HandleAsync(job, cancellationToken);
             }
             finally
@@ -261,6 +268,7 @@ public class BackgroundJobService : PollingBackgroundService
                 errorMessage = MaskingFailedMessage;
             }
 
+            var expirationKey = job.ActiveExpirationKey;
             if (ex is LegacyReportPayloadException)
             {
                 // Legacy report payloads cannot be safely associated with a participant.
@@ -278,7 +286,12 @@ public class BackgroundJobService : PollingBackgroundService
                 job.MarkAsFailed(errorMessage, maxAttempts, clock?.GetUtcNow().UtcDateTime);
             }
 
-            await jobQueueStore.SaveChangesAsync(cancellationToken);
+            if (job.JobType == JobType.RefTestExpiration)
+            {
+                if (!await jobQueueStore.SaveExpirationFailureAsync(job, expirationKey,
+                        clock?.GetUtcNow().UtcDateTime ?? DateTime.UtcNow, cancellationToken)) return;
+            }
+            else await jobQueueStore.SaveChangesAsync(cancellationToken);
 
             if (job.Status == JobStatus.Failed)
             {

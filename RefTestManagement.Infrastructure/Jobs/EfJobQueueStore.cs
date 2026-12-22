@@ -146,6 +146,22 @@ public sealed class EfJobQueueStore(
     public Task SaveChangesAsync(CancellationToken cancellationToken) =>
         context.SaveChangesWithRetryAsync(cancellationToken);
 
+    public void DetachClaim(Job job) => context.Entry(job).State = EntityState.Detached;
+
+    public async Task<bool> SaveExpirationFailureAsync(Job job, string? key, DateTime now, CancellationToken ct)
+    {
+        DetachClaim(job);
+        return await ExpirationCommit.Owned(context, job.Id, job.Version, key, now)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(j => j.Status, job.Status)
+                .SetProperty(j => j.CompletedAt, job.CompletedAt)
+                .SetProperty(j => j.ErrorMessage, job.ErrorMessage)
+                .SetProperty(j => j.Attempts, job.Attempts)
+                .SetProperty(j => j.ActiveExpirationKey, job.ActiveExpirationKey)
+                .SetProperty(j => j.LockedUntil, (DateTime?)null)
+                .SetProperty(j => j.Version, j => j.Version + 1), ct) == 1;
+    }
+
     public async Task<int> DeleteOldJobsAsync(
         DateTime completedCutoff,
         DateTime failedCutoff,

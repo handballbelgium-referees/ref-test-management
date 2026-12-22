@@ -46,7 +46,8 @@ public sealed class CompleteRefTestHandler(
         RefTestCompletionSource source,
         IRefTestUnitOfWork unitOfWork,
         CancellationToken cancellationToken,
-        Func<CancellationToken, Task>? verifyClaim = null)
+        Func<CancellationToken, Task>? verifyClaim = null,
+        Func<CancellationToken, Task>? commit = null)
     {
         refTest.EnsureCanComplete(source, timeProvider.GetUtcNow().UtcDateTime);
         RefTest.ValidateQuestions(refTest.NumberOfQuestions, refTest.QuestionIds);
@@ -72,7 +73,7 @@ public sealed class CompleteRefTestHandler(
                 ResultEmailPayloadFactory.For(refTest), refTest.AutomaticResultDueAt, cancellationToken);
         }
 
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await (commit ?? unitOfWork.SaveChangesAsync)(cancellationToken);
 
         await subscriptionService.PublishRefTestCompletedAsync(
             refTest.Id,

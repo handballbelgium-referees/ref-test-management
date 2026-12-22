@@ -58,12 +58,15 @@ public class Job
     /// <summary>Unique only while an expiry for this attempt version and action is outstanding.</summary>
     public string? ActiveExpirationKey { get; private set; }
 
+    public static string ExpirationKey(Guid refTestId, long version, int action) =>
+        FormattableString.Invariant($"{refTestId:N}:{version}:{action}");
+
     public static Job CreateExpiration(Guid refTestId, long version, int action, string payload,
         DateTime? executeAfter = null, DateTime? now = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(version);
         var job = Create(JobType.RefTestExpiration, payload, executeAfter, now: now, refTestId: refTestId);
-        job.ActiveExpirationKey = FormattableString.Invariant($"{refTestId:N}:{version}:{action}");
+        job.ActiveExpirationKey = ExpirationKey(refTestId, version, action);
         return job;
     }
 

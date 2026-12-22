@@ -32,122 +32,67 @@ public sealed class RefTestExpirationJobHandler(
     ILogger<JobEnqueueService> jobEnqueueLogger,
     ScoreConfiguration scoreConfiguration,
     TimeProvider? timeProvider = null,
-    RefTestExpirationConfiguration? expiration = null) : IJobHandler
+    RefTestExpirationConfiguration? expiration = null) : IExpirationJobHandler
 {
-    public async Task HandleAsync(Job job, CancellationToken cancellationToken)
+    public async Task HandleAsync(Job job, CancellationToken cancellationToken) =>
+        await ProcessClaimAsync(job, cancellationToken);
+
+    public async Task<ExpirationOutcome> ProcessClaimAsync(Job job, CancellationToken cancellationToken)
     {
+        var clock = timeProvider ?? TimeProvider.System;
         var payload = JobPayload.Deserialize<RefTestExpirationPayload>(job, logger);
-
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var commit = new ExpirationCommit(context, job, clock);
+        if (job.Status != JobStatus.Processing) return ExpirationOutcome.LostClaim;
+        if (payload.ObservedVersion is not { } version || job.RefTestId != payload.RefTestId ||
+            job.ActiveExpirationKey != Job.ExpirationKey(payload.RefTestId, version, (int)payload.Action))
+            return await commit.RetireAsync(cancellationToken);
 
-        // Load the specific RefTest
-        var refTest = await context.RefTests
-            .FirstOrDefaultAsync(rt => rt.Id == payload.RefTestId, cancellationToken);
-
-        if (refTest == null)
-        {
-            logger.LogWarning("RefTest {Id} not found for expiration job", payload.RefTestId);
-            return;
-        }
-
-        // Skip if already completed, expired, or its consent has been withdrawn
-        if (refTest.Status == RefTestStatus.Completed || refTest.Status == RefTestStatus.Expired ||
-            refTest.IsAnonymized)
-        {
-            logger.LogDebug(
-                "RefTest {Id} already in status {Status} or anonymized ({IsAnonymized}), skipping",
-                refTest.Id, refTest.Status, refTest.IsAnonymized);
-            return;
-        }
-
-        // A reset may keep the same token. Require the exact row observed by the producer.
-        // Legacy and superseded jobs are replaced by the next sweep if still due.
-        var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        var refTest = await context.RefTests.SingleOrDefaultAsync(t => t.Id == payload.RefTestId, cancellationToken);
+        var now = clock.GetUtcNow().UtcDateTime;
         var window = (expiration ?? new RefTestExpirationConfiguration()).ExpirationIfNotStarted;
-        if (payload.ObservedVersion != refTest.Version || !refTest.IsExpired(window, now))
-        {
-            logger.LogInformation("Skipped obsolete expiration job {JobId}", job.Id);
-            return;
-        }
+        if (refTest == null || refTest.IsAnonymized || refTest.Version != version || !refTest.IsExpired(window, now))
+            return await commit.RetireAsync(cancellationToken);
 
-        // Jobs claimed before a reset, cancellation or lease recovery no longer own the work.
-        // Older unkeyed queue rows are retired and replaced by the next due sweep.
-        async Task VerifyClaimAsync(CancellationToken ct)
-        {
-            var current = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
-            if (job.ActiveExpirationKey is null || !await context.Jobs.AsNoTracking().AnyAsync(
-                    j => j.Id == job.Id && j.Version == job.Version && j.Status == JobStatus.Processing
-                        && j.ActiveExpirationKey == job.ActiveExpirationKey && j.LockedUntil > current
-                        && context.RefTests.Any(t => t.Id == refTest.Id && t.Version == refTest.Version), ct))
-                throw new DbUpdateConcurrencyException("Expiration claim or assessment version changed.");
-        }
-
-        ServiceLoggerMessages.LogRefTestExpirationCheck(logger, refTest.Id, true, refTest.Status);
-
+        Task Verify(CancellationToken ct) => commit.VerifyAsync(refTest.Id, version, ct);
         try
         {
-            var checkClaim = job.Status == JobStatus.Processing || job.ActiveExpirationKey is not null;
-            if (checkClaim) await VerifyClaimAsync(cancellationToken);
+            await Verify(cancellationToken);
             switch (payload.Action)
             {
                 case RefTestExpirationAction.AutoComplete when refTest.Status == RefTestStatus.InProgress:
-                {
-                    var jobEnqueueService = new JobEnqueueService(context, tokenProtection, jobEnqueueLogger, timeProvider);
-                    await new CompleteRefTestHandler(
-                            ihfRulesQuestionsService, subscriptionService, emailConfiguration,
-                            timeProvider ?? TimeProvider.System, scoreConfiguration)
-                        .HandleAsync(
-                            refTest,
-                            refTest.SelectedAnswerIds,
-                            refTest.Language,
-                            RefTestCompletionSource.ExpirationService,
-                            new EfRefTestUnitOfWork(context, jobEnqueueService),
-                            cancellationToken,
-                            checkClaim ? VerifyClaimAsync : null);
-
+                    var enqueue = new JobEnqueueService(context, tokenProtection, jobEnqueueLogger, clock);
+                    await new CompleteRefTestHandler(ihfRulesQuestionsService, subscriptionService,
+                            emailConfiguration, clock, scoreConfiguration)
+                        .HandleAsync(refTest, refTest.SelectedAnswerIds, refTest.Language,
+                            RefTestCompletionSource.ExpirationService, new EfRefTestUnitOfWork(context, enqueue),
+                            cancellationToken, Verify, commit.SaveAsync);
                     ServiceLoggerMessages.LogAutoCompleted(logger, refTest.Id);
                     break;
-                }
-                case RefTestExpirationAction.MarkAsExpired:
-                    if (refTest.Status != RefTestStatus.Pending)
-                    {
-                        logger.LogWarning(
-                            "Ignoring MarkAsExpired for RefTest {Id} in status {Status}",
-                            refTest.Id,
-                            refTest.Status);
-                        break;
-                    }
-
+                case RefTestExpirationAction.MarkAsExpired when refTest.Status == RefTestStatus.Pending:
                     refTest.Expire(now);
-                    await context.SaveChangesWithRetryAsync(cancellationToken);
-
-                    // Publish subscription event
+                    await commit.SaveAsync(cancellationToken);
                     await subscriptionService.PublishRefTestExpiredAsync(
-                        refTest.Id,
-                        refTest.Status,
-                        now,
-                        cancellationToken);
-
+                        refTest.Id, refTest.Status, now, cancellationToken);
                     ServiceLoggerMessages.LogExpired(logger, refTest.Id, refTest.Status);
                     break;
-                case RefTestExpirationAction.AutoComplete:
-                    logger.LogWarning(
-                        "Ignoring AutoComplete for RefTest {Id} in status {Status}",
-                        refTest.Id,
-                        refTest.Status);
-                    break;
+                default:
+                    return await commit.RetireAsync(cancellationToken);
             }
+        }
+        catch (Exception) when (commit.Committed)
+        {
+            logger.LogWarning("Check publication after expiration commit for job {JobId}", job.Id);
+        }
+        catch (ExpirationClaimLostException)
+        {
+            return ExpirationOutcome.LostClaim;
         }
         catch (DbUpdateConcurrencyException)
         {
-            // An edit or submission won during scoring. The save (including mail) rolled back.
-            // Never reapply the previous score to a freshly loaded attempt.
-            logger.LogInformation("Expiration superseded for job {JobId}", job.Id);
+            // A reset, edit or withdrawal won. Never save this tracked result again.
+            return await commit.RetireAsync(cancellationToken);
         }
-        catch (Exception ex)
-        {
-            ServiceLoggerMessages.LogAutoCompleteFailed(logger, ex, refTest.Id);
-            throw; // Re-throw so the job can be retried
-        }
+        return ExpirationOutcome.Committed;
     }
 }
