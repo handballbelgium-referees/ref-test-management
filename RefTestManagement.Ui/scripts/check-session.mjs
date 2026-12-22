@@ -687,3 +687,76 @@ test('leaving a detail stops its watch before another page resumes', async t => 
   assert.equal(state.details, before);
   assert.equal(state.writes, 0);
 });
+
+test('repeated suspension restores the original control once', async t => {
+  const { page, state, dialog } = await openInvitation(t);
+  const last = dialog.getByRole('button').last();
+  await last.focus();
+  await last.evaluate(el => {
+    window.restores = 0;
+    el.addEventListener('focus', () => window.restores++);
+  });
+  await transition(page, 'pagehide');
+  const first = holdSession(t, state);
+  await transition(page, 'pageshow');
+  await first.started.promise;
+  await transition(page, 'pagehide');
+  const current = holdSession(t, state);
+  await transition(page, 'pageshow');
+  await current.started.promise;
+  first.release.resolve();
+  await first.done.promise;
+  assert.equal(await dialog.count(), 0);
+  current.release.resolve();
+  await dialog.waitFor();
+  assert.ok(await last.evaluate(el => document.activeElement === el));
+  assert.equal(await page.evaluate(() => window.restores), 1);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(state.writes, 0);
+});
+
+test('recovery respects deliberate focus on a public link', async t => {
+  const { page, state } = await open(t);
+  state.status = 503;
+  await transition(page, 'pagehide');
+  const held = holdSession(t, state);
+  await transition(page, 'pageshow');
+  await held.started.promise;
+  const link = page.locator('app-cookie-banner a');
+  await link.focus();
+  assert.ok(await link.evaluate(el => document.activeElement === el));
+  held.release.resolve();
+  await page.locator('app-home [role=alert]').first().waitFor();
+  assert.ok(await link.evaluate(el => document.activeElement === el));
+  assert.equal(state.writes, 0);
+});
+
+test('focus stays in the editor when refresh disables Save', async t => {
+  const { page, state } = await open(t, '/ref-tests/' + id + '/details');
+  await page.locator('app-cookie-banner button').first().click();
+  await page.locator('app-details-card button').first().click();
+  const dialog = page.getByRole('dialog');
+  await page.locator('#participantFirstName').fill('Draft');
+  await dialog.getByRole('button').last().focus();
+  const hold = Promise.withResolvers();
+  t.after(() => hold.resolve());
+  await page.route('**/graphql', async route => {
+    if (route.request().postDataJSON().operationName === 'GetRefTestById') await hold.promise;
+    await route.fallback();
+  });
+  await transition(page, 'pagehide');
+  const first = holdSession(t, state);
+  await transition(page, 'pageshow');
+  await first.started.promise;
+  await transition(page, 'pagehide');
+  first.release.resolve();
+  await transition(page, 'pageshow');
+  await dialog.waitFor();
+  await page.waitForTimeout(300);
+  assert.ok(await dialog.getByRole('button').last().isDisabled());
+  assert.ok(await dialog.evaluate(el => el.contains(document.activeElement)));
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(state.writes, 0);
+});

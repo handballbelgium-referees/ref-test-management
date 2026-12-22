@@ -1,4 +1,4 @@
-import { Component, DestroyRef, ElementRef, inject, signal } from '@angular/core';
+import { afterNextRender, Component, DestroyRef, ElementRef, inject, Injector, signal } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { Dialog } from '../../shared/components/dialog/dialog';
 import { AuditLogData } from '../../audit-logs/audit-log-data';
@@ -33,6 +33,7 @@ export class OrganizerOperations {
   protected readonly closed = signal(false);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly auth = inject(Auth);
+  private readonly injector = inject(Injector);
 
   private suspended = false;
   private restoreFocus?: () => void;
@@ -40,10 +41,12 @@ export class OrganizerOperations {
   constructor() {
     const detach = inject(OrganizerSession).mount(() => {
       this.hide();
+      this.restoreFocus = undefined;
       this.closed.set(true);
     });
     if (this.host.ownerDocument.hidden) this.suspend();
     inject(DestroyRef).onDestroy(() => {
+      this.restoreFocus = undefined;
       detach();
       this.auth.detachOrganizer();
     });
@@ -56,7 +59,8 @@ export class OrganizerOperations {
 
   protected suspend() {
     if (this.closed() || this.suspended) return;
-    this.restoreFocus = Dialog.captureFocus(this.host);
+    // A second interruption can arrive before the first reveal, while focus is on body.
+    this.restoreFocus ??= Dialog.captureFocus(this.host);
     this.hide();
     this.suspended = true;
     this.auth.suspendOrganizer();
@@ -80,8 +84,15 @@ export class OrganizerOperations {
       if (this.closed() || this.suspended || this.host.ownerDocument.hidden) return;
       this.host.hidden = false;
       this.host.inert = false;
-      this.restoreFocus?.();
-      this.restoreFocus = undefined;
+      // A background refresh can disable the old target on this very render.
+      // Let the dialog choose its fallback from the newly rendered controls.
+      if (this.restoreFocus) {
+        afterNextRender(() => {
+          if (this.closed() || this.suspended || this.host.hidden || this.host.ownerDocument.hidden) return;
+          this.restoreFocus?.();
+          this.restoreFocus = undefined;
+        }, { injector: this.injector });
+      }
     });
   }
 }

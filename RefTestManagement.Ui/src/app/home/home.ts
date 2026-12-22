@@ -70,10 +70,15 @@ export class Home {
     if (previous && this.recovery.parse(previous)) {
       afterNextRender(() => {
         const heading = this.heading()?.nativeElement;
-        if (heading && heading.ownerDocument.activeElement === heading.ownerDocument.body) heading.focus();
+        if (heading && !this.retryButton() && heading.ownerDocument.activeElement === heading.ownerDocument.body) {
+          heading.focus();
+        }
       });
     }
-    afterRenderEffect(() => this.retryButton()?.nativeElement.focus());
+    afterRenderEffect(() => {
+      const retry = this.retryButton()?.nativeElement;
+      if (retry && retry.ownerDocument.activeElement === retry.ownerDocument.body) retry.focus();
+    });
     inject(DestroyRef).onDestroy(() => this.recovery.clear());
     effect(() => {
       if (this.isLoggedIn() && this.recovery.destination()) this.recovery.resume();
