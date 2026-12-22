@@ -760,3 +760,93 @@ test('focus stays in the editor when refresh disables Save', async t => {
   await dialog.waitFor({ state: 'detached' });
   assert.equal(state.writes, 0);
 });
+
+for (const mode of ['resume', 'different account', 'leave']) {
+  test('interrupted title search: ' + mode, { timeout: 20000 }, async t => {
+    const { page, state } = await open(t, '/ref-tests/create');
+    const field = page.locator('#title-autocomplete-input');
+    const requests = [];
+    const started = Promise.withResolvers();
+    const held = Promise.withResolvers();
+    t.after(() => held.resolve());
+    await page.route('**/graphql', async route => {
+      const op = route.request().postDataJSON();
+      if (op.operationName === 'GetRefTestTitles') {
+        requests.push(op.variables.where?.value?.eq ? 'exact' : 'search');
+        if (requests.length === 1) {
+          started.resolve();
+          await held.promise;
+        }
+      }
+      await route.fallback();
+    });
+    await field.fill('Training');
+    await started.promise;
+    await transition(page, 'pagehide');
+    if (mode === 'different account') state.subject = 'BetaViewer';
+    const fresh = holdSession(t, state);
+    await transition(page, 'pageshow');
+    await fresh.started.promise;
+    if (mode === 'leave') await page.locator('app-cookie-banner a').click();
+    await page.clock.fastForward(600);
+    assert.deepEqual(requests, ['search']);
+    fresh.release.resolve();
+    await fresh.done.promise;
+    held.resolve();
+    if (mode === 'resume') await field.waitFor();
+    else await page.locator('app-organizer').waitFor({ state: 'detached' });
+    await page.clock.fastForward(11000);
+    await page.waitForLoadState('networkidle');
+    if (mode === 'resume') {
+      assert.equal(await field.inputValue(), 'Training');
+      assert.equal(await page.locator('#title-autocomplete-error').count(), 0);
+      assert.equal(requests.filter(kind => kind === 'search').length, 2);
+      assert.ok(requests.filter(kind => kind === 'exact').length <= 1);
+    } else assert.deepEqual(requests, ['search']);
+    assert.equal(state.writes, 0);
+  });
+}
+
+test('resumed title paging merges overlapping pages once and stops at the last cursor', async t => {
+  const { page, state } = await open(t, '/ref-tests/create');
+  const field = page.locator('#title-autocomplete-input');
+  const cursors = [];
+  const held = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  t.after(() => held.resolve());
+  await page.route('**/graphql', async route => {
+    const op = route.request().postDataJSON();
+    if (op.operationName !== 'GetRefTestTitles') return route.fallback();
+    const after = op.variables.after;
+    cursors.push(after ?? null);
+    if (cursors.length === 1) {
+      started.resolve();
+      await held.promise;
+    }
+    const edges = (after ? ['A', 'B'] : ['A']).map(key => ({
+      __typename: 'RefTestTitlesEdge', cursor: key,
+      node: { __typename: 'RefTestTitle', id: key, value: 'Training ' + key },
+    }));
+    return route.fulfill({ json: { data: { refTestTitles: {
+      __typename: 'RefTestTitlesConnection', edges, totalCount: 2,
+      pageInfo: { __typename: 'PageInfo', hasNextPage: !after, endCursor: after ? 'B' : 'A' },
+    } } } });
+  });
+  await field.fill('Training');
+  await started.promise;
+  await transition(page, 'pagehide');
+  await transition(page, 'pageshow');
+  await field.waitFor();
+  await field.focus();
+  held.resolve();
+  const options = page.locator('#title-autocomplete-options [role=option]');
+  await options.first().waitFor();
+  const scroll = () => options.first().evaluate(el => el.parentElement.parentElement.dispatchEvent(new Event('scroll')));
+  await scroll();
+  await options.nth(1).waitFor();
+  await scroll();
+  await page.waitForLoadState('networkidle');
+  assert.deepEqual(await options.allInnerTexts(), ['Training A', 'Training B']);
+  assert.deepEqual(cursors, [null, null, 'A']);
+  assert.equal(state.writes, 0);
+});

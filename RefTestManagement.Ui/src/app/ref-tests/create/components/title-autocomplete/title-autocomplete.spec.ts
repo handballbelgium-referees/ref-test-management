@@ -4,6 +4,7 @@ import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { Subject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GetRefTestTitlesGQL } from '../../../../../../graphql/generated';
+import { OrganizerSession } from '../../../../auth/services/organizer-session';
 import { TitleAutocomplete } from './title-autocomplete';
 
 interface ITitleSearchResult {
@@ -27,12 +28,14 @@ interface ITitleAutocompleteHarness {
 }
 
 describe('TitleAutocomplete', () => {
+  const suspension = new Subject<boolean>();
   const results: Subject<ITitleSearchResult>[] = [];
   const exactResults: Subject<ITitleSearchResult>[] = [];
+  const fetchMore = vi.fn(() => Promise.resolve());
   const watch = vi.fn(() => {
     const result = new Subject<ITitleSearchResult>();
     results.push(result);
-    return { valueChanges: result.asObservable() };
+    return { valueChanges: result.asObservable(), fetchMore };
   });
   const fetch = vi.fn(() => {
     const result = new Subject<ITitleSearchResult>();
@@ -44,6 +47,7 @@ describe('TitleAutocomplete', () => {
     results.length = 0;
     exactResults.length = 0;
     watch.mockClear();
+    fetchMore.mockClear();
     fetch.mockClear();
     const englishLocale = await import('@angular/common/locales/en');
     registerLocaleData(englishLocale.default, 'en-BE');
@@ -51,6 +55,7 @@ describe('TitleAutocomplete', () => {
       imports: [TitleAutocomplete],
       providers: [
         provideTranslateService({ fallbackLang: 'en' }),
+        { provide: OrganizerSession, useValue: { suspensionChanges: suspension } },
         { provide: GetRefTestTitlesGQL, useValue: { watch, fetch } },
       ],
     });
@@ -82,6 +87,104 @@ describe('TitleAutocomplete', () => {
   });
 
   afterEach(() => TestBed.resetTestingModule());
+
+  it.each(['change', 'clear', 'select', 'destroy', 'complete', 'retry', 'page', 'exact'])(
+    'handles suspended title work on %s', async mode => {
+      vi.useFakeTimers();
+      try {
+        const fixture = TestBed.createComponent(TitleAutocomplete);
+        fixture.detectChanges();
+        const component = fixture.componentInstance;
+        const enter = (value: string) => component['onSearchInput']({ target: { value } } as unknown as Event);
+        const row = { id: 'one', value: 'Training 1' };
+        const response = { loading: false, data: { refTestTitles: {
+          edges: [{ node: row }], pageInfo: { hasNextPage: true, endCursor: 'one' },
+        } } };
+        let rejectPage!: (error: Error) => void;
+        const page = new Promise<void>((_, reject) => { rejectPage = reject; });
+        enter('Training');
+        await vi.advanceTimersByTimeAsync(300);
+        if (['complete', 'page', 'exact'].includes(mode)) {
+          results[0].next(response);
+          fixture.detectChanges();
+        }
+        if (mode === 'page') {
+          fetchMore.mockReturnValueOnce(page);
+          component['onRetryLoadMore']();
+          expect(fetchMore).toHaveBeenCalledOnce();
+        }
+        if (mode === 'exact') component['onManualEntry']();
+        suspension.next(true);
+        if (mode === 'change') enter('New');
+        if (mode === 'clear') component['onClear']();
+        if (mode === 'select') component['onSelectTitle'](row);
+        if (mode === 'destroy') fixture.destroy();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(watch).toHaveBeenCalledOnce();
+        suspension.next(false);
+        suspension.next(false);
+        await vi.advanceTimersByTimeAsync(500);
+        if (mode === 'exact') {
+          expect(fetch).toHaveBeenCalledTimes(2);
+          exactResults[0].next(response);
+          expect(component['selectedTitle']()).toBeNull();
+          exactResults[1].next({ loading: false, data: { refTestTitles: { edges: [] } } });
+          expect(component['selectedTitle']()?.name).toBe('Training');
+        }
+        if (['change', 'page', 'retry'].includes(mode)) {
+          expect(watch).toHaveBeenCalledTimes(2);
+          expect(watch).toHaveBeenLastCalledWith(expect.objectContaining({
+            fetchPolicy: 'network-only', variables: expect.objectContaining({
+              where: { value: { contains: mode === 'change' ? 'New' : 'Training' } },
+            }),
+          }));
+          results[0].next({ loading: false, error: new Error() });
+          if (mode === 'retry') {
+            results[1].error(new Error());
+            fixture.detectChanges();
+            expect(component['searchError']()).toBe(true);
+            suspension.next(true);
+            suspension.next(false);
+            await vi.advanceTimersByTimeAsync(11000);
+            expect(watch).toHaveBeenCalledTimes(2);
+            component['onRetrySearch']();
+            await vi.advanceTimersByTimeAsync(300);
+            expect(watch).toHaveBeenCalledTimes(3);
+          }
+          results.at(-1)!.next(response);
+          if (mode === 'page') rejectPage(new Error());
+          await vi.advanceTimersByTimeAsync(0);
+          fixture.detectChanges();
+          expect(component['suggestions']()).toEqual([row]);
+          expect(component['loadingMoreError']()).toBe(false);
+          expect(component['searchError']()).toBe(false);
+        } else expect(watch).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('ignores a delayed blur after refocus and input during recovery', async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = TestBed.createComponent(TitleAutocomplete);
+      const component = fixture.componentInstance as unknown as ITitleAutocompleteHarness;
+      fixture.detectChanges();
+      component.onBlur();
+      suspension.next(true);
+      suspension.next(false);
+      component.onFocus();
+      component.onSearchInput({ target: { value: 'New' } } as unknown as Event);
+      await vi.advanceTimersByTimeAsync(300);
+      results[0].next({ loading: false, data: { refTestTitles: { edges: [] } } });
+      fixture.detectChanges();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('exposes the active listbox option and selects it with Enter', async () => {
     const fixture: ComponentFixture<TitleAutocomplete> = TestBed.createComponent(TitleAutocomplete);

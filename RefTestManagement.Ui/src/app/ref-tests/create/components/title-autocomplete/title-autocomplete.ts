@@ -11,12 +11,13 @@ import {
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { TranslatePipe } from '@ngx-translate/core';
 import { QueryRef } from 'apollo-angular';
-import { catchError, debounceTime, map, Observable, of, Subject, switchMap } from 'rxjs';
+import { catchError, map, Observable, of, Subject, switchMap, tap, timer } from 'rxjs';
 import {
   GetRefTestTitlesGQL,
   GetRefTestTitlesQuery,
   GetRefTestTitlesQueryVariables,
 } from '../../../../../../graphql/generated';
+import { OrganizerSession } from '../../../../auth/services/organizer-session';
 import { LocalizedDate } from '../../../../shared/pipes/localized-date';
 
 interface ITitle {
@@ -53,6 +54,7 @@ export class TitleAutocomplete {
   protected readonly searchTerm = signal('');
   protected readonly suggestions = signal<ITitle[]>([]);
   private readonly _pendingBlur = signal(false);
+  private blurTimer?: ReturnType<typeof setTimeout>;
   private readonly _verifiedNoExactMatch = signal<string | null>(null);
   private _exactTitleLookupInProgress = false;
   private _exactTitleLookupId = 0;
@@ -70,13 +72,18 @@ export class TitleAutocomplete {
   private _endCursor = signal<string | undefined>(undefined);
   private _queryRef: QueryRef<GetRefTestTitlesQuery, GetRefTestTitlesQueryVariables> | null = null;
 
-  private readonly _searchSubject = new Subject<string>();
+  private readonly _searchSubject = new Subject<{ term: string; fresh: boolean } | null>();
+  private paused = false;
+  private pendingSearch = false;
+  private resumeExact = false;
 
   private readonly _searchResult = toSignal(
     this._searchSubject.pipe(
-      debounceTime(300),
-      switchMap((searchTerm: string): Observable<ISearchResult> => {
-        const trimmedTerm = searchTerm.trim();
+      // A cancellation must bypass debounce and detach the old watch immediately.
+      switchMap(request => request ? timer(300).pipe(map(() => request)) : of(null)),
+      switchMap((request): Observable<ISearchResult | null> => {
+        if (!request) return of(null);
+        const trimmedTerm = request.term;
         const where = trimmedTerm.length > 0 ? { value: { contains: trimmedTerm } } : undefined;
         this.searching.set(true);
         this.searchError.set(false);
@@ -88,7 +95,7 @@ export class TitleAutocomplete {
             where,
             order: { value: 'ASC' },
           },
-          fetchPolicy: 'cache-first',
+          fetchPolicy: request.fresh ? 'network-only' : 'cache-first',
         });
 
         return this._queryRef.valueChanges.pipe(
@@ -120,19 +127,63 @@ export class TitleAutocomplete {
           ),
         );
       }),
+      tap(result => {
+        if (result && result.searchTerm === this.searchTerm().trim() && !result.isSearching) {
+          this.pendingSearch = false;
+        }
+      }),
     ),
-    {
-      initialValue: {
-        searchTerm: '',
-        titles: [],
-        isSearching: false,
-        hasNextPage: false,
-        error: false,
-      },
-    },
+    { initialValue: null },
   );
 
+  private search(fresh = false): void {
+    this.cancelSearch();
+    this.pendingSearch = true;
+    if (!this.paused) this._searchSubject.next({ term: this.searchTerm().trim(), fresh });
+  }
+
+  private cancelSearch(): void {
+    this.pendingSearch = false;
+    this.resumeExact = false;
+    this.detachWatch();
+  }
+
+  private detachWatch(): void {
+    this._searchSubject.next(null);
+    this._queryRef = null;
+    this.loadingMore.set(false);
+  }
+
+  private suspendSearch(paused: boolean): void {
+    if (paused === this.paused) return;
+    this.paused = paused;
+    if (paused) {
+      this.resumeExact = this._exactTitleLookupInProgress;
+      this.cancelExactTitleLookup();
+      // Rebuild an interrupted page from the start instead of appending to stale rows.
+      this.pendingSearch ||= this.loadingMore();
+      if (this.resumeExact || this.pendingSearch) this.detachWatch();
+      return;
+    }
+
+    const term = this.searchTerm().trim();
+    if (!term || this.selectedTitle()) {
+      if (this.pendingSearch || this.resumeExact) {
+        this.cancelSearch();
+        this.searching.set(false);
+      }
+    } else if (this.resumeExact) {
+      this.resumeExact = false;
+      this.verifyExactTitleDoesNotExist(term);
+    } else if (this.pendingSearch) {
+      this.search(true);
+    }
+  }
+
   constructor() {
+    this._destroyRef.onDestroy(() => clearTimeout(this.blurTimer));
+    inject(OrganizerSession).suspensionChanges.pipe(takeUntilDestroyed()).subscribe(paused =>
+      this.suspendSearch(paused));
     // Initialize from initialTitle input
     effect(() => {
       const initial = this.initialTitle();
@@ -165,12 +216,10 @@ export class TitleAutocomplete {
         return;
       }
 
-      if (this.loadingMore()) {
-        this.suggestions.update((current) => [...current, ...result.titles]);
-        this.loadingMore.set(false);
-      } else {
-        this.suggestions.set(result.titles);
-      }
+      const paging = untracked(this.loadingMore);
+      if (paging && result.isSearching) return;
+      if (paging) this.loadingMore.set(false);
+      this.suggestions.set(result.titles);
       this.searching.set(result.isSearching);
       this.searchError.set(false);
       this.searchSucceeded.set(!result.isSearching);
@@ -182,7 +231,7 @@ export class TitleAutocomplete {
       );
 
       // Auto-select first suggestion when results arrive
-      if (result.titles.length > 0 && !this.loadingMore()) {
+      if (result.titles.length > 0 && !paging) {
         this.highlightedIndex.set(0);
       }
 
@@ -193,9 +242,10 @@ export class TitleAutocomplete {
   }
 
   protected onSearchInput(event: Event): void {
+    clearTimeout(this.blurTimer);
     const value = (event.target as HTMLInputElement).value;
     this.searchTerm.set(value);
-    this._searchSubject.next(value);
+    this.search();
     this.highlightedIndex.set(-1);
     this.suggestions.set([]);
     this.searching.set(value.trim().length > 0);
@@ -215,6 +265,7 @@ export class TitleAutocomplete {
   }
 
   protected onFocus(): void {
+    clearTimeout(this.blurTimer);
     if (this._pendingBlur()) {
       this._pendingBlur.set(false);
       if (this._exactTitleLookupInProgress) {
@@ -233,7 +284,7 @@ export class TitleAutocomplete {
       this.showDropdown.set(true);
     }
 
-    this._searchSubject.next(this.searchTerm());
+    this.search();
   }
 
   protected onKeyDown(event: KeyboardEvent): void {
@@ -305,10 +356,12 @@ export class TitleAutocomplete {
   }
 
   protected onSelectTitle(title: ITitle): void {
+    clearTimeout(this.blurTimer);
     const selected = { id: title.id, name: title.value };
     this._pendingBlur.set(false);
     this._verifiedNoExactMatch.set(null);
     this.cancelExactTitleLookup();
+    this.cancelSearch();
     this.selectedTitle.set(selected);
     this.searchTerm.set(title.value);
     this.selectTitle.emit(selected);
@@ -342,16 +395,18 @@ export class TitleAutocomplete {
     this._pendingBlur.set(false);
     this._verifiedNoExactMatch.set(null);
     const selected = { name: term };
+    this.cancelSearch();
     this.selectedTitle.set(selected);
     this.selectTitle.emit(selected);
     this.closeDropdown();
   }
 
   protected onBlur(): void {
+    clearTimeout(this.blurTimer);
     this.isFocused.set(false);
     // Use setTimeout to ensure mousedown events on dropdown items complete first
     // and wait longer than the debounce time to allow search to complete
-    setTimeout(() => {
+    this.blurTimer = setTimeout(() => {
       this._pendingBlur.set(true);
       this.resolveBlur();
     }, 400); // Increased from 150ms to 400ms to allow debounced search (300ms) to complete
@@ -365,7 +420,7 @@ export class TitleAutocomplete {
     this.searchError.set(false);
     this.searchSucceeded.set(false);
     this.showDropdown.set(true);
-    this._searchSubject.next(this.searchTerm());
+    this.search();
   }
 
   protected closeDropdown(): void {
@@ -375,6 +430,8 @@ export class TitleAutocomplete {
   }
 
   protected onClear(): void {
+    clearTimeout(this.blurTimer);
+    this.cancelSearch();
     this._pendingBlur.set(false);
     this._verifiedNoExactMatch.set(null);
     this._exactTitleLookupErrorTerm = null;
@@ -406,7 +463,7 @@ export class TitleAutocomplete {
   }
 
   private resolveBlur(): void {
-    if (!this._pendingBlur()) return;
+    if (this.paused || !this._pendingBlur()) return;
     if (this._exactTitleLookupInProgress) return;
 
     const term = this.searchTerm().trim();
@@ -510,17 +567,24 @@ export class TitleAutocomplete {
   }
 
   private loadMoreSuggestions(): void {
-    if (!this._queryRef || this.loadingMore()) return;
+    if (this.paused || !this._queryRef || this.loadingMore()) return;
 
     this.loadingMore.set(true);
     this.loadingMoreError.set(false);
-    void this._queryRef
+    const query = this._queryRef;
+    void query
       .fetchMore({
-        variables: {
-          after: this._endCursor(),
+        variables: { after: this._endCursor() },
+        updateQuery: (previous, { fetchMoreResult }) => {
+          const page = fetchMoreResult.refTestTitles;
+          if (this._queryRef !== query || !page) return previous;
+          const edges = [...(previous.refTestTitles?.edges ?? []), ...(page.edges ?? [])];
+          const unique = new Map(edges.map(edge => [edge.node.id, edge]));
+          return { ...fetchMoreResult, refTestTitles: { ...page, edges: [...unique.values()] } };
         },
       })
       .catch(() => {
+        if (this._queryRef !== query) return;
         this.loadingMore.set(false);
         this.loadingMoreError.set(true);
       });
