@@ -486,3 +486,9 @@ The revision is a concurrency precondition, never authorization. Saves with miss
 revisions are rejected. Deploy the updated client and API together between cohorts and refresh
 cached clients before starting a new test. Active older clients cannot save progress under
 the new contract. Keep answer snapshots in memory only.
+
+Session exchange and initial start require the configured notice version and an
+acceptance timestamp for the current recipient. An address change clears both
+fields and invalidates earlier credentials. An old acceptance racing the correction
+cannot overwrite the new state because the write checks the assessment version.
+Review existing pending invitations as described in [Privacy](PRIVACY.md).

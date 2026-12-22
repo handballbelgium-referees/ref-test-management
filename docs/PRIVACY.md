@@ -206,3 +206,18 @@ in these receipts. Restrict access as pseudonymous operational data. The
 worker sweeps hourly after the 24-hour validity period and a one-hour buffer.
 The browser keeps only an input digest and a random, timestamped identifier
 in page memory for unconfirmed operations. Do not log these headers.
+
+### Recipient corrections
+
+Changing the normalized email address revokes existing invitations and sessions and
+clears the active notice version and acceptance time in the same save. The recipient
+must accept the current notice again, even for an address typo. Case, surrounding
+whitespace and name corrections leave acceptance intact. Historical audit events
+remain subject to normal retention. Create a separate assessment for a different
+person who shares the same mailbox.
+
+Before rollout, have an authorized operator compare pending invitations with the
+latest acceptance and subsequent address-change events in the restricted audit
+view. Hold dispatch for uncertain records until identity and fresh acceptance can
+be established. Retain only aggregate counts outside that view. No historical
+records are changed automatically.

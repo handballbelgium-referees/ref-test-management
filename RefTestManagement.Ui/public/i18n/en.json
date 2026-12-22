@@ -370,6 +370,7 @@
       "name": "Name",
       "email": "Email",
       "edit_participant": {
+        "new_acceptance": "Changing the email address requires the recipient to accept the privacy notice again.",
         "resend": "Send a new link to the corrected address. The old link will stop working either way.",
         "queued": "Any pending invitation will use the corrected address at the scheduled time.",
         "title": "Edit Participant",

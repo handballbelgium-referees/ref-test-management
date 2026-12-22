@@ -370,6 +370,7 @@
       "name": "Naam",
       "email": "E-mail",
       "edit_participant": {
+        "new_acceptance": "Na wijziging van het e-mailadres moet de ontvanger de privacyverklaring opnieuw aanvaarden.",
         "resend": "Stuur een nieuwe link naar het gecorrigeerde adres. De oude link vervalt sowieso.",
         "queued": "Een geplande uitnodiging gaat op het geplande tijdstip naar het gecorrigeerde adres.",
         "title": "Deelnemer Bewerken",

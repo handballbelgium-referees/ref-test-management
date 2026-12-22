@@ -370,6 +370,7 @@
       "name": "Name",
       "email": "E-Mail",
       "edit_participant": {
+        "new_acceptance": "Nach einer \u00c4nderung der E-Mail-Adresse muss der Empf\u00e4nger die Datenschutzerkl\u00e4rung erneut akzeptieren.",
         "resend": "Neuen Link an die korrigierte Adresse senden. Der alte Link wird in jedem Fall ung\u00fcltig.",
         "queued": "Eine geplante Einladung wird zum vorgesehenen Zeitpunkt an die korrigierte Adresse gesendet.",
         "title": "Teilnehmer bearbeiten",

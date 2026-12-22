@@ -370,6 +370,7 @@
       "name": "Nom",
       "email": "E-mail",
       "edit_participant": {
+        "new_acceptance": "Après un changement d’adresse e-mail, le destinataire doit accepter à nouveau la déclaration de confidentialité.",
         "resend": "Envoyer un nouveau lien à l’adresse corrigée. L’ancien lien sera désactivé dans tous les cas.",
         "queued": "Toute invitation en attente sera envoyée à l’adresse corrigée à l’heure prévue.",
         "title": "Modifier le participant",

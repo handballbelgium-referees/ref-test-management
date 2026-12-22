@@ -453,6 +453,9 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
             // The previous recipient must lose access even when no replacement was requested.
             IssueToken();
             InvitationSentAt = null;
+            // Keep the historical event, but never transfer active acceptance to another address.
+            PrivacyNoticeAcceptedAt = null;
+            PrivacyNoticeVersion = null;
         }
 
         FirstName = firstName;

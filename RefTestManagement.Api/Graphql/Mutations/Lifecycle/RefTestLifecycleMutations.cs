@@ -89,6 +89,7 @@ public static partial class RefTestLifecycleMutations
     /// </summary>
     /// <param name="token">The participant invitation or session credential.</param>
     /// <param name="context">The database context used to resolve the participant.</param>
+    /// <param name="privacyConfiguration">The current notice required for this session.</param>
     /// <param name="sessionTokenService">Creates the protected session credential.</param>
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
     /// <returns>The new participant session credential.</returns>
@@ -98,6 +99,7 @@ public static partial class RefTestLifecycleMutations
         string token,
         RefTestManagementContext context,
         [Service] IRefTestSessionTokenService sessionTokenService,
+        [Service] PrivacyConfiguration privacyConfiguration,
         CancellationToken cancellationToken)
     {
         token = ParticipantInput.Token(token);
@@ -108,7 +110,7 @@ public static partial class RefTestLifecycleMutations
         if (refTest is null || refTest.IsAnonymized)
             throw new RefTestNotFoundException();
 
-        if (!refTest.PrivacyNoticeAcceptedAt.HasValue)
+        if (!refTest.PrivacyNoticeAcceptedAt.HasValue || refTest.PrivacyNoticeVersion != privacyConfiguration.NoticeVersion)
             throw new RefTestValidationException(
                 "The privacy notice must be accepted before creating a participant session.");
 

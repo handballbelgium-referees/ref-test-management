@@ -63,6 +63,8 @@ public sealed class InvitationEmailJobHandlerTests
         await using var seed = db.CreateContext();
         var protection = new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider());
         var (test, original) = await CreateInvitationJobAsync(seed, protection, ct);
+        test.AcceptPrivacyNotice("v1");
+        await seed.SaveChangesAsync(ct);
         await using var editor = db.CreateContext();
         await editor.Database.ExecuteSqlRawAsync(
             "CREATE TRIGGER reject_job BEFORE INSERT ON Jobs BEGIN SELECT RAISE(ABORT, 'fixture'); END;", ct);
@@ -73,6 +75,8 @@ public sealed class InvitationEmailJobHandlerTests
 
         await using var verify = db.CreateContext();
         var persisted = await verify.RefTests.SingleAsync(ct);
+        Assert.Equal("v1", persisted.PrivacyNoticeVersion);
+        Assert.NotNull(persisted.PrivacyNoticeAcceptedAt);
         Assert.Equal(test.Token, persisted.Token);
         Assert.Equal(test.Email, persisted.Email);
         var job = await verify.Jobs.SingleAsync(ct);

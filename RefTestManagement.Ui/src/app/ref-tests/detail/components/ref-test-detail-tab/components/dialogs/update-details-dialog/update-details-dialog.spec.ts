@@ -25,10 +25,12 @@ it('offers a replacement only after changing a previously invited address', () =
   fixture.detectChanges();
   const root: HTMLElement = fixture.nativeElement;
   expect(root.querySelector('input[type=checkbox]')).toBeNull();
+  expect(root.textContent).not.toContain('edit_participant.new_acceptance');
   const email = root.querySelector<HTMLInputElement>('#participantEmail')!;
   email.value = 'new@example.invalid';
   email.dispatchEvent(new Event('input'));
   fixture.detectChanges();
+  expect(root.textContent).toContain('edit_participant.new_acceptance');
   root.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
   fixture.componentInstance['onConfirm']();
   expect(emit).toHaveBeenCalledWith(expect.objectContaining({
