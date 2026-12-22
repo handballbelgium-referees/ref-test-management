@@ -87,7 +87,8 @@ public static class RefTestUpdateHandler
     /// </summary>
     public static async Task<RefTest> UpdateNotificationSettingsAsync(
         Guid id, bool? sendInvitationsAutomatically, bool? sendResultsAutomatically,
-        IRefTestUnitOfWork unitOfWork, CancellationToken cancellationToken, int resultDelayMinutes = 0)
+        IRefTestUnitOfWork unitOfWork, CancellationToken cancellationToken, int resultDelayMinutes = 0,
+        TimeSpan? pendingWindow = null, DateTime? now = null)
     {
         var refTest = await LoadAsync(id, unitOfWork, cancellationToken);
         var invitationsWereAutomatic = refTest.SendInvitationsAutomatically;
@@ -99,7 +100,9 @@ public static class RefTestUpdateHandler
 
         if (invitationsWereAutomatic != refTest.SendInvitationsAutomatically &&
             !await unitOfWork.ReconcileDeliveryAsync(refTest, true, !refTest.SendInvitationsAutomatically, cancellationToken)
-            && refTest.SendInvitationsAutomatically && refTest.Status == RefTestStatus.Pending && !invitationWasSent)
+            && refTest.SendInvitationsAutomatically && refTest.Status == RefTestStatus.Pending && !invitationWasSent
+            && !refTest.IsAnonymized
+            && !refTest.IsExpired(pendingWindow ?? new RefTestExpirationConfiguration().ExpirationIfNotStarted, now))
         {
             refTest.RegenerateToken();
             await unitOfWork.StageInvitationEmailAsync(refTest, refTest.ScheduledAt, cancellationToken);

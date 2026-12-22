@@ -144,7 +144,7 @@ public sealed class RefTestUpdateHandlerTests
         var refTest = Pending();
         var unitOfWork = new FakeUnitOfWork(refTest);
 
-        await RefTestUpdateHandler.UpdateNotificationSettingsAsync(refTest.Id, true, null, unitOfWork, CancellationToken.None);
+        await RefTestUpdateHandler.UpdateNotificationSettingsAsync(refTest.Id, true, null, unitOfWork, CancellationToken.None, now: Now);
 
         Assert.True(refTest.SendInvitationsAutomatically);
         Assert.Equal([$"invitation:{refTest.Id}", "save"], unitOfWork.Log);

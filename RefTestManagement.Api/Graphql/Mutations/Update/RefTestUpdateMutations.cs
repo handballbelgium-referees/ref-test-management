@@ -1,6 +1,7 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
@@ -149,11 +150,14 @@ public static partial class RefTestUpdateMutations
         RefTestManagementContext context,
         [Service] IJobEnqueueService jobEnqueueService,
         CancellationToken cancellationToken,
-        [Service] EmailConfiguration? email = null)
+        [Service] EmailConfiguration? email = null,
+        [Service] RefTestExpirationConfiguration? expiration = null,
+        [Service] TimeProvider? timeProvider = null)
     {
         var refTest = await RefTestUpdateHandler.UpdateNotificationSettingsAsync(
             input.Id, input.SendInvitationsAutomatically, input.SendResultsAutomatically,
-            new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken, email?.ScheduledDelayMinutes ?? 0);
+            new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken, email?.ScheduledDelayMinutes ?? 0,
+            expiration?.ExpirationIfNotStarted, (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime);
         return refTest.ToDto();
     }
 

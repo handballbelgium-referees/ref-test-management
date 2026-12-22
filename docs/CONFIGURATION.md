@@ -713,3 +713,8 @@ organizer before retrying. Do not manually issue a partial result.
 Rotating a link or correcting an address revokes the old credential even
 when an untagged invitation is held. Changing automation settings does not
 release that hold. Tagged manual requests retain their original schedule.
+
+Enabling invitations saves the preference even when the pending window has
+closed. At or after the configured cutoff it leaves credentials unchanged
+and queues no new invitation. The expiration sweep finalizes the record.
+The same window starts at the later of activation and scheduled opening.
