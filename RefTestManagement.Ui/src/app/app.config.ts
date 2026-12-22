@@ -11,6 +11,7 @@ import {
   provideBrowserGlobalErrorListeners,
   provideZonelessChangeDetection,
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { provideRouter } from '@angular/router';
 import { provideCatalogs } from './services/catalog-loader';
 import { GlobalErrorHandler } from './services/global-error-handler';
@@ -107,7 +108,8 @@ export function createSseLink(
         // When the PWA returns from the background the SSE connection may be
         // dead. Force a fresh subscribe so events are never missed.
         const onVisibilityChange = () => {
-          if (visibilityDocument.visibilityState === 'visible') start();
+          // The outer organizer link owns reconnection after the fresh account check.
+          if (!operation.getContext()['organizerStream'] && visibilityDocument.visibilityState === 'visible') start();
         };
 
         visibilityDocument.addEventListener('visibilitychange', onVisibilityChange);
@@ -175,6 +177,11 @@ export const appConfig: ApplicationConfig = {
     provideAppInitializer(() => {
       const auth = inject(Auth);
       const recovery = inject(OperationRecovery);
+      const organizer = inject(OrganizerSession);
+      // Synchronous so a poll or reconnect cannot slip through before the next render.
+      auth.authenticationState$.pipe(takeUntilDestroyed()).subscribe(state => {
+        if (state.status === 'checking') organizer.pause();
+      });
       let owner: string | null | undefined;
       effect(() => {
         const user = auth.user();

@@ -1,7 +1,7 @@
 import { inject, Service } from '@angular/core';
 import { ActivatedRouteSnapshot, Router } from '@angular/router';
 import { ApolloLink, InMemoryCache } from '@apollo/client';
-import { EMPTY, Subject, takeUntil } from 'rxjs';
+import { EMPTY, filter, startWith, Subject, switchMap, takeUntil } from 'rxjs';
 import { Banner } from '../../services/banner';
 import { RecoveryDestination } from './recovery-destination';
 import { Permissions } from '../models/permissions';
@@ -28,6 +28,10 @@ export class OrganizerSession {
   private readonly recovery = inject(RecoveryDestination);
   private readonly banner = inject(Banner);
   private readonly retired = new Subject<void>();
+  private readonly suspension = new Subject<boolean>();
+  // A retired view must never receive a later owner's resume event.
+  readonly suspensionChanges = this.suspension.pipe(takeUntil(this.retired));
+  private paused = false;
   private identity?: string;
   private grants: string[] = [];
   private cache?: InMemoryCache;
@@ -43,13 +47,29 @@ export class OrganizerSession {
     };
   }
 
+  pause() {
+    if (!this.identity || this.paused) return;
+    this.paused = true;
+    this.suspension.next(true);
+  }
+
   link(cache: InMemoryCache) {
     this.cache = cache;
     return new ApolloLink((op, next) => {
       if (independent.has(op.operationName ?? '')) return next(op);
       if (!this.identity) return EMPTY;
-      // This link wraps retries, operation-key acquisition and SSE reconnection.
-      return next(op).pipe(takeUntil(this.retired));
+      if (op.operationType === 'subscription') {
+        // Keep the watch alive, but dispose its current transport including SSE retries.
+        op.setContext({ organizerStream: true });
+        return this.suspension.pipe(
+          startWith(this.paused),
+          switchMap(paused => paused ? EMPTY : next(op)),
+          takeUntil(this.retired),
+        );
+      }
+      // Never queue a write for resume. Cancellation also detaches pending keys and retries.
+      if (this.paused) return EMPTY;
+      return next(op).pipe(takeUntil(this.suspension.pipe(filter(Boolean))), takeUntil(this.retired));
     });
   }
 
@@ -95,5 +115,9 @@ export class OrganizerSession {
     }
     this.identity = subject;
     this.grants = grants;
+    if (this.paused) {
+      this.paused = false;
+      if (subject) this.suspension.next(false);
+    }
   }
 }

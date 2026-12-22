@@ -1,4 +1,6 @@
 import { inject, Service } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { OrganizerSession } from '../../auth/services/organizer-session';
 import { ApolloCache, ApolloLink } from '@apollo/client';
 import { Apollo } from 'apollo-angular';
 import {
@@ -100,6 +102,18 @@ export class RefTestCacheUpdater {
   private readonly _staleCreatedAt = new Map<string, unknown>();
 
   public readonly refreshRequests = this._refreshRequests.asObservable();
+
+  constructor() {
+    inject(OrganizerSession).suspensionChanges.pipe(takeUntilDestroyed()).subscribe(paused => {
+      if (!paused) return;
+      // The next verified read supersedes events buffered behind a cancelled page read.
+      this._pendingSubscriptionEvents.length = 0;
+      this._deferredRefresh = null;
+      this._subscriptionStatuses.clear();
+      this._pendingTransitions.clear();
+      this._pendingDeleteIds.clear();
+    });
+  }
 
   public markPendingDeletes(ids: readonly string[]): void {
     for (const id of ids) this._pendingDeleteIds.add(id);

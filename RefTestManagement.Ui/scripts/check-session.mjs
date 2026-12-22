@@ -15,16 +15,27 @@ const detail = 'ref-tests:view-detail';
 const questions = 'ref-tests:view-detail-questions';
 const id = 'deadbeef-0000-0000-0000-000000000001';
 
-async function open(t, path = '/ref-tests', locale = 'en') {
+async function open(t, path = '/ref-tests', locale = 'en', delivery = {}) {
   const page = await browser.newPage({ locale, serviceWorkers: 'block' });
   page.setDefaultTimeout(6000);
   t.after(() => page.close());
   await page.clock.install();
   const state = {
     subject: 'AlphaOrganizer', grants: [list, detail, questions, 'ref-tests:create', 'audit-logs:view'],
-    checks: 0, lists: 0, writes: 0, status: 200,
+    checks: 0, lists: 0, details: 0, writes: 0, status: 200, delivery,
   };
   await page.addInitScript(() => {
+    const originalFetch = window.fetch;
+    window.streams = { active: 0, opened: 0 };
+    window.fetch = function(url, init) {
+      if (!/RefTests?Updated/.test(init?.body)) return originalFetch.call(this, url, init);
+      window.streams.active++;
+      window.streams.opened++;
+      return new Promise((_, reject) => init.signal.addEventListener('abort', () => {
+        window.streams.active--;
+        reject(new DOMException('Aborted', 'AbortError'));
+      }, { once: true }));
+    };
     window.mixed = false;
     new MutationObserver(() => {
       const text = document.body?.innerText ?? '';
@@ -57,6 +68,7 @@ async function open(t, path = '/ref-tests', locale = 'en') {
     if (url.pathname === '/graphql') {
       const op = req.postDataJSON();
       if (op.query.startsWith('mutation')) state.writes++;
+      if (op.operationName === 'GetRefTestById') state.details++;
       if (op.operationName === 'GetRefTests') {
         state.lists++;
         if (!state.grants.includes(list)) return route.fulfill({ status: 403 });
@@ -71,7 +83,7 @@ async function open(t, path = '/ref-tests', locale = 'en') {
         questionScore: null, answerScore: null, questionTotal: null, answerTotal: null, percentage: null,
         lastName: 'Record', email: 'fixture@example.invalid', status: 'PENDING', isAnonymized: false,
         createdAt: '2026-01-01', numberOfQuestions: 2, maxTimeInMinutes: 30,
-        delivery: { __typename: 'Delivery', invitation: null, result: null }, questions: [], selectedAnswerIds: [],
+        delivery: { __typename: 'Delivery', invitation: null, result: null, ...state.delivery }, questions: [], selectedAnswerIds: [],
       };
       const empty = { __typename: 'RefTestsConnection', edges: [], totalCount: 0, pageInfo: { __typename: 'PageInfo', hasNextPage: false, endCursor: null } };
       return route.fulfill({ json: { data: {
@@ -394,4 +406,65 @@ for (const timing of ['before', 'after']) {
       assert.equal(state.writes, 0);
     });
   }
+}
+
+for (const view of ['lists', 'details']) {
+  for (const kind of ['invitation', 'result']) {
+    for (const status of ['queued', 'processing']) {
+      test('pause ' + view + ' during ' + status + ' ' + kind, async t => {
+        const path = view === 'lists' ? '/ref-tests' : '/ref-tests/' + id + '/details';
+        const { page, state } = await open(t, path, 'en', { [kind]: status });
+        const streams = () => page.evaluate(() => window.streams);
+        const initial = await streams();
+        assert.equal(initial.active, 1);
+        const reads = state[view];
+        await transition(page, 'pagehide');
+        await page.clock.fastForward(status === 'queued' ? 5500 : 35500);
+        const fresh = holdSession(t, state);
+        await transition(page, 'pageshow');
+        await fresh.started.promise;
+        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        await page.clock.fastForward(5000);
+        await page.waitForLoadState('networkidle');
+        assert.equal(state[view], reads);
+        assert.deepEqual(await streams(), { active: 0, opened: initial.opened });
+        const operation = view === 'lists' ? 'GetRefTests' : 'GetRefTestById';
+        const refreshed = () => page.waitForResponse(r => r.url().endsWith('/graphql') &&
+          r.request().postDataJSON().operationName === operation);
+        const refresh = refreshed();
+        fresh.release.resolve();
+        await refresh;
+        await page.waitForLoadState('networkidle');
+        assert.equal(state[view], reads + 1);
+        assert.deepEqual(await streams(), { active: 1, opened: initial.opened + 1 });
+        state.delivery = {};
+        await Promise.all([refreshed(), page.clock.fastForward(10500)]);
+        await page.waitForLoadState('networkidle');
+        await page.clock.fastForward(12000);
+        assert.equal(state[view], reads + 2);
+        assert.equal(state.writes, 0);
+      });
+    }
+  }
+}
+
+for (const outcome of ['switch', 'revoked', 'deadline']) {
+  test('no pending delivery traffic on ' + outcome, async t => {
+    const { page, state } = await open(t, '/ref-tests', 'en', { invitation: 'queued' });
+    await transition(page, 'pagehide');
+    await page.clock.fastForward(5500);
+    if (outcome === 'switch') state.subject = 'BetaViewer';
+    if (outcome === 'revoked') state.grants = [];
+    const fresh = holdSession(t, state);
+    await transition(page, 'pageshow');
+    await fresh.started.promise;
+    await page.clock.fastForward(outcome === 'deadline' ? 10001 : 5000);
+    if (outcome === 'deadline') await page.locator('app-home').waitFor();
+    fresh.release.resolve();
+    await page.locator('app-home').waitFor();
+    await page.clock.fastForward(15000);
+    assert.deepEqual(await page.evaluate(() => window.streams), { active: 0, opened: 1 });
+    assert.equal(state.lists, 1);
+    assert.equal(state.writes, 0);
+  });
 }

@@ -58,3 +58,35 @@ it('matches only the appropriate wildcard or superadmin', () => {
   expect(grantsAccess(['ref-tests:*'], 'ref-tests:view-detail-questions')).toBe(true);
   expect(grantsAccess(['superadmin'], 'audit-logs:view')).toBe(true);
 });
+
+it('stops reads, writes and streams but resumes only the stream once for the verified owner', () => {
+  const session = TestBed.inject(OrganizerSession);
+  const cache = new InMemoryCache();
+  const incoming = [new Subject<ApolloLink.Result>(), new Subject<ApolloLink.Result>(),
+    new Subject<ApolloLink.Result>(), new Subject<ApolloLink.Result>()];
+  let sends = 0;
+  const link = ApolloLink.from([session.link(cache), new ApolloLink(() => incoming[sends++])]);
+  const client = new ApolloClient({ link, cache });
+  const result = vi.fn();
+  const start = (query: string) => ApolloLink.execute(link, { query: parse(query) }, { client }).subscribe(result);
+  session.update('first');
+  start('query GetRefTests { ok }');
+  start('mutation SendRefTestResults { ok }');
+  start('subscription RefTestsUpdated { ok }');
+  session.pause();
+  session.pause();
+  start('mutation SendRefTestResults { ok }');
+  expect(sends).toBe(3);
+  expect(incoming.every(source => !source.observed)).toBe(true);
+  session.update('first');
+  session.update('first');
+  expect(sends).toBe(4);
+  incoming[2].next({ data: { ok: false } });
+  expect(result).not.toHaveBeenCalled();
+  incoming[3].next({ data: { ok: true } });
+  expect(result).toHaveBeenCalledTimes(1);
+  session.pause();
+  session.update('second');
+  expect(sends).toBe(4);
+  expect(incoming[3].observed).toBe(false);
+});

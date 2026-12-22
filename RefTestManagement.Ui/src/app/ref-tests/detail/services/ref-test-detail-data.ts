@@ -25,6 +25,7 @@ import {
   UpdateRefTestNotificationSettingsGQL,
   UpdateRefTestNotificationSettingsInput,
 } from '../../../../../graphql/generated';
+import { OrganizerSession } from '../../../auth/services/organizer-session';
 import { Permissions } from '../../../auth/models/permissions';
 import { PermissionsService } from '../../../auth/services/permissions';
 import { ErrorReporter } from '../../../services/error-reporter';
@@ -125,6 +126,14 @@ export class RefTestDetailData {
   /* ------------------------------------------------------------------------ */
   /* Setters                                                                 */
   /* ------------------------------------------------------------------------ */
+
+  constructor() {
+    inject(OrganizerSession).suspensionChanges.pipe(takeUntilDestroyed()).subscribe(paused => {
+      if (paused) this._queryRef?.stopPolling();
+      else void this._queryRef?.refetch().catch(error =>
+        this._errorReporter.report('ref-test-detail.resume', error));
+    });
+  }
 
   setRefTestId(id: string): void {
     this._refTestId.set(id);
