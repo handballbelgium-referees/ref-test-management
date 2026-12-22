@@ -1,7 +1,7 @@
 import { computed, inject, Service } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { timer } from 'rxjs';
-import { Permissions } from '../models/permissions';
+import { grantsAccess } from './organizer-session';
 import { Auth } from './auth';
 
 @Service()
@@ -30,16 +30,6 @@ export class PermissionsService {
    */
   hasPermission(permission: string): boolean {
     const perms = this.permissions();
-    if (!perms) return false;
-    if (perms.includes(Permissions.Superadmin)) return true;
-    if (perms.includes(permission)) return true;
-
-    const colonIdx = permission.indexOf(':');
-    if (colonIdx > 0) {
-      const ns = permission.slice(0, colonIdx);
-      if (perms.includes(`${ns}:*`)) return true;
-    }
-
-    return false;
+    return !!perms && grantsAccess(perms, permission);
   }
 }

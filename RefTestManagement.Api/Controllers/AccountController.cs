@@ -61,19 +61,38 @@ public class AccountController(
 
     [Authorize]
     [HttpGet("User")]
-    public IActionResult GetUser()
+    public IActionResult GetUser() => Ok(CurrentUser());
+
+    /// <summary>Read identity and grants from a single authenticated request, even during account changes.</summary>
+    [Authorize]
+    [HttpGet("Session")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> GetSession(CancellationToken cancellationToken)
     {
-        var user = new
+        if (User.Identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(Subject))
+            return Unauthorized();
+
+        var permissions = await permissionSnapshotService.GetCurrentPermissionsAsync(User, cancellationToken);
+        if (permissions is null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        return Ok(new
+        {
+            User = CurrentUser(),
+            Permissions = permissions.OrderBy(permission => permission, StringComparer.OrdinalIgnoreCase).ToArray()
+        });
+    }
+
+    private string? Subject => User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+
+    private object CurrentUser() =>
+        new
         {
             Name = User.GetDisplayName(),
             Email = User.GetEmail() is { Length: > 0 } e ? e : null,
             Picture = User.FindFirst("picture")?.Value,
-            Sub = User.FindFirst(ClaimTypes.NameIdentifier)?.Value
-                ?? User.FindFirst("sub")?.Value
+            Sub = Subject
         };
-
-        return Ok(user);
-    }
     
     [HttpGet("IsAuthenticated")]
     public ActionResult IsAuthenticated()

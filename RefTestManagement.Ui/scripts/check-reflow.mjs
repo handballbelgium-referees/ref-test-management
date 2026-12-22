@@ -43,6 +43,9 @@ async function render(t, locale, path, { status = 'COMPLETED', permissions = [] 
     switch (url.pathname) {
       case '/Account/IsAuthenticated':
         return route.fulfill({ json: organizer });
+      case '/Account/Session':
+        return route.fulfill({ json: { user: { name: 'Fixture', sub: 'test' },
+          permissions: ['ref-tests:create', 'ref-tests:view-list', 'ref-tests:view-detail', ...permissions] } });
       case '/Account/User':
         return route.fulfill({ json: { name: 'Fixture', sub: 'test' } });
       case '/Account/Permissions':

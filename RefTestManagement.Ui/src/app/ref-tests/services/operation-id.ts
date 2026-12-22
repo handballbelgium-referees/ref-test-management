@@ -13,7 +13,7 @@ export function operationIdLink(recovery: OperationRecovery, unknownOutcome: () 
     active.add(kind);
     return from(recovery.acquire(kind, operation.client)).pipe(
       switchMap((key) => {
-        const headers = operation.getContext().headers ?? {};
+        const headers = operation.getContext()['headers'] ?? {};
         const current = headers instanceof HttpHeaders ? headers : new HttpHeaders(headers);
         operation.setContext({
           uri: '/graphql?requireOperationKey=true',

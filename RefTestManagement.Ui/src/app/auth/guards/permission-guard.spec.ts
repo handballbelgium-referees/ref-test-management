@@ -23,8 +23,7 @@ describe('protected route recovery', () => {
       ]),
       { provide: HttpClient, useValue: { get: (url: string) => {
         if (url.endsWith('IsAuthenticated')) return ++calls === 1 ? throwError(() => ({ status: 503 })) : of(true);
-        if (url.endsWith('User')) return of({ name: 'Fixture', sub: 'one' });
-        return of(granted ? ['ref-tests:*'] : []);
+        return of({ user: { name: 'Fixture', sub: 'one' }, permissions: granted ? ['ref-tests:*'] : [] });
       } } },
     ]});
     await RouterTestingHarness.create('/ref-tests?filter=discard');

@@ -2,8 +2,9 @@ import { HttpClient } from '@angular/common/http';
 import { computed, inject, Service } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import {
-  catchError, exhaustMap, forkJoin, map, of, shareReplay, startWith, Subject, switchMap, tap, timeout,
+  catchError, exhaustMap, map, of, shareReplay, startWith, Subject, switchMap, tap, timeout,
 } from 'rxjs';
+import { OrganizerSession } from './organizer-session';
 import { User } from '../models/user';
 import { RecoveryDestination } from './recovery-destination';
 
@@ -19,21 +20,22 @@ export class Auth {
   private readonly recovery = inject(RecoveryDestination);
   private readonly retry = new Subject<void>();
   private readonly refresh = new Subject<void>();
+  private readonly session = inject(OrganizerSession);
   private subject?: string;
 
   private snapshot() {
-    return forkJoin({
-      user: this.http.get<User>('/Account/User'),
-      permissions: this.http.get<string[]>('/Account/Permissions'),
-    }).pipe(map(({ user, permissions }): AuthenticationState => {
-      if (typeof user?.sub !== 'string' || !user.sub.trim() || typeof user.name !== 'string' ||
-          !Array.isArray(permissions) || !permissions.every(value => typeof value === 'string')) {
-        throw new Error('Invalid account response');
-      }
-      if (this.subject && this.subject !== user.sub) this.recovery.clear();
-      this.subject = user.sub;
-      return { status: 'authenticated', user, permissions };
-    }));
+    return this.http.get<{ user: User; permissions: string[] }>('/Account/Session').pipe(
+      map(({ user, permissions }): AuthenticationState => {
+        if (typeof user?.sub !== 'string' || !user.sub.trim() || typeof user.name !== 'string' ||
+            !Array.isArray(permissions) || !permissions.every(value => typeof value === 'string')) {
+          throw new Error('Invalid account response');
+        }
+        if (this.subject && this.subject !== user.sub) this.recovery.clear();
+        this.session.update(user.sub, permissions);
+        this.subject = user.sub;
+        return { status: 'authenticated', user, permissions };
+      }),
+    );
   }
 
   // Identity and grants form one snapshot. Neither can survive a failed check.
@@ -54,6 +56,7 @@ export class Auth {
         status: error?.status === 401 ? 'unauthenticated' : error?.status === 403 ? 'denied' : 'error',
       })),
       tap(state => {
+        if (state.status !== 'authenticated') this.session.update();
         if (state.status === 'denied' || state.status === 'unauthenticated') {
           this.subject = undefined;
           const destination = this.recovery.destination();
@@ -94,6 +97,7 @@ export class Auth {
   }
 
   logout(): void {
+    this.session.update();
     this.recovery.clear();
     window.location.href = '/Account/Logout?returnUrl=' + encodeURIComponent('/');
   }

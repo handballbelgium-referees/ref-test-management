@@ -19,6 +19,7 @@ import { ErrorReporter } from './services/error-reporter';
 import { provideServiceWorker } from '@angular/service-worker';
 import { Banner } from './services/banner';
 import { TranslateService } from '@ngx-translate/core';
+import { OrganizerSession } from './auth/services/organizer-session';
 import { Auth } from './auth/services/auth';
 import { OperationRecovery } from './ref-tests/services/operation-recovery';
 import { operationIdLink } from './ref-tests/services/operation-id';
@@ -174,10 +175,14 @@ export const appConfig: ApplicationConfig = {
     provideAppInitializer(() => {
       const auth = inject(Auth);
       const recovery = inject(OperationRecovery);
+      let owner: string | null | undefined;
       effect(() => {
         const user = auth.user();
-        if (auth.authenticationState().status === 'unauthenticated') recovery.bind(null);
-        else if (user?.sub) recovery.bind(user.sub);
+        const next = auth.authenticationState().status === 'unauthenticated' ? null : user?.sub;
+        if (next !== undefined && owner !== next) {
+          owner = next;
+          recovery.bind(next);
+        }
       });
     }),
     provideApollo(
@@ -268,11 +273,12 @@ export const appConfig: ApplicationConfig = {
         // errorLink sits above the split so subscription failures are reported too, and above
         // retryLink so an operation is reported once after its retries are exhausted rather than
         // once per failed attempt.
-        const link = ApolloLink.from([errorLink, transport]);
+        const cache = createAppApolloCache();
+        const link = ApolloLink.from([inject(OrganizerSession).link(cache), errorLink, transport]);
 
         return {
           link,
-          cache: createAppApolloCache(),
+          cache,
         };
       },
       {

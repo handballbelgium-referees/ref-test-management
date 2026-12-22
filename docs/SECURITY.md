@@ -298,7 +298,7 @@ event callback. Revocation is therefore handled in two layers:
   Management API (Auth0) or Admin API (Keycloak) lookup for that user, bounded by
   `Identity:LivePermissionTimeoutSeconds` (default `2`). A revoked grant is therefore rejected on the
   next write, not after the cache expires. A timeout, provider error, or missing subject fails closed.
-- **Reads and UI visibility use the cache.** Queries and the `/Account/Permissions` snapshot use the
+- **Reads and UI visibility use the cache.** Queries and the `/Account/Session` and `/Account/Permissions` snapshots use the
   cached snapshot. A revocation there is observed at the next authentication validation after the
   cached snapshot expires, with a maximum four-minute snapshot age per API process. The UI can still
   show a control for up to that long; the mutation check above is what enforces it.
@@ -308,11 +308,10 @@ refreshed, so a user who signs in again gets current grants immediately.
 
 When a snapshot expires, a Management API 429, outage, or other refresh failure never falls back to
 the cached grants. Cookie and bearer authentication fail closed if a fresh snapshot is unavailable.
-When an authenticated request reaches `/Account/Permissions` but no current snapshot is available,
+When an authenticated request reaches `/Account/Session` or `/Account/Permissions` but no current snapshot is available,
 the endpoint returns an empty-body `503 Service Unavailable` rather than a permission list; a
 failure during authentication can instead reject the cookie or bearer authentication before the
-controller runs. The UI treats any permissions-request error, including 503, as an empty permission
-set and retries on its next one-minute poll while still authenticated; callers can also request an
+controller runs. The UI drops protected content on a failed check. Callers can also request an
 immediate refresh after a role change.
 
 **Token refresh.** Interactive sign-in stores the provider's refresh token in the encrypted
@@ -336,7 +335,18 @@ the revocation is observed, within about 30 seconds of the change.
 
 ### `PermissionsService`
 
-Fetches permissions from `/Account/Permissions` when the user is authenticated and refreshes them every minute. Exposes a reactive `permissions` signal (`undefined` while loading) and a `hasPermission(permission)` helper.
+The current client reads identity and grants together from authenticated, non-cacheable
+`GET /Account/Session` at sign-in and every minute. Older clients retain their original
+`/Account/User` and `/Account/Permissions` endpoints. An unavailable snapshot returns 503.
+A new client cannot use two unrelated responses as a fallback on an older API.
+
+A changed subject, reduced access or failed verification closes the organizer view, cancels
+its active requests and streams, and evicts organizer records. The next view uses new component
+stores. Restored tabs revalidate before revealing a suspended organizer view. A participant
+attempt and privacy flows have independent lifetimes. Revocation detection is bounded by the
+upstream snapshot and polling cadence while online. API policies still apply to every operation.
+
+PermissionsService exposes a reactive `permissions` signal (`undefined` while loading) and a `hasPermission(permission)` helper.
 
 ```typescript
 // Force a re-fetch after role changes (optional)

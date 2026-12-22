@@ -1,17 +1,17 @@
 import { HttpClient } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
-import { defer, of, throwError } from 'rxjs';
+import { defer, map, Observable, of, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsService } from './permissions';
 
 describe('PermissionsService', () => {
-  let getPermissions: ReturnType<typeof vi.fn<() => unknown>>;
+  let getPermissions: ReturnType<typeof vi.fn<() => Observable<unknown>>>;
   let permissionRequests: number;
 
   beforeEach(() => {
     vi.useFakeTimers();
     permissionRequests = 0;
-    getPermissions = vi.fn().mockReturnValue(
+    getPermissions = vi.fn<() => Observable<unknown>>().mockReturnValue(
       defer(() => {
         permissionRequests += 1;
         return of(permissionRequests === 1 ? ['ref-tests:view-list'] : []);
@@ -21,8 +21,8 @@ describe('PermissionsService', () => {
       providers: [
         PermissionsService,
         { provide: HttpClient, useValue: { get: (url: string) =>
-          url.endsWith('/Permissions') ? getPermissions() :
-            url.endsWith('/User') ? of({ sub: 'one', name: 'Fixture' }) : of(true) } },
+          url.endsWith('/Session') ? getPermissions().pipe(map(permissions =>
+            ({ user: { sub: 'one', name: 'Fixture' }, permissions }))) : of(true) } },
       ],
     });
   });

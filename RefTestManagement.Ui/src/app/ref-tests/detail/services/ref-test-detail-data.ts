@@ -112,7 +112,8 @@ export class RefTestDetailData {
     { initialValue: null },
   );
 
-  readonly loading = computed(() => this._queryResult()?.loading ?? false);
+  // A fresh organizer view has no result until its component-scoped query starts.
+  readonly loading = computed(() => this._queryResult()?.loading ?? true);
   readonly refTestData = computed(() => {
     const refTest = this._queryResult()?.data?.refTest;
     if (!this.loading() && refTest?.__typename !== 'RefTest') {

@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
-import { Observable, of, Subject, throwError } from 'rxjs';
+import { Observable, map, of, Subject, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RecoveryDestination } from './recovery-destination';
 import { Auth } from './auth';
@@ -16,7 +16,7 @@ describe('Auth', () => {
     get = vi.fn((url: string) =>
       url === '/Account/IsAuthenticated'
         ? (authenticationResponses.shift() ?? of(false))
-        : url.endsWith('/Permissions') ? of([]) : userResponse,
+        : userResponse.pipe(map(user => ({ user, permissions: [] }))),
     );
     TestBed.configureTestingModule({
       providers: [Auth, { provide: HttpClient, useValue: { get } }],
@@ -101,7 +101,7 @@ describe('Auth', () => {
     expect(auth.user()).toBeNull();
   });
 
-  it.each(['User', 'Permissions'])('shares one deadline across auth and %s', async endpoint => {
+  it.each(['Session'])('shares one deadline across auth and %s', async endpoint => {
     vi.useFakeTimers();
     try {
       const first = new Subject<boolean>();
@@ -119,7 +119,7 @@ describe('Auth', () => {
       expect(stalled.observed).toBe(false);
       auth.retryAuthenticationCheck();
       auth.retryAuthenticationCheck();
-      expect(get).toHaveBeenCalledTimes(4);
+      expect(get).toHaveBeenCalledTimes(3);
     } finally { vi.useRealTimers(); }
   });
 

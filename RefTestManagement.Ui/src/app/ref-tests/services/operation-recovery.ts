@@ -90,8 +90,9 @@ export class OperationRecovery {
   }
 
   async acquire(kind: Kind, client: ApolloClient): Promise<string> {
-    await this.ready;
     const generation = this.generation;
+    await this.ready;
+    if (generation !== this.generation) throw new Error('Operation identity changed');
     if (!this.scope) throw new Error('Operation identity unavailable');
     const previous = this.pending[kind];
     if (previous && valid(previous)) {
@@ -104,6 +105,7 @@ export class OperationRecovery {
         },
       });
       const status = result.data?.[`${kind}OperationStatus`];
+      if (generation !== this.generation) throw new Error('Operation identity changed');
       const active = client.getObservableQueries('active');
       await Promise.all([...active].filter(q => ['GetRefTests', 'GetRefTestById', 'GetRefTestsAllCounts']
         .includes(q.queryName ?? '')).map(q => q.refetch()));
