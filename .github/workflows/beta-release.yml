@@ -361,6 +361,22 @@ jobs:
       actions: read
 
     steps:
+      - name: Checkout verified probe
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.validate.outputs.validated-sha }}
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - name: Validate approved beta settings before deployment
+        env:
+          BETA_CONTROLLER_NAME: ${{ secrets.BETA_CONTROLLER_NAME }}
+          BETA_CONTROLLER_ADDRESS: ${{ secrets.BETA_CONTROLLER_ADDRESS }}
+          BETA_CONTACT_EMAIL: ${{ secrets.BETA_CONTACT_EMAIL }}
+        run: node scripts/verify-beta.mjs --preflight
       - name: ⬇️ Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -425,6 +441,7 @@ jobs:
     needs: [validate, build, deploy-testing]
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment: testing
     permissions:
       contents: read
     steps:
@@ -442,4 +459,7 @@ jobs:
         env:
           VALIDATED_SHA: ${{ needs.validate.outputs.validated-sha }}
           INDEX_SHA256: ${{ needs.build.outputs.index-sha256 }}
+          BETA_CONTROLLER_NAME: ${{ secrets.BETA_CONTROLLER_NAME }}
+          BETA_CONTROLLER_ADDRESS: ${{ secrets.BETA_CONTROLLER_ADDRESS }}
+          BETA_CONTACT_EMAIL: ${{ secrets.BETA_CONTACT_EMAIL }}
         run: node scripts/verify-beta.mjs

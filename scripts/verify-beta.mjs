@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -7,23 +8,81 @@ const query = `query BetaReadiness {
   privacyNotice { noticeVersion noticeEffectiveDate retentionYears controllerName controllerAddress contactEmail }
 }`;
 
-function validConfiguration({ data, errors }) {
-  const score = data?.scoreConfiguration?.passingPercentage;
+function validDate(date) {
+  return typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
+}
+
+const rules = {
+  identityProvider: value => ['Keycloak', 'Auth0'].includes(value),
+  enabledLanguages: values => Array.isArray(values) && values.length === 4 &&
+    ['en', 'fr', 'de', 'nl'].every(lang => values.includes(lang)),
+  resultsEmailDelayMinutes: value => Number.isSafeInteger(value) && value >= 0,
+  passingPercentage: value => Number.isFinite(value) && value >= 0 && value <= 100,
+  retentionYears: value => Number.isInteger(value) && value >= 1 && value <= 3,
+  noticeEffectiveDate: validDate,
+  noticeVersion: nonempty,
+  controllerName: nonempty,
+  controllerAddress: nonempty,
+  contactEmail: value => nonempty(value) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value),
+};
+
+function nonempty(value) {
+  return typeof value === 'string' && value.trim().length > 0 && value.trim() === value;
+}
+
+function fields(data) {
   const notice = data?.privacyNotice;
-  const languages = data?.enabledLanguages;
-  return !errors && Array.isArray(languages) && languages.length === 4 &&
-    ['en', 'fr', 'de', 'nl'].every(lang => languages.includes(lang)) &&
-    ['Keycloak', 'Auth0'].includes(data.identityProvider) &&
-    Number.isInteger(data.resultsEmailDelayMinutes) && data.resultsEmailDelayMinutes >= 0 &&
-    Number.isFinite(score) && score >= 0 && score <= 100 &&
-    Number.isInteger(notice?.retentionYears) && notice.retentionYears > 0 &&
-    Number.isFinite(Date.parse(notice.noticeEffectiveDate)) &&
-    [notice.noticeVersion, notice.controllerName, notice.controllerAddress, notice.contactEmail]
-      .every(value => typeof value === 'string' && value.trim().length > 0);
+  return {
+    enabledLanguages: data?.enabledLanguages,
+    identityProvider: data?.identityProvider,
+    resultsEmailDelayMinutes: data?.resultsEmailDelayMinutes,
+    passingPercentage: data?.scoreConfiguration?.passingPercentage,
+    retentionYears: notice?.retentionYears,
+    noticeEffectiveDate: notice?.noticeEffectiveDate,
+    noticeVersion: notice?.noticeVersion,
+    controllerName: notice?.controllerName,
+    controllerAddress: notice?.controllerAddress,
+    contactEmail: notice?.contactEmail,
+  };
+}
+
+function difference(data, expected) {
+  const actual = fields(data);
+  const target = fields(expected);
+  return Object.keys(rules).find(key => !rules[key](actual[key]) ||
+    (key !== 'enabledLanguages' && actual[key] !== target[key]));
+}
+
+export function expectations(env = process.env,
+  source = readFileSync(new URL('./beta-expected.json', import.meta.url), 'utf8')) {
+  let data;
+  try {
+    data = JSON.parse(source);
+  } catch {
+    throw new Error('Invalid beta expectations file');
+  }
+  // Require canonical JSON to reject duplicate keys before they can silently override a value.
+  const shape = (obj, keys) => obj && Object.keys(obj).length === keys.length &&
+    keys.every(key => Object.hasOwn(obj, key));
+  if (source.trim() !== JSON.stringify(data, null, 2) ||
+      !shape(data, ['enabledLanguages', 'identityProvider', 'resultsEmailDelayMinutes', 'scoreConfiguration', 'privacyNotice']) ||
+      !shape(data.scoreConfiguration, ['passingPercentage']) ||
+      !shape(data.privacyNotice, ['noticeVersion', 'noticeEffectiveDate', 'retentionYears'])) {
+    throw new Error('Invalid beta expectations schema');
+  }
+  Object.assign(data.privacyNotice, {
+    controllerName: env.BETA_CONTROLLER_NAME,
+    controllerAddress: env.BETA_CONTROLLER_ADDRESS,
+    contactEmail: env.BETA_CONTACT_EMAIL,
+  });
+  const invalid = difference(data, data);
+  if (invalid) throw new Error('Missing or invalid beta expectation for ' + invalid);
+  return data;
 }
 
 // A sample is read-only. Never print response bodies, redirect targets or exception messages.
-export async function sample(revision, indexHash, request = fetch) {
+export async function sample(revision, indexHash, request = fetch, expected = expectations()) {
   const signal = AbortSignal.timeout(12_000);
   const trace = randomUUID().replaceAll('-', '');
   let stage;
@@ -47,9 +106,15 @@ export async function sample(revision, indexHash, request = fetch) {
     const index = await (await read('/index.html')).arrayBuffer();
     if (createHash('sha256').update(new Uint8Array(index)).digest('hex') !== indexHash) throw new Error();
     if (await (await read('/Account/IsAuthenticated')).json() !== false) throw new Error();
-    if (!validConfiguration(await (await read('/graphql', JSON.stringify({ query }))).json())) throw new Error();
+    const response = await (await read('/graphql', JSON.stringify({ query }))).json();
+    if (response?.errors || !response?.data) throw new Error();
+    const mismatch = difference(response.data, expected);
+    if (mismatch) {
+      stage += ' field ' + mismatch;
+      throw new Error();
+    }
   } catch {
-    throw new Error('Unhealthy beta sample at ' + stage + ' (trace ' + trace + ')');
+    throw new Error('Unhealthy beta sample at ' + stage + ' ' + new Date().toISOString() + ' (trace ' + trace + ')');
   }
 }
 
@@ -76,9 +141,11 @@ export async function verify(probe, wait = sleep, now = Date.now) {
 }
 
 if (import.meta.main) {
+  const expected = expectations();
+  if (process.argv[2] === '--preflight') process.exit(0);
   const { VALIDATED_SHA, INDEX_SHA256 } = process.env;
   if (!/^[a-f0-9]{40}$/.test(VALIDATED_SHA) || !/^[a-f0-9]{64}$/.test(INDEX_SHA256)) {
     throw new Error('Missing validated deployment identifiers');
   }
-  await verify(() => sample(VALIDATED_SHA, INDEX_SHA256));
+  await verify(() => sample(VALIDATED_SHA, INDEX_SHA256, fetch, expected));
 }
