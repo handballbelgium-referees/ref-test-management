@@ -649,3 +649,86 @@ test('sample timeout includes response body and aborts unfinished reads', async 
     clearTimeout(keepAlive);
   }
 });
+
+const startupData = expectations(JSON.stringify({ PrivacyConfiguration: {
+  ControllerName: 'Fixture', ControllerAddress: 'Fixture', ContactEmail: 'fixture@example.invalid',
+} }));
+
+function startupResponse(path) {
+  if (path === '/health/ready') return Response.json({ revision: candidate.revision });
+  if (path === '/health/live') return new Response(null);
+  if (path === '/Account/IsAuthenticated') return Response.json(false);
+  if (path === '/graphql') return Response.json({ data: startupData });
+  return asset(path);
+}
+
+const probes = {
+  readiness: request => sample(candidate, request, startupData),
+  continuity: request => servingRevision(candidate, 12000, request),
+};
+
+for (const [name, run] of Object.entries(probes)) {
+  for (const [target, limit] of [['/graphql', 5000], ['/i18n/en.json', 10000]]) {
+    test(name + ' bounds startup headers and body for ' + target, async t => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      let now = 0;
+      t.mock.method(performance, 'now', () => now);
+      for (const body of [false, true]) {
+        for (const elapsed of [limit - 1, limit, limit + 1]) {
+          const entered = Promise.withResolvers();
+          const release = Promise.withResolvers();
+          let delayed = false;
+          const result = run(async (url, { signal }) => {
+            const path = new URL(url).pathname;
+            const response = startupResponse(path);
+            if (delayed || path !== target) return response;
+            delayed = true;
+            const stall = async () => {
+              entered.resolve(signal);
+              await release.promise; // Deliberately ignore cancellation.
+            };
+            if (body) {
+              const json = response.json.bind(response);
+              response.json = async () => { await stall(); return json(); };
+            } else await stall();
+            return response;
+          });
+          const signal = await entered.promise;
+          now += elapsed;
+          t.mock.timers.tick(elapsed);
+          const expired = elapsed >= limit;
+          if (expired) await assert.rejects(result, error => error.message.includes(target));
+          assert.equal(signal.aborted, expired);
+          release.resolve();
+          if (!expired) await result;
+        }
+      }
+    });
+  }
+}
+
+test('catalog reads share the remaining sample budget and retire together', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const started = Promise.withResolvers();
+  const signals = [];
+  const result = servingRevision(candidate, 12000, async (url, { signal }) => {
+    const path = new URL(url).pathname;
+    if (path === '/index.html') {
+      now = 11000;
+      t.mock.timers.tick(now);
+    }
+    if (path.startsWith('/i18n/')) {
+      signals.push(signal);
+      if (signals.length === 4) started.resolve();
+      return new Promise(() => {});
+    }
+    return startupResponse(path);
+  });
+  await started.promise;
+  now = 12000;
+  t.mock.timers.tick(1000);
+  await assert.rejects(result, /i18n/);
+  assert.ok(signals.every(signal => signal.aborted));
+});

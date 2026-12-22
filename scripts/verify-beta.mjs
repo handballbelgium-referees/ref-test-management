@@ -115,15 +115,25 @@ const previousReleaseKeys = [
 
 async function probe(request, candidate, budget, expected) {
   const cancel = new AbortController();
-  const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(budget)]);
+  const { signal } = cancel;
+  const deadline = performance.now() + budget;
   const trace = randomUUID().replaceAll('-', '');
   function failure(stage) {
     return new Error('Unhealthy beta sample at ' + stage + ' ' + new Date().toISOString() + ' (trace ' + trace + ')');
   }
 
-  async function read(path, check, body) {
+  // Each browser stage must fit inside the remaining sample, including body
+  // consumption. Bound even an adapter that never settles after cancellation.
+  async function read(path, check, body, limit = budget) {
     let stage = path;
-    try {
+    const end = Math.min(deadline, performance.now() + limit);
+    const remaining = end - performance.now();
+    if (remaining <= 0) throw failure(stage);
+    const expired = Promise.withResolvers();
+    const stop = () => expired.reject(new Error());
+    const timer = setTimeout(stop, Math.ceil(remaining));
+    signal.addEventListener('abort', stop, { once: true });
+    async function consume() {
       const response = await request(origin + path, {
         method: body ? 'POST' : 'GET', body, redirect: 'error', signal, cache: 'no-store',
         headers: {
@@ -131,20 +141,29 @@ async function probe(request, candidate, budget, expected) {
           ...(body && { 'content-type': 'application/json', origin }),
         },
       });
+      signal.throwIfAborted();
       stage += ' HTTP ' + response.status;
       if (response.status !== 200 || response.redirected) throw new Error();
-      const value = await check(response, response.headers.get('content-type')?.split(';')[0].trim().toLowerCase());
-      signal.throwIfAborted();
+      return check(response, response.headers.get('content-type')?.split(';')[0].trim().toLowerCase());
+    }
+    try {
+      const value = await Promise.race([consume(), expired.promise]);
+      if (performance.now() >= end) throw new Error();
       return value;
     } catch {
       throw failure(stage);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
     }
   }
 
-  const json = (path, body) => read(path, (response, type) => {
+  const json = (path, body, limit, valid) => read(path, async (response, type) => {
     if (!['application/json', 'application/graphql-response+json'].includes(type)) throw new Error();
-    return response.json();
-  }, body);
+    const data = await response.json();
+    if (valid && !valid(data)) throw new Error();
+    return data;
+  }, body, limit);
 
   try {
     const ready = await json('/health/ready');
@@ -154,8 +173,8 @@ async function probe(request, candidate, budget, expected) {
     await read('/health/live', async response => {
       if (await response.text() !== '') throw new Error();
     });
-    const languages = await json('/graphql', JSON.stringify({ query: 'query GetEnabledLanguages { enabledLanguages }' }));
-    if (languages?.errors || !rules.enabledLanguages(languages?.data?.enabledLanguages)) throw failure('/graphql languages');
+    await json('/graphql', JSON.stringify({ query: 'query GetEnabledLanguages { enabledLanguages }' }),
+      5000, response => !response?.errors && rules.enabledLanguages(response?.data?.enabledLanguages));
     if (await json('/Account/IsAuthenticated') !== false) throw failure('/Account/IsAuthenticated');
 
     const index = await read('/index.html', (response, type) => {
@@ -187,8 +206,7 @@ async function probe(request, candidate, budget, expected) {
     const keys = isCandidate ? requiredMessages : previousReleaseKeys;
     await Promise.all(startupLocales.map(async lang => {
       const path = '/i18n/' + lang + '.json';
-      const catalog = await json(path);
-      if (!hasMessages(catalog, keys)) throw failure(path);
+      await json(path, undefined, 10_000, catalog => hasMessages(catalog, keys));
     }));
     if (expected) {
       const response = await json('/graphql', JSON.stringify({ query }));

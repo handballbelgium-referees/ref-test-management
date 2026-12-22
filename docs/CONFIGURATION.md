@@ -114,7 +114,9 @@ public readiness, empty liveness, anonymous authentication, the standalone langu
 index and main script, and usable translations in all four catalogs. Only the baseline revision and
 index digest or the validated candidate pair may serve during replacement. Three consecutive
 candidate samples must finish within five minutes of the upload marker (30 minutes overall).
-Each sample has at most 12 seconds. Sampling can miss shorter outages. A broken response, missing monitor result or
+Each sample has at most 12 seconds. Within that shared budget, the language lookup must
+finish in under five seconds and each parallel translation read in under ten seconds.
+Both checks include body consumption and validation, matching the browser limits. Sampling can miss shorter outages. A broken response, missing monitor result or
 failure to reach the candidate within five minutes after upload fails the continuity check, even if
 the later release probes pass. Inspect the deploy job's continuity log for UTC timestamps and traces.
 

@@ -56,7 +56,9 @@ describe('production catalog provider', () => {
         const active = request(lang);
         if (typeof failure === 'number') active.flush(null, { status: failure, statusText: 'Unavailable' });
         else if (failure === 'timeout') {
-          await vi.advanceTimersByTimeAsync(10_000);
+          await vi.advanceTimersByTimeAsync(9_999);
+          expect(active.cancelled).toBe(false);
+          await vi.advanceTimersByTimeAsync(1);
           expect(active.cancelled).toBe(true);
         } else {
           const data = catalog(lang);

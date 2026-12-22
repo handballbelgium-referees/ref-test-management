@@ -1,7 +1,7 @@
 import { DOCUMENT } from '@angular/common';
 import { TestBed } from '@angular/core/testing';
 import { TranslateService } from '@ngx-translate/core';
-import { firstValueFrom, NEVER, Observable, of, Subject, throwError } from 'rxjs';
+import { finalize, firstValueFrom, NEVER, Observable, of, Subject, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GetEnabledLanguagesGQL } from '../../../graphql/generated';
 import { CatalogLoader } from './catalog-loader';
@@ -130,6 +130,21 @@ describe('LanguageConfig', () => {
     expect(await second).toBe('nl');
     expect(fetch).toHaveBeenCalledTimes(4);
     expect(fetch).toHaveBeenCalledWith(expect.objectContaining({ fetchPolicy: 'no-cache' }));
+  });
+
+  it('allows a language response up to the five-second per-attempt limit', async () => {
+    vi.useFakeTimers();
+    const config = TestBed.inject(LanguageConfig);
+    const fetch = vi.mocked(TestBed.inject(GetEnabledLanguagesGQL).fetch);
+    const stopped = vi.fn();
+    fetch.mockReturnValueOnce(NEVER.pipe(finalize(stopped)));
+    const result = firstValueFrom(config.getAvailableLanguages());
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(stopped).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(stopped).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1250);
+    await result;
   });
 
   it('bounds invalid startup responses and never caches an empty list', async () => {
