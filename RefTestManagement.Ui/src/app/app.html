@@ -142,6 +142,14 @@
 
   <!-- Main Content -->
   <main class="flex-1">
+    @if (failedLanguage(); as lang) {
+      <div role="alert" class="p-3 text-center">
+        {{ 'app.language_failed' | translate }}
+        <button type="button" class="underline p-2" (click)="setLanguage(lang)">
+          {{ 'common.retry' | translate }}
+        </button>
+      </div>
+    }
     <router-outlet />
   </main>
 

@@ -39,6 +39,7 @@
   "report_queued": "Rapport en attente",
   "delivery_settings_note": "La désactivation annule les envois automatiques prévus. Les demandes manuelles restent en attente. Un message déjà accepté ne peut plus être rappelé.",
   "app": {
+    "language_failed": "Impossible de changer de langue.",
     "recover_committed": "L’action précédente a été enregistrée. Choisissez OK pour retrouver le résultat avec les mêmes données ou Annuler pour examiner les autres options.",
     "recover_batch": "Le traitement a commencé. Certains éléments sont peut-être en attente. Choisissez OK uniquement avec la sélection initiale pour reprendre le traitement ou Annuler pour les autres options.",
     "recover_new": "Avez-vous vérifié le résultat précédent et souhaitez-vous lancer une nouvelle action ? OK peut créer un doublon. En cas de doute, annulez et vérifiez les données.",

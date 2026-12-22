@@ -1,3 +1,4 @@
+import { CatalogLoader } from './catalog-loader';
 import { DOCUMENT } from '@angular/common';
 import { DestroyRef, Service, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -36,6 +37,7 @@ export class LanguageConfig {
   private readonly _document = inject(DOCUMENT);
   private readonly _destroyRef = inject(DestroyRef);
   private readonly _getEnabledLanguagesGQL = inject(GetEnabledLanguagesGQL);
+  private readonly catalogs = inject(CatalogLoader);
   private readonly _translate = inject(TranslateService);
   private _availableLanguages$: Observable<ILanguageInfo[]> | undefined;
   private _initialLanguage: Language | undefined;
@@ -96,7 +98,6 @@ export class LanguageConfig {
         if (newLangs.length > 0) {
           this._translate.addLangs(newLangs);
         }
-        this._translate.setFallbackLang(firstEnabledLanguage);
 
         // Set initial language from localStorage or browser
         const savedLang = localStorage.getItem('app-language');
@@ -108,7 +109,7 @@ export class LanguageConfig {
 
         this._initialLanguage = initialLanguage;
         this._document.documentElement.lang = initialLanguage;
-        return this._translate.use(initialLanguage).pipe(timeout(10_000), map(() => initialLanguage));
+        return this.catalogs.initialize(initialLanguage, firstEnabledLanguage).pipe(map(() => initialLanguage));
       }),
     );
   }

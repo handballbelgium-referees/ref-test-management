@@ -39,6 +39,7 @@
   "report_queued": "Rapport in afwachting",
   "delivery_settings_note": "Automatische e-mail uitschakelen annuleert geplande automatische berichten. Handmatige aanvragen blijven in de wachtrij. Geaccepteerde berichten kunnen niet worden teruggeroepen.",
   "app": {
+    "language_failed": "De taal kon niet worden gewijzigd.",
     "recover_committed": "De vorige actie is geregistreerd. Kies OK om het resultaat met dezelfde gegevens op te halen of Annuleren voor andere opties.",
     "recover_batch": "De vorige reeks is gestart. Sommige items zijn mogelijk nog in behandeling. Kies alleen met de oorspronkelijke selectie OK om door te gaan of Annuleren voor andere opties.",
     "recover_new": "Heb je het vorige resultaat gecontroleerd en wil je een nieuwe actie starten? OK kan een duplicaat maken. Annuleer bij twijfel en controleer eerst de gegevens.",

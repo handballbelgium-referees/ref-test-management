@@ -39,6 +39,7 @@
   "report_queued": "Bericht ausstehend",
   "delivery_settings_note": "Beim Ausschalten entfallen geplante automatische Nachrichten. Manuelle Aufträge bleiben bestehen. Bereits angenommene Nachrichten können nicht zurückgerufen werden.",
   "app": {
+    "language_failed": "Die Sprache konnte nicht geändert werden.",
     "recover_committed": "Die vorherige Aktion wurde erfasst. Mit OK rufen Sie das Ergebnis mit denselben Eingaben ab. Abbrechen zeigt weitere Optionen.",
     "recover_batch": "Die Verarbeitung wurde begonnen. Einzelne Eintr\u00e4ge k\u00f6nnen noch offen sein. Nur mit der urspr\u00fcnglichen Auswahl mit OK fortfahren. Abbrechen zeigt weitere Optionen.",
     "recover_new": "Haben Sie das vorige Ergebnis gepr\u00fcft und m\u00f6chten eine neue Aktion starten? OK kann ein Duplikat erzeugen. Im Zweifel abbrechen und zuerst die Daten pr\u00fcfen.",

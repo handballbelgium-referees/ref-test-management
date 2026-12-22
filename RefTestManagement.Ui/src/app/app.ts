@@ -12,7 +12,8 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { Title } from '@angular/platform-browser';
 import { ActivatedRoute, NavigationEnd, Router, RouterOutlet } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { filter, map } from 'rxjs';
+import { CatalogLoader } from './services/catalog-loader';
+import { catchError, filter, map, of, Subject, switchMap } from 'rxjs';
 import { APP_VERSION } from '../version';
 import { Auth } from './auth/services/auth';
 import { CookieBanner } from './cookie-banner/cookie-banner';
@@ -61,14 +62,28 @@ export class App {
     { initialValue: [] },
   );
 
+  private readonly catalogs = inject(CatalogLoader);
+  private readonly languageRequests = new Subject<Language>();
+  protected readonly failedLanguage = signal<Language | null>(null);
+
   constructor() {
+    this.languageRequests.pipe(
+      switchMap(lang => this.catalogs.activate(lang).pipe(
+        map(() => ({ lang, success: true })),
+        catchError(() => of({ lang, success: false })),
+      )),
+      takeUntilDestroyed(this._destroyRef),
+    ).subscribe(({ lang, success }) => {
+      this.failedLanguage.set(success ? null : lang);
+      if (success) localStorage.setItem('app-language', lang);
+    });
+
     // Subscribe to query params for language changes
     this._route.queryParams.pipe(takeUntilDestroyed(this._destroyRef)).subscribe((params) => {
       const queryLang = params['lang'] as Language | undefined;
       const langCodes = this._translate.getLangs();
       if (queryLang && langCodes.includes(queryLang)) {
-        this._translate.use(queryLang);
-        localStorage.setItem('app-language', queryLang);
+        this.languageRequests.next(queryLang);
       }
     });
 
@@ -108,8 +123,7 @@ export class App {
   }
 
   protected setLanguage(lang: Language): void {
-    this._translate.use(lang);
-    localStorage.setItem('app-language', lang);
+    this.languageRequests.next(lang);
     this.showLanguageMenu.set(false);
     this._languageToggle()?.nativeElement.focus();
   }

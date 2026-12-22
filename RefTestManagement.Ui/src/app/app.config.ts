@@ -12,8 +12,7 @@ import {
   provideZonelessChangeDetection,
 } from '@angular/core';
 import { provideRouter } from '@angular/router';
-import { provideTranslateService } from '@ngx-translate/core';
-import { provideTranslateHttpLoader } from '@ngx-translate/http-loader';
+import { provideCatalogs } from './services/catalog-loader';
 import { GlobalErrorHandler } from './services/global-error-handler';
 import { ErrorReporter } from './services/error-reporter';
 
@@ -164,13 +163,7 @@ export const appConfig: ApplicationConfig = {
         return `${languageConfigService.initialLanguage}-BE`;
       },
     },
-    provideTranslateService({
-      loader: provideTranslateHttpLoader({
-        prefix: '/i18n/',
-        suffix: '.json',
-        enforceLoading: true,
-      }),
-    }),
+    provideCatalogs(),
     {
       provide: OperationRecovery,
       useFactory: () => {

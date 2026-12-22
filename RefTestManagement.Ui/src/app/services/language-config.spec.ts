@@ -4,6 +4,7 @@ import { TranslateService } from '@ngx-translate/core';
 import { firstValueFrom, NEVER, Observable, of, Subject, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GetEnabledLanguagesGQL } from '../../../graphql/generated';
+import { CatalogLoader } from './catalog-loader';
 import { LanguageConfig } from './language-config';
 
 describe('LanguageConfig', () => {
@@ -47,6 +48,12 @@ describe('LanguageConfig', () => {
     TestBed.configureTestingModule({
       providers: [
         LanguageConfig,
+        { provide: CatalogLoader, useValue: {
+          initialize: (lang: string, fallback: string) => {
+            translateService.setFallbackLang(fallback);
+            return translateService.use(lang);
+          },
+        } },
         {
           provide: GetEnabledLanguagesGQL,
           useValue: {
