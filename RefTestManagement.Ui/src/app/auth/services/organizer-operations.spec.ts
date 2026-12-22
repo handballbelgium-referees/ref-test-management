@@ -93,14 +93,31 @@ it('coalesces paired events and re-suspends during a pending restore', () => {
   expect(host.hidden || host.inert).toBe(false);
 });
 
-it('cancels the restore on destruction and permits ordinary polling afterwards', () => {
+it('keeps verification alive after teardown without revealing the old host', () => {
   const { auth, host, fixture, responses, first, setHidden } = mount();
   setHidden(true);
   setHidden(false);
   fixture.destroy();
-  expect(responses[1].observed).toBe(false);
+  expect(auth.user()).toBeNull();
+  expect(responses[1].observed).toBe(true);
   responses[1].next(first);
+  responses[1].complete();
+  expect(auth.user()?.sub).toBe('first');
   expect(host.hidden && host.inert).toBe(true);
   auth.refreshPermissions();
   expect(responses).toHaveLength(3);
+});
+
+it('starts verification before re-entry even if the hidden route was destroyed', () => {
+  const { fixture, auth, responses, setHidden, first } = mount();
+  setHidden(true);
+  fixture.destroy();
+  expect(auth.isAuthenticated()).toBeUndefined();
+  setHidden(false);
+  expect(responses).toHaveLength(2);
+  setHidden(true);
+  expect(responses[1].observed).toBe(false);
+  setHidden(false);
+  responses[2].next(first);
+  expect(auth.isAuthenticated()).toBe(true);
 });

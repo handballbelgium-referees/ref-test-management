@@ -53,6 +53,24 @@ export class OrganizerSession {
     });
   }
 
+  discardView() {
+    this.retired.next();
+    this.banner.clear();
+    // Evict without refetching old watches or resetting an unrelated participant session.
+    const cache = this.cache;
+    if (cache) {
+      for (const fieldName of ['refTests', 'refTest', 'refTestTitles', 'auditLogs',
+        'questionsByNumber', 'searchQuestionsByNumber']) {
+        cache.evict({ fieldName, broadcast: false });
+      }
+      // Explicit fragment writes can retain normalized records independently of ROOT_QUERY.
+      for (const id of Object.keys(cache.extract())) {
+        if (/^(RefTest|RefTestTitle|AuditLogDto):/.test(id)) cache.evict({ id, broadcast: false });
+      }
+      cache.gc();
+    }
+  }
+
   update(subject?: string, grants: string[] = [], transient = false) {
     const changed = this.identity && this.identity !== subject;
     const reduced = this.grants.some(grant => !grantsAccess(grants, grant));
@@ -65,21 +83,7 @@ export class OrganizerSession {
     if (changed || reduced || (this.close && !allowed)) {
       this.identity = undefined;
       this.close?.();
-      this.retired.next();
-      this.banner.clear();
-      // Evict without refetching old watches or resetting an unrelated participant session.
-      const cache = this.cache;
-      if (cache) {
-        for (const fieldName of ['refTests', 'refTest', 'refTestTitles', 'auditLogs',
-          'questionsByNumber', 'searchQuestionsByNumber']) {
-          cache.evict({ fieldName, broadcast: false });
-        }
-        // Explicit fragment writes can retain normalized records independently of ROOT_QUERY.
-        for (const id of Object.keys(cache.extract())) {
-          if (/^(RefTest|RefTestTitle|AuditLogDto):/.test(id)) cache.evict({ id, broadcast: false });
-        }
-        cache.gc();
-      }
+      this.discardView();
 
       const pending = this.router.currentNavigation()?.extractedUrl.toString();
       if (this.close || (pending && /^\/(ref-tests|audit-logs)(?:[/?#;]|$)/.test(pending))) {

@@ -21,7 +21,7 @@ describe('authGuard', () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        { provide: Auth, useValue: { authenticationState$, login } },
+        { provide: Auth, useValue: { authenticationState$, login, acceptsNavigation: () => true } },
       ],
     });
   });

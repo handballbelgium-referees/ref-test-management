@@ -9,12 +9,14 @@ export const authGuard: CanActivateFn = (_route, target) => {
   const recovery = inject(RecoveryDestination);
   const router = inject(Router);
 
+  const history = router.currentNavigation()?.trigger === 'popstate';
   return authService.authenticationState$.pipe(
     filter((state) => state.status !== 'checking'),
     take(1),
     map((state) => {
       if (state.status === 'authenticated') {
-        return true;
+        // Browser history can point to an organizer route owned by the prior subject.
+        return authService.acceptsNavigation(history) || router.parseUrl('/');
       }
 
       if (state.status === 'unauthenticated') {

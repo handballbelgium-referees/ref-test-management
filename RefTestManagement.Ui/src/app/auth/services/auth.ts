@@ -1,8 +1,9 @@
 import { HttpClient } from '@angular/common/http';
+import { DOCUMENT } from '@angular/common';
 import { computed, inject, Service } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import {
-  catchError, EMPTY, exhaustMap, map, of, shareReplay, startWith, Subject, switchMap, tap, timeout,
+  catchError, exhaustMap, fromEvent, map, of, shareReplay, startWith, Subject, switchMap, tap, timeout,
 } from 'rxjs';
 import { OrganizerSession } from './organizer-session';
 import { User } from '../models/user';
@@ -20,9 +21,30 @@ export class Auth {
   private readonly recovery = inject(RecoveryDestination);
   private readonly retry = new Subject<void>();
   private readonly refresh = new Subject<void>();
-  private readonly lifecycle = new Subject<'suspended' | 'active' | { reveal: () => void }>();
+  private readonly lifecycle = new Subject<'suspended' | 'active' | 'restore'>();
   private readonly session = inject(OrganizerSession);
   private subject?: string;
+  private reveal?: () => void;
+  private detached = false;
+  private suspended = false;
+  private changedOwner = false;
+  private readonly document = inject(DOCUMENT);
+
+  constructor() {
+    // When a public route replaces a suspended host, no component remains to
+    // receive the next visibility event. The session still owns that check.
+    fromEvent(this.document, 'visibilitychange').pipe(takeUntilDestroyed()).subscribe(() => {
+      if (!this.detached) return;
+      if (this.document.hidden) this.suspendOrganizer();
+      else if (this.suspended) this.restoreOrganizer();
+    });
+  }
+
+  acceptsNavigation(history: boolean): boolean {
+    if (history && this.changedOwner) return false;
+    this.changedOwner = false;
+    return true;
+  }
 
   private snapshot() {
     return this.http.get<{ user: User; permissions: string[] }>('/Account/Session').pipe(
@@ -31,7 +53,11 @@ export class Auth {
             !Array.isArray(permissions) || !permissions.every(value => typeof value === 'string')) {
           throw new Error('Invalid account response');
         }
-        if (this.subject && this.subject !== user.sub) this.recovery.clear();
+        if (this.subject && this.subject !== user.sub) {
+          this.changedOwner = true;
+          this.recovery.clear();
+        }
+        this.detached = false;
         this.session.update(user.sub, permissions);
         this.subject = user.sub;
         return { status: 'authenticated', user, permissions };
@@ -44,12 +70,15 @@ export class Auth {
   private readonly checks = this.lifecycle.pipe(
     startWith('active' as const),
     switchMap(mode => {
-      if (mode === 'suspended') return EMPTY;
+      if (mode === 'suspended') return of<AuthenticationState>({ status: 'checking' });
       const requests = mode === 'active' ? this.refresh : this.refresh.pipe(startWith(mode));
       return requests.pipe(
         exhaustMap(restore => this.snapshot().pipe(
           timeout(checkBudget),
-          tap(() => restore?.reveal()),
+          tap(() => {
+            if (restore) this.reveal?.();
+            this.reveal = undefined;
+          }),
         )),
       );
     }),
@@ -71,7 +100,12 @@ export class Auth {
         status: error?.status === 401 ? 'unauthenticated' : error?.status === 403 ? 'denied' : 'error',
       })),
       tap(state => {
-        if (state.status !== 'authenticated') this.session.update(undefined, [], state.status === 'error');
+        if (state.status === 'checking') return;
+        if (state.status !== 'authenticated') {
+          this.reveal = undefined;
+          this.detached = false;
+          this.session.update(undefined, [], state.status === 'error');
+        }
         if (state.status === 'denied' || state.status === 'unauthenticated') {
           this.subject = undefined;
           const destination = this.recovery.destination();
@@ -95,15 +129,24 @@ export class Auth {
   });
 
   suspendOrganizer(): void {
+    this.suspended = true;
+    this.reveal = undefined;
     this.lifecycle.next('suspended');
   }
 
-  restoreOrganizer(reveal: () => void): void {
-    this.lifecycle.next({ reveal });
+  restoreOrganizer(reveal?: () => void): void {
+    this.suspended = false;
+    this.reveal = reveal;
+    this.lifecycle.next('restore');
   }
 
   detachOrganizer(): void {
-    this.lifecycle.next('active');
+    this.reveal = undefined;
+    if (this.authenticationState().status !== 'checking') return;
+    this.detached = true;
+    this.session.discardView();
+    this.recovery.clear();
+    if (this.suspended && !this.document.hidden) this.restoreOrganizer();
   }
 
   refreshPermissions(): void {

@@ -178,7 +178,7 @@ describe('Auth', () => {
     expect(get).toHaveBeenCalledTimes(4);
     if (outcome === 'success') old.next({ sub: 'other', name: 'Old' });
     else old.error({ status: 401 });
-    expect(auth.user()?.sub).toBe('one');
+    expect(auth.user()).toBeNull();
     expect(reveal).not.toHaveBeenCalled();
     current.next({ sub: 'one', name: 'Current' });
     current.complete();
@@ -204,7 +204,7 @@ describe('Auth', () => {
       userResponse = current;
       auth.restoreOrganizer(reveal);
       await vi.advanceTimersByTimeAsync(9999);
-      expect(auth.authenticationState().status).toBe('authenticated');
+      expect(auth.authenticationState().status).toBe('checking');
       await vi.advanceTimersByTimeAsync(1);
       expect(auth.authenticationState().status).toBe('error');
       expect(current.observed).toBe(false);

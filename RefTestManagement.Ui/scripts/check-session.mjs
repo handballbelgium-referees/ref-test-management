@@ -57,18 +57,27 @@ async function open(t, path = '/ref-tests', locale = 'en') {
     if (url.pathname === '/graphql') {
       const op = req.postDataJSON();
       if (op.query.startsWith('mutation')) state.writes++;
-      if (op.operationName === 'GetRefTests') state.lists++;
+      if (op.operationName === 'GetRefTests') {
+        state.lists++;
+        if (!state.grants.includes(list)) return route.fulfill({ status: 403 });
+      }
+      // A partial result silently turns a cache hit on Back into a network request.
+      const owner = state.subject === 'AlphaOrganizer';
       const node = {
-        __typename: 'RefTest', id, title: null, name: 'Synthetic Record', firstName: 'Synthetic',
+        __typename: 'RefTest', id, title: null, name: owner ? 'Synthetic Record' : 'Other Record',
+        firstName: owner ? 'Synthetic' : 'Other', invitationSent: false, resultsSent: false,
+        sendInvitationsAutomatically: false, sendResultsAutomatically: false, language: 'EN',
+        scheduledAt: null, startedAt: null, completedAt: null, rejectionReason: null,
+        questionScore: null, answerScore: null, questionTotal: null, answerTotal: null, percentage: null,
         lastName: 'Record', email: 'fixture@example.invalid', status: 'PENDING', isAnonymized: false,
         createdAt: '2026-01-01', numberOfQuestions: 2, maxTimeInMinutes: 30,
-        delivery: { invitation: null, result: null }, questions: [], selectedAnswerIds: [],
+        delivery: { __typename: 'Delivery', invitation: null, result: null }, questions: [], selectedAnswerIds: [],
       };
-      const empty = { edges: [], totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null } };
+      const empty = { __typename: 'RefTestsConnection', edges: [], totalCount: 0, pageInfo: { __typename: 'PageInfo', hasNextPage: false, endCursor: null } };
       return route.fulfill({ json: { data: {
         enabledLanguages: ['en', 'fr', 'nl', 'de'], scoreConfiguration: { passingPercentage: 70 },
         resultsEmailDelayMinutes: 30, refTestTitles: empty, refTest: node, auditLogs: empty,
-        refTests: { ...empty, totalCount: 1, edges: [{ cursor: 'one', node }] },
+        refTests: { ...empty, totalCount: 1, edges: [{ __typename: 'RefTestsEdge', cursor: 'one', node }] },
       } } });
     }
     const path = join(root, url.pathname);
@@ -331,3 +340,58 @@ test('reduced access to an allowed page replaces the old view and reads fresh da
   assert.equal(state.lists, 2);
   assert.equal(state.writes, 0);
 });
+
+test('complete list fixture is reusable on ordinary same-session Back', async t => {
+  const { page, state } = await open(t);
+  await page.locator('app-cookie-banner a').click();
+  await page.locator('app-organizer').waitFor({ state: 'detached' });
+  await page.goBack();
+  await page.locator('app-organizer').waitFor();
+  await page.waitForLoadState('networkidle');
+  assert.equal(state.lists, 1);
+});
+
+for (const timing of ['before', 'after']) {
+  for (const grants of ['none', 'equal']) {
+    test('Back ' + timing + ' account switch resolves with ' + grants + ' grants', async t => {
+      const { page, state } = await open(t);
+      await transition(page, 'pagehide');
+      state.subject = 'BetaViewer';
+      if (grants === 'none') state.grants = [];
+      const fresh = holdSession(t, state);
+      await transition(page, 'pageshow');
+      await fresh.started.promise;
+      await page.evaluate(() => {
+        window.stale = false;
+        const inspect = () => {
+          if (/AlphaOrganizer|Synthetic Record/.test(document.body.innerText)) window.stale = true;
+        };
+        const frame = () => { inspect(); requestAnimationFrame(frame); };
+        frame();
+        new MutationObserver(inspect).observe(document.body, {
+          attributes: true, subtree: true, characterData: true, childList: true,
+        });
+      });
+      await page.locator('app-cookie-banner a').click();
+      await page.waitForURL('**/cookies');
+      await page.locator('app-organizer').waitFor({ state: 'detached' });
+      if (timing === 'before') {
+        await page.goBack();
+        await page.clock.fastForward(250);
+        assert.equal(await page.locator('app-organizer').count(), 0);
+      }
+      fresh.release.resolve();
+      await fresh.done.promise;
+      if (timing === 'after') {
+        await page.locator('header').getByText('BetaViewer').waitFor();
+        assert.equal(new URL(page.url()).pathname, '/cookies');
+        await page.goBack();
+      }
+      await page.locator('app-home').waitFor();
+      await page.clock.fastForward(61000);
+      assert.equal(await page.evaluate(() => window.stale), false);
+      assert.equal(state.lists, 1);
+      assert.equal(state.writes, 0);
+    });
+  }
+}
