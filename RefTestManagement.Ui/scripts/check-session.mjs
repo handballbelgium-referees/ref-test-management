@@ -1350,3 +1350,48 @@ for (const late of ['success', 'failure']) {
     assert.equal(exact, 0);
   });
 }
+
+for (const locale of ['en', 'fr', 'nl', 'de']) {
+  for (const mode of ['invitation', 'result', 'resize', 'widen']) {
+    test(locale + ' Escape recovers focus after mobile action ' + mode, async t => {
+      const result = mode === 'result';
+      const { page, state } = await open(t, '/ref-tests', locale, { hasTouch: true, completed: result });
+      const mobile = { width: 360, height: 580 };
+      await page.locator('app-cookie-banner button').first().click();
+      const actions = page.locator('app-ref-test-actions');
+      const toggle = actions.locator('button[aria-expanded]');
+      if (mode === 'resize') {
+        await page.locator('tbody input[type=checkbox]').first().check();
+      } else {
+        await page.setViewportSize(mobile);
+        await page.locator('app-ref-test-mobile-list input[type=checkbox]').first().check();
+        await toggle.click();
+      }
+      const labels = JSON.parse(readFileSync(join(root, 'i18n', locale + '.json'), 'utf8')).ref_tests.list.actions;
+      await actions.locator('button:visible').filter({ hasText: result ? labels.send_result : labels.send_invitation }).first().click();
+      const dialog = page.getByRole('dialog');
+      await dialog.waitFor();
+      if (mode === 'resize') await page.setViewportSize(mobile);
+      if (mode === 'widen') await page.setViewportSize({ width: 900, height: 600 });
+      const last = dialog.getByRole('button').last();
+      await last.focus();
+      await transition(page, 'pagehide');
+      await transition(page, 'pageshow');
+      await dialog.waitFor();
+      await page.waitForFunction(button => document.activeElement === button, await last.elementHandle());
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'detached' });
+      if (mode === 'widen') {
+        assert.ok(await page.evaluate(() => {
+          const active = document.activeElement;
+          return !!active?.closest('app-list-ref-tests') && active.getClientRects().length > 0 &&
+            active.matches('button:not([disabled]), h1');
+        }));
+      } else {
+        assert.ok(await toggle.evaluate(el => document.activeElement === el && el.getClientRects().length > 0));
+      }
+      assert.equal(await page.evaluate(() => document.body.style.overflow), '');
+      assert.equal(state.writes, 0);
+    });
+  }
+}

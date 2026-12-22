@@ -100,3 +100,35 @@ it('keeps the original scroll style through out-of-order organizer teardown', ()
     document.body.style.removeProperty('overflow');
   }
 });
+
+it('returns to the visible action menu if its opener disappears without overriding another focus choice', () => {
+  const host = document.createElement('app-organizer');
+  const list = document.createElement('app-list-ref-tests');
+  const actions = document.createElement('app-ref-test-actions');
+  const menu = document.createElement('button');
+  menu.setAttribute('aria-expanded', 'false');
+  const outside = document.createElement('button');
+  const rects = vi.spyOn(menu, 'getClientRects').mockReturnValue({ length: 1 } as DOMRectList);
+  actions.append(menu);
+  list.append(actions, outside);
+  host.append(list);
+  document.body.append(host);
+  try {
+    for (const move of [false, true]) {
+      const fixture = TestBed.createComponent(DialogHost);
+      list.append(fixture.nativeElement);
+      fixture.detectChanges();
+      const trigger: HTMLButtonElement = fixture.nativeElement.querySelector('button');
+      trigger.focus();
+      fixture.componentInstance.open.set(true);
+      fixture.detectChanges();
+      trigger.remove();
+      if (move) outside.focus();
+      fixture.destroy();
+      expect(document.activeElement).toBe(move ? outside : menu);
+    }
+  } finally {
+    rects.mockRestore();
+    host.remove();
+  }
+});

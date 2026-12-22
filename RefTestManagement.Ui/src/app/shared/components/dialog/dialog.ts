@@ -36,6 +36,7 @@ export class Dialog implements AfterViewInit, OnDestroy {
   private destroyed = false;
   private readonly previousFocus: HTMLElement | null;
   private readonly triggerParent: HTMLElement | null;
+  private listActions?: HTMLElement | null;
 
   constructor(
     private readonly elementRef: ElementRef<HTMLElement>,
@@ -58,6 +59,10 @@ export class Dialog implements AfterViewInit, OnDestroy {
       locks.set(this.document, lock);
       style.setProperty('overflow', 'hidden');
     }
+    // Mobile list actions collapse as soon as they open a dialog. Remember the local
+    // action bar, even when its menu item is already gone by the time the dialog mounts.
+    this.listActions = this.elementRef.nativeElement.closest('app-list-ref-tests')
+      ?.querySelector<HTMLElement>('app-ref-test-actions');
     const heading = this.elementRef.nativeElement.querySelector<HTMLElement>('h1, h2, h3');
     if (heading) {
       const id = heading.id || `dialog-title-${++dialogId}`;
@@ -101,18 +106,41 @@ export class Dialog implements AfterViewInit, OnDestroy {
     const top = Array.from(lock?.owners ?? []).at(-1);
     const trigger = this.previousFocus;
     if (!trigger || (top && !top.elementRef.nativeElement.contains(trigger))) return;
-    if (trigger.isConnected) {
-      if (!trigger.closest('[inert], [hidden]')) trigger.focus();
-      return;
+    const active = this.document.activeElement;
+    if (active && active !== this.document.body && active !== trigger &&
+        !this.elementRef.nativeElement.contains(active)) return;
+
+    if (trigger.isConnected && trigger !== this.document.body && !trigger.closest('[inert], [hidden]')) {
+      trigger.focus();
+      if (this.document.activeElement === trigger) return;
     }
+    if (!lock || top) return;
     // A permission directive can recreate the trigger during revalidation.
     // Only restore an unambiguous replacement in the same live container.
     const parent = this.triggerParent;
-    if (!lock || !parent?.isConnected || parent.closest('[inert], [hidden]')) return;
-    const label = (el: HTMLElement) => el.getAttribute('aria-label') ?? el.textContent.trim();
-    const matches = Array.from(parent.querySelectorAll<HTMLElement>('button:not([disabled])'))
-      .filter(el => el.getClientRects().length && label(el) === label(trigger));
-    if (matches.length === 1) matches[0].focus();
+    if (!trigger.isConnected && parent?.isConnected && !parent.closest('[inert], [hidden]')) {
+      const label = (el: HTMLElement) => el.getAttribute('aria-label') ?? el.textContent.trim();
+      const matches = Array.from(parent.querySelectorAll<HTMLElement>('button:not([disabled])'))
+        .filter(el => el.getClientRects().length && label(el) === label(trigger));
+      if (matches.length === 1) {
+        matches[0].focus();
+        return;
+      }
+    }
+    const actions = this.listActions;
+    if (!actions?.isConnected || actions.closest('[inert], [hidden]')) return;
+    const toggle = actions.querySelector<HTMLElement>('button[aria-expanded]:not([disabled])');
+    if (toggle?.getClientRects().length) {
+      toggle.focus();
+      return;
+    }
+    // After rotation to desktop the menu and its opener may both be gone.
+    // Return to the visible list heading instead of guessing at a different action.
+    const heading = actions.closest('app-list-ref-tests')?.querySelector('h1');
+    if (heading?.getClientRects().length) {
+      heading.tabIndex = -1;
+      heading.focus();
+    }
   }
 
   @HostListener('keydown', ['$event'])
