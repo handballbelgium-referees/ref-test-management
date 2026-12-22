@@ -163,3 +163,9 @@ For both invitations and results, acceptance, reservation release and job
 completion commit together. A missed subscription event can be recovered by
 refreshing the organizer list or detail view. Check conflicting historical
 timestamps against the specific attempt before authorizing a new send.
+
+For a failed invitation marked `Legacy delivery needs review`, restrict
+review to authorized operators. Match the job and prior acceptances with
+provider records before the retention period ends. Confirm the recipient
+and current test status. When delivery is still required, request one fresh
+manual invitation and verify acceptance. Never reactivate an old job or link.

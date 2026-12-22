@@ -375,6 +375,7 @@
       "name": "Name",
       "email": "E-Mail",
       "edit_participant": {
+        "legacy_review": "Der alte Link wird ung\u00fcltig. Einladungen unbekannter Herkunft werden zur Pr\u00fcfung zur\u00fcckgehalten. Pr\u00fcfen Sie vor dem erneuten Versand den Versandverlauf.",
         "new_acceptance": "Nach einer \u00c4nderung der E-Mail-Adresse muss der Empf\u00e4nger die Datenschutzerkl\u00e4rung erneut akzeptieren.",
         "resend": "Neuen Link an die korrigierte Adresse senden. Der alte Link wird in jedem Fall ung\u00fcltig.",
         "queued": "Eine geplante Einladung wird zum vorgesehenen Zeitpunkt an die korrigierte Adresse gesendet.",

@@ -31,6 +31,7 @@ it('offers a replacement only after changing a previously invited address', () =
   email.dispatchEvent(new Event('input'));
   fixture.detectChanges();
   expect(root.textContent).toContain('edit_participant.new_acceptance');
+  expect(root.textContent).toContain('edit_participant.legacy_review');
   root.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
   fixture.componentInstance['onConfirm']();
   expect(emit).toHaveBeenCalledWith(expect.objectContaining({

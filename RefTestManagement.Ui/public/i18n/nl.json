@@ -375,6 +375,7 @@
       "name": "Naam",
       "email": "E-mail",
       "edit_participant": {
+        "legacy_review": "De oude link vervalt. Uitnodigingen van onbekende herkomst wachten op controle. Controleer de verzendgeschiedenis voordat je opnieuw verzendt.",
         "new_acceptance": "Na wijziging van het e-mailadres moet de ontvanger de privacyverklaring opnieuw aanvaarden.",
         "resend": "Stuur een nieuwe link naar het gecorrigeerde adres. De oude link vervalt sowieso.",
         "queued": "Een geplande uitnodiging gaat op het geplande tijdstip naar het gecorrigeerde adres.",

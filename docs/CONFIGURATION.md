@@ -709,3 +709,7 @@ On an interrupted resume or disputed result, use the authorized assessment view
 to record the affected attempt, failure window and any time adjustment. Keep
 answers, keys and credentials out of support logs. Reconcile time with the
 organizer before retrying. Do not manually issue a partial result.
+
+Rotating a link or correcting an address revokes the old credential even
+when an untagged invitation is held. Changing automation settings does not
+release that hold. Tagged manual requests retain their original schedule.

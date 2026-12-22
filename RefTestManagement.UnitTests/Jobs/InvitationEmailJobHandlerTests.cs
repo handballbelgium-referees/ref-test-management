@@ -120,6 +120,9 @@ public sealed class InvitationEmailJobHandlerTests
         }
         var latest = await context.Jobs.SingleAsync(x => x.Status == JobStatus.Pending, ct);
         jobs.Add(latest);
+        var scheduler = new EfJobQueueStore(context, NullLogger<EfJobQueueStore>.Instance);
+        Assert.Empty(await scheduler.GetReadyJobIdsAsync(due.AddTicks(-1), 3, 10, ct));
+        Assert.Equal([latest.Id], await scheduler.GetReadyJobIdsAsync(due, 3, 10, ct));
         Assert.Equal(due, latest.ExecuteAfter);
         var data = JsonSerializer.Deserialize<InvitationEmailPayload>(latest.Payload, JsonSerializerOptions.Web)!;
         Assert.Equal(origin, data.Origin);
@@ -128,6 +131,53 @@ public sealed class InvitationEmailJobHandlerTests
         var handler = new InvitationEmailJobHandler(mail, context, CreateSubscriptionService(), protection,
             NullLogger<InvitationEmailJobHandler>.Instance);
         foreach (var job in jobs.AsEnumerable().Reverse()) await handler.HandleAsync(job, ct);
+        Assert.Single(((EmailServiceProxy)(object)mail).Recipients);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task LegacyInvitationIsHeldAcrossRevocationAndSettingsChanges(bool correction, bool claimed)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var context = db.CreateContext();
+        var protection = new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider());
+        var queue = new JobEnqueueService(context, protection, NullLogger<JobEnqueueService>.Instance);
+        var work = new EfRefTestUnitOfWork(context, queue);
+        var title = RefTestTitle.Create("Fixture");
+        var test = RefTest.Create(title.Id, "Test", "Fixture", "test@example.invalid", 1, 30, ["q1"], false, false);
+        context.RefTestTitles.Add(title);
+        context.RefTests.Add(test);
+        await work.StageInvitationEmailAsync(test, null, ct, DeliveryOrigin.Legacy);
+        await context.SaveChangesAsync(ct);
+        var old = test.Token;
+        await using var worker = db.CreateContext();
+        var stale = await worker.Jobs.SingleAsync(ct);
+        if (claimed)
+        {
+            stale.MarkAsProcessing(TimeSpan.FromMinutes(1));
+            await worker.SaveChangesAsync(ct);
+            context.ChangeTracker.Clear();
+        }
+        var changed = correction
+            ? await RefTestUpdateHandler.UpdateDetailsAsync(test.Id, "Test", "Fixture", "new@example.invalid", false, work, ct)
+            : await RefTestUpdateHandler.RegenerateTokenAsync(test.Id, work, ct);
+        Assert.NotEqual(old, changed.Token);
+        await RefTestUpdateHandler.UpdateNotificationSettingsAsync(test.Id, true, null, work, ct);
+        await using var verify = db.CreateContext();
+        var held = await verify.Jobs.SingleAsync(ct);
+        Assert.Equal(JobStatus.Failed, held.Status);
+        Assert.Equal("Legacy delivery needs review", held.ErrorMessage);
+        var mail = CreateEmailService(true);
+        var handler = new InvitationEmailJobHandler(mail, worker, CreateSubscriptionService(), protection,
+            NullLogger<InvitationEmailJobHandler>.Instance);
+        await handler.HandleAsync(stale, ct);
+        Assert.Empty(((EmailServiceProxy)(object)mail).Recipients);
+        Assert.Single((await RefTestEmailHandler.SendInvitationsAsync([test.Id], work, ct)).Sent);
+        await handler.HandleAsync(await worker.Jobs.SingleAsync(j => j.Status == JobStatus.Pending, ct), ct);
         Assert.Single(((EmailServiceProxy)(object)mail).Recipients);
     }
 

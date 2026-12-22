@@ -58,11 +58,14 @@ public sealed class EfRefTestUnitOfWork(RefTestManagementContext context, IJobEn
         return await context.RefTests.FirstOrDefaultAsync(candidate => candidate.Id == refTestId, cancellationToken);
     }
 
+    private const string LegacyHold = "Legacy delivery needs review";
+
     public async Task<bool> ReconcileDeliveryAsync(RefTest test, bool invitation, bool disable, CancellationToken ct)
     {
         var kind = invitation ? JobType.InvitationEmail : JobType.ResultEmail;
         var jobs = await context.Jobs.Where(x => x.JobType == kind && (x.RefTestId == test.Id || x.RefTestId == null)
-            && (x.Status == JobStatus.Pending || x.Status == JobStatus.Processing)).ToListAsync(ct);
+            && (x.Status == JobStatus.Pending || x.Status == JobStatus.Processing
+                || (invitation && x.Status == JobStatus.Failed && x.ErrorMessage == LegacyHold))).ToListAsync(ct);
         var live = false;
         foreach (var job in jobs)
         {
@@ -83,9 +86,11 @@ public sealed class EfRefTestUnitOfWork(RefTestManagementContext context, IJobEn
                 origin = payload.Origin;
             }
 
-            if (origin == DeliveryOrigin.Legacy)
+            if (origin is not (DeliveryOrigin.Automatic or DeliveryOrigin.Manual))
             {
-                job.MarkAsPermanentlyFailed("Legacy delivery needs review");
+                if (job.Status != JobStatus.Failed) job.MarkAsPermanentlyFailed(LegacyHold);
+                // A settings toggle cannot authorize a held invitation.
+                if (invitation) live = true;
                 continue;
             }
             if (!current || (disable && origin == DeliveryOrigin.Automatic))
@@ -108,6 +113,11 @@ public sealed class EfRefTestUnitOfWork(RefTestManagementContext context, IJobEn
         {
             var payload = JsonSerializer.Deserialize<InvitationEmailPayload>(job.Payload, JsonSerializerOptions.Web);
             if (payload?.RefTestId != id) continue;
+            if (payload.Origin is not (DeliveryOrigin.Automatic or DeliveryOrigin.Manual))
+            {
+                job.MarkAsPermanentlyFailed(LegacyHold);
+                continue;
+            }
             if (payload.TokenHash == previousToken)
             {
                 if (due != null && (due.Due != job.ExecuteAfter ||
