@@ -2,6 +2,7 @@ import { inject, Service } from '@angular/core';
 import { provideTranslateService, TranslateLoader, TranslateService } from '@ngx-translate/core';
 import { provideTranslateHttpLoader } from '@ngx-translate/http-loader';
 import { catchError, forkJoin, map, of, switchMap, tap, timeout } from 'rxjs';
+import { hasMessages } from './required-messages';
 
 export function provideCatalogs() {
   return provideTranslateService({
@@ -13,11 +14,6 @@ export function provideCatalogs() {
     }),
   });
 }
-
-const required = [
-  'app.page_title', 'app.title', 'home.hero.title', 'home.hero.login',
-  'cookieBanner.accept', 'ref_test.page_title', 'app.language_failed', 'common.retry',
-];
 
 @Service()
 export class CatalogLoader {
@@ -32,14 +28,7 @@ export class CatalogLoader {
     return this.loader.getTranslation(lang).pipe(
       timeout(10_000),
       tap((catalog) => {
-        for (const path of required) {
-          const value = path.split('.').reduce<unknown>((node, key) =>
-            node && typeof node === 'object' && Object.hasOwn(node, key)
-              ? (node as Record<string, unknown>)[key] : undefined, catalog);
-          if (typeof value !== 'string' || !value.trim() || value === path) {
-            throw new Error('Incomplete translation catalog');
-          }
-        }
+        if (!hasMessages(catalog)) throw new Error('Incomplete translation catalog');
         this.translate.setTranslation(lang, catalog);
         this.loaded.add(lang);
       }),

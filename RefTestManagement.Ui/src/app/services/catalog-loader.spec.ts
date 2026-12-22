@@ -6,6 +6,7 @@ import { TestBed } from '@angular/core/testing';
 import { TranslateService } from '@ngx-translate/core';
 import { firstValueFrom, Subject, switchMap } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { hasMessages, requiredMessages } from './required-messages';
 import { CatalogLoader, provideCatalogs } from './catalog-loader';
 
 describe('production catalog provider', () => {
@@ -30,6 +31,22 @@ describe('production catalog provider', () => {
   });
 
   for (const lang of ['en', 'fr', 'nl', 'de']) {
+    it.each(requiredMessages)('rejects ' + lang + ' without %s and accepts the repaired response', async path => {
+      const data = catalog(lang);
+      const parts = path.split('.');
+      const key = parts.pop()!;
+      const parent = parts.reduce((node, part) => node[part], data);
+      delete parent[key];
+      const failed = firstValueFrom(loader.initialize(lang, lang));
+      request(lang).flush(data);
+      await expect(failed).rejects.toThrow('Incomplete translation catalog');
+      expect(translate.getCurrentLang()).toBeFalsy();
+      const repaired = firstValueFrom(loader.initialize(lang, lang));
+      request(lang).flush(catalog(lang));
+      await repaired;
+      expect(translate.instant(path)).not.toBe(path);
+    });
+
     it.each([404, 503, 'html', 'malformed', 'empty', 'partial', 'blank', 'wrong type', 'timeout'])(
       'rejects ' + lang + ' %s even with a healthy fallback', async (failure) => {
         vi.useFakeTimers();
@@ -79,4 +96,14 @@ describe('production catalog provider', () => {
     await retry;
     expect(translate.getCurrentLang()).toBe('nl');
   });
+});
+
+it('refuses inherited values, malformed parents and invalid recovery text', () => {
+  const path = 'home.accessDenied';
+  for (const value of [null, ' ', false, 1, {}, [], '  ' + path + '  ']) {
+    expect(hasMessages({ home: { accessDenied: value } }, [path])).toBe(false);
+  }
+  for (const home of [null, [], 1, Object.create({ accessDenied: 'Denied' })]) {
+    expect(hasMessages({ home }, [path])).toBe(false);
+  }
 });

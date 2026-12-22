@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { monitor } from './beta-continuity.mjs';
-import { expectations, sample, servingRevision, verify } from './verify-beta.mjs';
+import { expectations, requiredMessages, sample, servingRevision, verify } from './verify-beta.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -370,6 +370,16 @@ test('beta rejects stale builds, missing dependencies and null HTTP 200 configur
       return responses[path] ?? asset(path);
     }, data);
   }
+  for (const locale of ['en', 'nl', 'fr', 'de']) {
+    const path = '/i18n/' + locale + '.json';
+    for (const key of requiredMessages) {
+      const data = await asset(path).json();
+      const parts = key.split('.');
+      const last = parts.pop();
+      delete parts.reduce((node, part) => node[part], data)[last];
+      await assert.rejects(probe({ [path]: Response.json(data) }), /i18n/);
+    }
+  }
   await probe({});
   const changes = {
     identityProvider: 'Auth0', enabledLanguages: ['en', 'fr', 'nl', 'nl'],
@@ -554,6 +564,13 @@ test('public cutover probe rejects broken auth, scripts and every catalog even o
   };
   for (const revision of [candidate.revision, previous.revision]) {
     const run = (path, response) => servingRevision(candidate, 12000, request(revision, path, response));
+    for (const key of ['cancel', 'close']) {
+      const data = await asset('/i18n/fr.json').json();
+      delete data.common[key];
+      const result = run('/i18n/fr.json', Response.json(data));
+      if (revision === previous.revision) await result;
+      else await assert.rejects(result, /i18n/);
+    }
     assert.equal((await run()).revision, revision);
     for (const path of ['/Account/IsAuthenticated', '/main-fixture.js', '/i18n/en.json',
       '/i18n/nl.json', '/i18n/fr.json', '/i18n/de.json']) {

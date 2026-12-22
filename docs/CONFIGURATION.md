@@ -118,6 +118,11 @@ Each sample has at most 12 seconds. Sampling can miss shorter outages. A broken 
 failure to reach the candidate within five minutes after upload fails the continuity check, even if
 the later release probes pass. Inspect the deploy job's continuity log for UTC timestamps and traces.
 
+The current client and both candidate probes import the same required startup and
+account recovery paths from `RefTestManagement.Ui/src/app/services/required-messages.ts`.
+An incomplete selection offers a manual retry before activation. A failed switch leaves
+the working language active. Only the previous revision uses the legacy minimum during cutover.
+
 Configure App Service warmup and health checks to require a successful readiness response. Verify
 the origin and public route independently. Never rewrite service paths to the SPA or cache errors.
 Before switching instances verify schema compatibility, shared data protection and worker isolation.

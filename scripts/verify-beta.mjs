@@ -1,6 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { createRequire } from 'node:module';
+
+// Node 26 can require erasable TypeScript without inferring the Angular package's module type.
+export const { hasMessages, requiredMessages } = createRequire(import.meta.url)(
+  '../RefTestManagement.Ui/src/app/services/required-messages.ts',
+);
 
 const origin = 'https://reftest-beta.referees-handballbelgium.be';
 const query = `query BetaReadiness {
@@ -100,7 +106,7 @@ export async function servingRevision(candidate, budget, request = fetch) {
   return probe(request, candidate, budget);
 }
 
-const essentialKeys = [
+const previousReleaseKeys = [
   'app.page_title', 'app.title', 'home.hero.title', 'home.hero.login', 'cookieBanner.accept',
   'ref_test.page_title', 'common.retry', 'home.authenticationCheckFailed.title',
   'home.authenticationCheckFailed.description',
@@ -168,14 +174,11 @@ async function probe(request, candidate, budget, expected) {
     });
 
     // A previous release can predate the language-switch error message.
-    const keys = isCandidate ? [...essentialKeys, 'app.language_failed', 'home.accessDenied'] : essentialKeys;
+    const keys = isCandidate ? requiredMessages : previousReleaseKeys;
     await Promise.all(['en', 'fr', 'nl', 'de'].map(async lang => {
       const path = '/i18n/' + lang + '.json';
       const catalog = await json(path);
-      for (const key of keys) {
-        const value = key.split('.').reduce((node, part) => node?.[part], catalog);
-        if (typeof value !== 'string' || !value.trim() || value === key) throw failure(path);
-      }
+      if (!hasMessages(catalog, keys)) throw failure(path);
     }));
     if (expected) {
       const response = await json('/graphql', JSON.stringify({ query }));
