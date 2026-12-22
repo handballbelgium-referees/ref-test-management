@@ -61,7 +61,7 @@ async function checkWidth(page, target) {
   await target.waitFor();
   await page.evaluate(() => document.fonts.ready);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-  assert.equal(overflow, 0, 'document overflow in CSS pixels');
+  assert.equal(overflow, 0, 'document overflow in CSS pixels at ' + page.viewportSize().width + 'px');
   assert.ok(await target.evaluate(el => el.scrollWidth <= el.clientWidth), 'text must fit its box');
 }
 
@@ -93,4 +93,36 @@ for (const locale of ['nl', 'de']) {
       await checkWidth(page, page.getByText(text.home.about.creation.description, { exact: true }));
     });
   }
+}
+
+for (const locale of ['en', 'nl', 'fr', 'de']) {
+  test(locale + ' footer keeps both policy links in view and keyboard accessible', async (t) => {
+    const page = await render(t, locale, '/');
+    const { footer } = JSON.parse(readFileSync(join(root, 'i18n', locale + '.json'), 'utf8'));
+    const region = page.getByRole('contentinfo');
+    const privacy = region.getByRole('link', { name: footer.privacy, exact: true });
+    const cookies = region.getByRole('link', { name: footer.cookies, exact: true });
+    assert.equal(await privacy.getAttribute('href'), '/privacy');
+    assert.equal(await cookies.getAttribute('href'), '/cookies');
+
+    // The old no-wrap rule passed at 320px and failed at intermediate phone widths.
+    for (const width of [360, 375, 390, 400, 403, 404, 414, 320, 358, 359, 639, 640, 1280]) {
+      await page.setViewportSize({ width, height: 606 });
+      await checkWidth(page, region);
+      const left = await privacy.boundingBox();
+      const right = await cookies.boundingBox();
+      for (const box of [left, right]) {
+        assert.ok(box && box.x >= 0 && box.x + box.width <= width, 'link outside ' + width + 'px');
+      }
+      assert.ok(
+        left.x + left.width <= right.x || left.y + left.height <= right.y,
+        'link hit areas must not overlap at ' + width + 'px',
+      );
+    }
+
+    await page.setViewportSize({ width: 360, height: 606 });
+    await privacy.focus();
+    await page.keyboard.press('Tab');
+    assert.ok(await cookies.evaluate(el => document.activeElement === el));
+  });
 }
