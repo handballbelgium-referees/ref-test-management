@@ -399,6 +399,8 @@
       "name": "Name",
       "email": "Email",
       "edit_participant": {
+        "conflict": "These details changed while you were editing. Cancel and reopen the form to see the latest details.",
+        "refresh_failed": "Could not refresh the details. Try again before saving.",
         "legacy_review": "The old link will stop working. Invitations of unknown origin are held for review. Check delivery history before requesting a new send.",
         "new_acceptance": "Changing the email address requires the recipient to accept the privacy notice again.",
         "resend": "Send a new link to the corrected address. The old link will stop working either way.",

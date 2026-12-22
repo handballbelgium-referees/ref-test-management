@@ -2,7 +2,9 @@ import {
   Component,
   computed,
   effect,
+  inject,
   input,
+  untracked,
   output,
   signal,
 } from '@angular/core';
@@ -14,6 +16,7 @@ import {
 } from '../../../../../../../../../graphql/generated';
 import { IsolatedBannerManager } from '../../../../../../../services/banner';
 import { Banner } from '../../../../../../../shared/components/banner/banner';
+import { RefTestDetailData } from '../../../../../services/ref-test-detail-data';
 import { Dialog } from '../../../../../../../shared/components/dialog/dialog';
 
 type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
@@ -63,35 +66,46 @@ export class UpdateDetailsDialog {
 
   protected readonly resend = signal(false);
   protected readonly changingAddress = computed(() => {
-    const test = this.initialData();
+    const test = this.detail.refTestData();
     return test?.status === 'PENDING' &&
       test.email.trim().toUpperCase() !== this.participantModel().email.trim().toUpperCase();
   });
+  protected readonly detail = inject(RefTestDetailData);
+  private original?: IParticipantData;
+  protected readonly conflict = signal(false);
   protected readonly canSave = computed(() => {
-    return this.participantForm().valid() && !this.loading();
+    return this.participantForm().valid() && !this.loading() && !this.detail.refreshing() &&
+      !this.detail.refreshFailed() && !this.conflict();
   });
 
   constructor() {
     effect(() => {
-      if (this.show()) this.resend.set(false);
-    });
-
-    effect(() => {
-      const refTest = this.initialData();
-      if (!refTest) return;
-      this.participantModel.set({
-        id: refTest.id,
-        firstName: refTest.firstName,
-        lastName: refTest.lastName,
-        email: refTest.email,
-      });
+      if (!this.show()) {
+        this.original = undefined;
+        return;
+      }
+      const record = this.detail.refTestData();
+      if (!record || record.id !== this.initialData()?.id || record.isAnonymized) {
+        this.cancel.emit();
+        return;
+      }
+      const { id, firstName, lastName, email } = record;
+      const before = this.original;
+      // The dialog operation holds its opening snapshot. Compare live values with
+      // the edit baseline, and never replace dirty controls on background reads.
+      if (before && untracked(() => this.participantForm().dirty())) {
+        this.conflict.set(firstName !== before.firstName || lastName !== before.lastName || email !== before.email);
+        return;
+      }
+      this.original = { id, firstName, lastName, email };
+      this.conflict.set(false);
+      this.resend.set(false);
+      this.participantForm().reset(this.original);
     });
   }
 
   protected onConfirm(): void {
-    if (this.participantForm().invalid()) {
-      return;
-    }
+    if (!this.canSave()) return;
 
     const data = this.participantModel();
 
@@ -100,7 +114,7 @@ export class UpdateDetailsDialog {
       firstName: data.firstName,
       lastName: data.lastName,
       email: data.email,
-      resendInvitation: this.changingAddress() && !!this.initialData()?.invitationSent && this.resend(),
+      resendInvitation: this.changingAddress() && !!this.detail.refTestData()?.invitationSent && this.resend(),
     });
   }
 }

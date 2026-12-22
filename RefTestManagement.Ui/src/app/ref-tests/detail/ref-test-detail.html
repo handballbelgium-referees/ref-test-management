@@ -98,6 +98,12 @@
       <p class="text-neutral-600">{{ 'ref_tests.detail.loading' | translate }}</p>
     </div>
   } @else if (refTestData()) {
+    @if (refreshFailed()) {
+      <p role="alert" class="mb-4">
+        {{ 'ref_tests.detail.edit_participant.refresh_failed' | translate }}
+        <button type="button" class="underline" (click)="retryRefresh()">{{ 'common.retry' | translate }}</button>
+      </p>
+    }
     <!-- Back Button and Actions -->
     <div class="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <button

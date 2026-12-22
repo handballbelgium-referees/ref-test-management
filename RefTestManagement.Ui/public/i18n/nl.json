@@ -399,6 +399,8 @@
       "name": "Naam",
       "email": "E-mail",
       "edit_participant": {
+        "conflict": "De gegevens zijn gewijzigd tijdens het bewerken. Annuleer en open het formulier opnieuw om de nieuwste gegevens te bekijken.",
+        "refresh_failed": "De gegevens konden niet worden vernieuwd. Probeer het opnieuw voordat je opslaat.",
         "legacy_review": "De oude link vervalt. Uitnodigingen van onbekende herkomst wachten op controle. Controleer de verzendgeschiedenis voordat je opnieuw verzendt.",
         "new_acceptance": "Na wijziging van het e-mailadres moet de ontvanger de privacyverklaring opnieuw aanvaarden.",
         "resend": "Stuur een nieuwe link naar het gecorrigeerde adres. De oude link vervalt sowieso.",

@@ -399,6 +399,8 @@
       "name": "Nom",
       "email": "E-mail",
       "edit_participant": {
+        "conflict": "Les données ont changé pendant la modification. Annulez puis rouvrez le formulaire pour voir les dernières données.",
+        "refresh_failed": "Impossible d’actualiser les données. Réessayez avant d’enregistrer.",
         "legacy_review": "Le lien précédent sera désactivé. Les invitations d’origine inconnue restent en attente de vérification. Vérifiez l’historique avant de demander un nouvel envoi.",
         "new_acceptance": "Après un changement d’adresse e-mail, le destinataire doit accepter à nouveau la déclaration de confidentialité.",
         "resend": "Envoyer un nouveau lien à l’adresse corrigée. L’ancien lien sera désactivé dans tous les cas.",

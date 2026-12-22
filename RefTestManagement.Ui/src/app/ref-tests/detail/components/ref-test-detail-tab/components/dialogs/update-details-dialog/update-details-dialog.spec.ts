@@ -2,6 +2,8 @@ import { TestBed } from '@angular/core/testing';
 import { provideTranslateService } from '@ngx-translate/core';
 import { afterEach, expect, it, vi } from 'vitest';
 import { IsolatedBannerManager } from '../../../../../../../services/banner';
+import { signal } from '@angular/core';
+import { RefTestDetailData } from '../../../../../services/ref-test-detail-data';
 import { UpdateDetailsDialog } from './update-details-dialog';
 
 afterEach(() => {
@@ -10,7 +12,13 @@ afterEach(() => {
 });
 
 it('offers a replacement only after changing a previously invited address', () => {
-  TestBed.configureTestingModule({ providers: [provideTranslateService()] });
+  const current = signal({
+    id: 'test', firstName: 'Test', lastName: 'Fixture',
+    status: 'PENDING', email: 'old@example.invalid', invitationSent: true,
+  });
+  TestBed.configureTestingModule({ providers: [provideTranslateService(), {
+    provide: RefTestDetailData, useValue: { refTestData: current, refreshing: () => false, refreshFailed: () => false },
+  }] });
   const fixture = TestBed.createComponent(UpdateDetailsDialog);
   const component = fixture.componentRef;
   component.setInput('initialData', {
@@ -33,8 +41,21 @@ it('offers a replacement only after changing a previously invited address', () =
   expect(root.textContent).toContain('edit_participant.new_acceptance');
   expect(root.textContent).toContain('edit_participant.legacy_review');
   root.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
+  current.set({ ...current() });
+  fixture.detectChanges();
+  expect(email.value).toBe('new@example.invalid');
+  expect(root.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked).toBe(true);
   fixture.componentInstance['onConfirm']();
   expect(emit).toHaveBeenCalledWith(expect.objectContaining({
     email: 'new@example.invalid', resendInvitation: true,
   }));
+  current.set({ ...current(), invitationSent: false });
+  fixture.detectChanges();
+  expect(root.querySelector('input[type=checkbox]')).toBeNull();
+  expect(email.value).toBe('new@example.invalid');
+  current.set({ ...current(), firstName: 'Changed' });
+  fixture.detectChanges();
+  fixture.componentInstance['onConfirm']();
+  expect(emit).toHaveBeenCalledTimes(1);
+  expect(root.textContent).toContain('edit_participant.conflict');
 });

@@ -78,7 +78,7 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
       const owner = state.subject === 'AlphaOrganizer';
       const node = {
         __typename: 'RefTest', id, title: null, name: owner ? 'Synthetic Record' : 'Other Record',
-        firstName: owner ? 'Synthetic' : 'Other', invitationSent: false, resultsSent: false,
+        firstName: owner ? (state.firstName ?? 'Synthetic') : 'Other', invitationSent: false, resultsSent: false,
         sendInvitationsAutomatically: false, sendResultsAutomatically: false, language: 'EN',
         scheduledAt: null, startedAt: null, completedAt: null, rejectionReason: null,
         questionScore: null, answerScore: null, questionTotal: null, answerTotal: null, percentage: null,
@@ -86,6 +86,11 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
         createdAt: '2026-01-01', numberOfQuestions: 2, maxTimeInMinutes: 30,
         delivery: { __typename: 'Delivery', invitation: null, result: null, ...state.delivery }, questions: [], selectedAnswerIds: [],
       };
+      if (op.operationName === 'UpdateRefTestDetails') {
+        state.firstName = op.variables.input.firstName;
+        const refTest = { ...node, firstName: state.firstName, name: state.firstName + ' Record' };
+        return route.fulfill({ json: { data: { updateRefTestDetails: { refTest, errors: [] } } } });
+      }
       const empty = { __typename: 'RefTestsConnection', edges: [], totalCount: 0, pageInfo: { __typename: 'PageInfo', hasNextPage: false, endCursor: null } };
       return route.fulfill({ json: { data: {
         enabledLanguages: ['en', 'fr', 'nl', 'de'], scoreConfiguration: { passingPercentage: 70 },
@@ -593,4 +598,92 @@ test('dialog falls back to its first control when the old one is disabled', asyn
   await transition(page, 'pageshow');
   await dialog.waitFor();
   assert.ok(await dialog.getByRole('button').first().evaluate(el => el === document.activeElement));
+});
+
+for (const mode of ['unchanged', 'conflict', 'temporary failure', 'removed']) {
+  test('detail edit on resume: ' + mode, { timeout: 25000 }, async t => {
+    const { page, state } = await open(t, '/ref-tests/' + id + '/details');
+    await page.locator('app-cookie-banner button').first().click();
+    const edit = page.locator('app-details-card button').first();
+    await edit.click();
+    const field = page.locator('#participantFirstName');
+    await field.fill('Draft');
+    await field.evaluate(input => input.setSelectionRange(1, 4));
+    const previous = await field.elementHandle();
+    const pending = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    t.after(() => pending.resolve());
+    let broken = mode === 'temporary failure';
+    await page.route('**/graphql', async route => {
+      if (route.request().postDataJSON().operationName === 'GetRefTestById') {
+        started.resolve();
+        await pending.promise;
+        if (broken) return route.fulfill({ status: 503, json: {} });
+        if (mode === 'removed') return route.fulfill({ json: { data: {
+          refTest: { __typename: 'RefTestNotFoundError', message: 'Unavailable' },
+        } } });
+      }
+      return route.fallback();
+    });
+    if (mode === 'conflict') state.firstName = 'Updated';
+    await transition(page, 'pagehide');
+    await transition(page, 'pageshow');
+    await started.promise;
+    await page.waitForTimeout(500);
+    assert.ok(await previous.evaluate(el => el.isConnected));
+    pending.resolve();
+    if (mode === 'removed') {
+      await page.waitForURL('**/ref-tests');
+      assert.equal(await field.count(), 0);
+    } else {
+      const dialog = page.getByRole('dialog');
+      const save = dialog.locator('button').last();
+      if (broken) {
+        const retry = dialog.getByRole('button', { name: 'Retry' });
+        await retry.waitFor({ timeout: 14000 });
+        assert.ok(await save.isDisabled());
+        broken = false;
+        await retry.click();
+      }
+      assert.equal(await field.inputValue(), 'Draft');
+      if (mode === 'conflict') {
+        await dialog.getByRole('alert').first().waitFor();
+        assert.ok(await save.isDisabled());
+        await page.keyboard.press('Escape');
+        await edit.click();
+        assert.equal(await field.inputValue(), 'Updated');
+        assert.equal(state.writes, 0);
+        await field.fill('Saved');
+        await save.click();
+        await field.waitFor({ state: 'detached' });
+        await edit.click();
+        assert.equal(await field.inputValue(), 'Saved');
+        assert.equal(state.writes, 1);
+        return;
+      } else {
+        await save.click({ trial: true });
+        if (mode === 'unchanged') {
+          assert.deepEqual(await previous.evaluate(el =>
+            [el === document.activeElement, el.selectionStart, el.selectionEnd]), [true, 1, 4]);
+        }
+      }
+    }
+    assert.equal(state.writes, 0);
+  });
+}
+
+test('leaving a detail stops its watch before another page resumes', async t => {
+  const { page, state } = await open(t, '/ref-tests/' + id + '/details');
+  await page.locator('app-cookie-banner button').first().click();
+  const back = JSON.parse(readFileSync(join(root, 'i18n/en.json'), 'utf8')).ref_tests.detail.back;
+  await page.getByRole('button', { name: back, exact: true }).click();
+  await page.waitForURL('**/ref-tests');
+  await page.waitForLoadState('networkidle');
+  const before = state.details;
+  await transition(page, 'pagehide');
+  await transition(page, 'pageshow');
+  await page.locator('app-organizer').waitFor();
+  await page.waitForLoadState('networkidle');
+  assert.equal(state.details, before);
+  assert.equal(state.writes, 0);
 });

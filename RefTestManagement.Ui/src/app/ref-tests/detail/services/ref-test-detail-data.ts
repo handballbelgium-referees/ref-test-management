@@ -2,7 +2,7 @@ import { computed, DestroyRef, inject, Service, Signal, signal } from '@angular/
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { Apollo, QueryRef } from 'apollo-angular';
-import { catchError, EMPTY, finalize, Observable, switchMap, tap } from 'rxjs';
+import { catchError, EMPTY, finalize, Observable, of, scan, switchMap, tap } from 'rxjs';
 import {
   ExtendRefTestTimeGQL,
   ExtendRefTestTimeInput,
@@ -34,6 +34,34 @@ import { QueueOutcome, deliveryOutstanding, queueOutcome } from '../../services/
 import { RefTestCacheUpdater } from '../../services/ref-test-cache-updater';
 
 type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
+
+interface DetailState {
+  record?: RefTest;
+  refreshing: boolean;
+  retry: boolean;
+}
+
+const initial: DetailState = { refreshing: false, retry: false };
+
+/** Retain a record only inside its own watch, and only through a transient refresh. */
+export function detailState(previous: DetailState, result: {
+  loading: boolean;
+  data?: GetRefTestByIdQuery;
+  error?: unknown;
+}): DetailState {
+  const record = result.data?.refTest;
+  if (record?.__typename === 'RefTestNotFoundError') return initial;
+  if (result.loading) return { ...previous, refreshing: true, retry: false };
+  if (result.error) {
+    const failure = result.error as { status?: number; statusCode?: number };
+    const status = failure.status ?? failure.statusCode;
+    if (previous.record && (status === 0 || status === 408 || status === 429 || (status && status >= 500))) {
+      return { ...previous, refreshing: false, retry: true };
+    }
+    return initial;
+  }
+  return record?.__typename === 'RefTest' ? { ...initial, record } : initial;
+}
 
 @Service()
 export class RefTestDetailData {
@@ -90,50 +118,53 @@ export class RefTestDetailData {
             }
           }),
           tap((result) => this._cacheUpdater.setDetailQueryLoading(id, result.loading)),
+          scan((state, result) => detailState(state, {
+            loading: result.loading,
+            error: result.error,
+            data: result.dataState === 'partial' ? undefined : result.data,
+          }), initial),
           finalize(() => {
             this._cacheUpdater.setDetailQueryLoading(id, false);
             this._cacheUpdater.replayPendingEvents();
           }),
         );
       }),
-      tap((result) => {
+      tap((state) => {
         this._cacheUpdater.replayPendingEvents();
-        if (result.data?.refTest?.__typename === 'RefTest') {
-          return;
-        }
-        if (result.data?.refTest?.__typename === 'RefTestNotFoundError') {
-          throw new Error('Ref Test not found');
-        }
+        if (!state.refreshing && !state.record) void this._router.navigate(['/ref-tests']);
       }),
       catchError(() => {
-        this._router.navigate(['/ref-tests']);
-        return EMPTY;
+        void this._router.navigate(['/ref-tests']);
+        return of(initial);
       }),
     ),
-    { initialValue: null },
+    { initialValue: initial },
   );
 
-  // A fresh organizer view has no result until its component-scoped query starts.
-  readonly loading = computed(() => this._queryResult()?.loading ?? true);
+  // A new route must not inherit the previous watch while toObservable switches IDs.
+  readonly loading = computed(() => this._queryResult().record?.id !== this._refTestId());
   readonly refTestData = computed(() => {
-    const refTest = this._queryResult()?.data?.refTest;
-    if (!this.loading() && refTest?.__typename !== 'RefTest') {
-      throw new Error('Ref Test not found');
-    }
-    return refTest as RefTest;
+    const record = this._queryResult().record;
+    return (record?.id === this._refTestId() ? record : undefined) as RefTest;
   });
-
-  /* ------------------------------------------------------------------------ */
-  /* Setters                                                                 */
-  /* ------------------------------------------------------------------------ */
+  readonly refreshing = computed(() => this._queryResult().refreshing);
+  readonly refreshFailed = computed(() => this._queryResult().retry);
 
   constructor() {
     inject(OrganizerSession).suspensionChanges.pipe(takeUntilDestroyed()).subscribe(paused => {
       if (paused) this._queryRef?.stopPolling();
-      else void this._queryRef?.refetch().catch(error =>
-        this._errorReporter.report('ref-test-detail.resume', error));
+      else this.refresh();
     });
   }
+
+  refresh(): void {
+    void this._queryRef?.refetch().catch(error =>
+      this._errorReporter.report('ref-test-detail.resume', error));
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* Setters                                                                 */
+  /* ------------------------------------------------------------------------ */
 
   setRefTestId(id: string): void {
     this._refTestId.set(id);
