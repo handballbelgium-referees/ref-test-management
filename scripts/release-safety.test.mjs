@@ -337,9 +337,11 @@ test('beta verifies the deployed candidate from a read-only job', () => {
 });
 
 const shell = '<app-root></app-root><script src="main-fixture.js" type="module"></script>';
+const localeFiles = Object.fromEntries(['en', 'nl', 'fr', 'de'].map(code => [code, 'chunk-' + code + '.js']));
 const candidate = {
+  locales: localeFiles,
   revision: 'a'.repeat(40), indexHash: digest(shell), main: 'main-fixture.js', home: 'chunk-home.js',
-  files: ['main-fixture.js', 'chunk-home.js', 'chunk-shared.js'].map(name => ({ name, hash: digest('bootstrap()') })),
+  files: ['main-fixture.js', 'chunk-home.js', 'chunk-shared.js', ...Object.values(localeFiles)].map(name => ({ name, hash: digest('bootstrap()') })),
 };
 const previous = { revision: 'b'.repeat(40), indexHash: 'old-index' };
 function asset(path) {
@@ -388,7 +390,7 @@ test('beta rejects stale builds, missing dependencies and null HTTP 200 configur
     }
   }
   await probe({});
-  for (const path of ['/chunk-home.js', '/chunk-shared.js']) {
+  for (const path of ['/chunk-home.js', '/chunk-shared.js', ...Object.values(localeFiles).map(name => '/' + name)]) {
     for (const fault of brokenScripts()) await assert.rejects(probe({ [path]: fault }), /chunk-/);
   }
   const changes = {
@@ -591,7 +593,7 @@ test('public cutover probe rejects broken auth, scripts and every catalog even o
       else await assert.rejects(result, /i18n/);
     }
     assert.equal((await run()).revision, revision);
-    for (const path of ['/chunk-home.js', '/chunk-shared.js']) {
+    for (const path of ['/chunk-home.js', '/chunk-shared.js', ...Object.values(localeFiles).map(name => '/' + name)]) {
       if (revision === previous.revision) await run(path, new Response(null, { status: 503 }));
       else for (const fault of brokenScripts()) await assert.rejects(run(path, fault), /chunk-/);
     }

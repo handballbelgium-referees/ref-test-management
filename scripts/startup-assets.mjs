@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+// Angular awaits all four beta locale imports before bootstrapping, even on an English page.
+export const startupLocales = Object.freeze(['en', 'nl', 'fr', 'de']);
 const mainName = /^main[-.][\w-]+\.js$/;
 const chunkName = /^chunk[-.][\w-]+\.js$/;
 const hash = /^[a-f0-9]{64}$/;
@@ -17,7 +19,7 @@ export function mainScript(html) {
 
 // Trust only the build job output, never a list of URLs supplied by a live server.
 export function candidateFromEnv({ VALIDATED_SHA, INDEX_SHA256, STARTUP_ASSETS }) {
-  requireValid(typeof STARTUP_ASSETS === 'string' && STARTUP_ASSETS.length <= 16384);
+  requireValid(typeof STARTUP_ASSETS === 'string' && Buffer.byteLength(STARTUP_ASSETS) <= 16384);
   let candidate;
   try {
     candidate = JSON.parse(STARTUP_ASSETS);
@@ -36,7 +38,9 @@ export function candidateFromEnv({ VALIDATED_SHA, INDEX_SHA256, STARTUP_ASSETS }
       typeof item.hash === 'string' && hash.test(item.hash));
     names.add(item.name);
   }
-  requireValid(names.has(candidate.main) && names.has(candidate.home));
+  requireValid(candidate.locales && Object.keys(candidate.locales).length === startupLocales.length);
+  const roots = [candidate.main, candidate.home, ...startupLocales.map(code => candidate.locales[code])];
+  requireValid(new Set(roots).size === roots.length && roots.every(name => names.has(name)));
   return candidate;
 }
 
@@ -56,7 +60,9 @@ export function buildManifest(revision, { outputs }, read, published) {
   const index = verifiedBytes('index.html');
   requireValid(mainName.test(main) && chunkName.test(home) && mainScript(index.toString()) === main);
   const indexHash = digest(index);
-  const names = new Set([main, home]);
+  const locales = Object.fromEntries(startupLocales.map(code =>
+    [code, select('node_modules/@angular/common/locales/' + code + '.js')]));
+  const names = new Set([main, home, ...Object.values(locales)]);
   const files = [];
   // Set iteration includes newly discovered dependencies and terminates on cycles.
   for (const name of names) {
@@ -71,7 +77,7 @@ export function buildManifest(revision, { outputs }, read, published) {
       names.add(entry.path);
     }
   }
-  const manifest = { revision, indexHash, main, home, files };
+  const manifest = { revision, indexHash, main, home, locales, files };
   return candidateFromEnv({ VALIDATED_SHA: revision, INDEX_SHA256: indexHash, STARTUP_ASSETS: JSON.stringify(manifest) });
 }
 

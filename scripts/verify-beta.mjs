@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createRequire } from 'node:module';
-import { candidateFromEnv, digest, mainScript } from './startup-assets.mjs';
+import { candidateFromEnv, digest, mainScript, startupLocales } from './startup-assets.mjs';
 
 // Node 26 can require erasable TypeScript without inferring the Angular package's module type.
 export const { hasMessages, requiredMessages } = createRequire(import.meta.url)(
@@ -22,8 +22,8 @@ function validDate(date) {
 
 const rules = {
   identityProvider: value => ['Keycloak', 'Auth0'].includes(value),
-  enabledLanguages: values => Array.isArray(values) && values.length === 4 &&
-    ['en', 'fr', 'de', 'nl'].every(lang => values.includes(lang)),
+  enabledLanguages: values => Array.isArray(values) && values.length === startupLocales.length &&
+    startupLocales.every(lang => values.includes(lang)),
   resultsEmailDelayMinutes: value => Number.isSafeInteger(value) && value >= 0,
   passingPercentage: value => Number.isFinite(value) && value >= 0 && value <= 100,
   retentionYears: value => Number.isInteger(value) && value >= 1 && value <= 3,
@@ -185,7 +185,7 @@ async function probe(request, candidate, budget, expected) {
 
     // A previous release can predate the language-switch error message.
     const keys = isCandidate ? requiredMessages : previousReleaseKeys;
-    await Promise.all(['en', 'fr', 'nl', 'de'].map(async lang => {
+    await Promise.all(startupLocales.map(async lang => {
       const path = '/i18n/' + lang + '.json';
       const catalog = await json(path);
       if (!hasMessages(catalog, keys)) throw failure(path);
