@@ -8,6 +8,44 @@ import nl from '../../../../../public/i18n/nl.json';
 import { MailStatus } from './mail-status';
 
 describe('MailStatus', () => {
+  it('keeps focus and hover independent and dismisses a mouse-only hint with Escape', () => {
+    TestBed.configureTestingModule({ providers: [provideTranslateService()] });
+    const fixture = TestBed.createComponent(MailStatus);
+    const host: HTMLElement = fixture.nativeElement;
+    fixture.componentRef.setInput('kind', 'invitation');
+    fixture.componentRef.setInput('sent', true);
+    fixture.detectChanges();
+    const button = host.querySelector('button')!;
+    const pointer = (type: string) => host.dispatchEvent(new PointerEvent(type, { pointerType: 'mouse' }));
+    function visible() {
+      fixture.detectChanges();
+      return !!host.querySelector('span');
+    }
+    const escape = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    pointer('pointerenter');
+    expect(visible()).toBe(true);
+    expect(document.activeElement).not.toBe(button);
+    expect(escape()).toBe(false);
+    expect(visible()).toBe(false);
+    pointer('pointerleave');
+    pointer('pointerenter');
+    button.focus();
+    pointer('pointerleave');
+    expect(visible()).toBe(true);
+    pointer('pointerenter');
+    button.blur();
+    expect(visible()).toBe(true);
+    pointer('pointerleave');
+    expect(visible()).toBe(false);
+    button.click();
+    expect(visible()).toBe(true);
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    expect(visible()).toBe(false);
+    button.click();
+    fixture.destroy();
+    expect(escape()).toBe(true);
+  });
+
   for (const [locale, copy] of Object.entries({ en, nl, fr, de })) {
     for (const kind of ['invitation', 'result'] as const) {
       it(locale + ' updates the ' + kind + ' icon and accessible name without exposing raw state', () => {

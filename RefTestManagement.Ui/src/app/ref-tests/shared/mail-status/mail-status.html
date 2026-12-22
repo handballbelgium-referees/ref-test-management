@@ -4,11 +4,8 @@
   class="inline-flex size-6 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-primary-700"
   [attr.aria-label]="label"
   (click)="showHint($event)"
-  (mouseenter)="hint.set(true)"
-  (mouseleave)="hint.set(false)"
-  (focus)="hint.set(true)"
-  (blur)="hint.set(false)"
-  (keydown.escape)="hint.set(false)"
+  (focus)="focusChanged(true)"
+  (blur)="focusChanged(false)"
 >
   @if (state() === 'sent') {
     <svg aria-hidden="true" class="size-5 text-success-600" fill="currentColor" viewBox="0 0 20 20">
@@ -53,6 +50,6 @@
 @if (hint()) {
   <span
     aria-hidden="true"
-    class="pointer-events-none absolute bottom-full left-1/2 z-20 w-max max-w-32 -translate-x-1/2 rounded bg-neutral-900 px-2 py-1 text-center text-xs whitespace-normal text-white"
+    class="absolute bottom-full left-1/2 z-20 w-max max-w-32 -translate-x-1/2 rounded bg-neutral-900 px-2 py-1 text-center text-xs whitespace-normal text-white"
   >{{ label }}</span>
 }

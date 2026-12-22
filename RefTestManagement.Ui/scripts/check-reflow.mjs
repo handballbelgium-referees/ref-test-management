@@ -51,6 +51,7 @@ async function render(t, locale, path) {
         return route.fulfill({ json: { data: {
           identityProvider: 'Keycloak',
           scoreConfiguration: { passingPercentage: 70 },
+          refTest: { ...node, selectedAnswerIds: [], questions: [], anonymizedAt: null },
           refTests: {
             edges: [{ cursor: 'one', node }], totalCount: 1,
             pageInfo: { hasNextPage: false, endCursor: 'one' },
@@ -142,6 +143,53 @@ for (const locale of ['en', 'nl', 'fr', 'de']) {
         await page.keyboard.press('Escape');
         await hint.waitFor({ state: 'hidden' });
         assert.equal(new URL(page.url()).pathname, '/ref-tests');
+      }
+    }
+  });
+
+  test(locale + ' pointer and keyboard can inspect mail hints in rows, cards and details', async (t) => {
+    const text = JSON.parse(readFileSync(join(root, 'i18n', locale + '.json'), 'utf8'));
+    for (const path of ['/ref-tests', '/ref-tests/one/details']) {
+      const page = await render(t, locale, path);
+      await page.locator('app-cookie-banner button').click();
+      for (const width of [1440, 720, 320]) {
+        await page.setViewportSize({ width, height: 850 });
+        const area = page.locator(path.endsWith('details') ? 'app-status-info-card:visible' :
+          width === 1440 ? 'tr[app-ref-test-table-row]:visible' : 'app-ref-test-mobile-card:visible, tr[app-ref-test-table-row]:visible');
+        const label = text.mail_status.result.resending;
+        const icon = area.getByRole('button', { name: label, exact: true });
+        const hint = area.getByText(label, { exact: true });
+        await page.mouse.move(1, 1);
+        await icon.hover();
+        await hint.waitFor();
+        assert.equal(await icon.evaluate(el => el === document.activeElement), false);
+        await page.keyboard.press('Escape');
+        await hint.waitFor({ state: 'hidden' });
+        await page.mouse.move(1, 1);
+        await icon.hover();
+        await hint.waitFor();
+        const box = await hint.boundingBox();
+        assert.ok(box && box.x >= 0 && box.x + box.width <= width);
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 8 });
+        assert.ok(await hint.isVisible());
+        await hint.click();
+        await icon.hover();
+        assert.ok(await hint.isVisible());
+        await page.mouse.move(1, 1);
+        await hint.waitFor({ state: 'hidden' });
+        await icon.focus();
+        await hint.waitFor();
+        await icon.hover();
+        await page.mouse.move(1, 1);
+        assert.ok(await hint.isVisible());
+        await page.keyboard.press('Escape');
+        await hint.waitFor({ state: 'hidden' });
+        assert.ok(await icon.evaluate(el => el === document.activeElement));
+        await page.keyboard.press('Space');
+        await hint.waitFor();
+        await page.keyboard.press('Tab');
+        await hint.waitFor({ state: 'hidden' });
+        assert.equal(new URL(page.url()).pathname, path);
       }
     }
   });
