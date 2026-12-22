@@ -29,6 +29,7 @@ import { Permissions } from '../../../auth/models/permissions';
 import { PermissionsService } from '../../../auth/services/permissions';
 import { ErrorReporter } from '../../../services/error-reporter';
 import { MutationCallbacks, runMutation } from '../../../shared/utils/apollo-utils';
+import { QueueOutcome, deliveryOutstanding, queueOutcome } from '../../services/ref-test-data';
 import { RefTestCacheUpdater } from '../../services/ref-test-cache-updater';
 
 type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
@@ -79,6 +80,14 @@ export class RefTestDetailData {
         this._queryRef = ref;
         this._cacheUpdater.setDetailQueryLoading(id, ref.getCurrentResult().loading);
         return ref.valueChanges.pipe(
+          tap(({ loading, data }) => {
+            if (loading) return;
+            if (data?.refTest?.__typename === 'RefTest' && deliveryOutstanding(data.refTest.delivery)) {
+              ref.startPolling(10000);
+            } else {
+              ref.stopPolling?.();
+            }
+          }),
           tap((result) => this._cacheUpdater.setDetailQueryLoading(id, result.loading)),
           finalize(() => {
             this._cacheUpdater.setDetailQueryLoading(id, false);
@@ -126,25 +135,25 @@ export class RefTestDetailData {
 
   sendInvitations(
     destroyRef: DestroyRef,
-    callbacks: MutationCallbacks<string[]> = {},
+    callbacks: MutationCallbacks<QueueOutcome> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     return runMutation(
-      this._sendInvitationsGQL.mutate({ variables: { input: { ids: [this._refTestId()] } } }),
+      this._sendInvitationsGQL.mutate({ refetchQueries: ['GetRefTests', 'GetRefTestById'], variables: { input: { ids: [this._refTestId()] } } }),
       destroyRef,
       callbacks,
-      (r) => r.data?.sendInvitations?.sendInvitationsResult?.sentRefTests.map((s) => s.id) ?? [],
+      (r) => queueOutcome(r.data?.sendInvitations?.sendInvitationsResult),
     );
   }
 
   sendResults(
     destroyRef: DestroyRef,
-    callbacks: MutationCallbacks<string[]> = {},
+    callbacks: MutationCallbacks<QueueOutcome> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     return runMutation(
-      this._sendResultsGQL.mutate({ variables: { input: { ids: [this._refTestId()] } } }),
+      this._sendResultsGQL.mutate({ refetchQueries: ['GetRefTests', 'GetRefTestById'], variables: { input: { ids: [this._refTestId()] } } }),
       destroyRef,
       callbacks,
-      (r) => r.data?.sendResults?.sendResultsResult?.sentRefTests.map((s) => s.id) ?? [],
+      (r) => queueOutcome(r.data?.sendResults?.sendResultsResult),
     );
   }
 
@@ -219,14 +228,16 @@ export class RefTestDetailData {
             firstName: input.firstName,
             lastName: input.lastName,
             email: input.email,
+            resendInvitation: input.resendInvitation,
           },
         },
       }),
       destroyRef,
       callbacks,
       (r) => {
-        const res = r.data?.updateRefTestDetails.refTest;
-        return res;
+        if (!r.data?.updateRefTestDetails?.refTest) throw new Error('updateRefTestDetails failed');
+        // A recipient correction can revoke the previous invitation.
+        void this._queryRef?.refetch();
       },
     );
   }
@@ -241,8 +252,7 @@ export class RefTestDetailData {
       destroyRef,
       callbacks,
       (r) => {
-        const res = r.data?.updateRefTestConfiguration.refTest;
-        return res;
+        if (!r.data?.updateRefTestConfiguration?.refTest) throw new Error('updateRefTestConfiguration failed');
       },
     );
   }
@@ -257,8 +267,8 @@ export class RefTestDetailData {
       destroyRef,
       callbacks,
       (r) => {
-        const res = r.data?.updateRefTestNotificationSettings.refTest;
-        return res;
+        if (!r.data?.updateRefTestNotificationSettings?.refTest) throw new Error('Change rejected');
+        void this._queryRef?.refetch();
       },
     );
   }
@@ -289,8 +299,8 @@ export class RefTestDetailData {
       destroyRef,
       callbacks,
       (r) => {
-        const res = r.data?.regenerateRefTestToken.refTest;
-        return res;
+        if (!r.data?.regenerateRefTestToken?.refTest) throw new Error('Change rejected');
+        void this._queryRef?.refetch();
       },
     );
   }

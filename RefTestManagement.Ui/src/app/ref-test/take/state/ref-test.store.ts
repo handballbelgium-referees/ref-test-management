@@ -36,6 +36,7 @@ export class RefTestStore {
   readonly maxTimeInMinutes = signal(60);
   readonly timeRemainingSeconds = signal(0);
 
+  readonly saveStatus = signal<'saved' | 'saving' | 'unsaved'>('saved');
   readonly completed = signal(false);
   readonly result = signal<RefTestResult | null>(null);
   readonly sendResultsAutomatically = signal<boolean>(false);
@@ -157,24 +158,23 @@ export class RefTestStore {
     }
   }
 
-  setTimer(start: Date, maxMinutes: number): void {
+  readonly timingUncertain = signal(false);
+  private _deadline = 0;
+
+  setTimer(start: Date, maxMinutes: number, serverNow = start.getTime(),
+           deadline = start.getTime() + maxMinutes * 60000, requestMs = 0): void {
     this.startTime.set(start);
     this.maxTimeInMinutes.set(maxMinutes);
-    this.updateRemainingTime();
-  }
-
-  extendTime(newMinutes: number): void {
-    this.maxTimeInMinutes.set(newMinutes);
+    // Only the difference between server timestamps is meaningful on this device.
+    const transit = Math.min(Math.max(0, requestMs / 2), 1000);
+    this._deadline = performance.now() + (deadline - serverNow) - transit;
+    this.timingUncertain.set(false);
     this.updateRemainingTime();
   }
 
   updateRemainingTime(): void {
-    const start = this.startTime();
-    if (!start) return;
-
-    const elapsed = Math.floor((Date.now() - start.getTime()) / 1000);
-    const total = this.maxTimeInMinutes() * 60;
-    this.timeRemainingSeconds.set(Math.max(0, total - elapsed));
+    if (!this.startTime() || this.completed()) return;
+    this.timeRemainingSeconds.set(Math.max(0, Math.ceil((this._deadline - performance.now()) / 1000)));
   }
 
   complete(result: RefTestResult): void {
@@ -223,6 +223,7 @@ export class RefTestStore {
     this.visitedQuestions.set(new Set());
     this.currentQuestionIndex.set(0);
     this.completed.set(false);
+    this.saveStatus.set('saved');
     this.result.set(null);
     this.autoSubmitAttempted.set(false);
     this.showLeaveDialog.set(false);
@@ -233,6 +234,7 @@ export class RefTestStore {
     this.withdrawError.set(false);
     this.withdrawalQueued.set(false);
     this.startTime.set(null);
+    this.timingUncertain.set(false);
     this.maxTimeInMinutes.set(60);
     this.timeRemainingSeconds.set(0);
     this.token.set('');

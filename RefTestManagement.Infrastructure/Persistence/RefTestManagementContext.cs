@@ -15,6 +15,7 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
     public DbSet<RefTest> RefTests { get; set; } = null!;
     public DbSet<RefTestTitle> RefTestTitles { get; set; } = null!;
     public DbSet<Job> Jobs { get; set; } = null!;
+    public DbSet<OperationReceipt> OperationReceipts => Set<OperationReceipt>();
     public DbSet<PersonalDataExportRequest> PersonalDataExportRequests { get; set; } = null!;
     public DbSet<PrivacyWithdrawalChallenge> PrivacyWithdrawalChallenges { get; set; } = null!;
     public DbSet<PrivacyWithdrawalBatch> PrivacyWithdrawalBatches { get; set; } = null!;
@@ -27,6 +28,7 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
         modelBuilder.ApplyConfiguration(new RefTestTitleConfiguration());
         modelBuilder.ApplyConfiguration(new RefTestConfiguration());
         modelBuilder.ApplyConfiguration(new JobConfiguration());
+        modelBuilder.ApplyConfiguration(new OperationReceiptConfiguration());
         modelBuilder.ApplyConfiguration(new PersonalDataExportRequestConfiguration());
         modelBuilder.ApplyConfiguration(new PrivacyWithdrawalChallengeConfiguration());
         modelBuilder.ApplyConfiguration(new PrivacyWithdrawalBatchConfiguration());

@@ -2,6 +2,10 @@ using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.DataProtection;
+using Handball.Belgium.RefTestManagement.Infrastructure.Privacy;
+using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
+using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Lifecycle;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
 
@@ -15,6 +19,37 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 /// </remarks>
 public class ConcurrencyTokenTests
 {
+    [Fact]
+    public async Task DelayedProgressCannotReplaceAnAcknowledgedSnapshot()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        var id = await SeedRefTestAsync(db, ct);
+        await using var seed = db.CreateContext();
+        var test = await seed.RefTests.SingleAsync(t => t.Id == id, ct);
+        test.AcceptPrivacyNotice("v1");
+        test.Start("v1");
+        await seed.SaveChangesAsync(ct);
+        var sessions = new RefTestSessionTokenService(new EphemeralDataProtectionProvider(), TimeProvider.System);
+        var token = sessions.Create(test);
+        var initial = test.ProgressRevision();
+        async Task<ParticipantRefTestDto> Save(string? version, string answer)
+        {
+            await using var context = db.CreateContext();
+            return await RefTestLifecycleMutations.SaveRefTestProgressAsync(
+                new(token, 0, [answer], "en", version), context, sessions, ct);
+        }
+        var ack = await Save(initial, "one");
+        Assert.NotEqual(initial, ack.ProgressRevision);
+        await Assert.ThrowsAsync<RefTestValidationException>(() => Save(initial, "old"));
+        await Assert.ThrowsAsync<RefTestValidationException>(() => Save(null, "old"));
+        await seed.Entry(test).ReloadAsync(ct);
+        Assert.Equal(["one"], test.SelectedAnswerIds);
+        Assert.Equal("en", test.Language);
+        Assert.Equal(0, test.CurrentQuestionIndex);
+        Assert.Equal(["two"], (await Save(ack.ProgressRevision, "two")).SelectedAnswerIds);
+    }
+
     [Fact]
     public async Task Saving_a_ref_test_from_a_stale_read_is_rejected()
     {
@@ -155,7 +190,7 @@ public class ConcurrencyTokenTests
             "Ada",
             "Lovelace",
             "ada@example.com",
-            numberOfQuestions: 10,
+            numberOfQuestions: 1,
             maxTimeInMinutes: 30,
             questionIds: ["q1"],
             sendInvitationAutomatically: true,

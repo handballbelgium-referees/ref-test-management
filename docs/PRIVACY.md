@@ -196,3 +196,13 @@ For controller-owned operational evidence that sits outside application source c
 - [GDPR Record of Processing Activities (RoPA)](./GDPR-ROPA.md)
 - [GDPR Legal Basis Record](./GDPR-LEGAL-BASIS-RECORD.md)
 - [GDPR DSAR Operating Procedure](./GDPR-DSAR-PROCEDURE.md)
+
+### Short-lived operation receipts
+
+The API stores digests of the actor-scoped operation key and request, plus
+record identifiers, failed item positions or aggregate outcomes for replay.
+It does not store raw headers, request bodies, addresses, answers or links
+in these receipts. Restrict access as pseudonymous operational data. The
+worker sweeps hourly after the 24-hour validity period and a one-hour buffer.
+The browser keeps only an input digest and a random, timestamped identifier
+in page memory for unconfirmed operations. Do not log these headers.

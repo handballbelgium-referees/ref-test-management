@@ -52,24 +52,25 @@ public static partial class RefTestLifecycleMutations
             throw new RefTestNotFoundException();
 
         if (refTest.Status == RefTestStatus.InProgress)
-            return refTest.ToParticipantDto();
+            return refTest.ToParticipantDto((timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime);
 
-        if (refTest.IsExpired(configuration.ExpirationIfNotStarted, timeProvider?.GetUtcNow().UtcDateTime))
+        var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        if (refTest.IsExpired(configuration.ExpirationIfNotStarted, now))
         {
-            refTest.Expire(timeProvider?.GetUtcNow().UtcDateTime);
+            refTest.Expire(now);
             await context.SaveChangesWithRetryAsync(cancellationToken);
             
             // Publish subscription event
             await subscriptionService.PublishRefTestExpiredAsync(
                 refTest.Id,
                 refTest.Status,
-                DateTime.UtcNow,
+                now,
                 cancellationToken);
             
             throw new RefTestExpiredException();
         }
 
-        refTest.Start(privacyConfiguration.NoticeVersion, timeProvider?.GetUtcNow().UtcDateTime);
+        refTest.Start(privacyConfiguration.NoticeVersion, now);
         await context.SaveChangesWithRetryAsync(cancellationToken);
         
         // Publish subscription event
@@ -79,7 +80,7 @@ public static partial class RefTestLifecycleMutations
             refTest.StartedAt!.Value,
             cancellationToken);
 
-        return refTest.ToParticipantDto();
+        return refTest.ToParticipantDto((timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime);
     }
 
     /// <summary>
@@ -191,6 +192,9 @@ public static partial class RefTestLifecycleMutations
 
         if (refTest.Status != RefTestStatus.InProgress)
             throw new InvalidRefTestStatusException(refTest.Status, RefTestStatus.InProgress);
+
+        if (!string.Equals(input.ExpectedRevision, refTest.ProgressRevision(), StringComparison.Ordinal))
+            throw new RefTestValidationException("Progress changed. Refresh before saving again.");
 
         var currentQuestionIndex = ParticipantInput.QuestionIndex(input.CurrentQuestionIndex, refTest);
 

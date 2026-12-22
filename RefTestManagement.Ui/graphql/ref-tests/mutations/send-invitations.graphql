@@ -2,20 +2,12 @@ mutation SendRefTestInvitations($input: SendInvitationsInput!) {
   sendInvitations(input: $input) {
     sendInvitationsResult {
       totalRequested
-      successfullySent
+      queuedCount
+      queuedIds
       failed
-      sentRefTests {
-        id
-        invitationSent
-      }
       errors {
-        refTestId
-        user {
-          firstName
-          lastName
-          email
-        }
-        errorMessage
+        rejectedId
+        code
       }
     }
   }

@@ -656,3 +656,33 @@ either required App credential is missing, and there is no personal-access-token
 
 Do not create a `GH_PAT` repository secret or a personal access token for releases. Preserve the App's least-privilege permissions and keep the
 workflow action references SHA-pinned.
+
+### Pending test window
+
+Use the same RefTestExpirationConfiguration:ExpirationIfNotStarted on API and
+worker. The pending period starts at the later of activation (creation or
+approval) and scheduled opening, in UTC. A seven-day period opening on day
+10 expires at the same time on day 17. Starting at the opening is allowed,
+starting at expiry is not. Soft reset retains creation time, hard reset and
+revival refresh it. Review already expired future schedules with organizers
+before any revival. Existing scores and terminal states are not rewritten.
+
+### Mutation replay
+
+Forward the Idempotency-Key HTTP header unchanged on /graphql. Creation,
+extension, invitation, result and report mutations accept a key consisting of
+13 Unix millisecond digits, a dot and a new UUID per confirmed action. The
+client reuses the key for an identical uncertain submission in the same page.
+Never reuse the key for an intentional second send. Check current status before
+retry after reload. Older clients without the header retain legacy behavior.
+Keys older than 24 hours or more than five minutes ahead are rejected.
+Deploy the AddOperationReceipts migration and API before the new client.
+A concurrent database conflict can require repeating the same keyed request
+after the first commit. A retry returns the prior outcome with current entity
+data, subject to current authorization. Mail batches resume by target.
+
+### Scheduled mail and changes to automation
+
+Drain old consumers before upgrading. Inventory pending and processing invitation and result jobs by ID and origin without copying payloads. New payloads record automatic or manual origin. Result jobs also carry the completion timestamp. Review untagged jobs before changing settings. An unidentifiable completion or a legacy job conflicting with disabled automation is held as a failed job for review. Check provider acceptance before authorizing a replacement.
+
+Turning automation off cancels outstanding automatic work. Explicit requests survive unless the recipient, token, consent or attempt changes. Enabling automation uses the original opening time or completion plus the configured delay. Both mail types share the dispatch reservation described in DEPLOYMENT.md. A provider handoff with an uncertain outcome requires reconciliation before editing or retrying.

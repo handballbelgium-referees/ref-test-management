@@ -1,10 +1,13 @@
+import { HttpHeaders } from '@angular/common/http';
+import { firstValueFrom, of, throwError } from 'rxjs';
+import { operationIdLink } from './ref-tests/services/operation-id';
 import { FactoryProvider, LOCALE_ID } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ApolloClient, ApolloLink, InMemoryCache } from '@apollo/client';
 import { parse } from 'graphql';
 import { createClient } from 'graphql-sse';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { appConfig, createSseLink } from './app.config';
+import { appConfig, createSseLink, mayRetry } from './app.config';
 import { LanguageConfig } from './services/language-config';
 
 const subscriptionOperations = [
@@ -322,4 +325,40 @@ describe('shared GraphQL SSE link', () => {
 
     expect(transport.activeConnections).toBe(0);
   });
+});
+
+describe('operation retry policy', () => {
+  it('only retries safe reads and the idempotent start operation', () => {
+    for (const name of ['CreateRefTests', 'ExtendRefTestTime', 'SendRefTestInvitations', 'SendRefTestResults', 'sendReport', 'CompleteRefTest', 'SaveRefTestProgress', 'StartRefTest']) {
+      const operation = { operationName: name, query: parse('mutation ' + name + ' { example }') };
+      expect(mayRetry(1, operation)).toBe(name === 'StartRefTest');
+    }
+    const query = parse('query Read { example }');
+    expect(mayRetry(1, { operationName: 'Read', query })).toBe(true);
+    expect(mayRetry(4, { operationName: 'Read', query })).toBe(false);
+    expect(mayRetry(1, { operationName: 'GetRefTestByToken', query })).toBe(false);
+  });
+});
+
+it('reuses the operation key after response loss and rotates after confirmation', async () => {
+  const keys: string[] = [];
+  const warn = vi.fn();
+  const transport = new ApolloLink((op) => {
+    const headers = op.getContext().headers;
+    if (!(headers instanceof HttpHeaders)) throw new Error('Missing headers');
+    keys.push(headers.get('Idempotency-Key') ?? '');
+    return keys.length === 1 ? throwError(() => new Error('lost')) : of({ data: { ok: true } });
+  });
+  const link = ApolloLink.from([operationIdLink(warn), transport]);
+  const client = new ApolloClient({ link, cache: new InMemoryCache() });
+  const send = () => firstValueFrom(ApolloLink.execute(link, {
+    query: parse('mutation ExtendRefTestTime { ok }'),
+  }, { client }));
+  await expect(send()).rejects.toThrow('lost');
+  expect(warn).toHaveBeenCalledOnce();
+  await send();
+  await send();
+  expect(keys[0]).toHaveLength(50);
+  expect(keys[1]).toBe(keys[0]);
+  expect(keys[2]).not.toBe(keys[1]);
 });

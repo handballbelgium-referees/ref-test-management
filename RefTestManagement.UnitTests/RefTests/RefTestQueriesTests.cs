@@ -31,7 +31,7 @@ public sealed class RefTestQueriesTests
             "Ada",
             "Lovelace",
             "ada@example.org",
-            numberOfQuestions: 10,
+            numberOfQuestions: 2,
             maxTimeInMinutes: 30,
             questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false,

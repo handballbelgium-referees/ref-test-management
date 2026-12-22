@@ -1,12 +1,14 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
+using Microsoft.EntityFrameworkCore;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Update;
 
@@ -68,10 +70,19 @@ public static partial class RefTestUpdateMutations
                           ? (await RefTestTitleResolution.ResolveOrCreateAsync(context, input.Title.Name, cancellationToken)).Id
                           : throw new ArgumentException("Either Title.Id or Title.Name must be provided."));
 
-        var refTest = await RefTestUpdateHandler.UpdateConfigurationAsync(
-            input.Id, titleId, input.NumberOfQuestions, input.MaxTimeInMinutes,
-            input.SpecificQuestionNumbers, input.RandomQuestions, ihfRulesQuestionsService,
-            new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
+        RefTest refTest;
+        try
+        {
+            refTest = await RefTestUpdateHandler.UpdateConfigurationAsync(
+                input.Id, titleId, input.NumberOfQuestions, input.MaxTimeInMinutes,
+                input.SpecificQuestionNumbers, input.RandomQuestions, ihfRulesQuestionsService,
+                new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
+        }
+        catch (RefTestValidationException ex)
+        {
+            throw new GraphQLException(ErrorBuilder.New().SetCode("INVALID_QUESTION_SELECTION")
+                .SetMessage(ex.Message).Build());
+        }
 
         await context.Entry(refTest).Reference(r => r.Title).LoadAsync(cancellationToken);
         return refTest.ToDto();
@@ -96,12 +107,30 @@ public static partial class RefTestUpdateMutations
         [Service] IRefTestSubscriptionService subscriptionService,
         [Service] IJobEnqueueService jobEnqueueService,
         CancellationToken cancellationToken,
-        [Service] TimeProvider? timeProvider = null)
+        [Service] TimeProvider? timeProvider = null,
+        [Service] IHttpContextAccessor? httpContextAccessor = null)
     {
-        var refTest = await RefTestUpdateHandler.ExtendTimeAsync(
-            input.Id, input.AdditionalMinutes, subscriptionService, timeProvider ?? TimeProvider.System,
-            new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
-        return refTest.ToDto();
+        var (receipt, previous) = await OperationReplay.OpenAsync(httpContextAccessor, context,
+            nameof(ExtendRefTestTimeAsync), input, cancellationToken, timeProvider);
+        if (previous == null)
+        {
+            receipt?.Stage("extended");
+            try
+            {
+                var refTest = await RefTestUpdateHandler.ExtendTimeAsync(
+                    input.Id, input.AdditionalMinutes, subscriptionService, timeProvider ?? TimeProvider.System,
+                    new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
+                return refTest.ToDto();
+            }
+            catch (DbUpdateException) when (receipt != null)
+            {
+                await OperationReplay.RecoverAsync(context, receipt, cancellationToken);
+            }
+        }
+
+        var existing = await context.RefTests.AsNoTracking().SingleOrDefaultAsync(x => x.Id == input.Id, cancellationToken)
+            ?? throw new RefTestNotFoundException(input.Id);
+        return existing.ToDto();
     }
 
     /// <summary>
@@ -119,11 +148,12 @@ public static partial class RefTestUpdateMutations
         UpdateRefTestNotificationSettingsInput input,
         RefTestManagementContext context,
         [Service] IJobEnqueueService jobEnqueueService,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [Service] EmailConfiguration? email = null)
     {
         var refTest = await RefTestUpdateHandler.UpdateNotificationSettingsAsync(
             input.Id, input.SendInvitationsAutomatically, input.SendResultsAutomatically,
-            new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
+            new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken, email?.ScheduledDelayMinutes ?? 0);
         return refTest.ToDto();
     }
 

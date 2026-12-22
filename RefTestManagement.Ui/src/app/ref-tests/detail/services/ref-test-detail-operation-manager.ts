@@ -53,10 +53,11 @@ export class RefTestDetailOperationManager {
   readonly sendResultDialog = createDialogOperation(
     (ids, _, bannerManager) =>
       this._dataService.sendResults(ids, this._destroyRef, {
-        onSuccess: () => {
-          this._bannerService.success(
-            this._translateService.instant('ref_tests.detail.results_sent'),
-          );
+        onSuccess: ({ queuedIds }) => {
+          const queued = queuedIds.length;
+          const message = this._translateService.instant('mail_queued', { queued, rejected: ids.length - queued });
+          if (queued) this._bannerService.success(message);
+          else this._bannerService.warning(message);
         },
         onError: () => {
           bannerManager?.error(this._translateService.instant('ref_tests.detail.results_error'));
@@ -68,10 +69,11 @@ export class RefTestDetailOperationManager {
   readonly sendInvitationDialog = createDialogOperation(
     (ids, _, bannerManager) =>
       this._dataService.sendInvitations(ids, this._destroyRef, {
-        onSuccess: () => {
-          this._bannerService.success(
-            this._translateService.instant('ref_tests.detail.invitation_sent'),
-          );
+        onSuccess: ({ queuedIds }) => {
+          const queued = queuedIds.length;
+          const message = this._translateService.instant('mail_queued', { queued, rejected: ids.length - queued });
+          if (queued) this._bannerService.success(message);
+          else this._bannerService.warning(message);
         },
         onError: () => {
           bannerManager?.error(this._translateService.instant('ref_tests.detail.invitation_error'));

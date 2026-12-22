@@ -58,6 +58,10 @@ public sealed class RefTestEmailMutationPersistenceTests
 
         Assert.Equal(2, result.TotalRequested);
         Assert.Equal(1, result.SuccessfullySent);
+        Assert.Equal(1, result.QueuedCount);
+        Assert.Equal([pendingRefTestId], result.QueuedIds);
+        Assert.Equal("QUEUE_REJECTED", Assert.Single(result.Errors).Code);
+        Assert.Equal(invalidRefTestId, Assert.Single(result.Errors).RejectedId);
         Assert.Equal(1, result.Failed);
         Assert.Equal(invalidRefTestId, Assert.Single(result.Errors).RefTestId);
 
@@ -247,7 +251,7 @@ public sealed class RefTestEmailMutationPersistenceTests
             firstName: firstName,
             lastName: lastName,
             email: email,
-            numberOfQuestions: 10,
+            numberOfQuestions: 2,
             maxTimeInMinutes: 30,
             questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false,

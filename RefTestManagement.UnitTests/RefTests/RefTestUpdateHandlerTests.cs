@@ -42,6 +42,19 @@ public sealed class RefTestUpdateHandlerTests
     }
 
     [Fact]
+    public async Task CorrectingAnAlreadySentInvitationWithoutResendRevokesAccessOnly()
+    {
+        var test = Pending(invitationSent: true);
+        var previous = test.Token;
+        var work = new FakeUnitOfWork(test);
+        await RefTestUpdateHandler.UpdateDetailsAsync(test.Id, test.FirstName, test.LastName,
+            "corrected@example.invalid", false, work, TestContext.Current.CancellationToken);
+        Assert.Null(test.InvitationSentAt);
+        Assert.NotEqual(previous, test.Token);
+        Assert.Equal(["clear-exports:ada@example.org", "save"], work.Log);
+    }
+
+    [Fact]
     public async Task KeepingTheEmailNeitherClearsExportsNorReinvites()
     {
         var refTest = Pending(invitationSent: true);
@@ -64,7 +77,26 @@ public sealed class RefTestUpdateHandlerTests
     }
 
     [Theory]
-    [InlineData(true, new[] { "n1", "n2" }, "by-number")]
+    [InlineData(30, false, null)]
+    [InlineData(2, true, new[] { "1", "2" })]
+    [InlineData(2, false, new[] { "1", "1" })]
+    [InlineData(2, false, new[] { "1" })]
+    [InlineData(201, true, null)]
+    public async Task InvalidSelectionKeepsOriginalConfiguration(int count, bool random, string[]? numbers)
+    {
+        var test = Pending();
+        var work = new FakeUnitOfWork(test);
+        await Assert.ThrowsAsync<RefTestValidationException>(() =>
+            RefTestUpdateHandler.UpdateConfigurationAsync(test.Id, Guid.NewGuid(), count, 45, numbers, random,
+                new FakeQuestions(), work, TestContext.Current.CancellationToken));
+        Assert.Equal(2, test.NumberOfQuestions);
+        Assert.Equal(30, test.MaxTimeInMinutes);
+        Assert.Equal(["q1", "q2"], test.QuestionIds);
+        Assert.Empty(work.Log);
+    }
+
+    [Theory]
+    [InlineData(false, new[] { "n1", "n2" }, "by-number")]
     [InlineData(false, null, "keep")]
     [InlineData(true, null, "random")]
     public async Task ConfigurationPicksQuestionsBySpecificNumbersThenRandomThenKeepsThem(
@@ -155,7 +187,7 @@ public sealed class RefTestUpdateHandlerTests
             return Task.CompletedTask;
         }
 
-        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken)
+        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken, DeliveryOrigin origin = DeliveryOrigin.Automatic)
         {
             Log.Add($"invitation:{refTest.Id}");
             return Task.CompletedTask;
@@ -185,6 +217,8 @@ public sealed class RefTestUpdateHandlerTests
         public Task CancelPendingJobsAsync(Guid refTestId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
+        public Task<bool> ReconcileDeliveryAsync(RefTest test, bool invitation, bool disable, CancellationToken ct) => Task.FromResult(false);
+        public Task<InvitationIntent?> CancelInvitationsAsync(Guid id, string previousToken, CancellationToken cancellationToken) => Task.FromResult<InvitationIntent?>(null);
         public Task CancelPendingResultEmailsAsync(Guid refTestId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 

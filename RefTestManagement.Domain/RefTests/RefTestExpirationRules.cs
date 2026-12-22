@@ -12,7 +12,11 @@ public static class RefTestExpirationRules
 
     public static bool IsPendingDue(
         DateTime createdAt,
+        DateTime? scheduledAt,
         TimeSpan expirationIfNotStarted,
         DateTime now)
-        => createdAt.Add(expirationIfNotStarted) <= now;
+    {
+        var cutoff = now - expirationIfNotStarted;
+        return createdAt <= cutoff && (scheduledAt == null || scheduledAt <= cutoff);
+    }
 }

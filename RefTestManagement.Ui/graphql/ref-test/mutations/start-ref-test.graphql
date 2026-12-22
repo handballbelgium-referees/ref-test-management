@@ -3,7 +3,11 @@ mutation StartRefTest($input: StartRefTestInput!) {
     participantRefTest {
       id
       startedAt
+      serverUtc
+      deadlineUtc
       maxTimeInMinutes
+      progressRevision
+      progressLanguage
       currentQuestionIndex
       selectedAnswerIds
       questions {

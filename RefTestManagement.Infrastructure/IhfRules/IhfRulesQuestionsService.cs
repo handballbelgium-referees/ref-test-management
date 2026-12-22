@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Services;
@@ -36,12 +37,10 @@ public class IhfRulesQuestionsService(
         var questionDict = nodes
             .ToDictionary(x => x.Number, x => x.Id);
 
-        // Return question IDs in the same order as the input numbers
-        return
-        [
-            .. numbers.Where(questionDict.ContainsKey)
-                .Select(number => questionDict[number])
-        ];
+        // Preserve the requested order without silently dropping unresolved numbers.
+        if (numbers.Any(number => !questionDict.ContainsKey(number)))
+            throw new RefTestValidationException("One or more selected question numbers are unavailable.");
+        return [.. numbers.Select(number => questionDict[number])];
     }
 
     public async Task<List<Question>> GetQuestionsByIdAsync(IReadOnlyList<string> ids, bool includeNumber = false,

@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
@@ -22,6 +23,20 @@ public sealed class RefTestClockTests
             numberOfQuestions: 2, maxTimeInMinutes: 30, questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false, sendResultsAutomatically: false,
             scheduledAt: scheduledAt, now: T0);
+
+    [Fact]
+    public void ParticipantDeadlineTracksExtensionWithoutAddingGrace()
+    {
+        var test = NewRefTest();
+        Assert.Null(test.ToParticipantDto(T0).DeadlineUtc);
+        test.AcceptPrivacyNotice("v1", T0);
+        test.Start("v1", T0);
+        var sample = test.ToParticipantDto(T0.AddMinutes(2));
+        Assert.Equal(T0.AddMinutes(2), sample.ServerUtc);
+        Assert.Equal(T0.AddMinutes(30), sample.DeadlineUtc);
+        test.ExtendTime(5);
+        Assert.Equal(T0.AddMinutes(35), test.ToParticipantDto(T0).DeadlineUtc);
+    }
 
     [Fact]
     public void Create_StampsTheSuppliedTime()

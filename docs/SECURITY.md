@@ -470,3 +470,19 @@ outside Development, with a one-year max-age and no subdomain scope.
 but CSP is intentionally response-header-only to avoid duplicate policies. Browsers ignore
 `X-Frame-Options` and `X-Content-Type-Options` in markup, and a meta `Referrer-Policy` applies
 only from the point the parser reaches it. The response headers are authoritative.
+
+### Delivery visibility
+
+The RefTest delivery field requires ViewList or ViewDetail, matching the existing sent flags.
+Only state labels are exposed. A queued count or ID acknowledges job creation. The legacy
+SuccessfullySent and SentRefTests fields have the same queue semantics. Acceptance requires
+the provider-confirmed timestamp. A later resend has its own queue state. After job retention
+expires, only recorded acceptance remains verifiable. Other statuses become unknown.
+Report queue acknowledgment does not confirm file generation or delivery.
+
+Participant lookups expose the server clock, visible deadline, saved language and an opaque
+progress revision only through the existing credential-validated participant contract.
+The revision is a concurrency precondition, never authorization. Saves with missing or stale
+revisions are rejected. Deploy the updated client and API together between cohorts and refresh
+cached clients before starting a new test. Active older clients cannot save progress under
+the new contract. Keep answer snapshots in memory only.

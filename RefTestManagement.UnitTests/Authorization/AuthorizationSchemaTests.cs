@@ -117,6 +117,8 @@ public class AuthorizationSchemaTests
         Assert.DoesNotContain("number", AnonymousFields(question));
         Assert.DoesNotContain("number", AnonymousFields(answer));
         Assert.DoesNotContain("isCorrect", AnonymousFields(answer));
+        Assert.DoesNotContain("delivery", AnonymousFields(refTest));
+        Assert.DoesNotContain("delivery", AnonymousFields(participantRefTest));
         Assert.Equal(
             refTest.Fields.Single(field => field.Name == "id").Type.ToString(),
             participantRefTest.Fields.Single(field => field.Name == "id").Type.ToString());
@@ -125,18 +127,22 @@ public class AuthorizationSchemaTests
                 "answerScore",
                 "answerTotal",
                 "currentQuestionIndex",
+                "deadlineUtc",
                 "email",
                 "id",
                 "maxTimeInMinutes",
                 "name",
                 "numberOfQuestions",
                 "percentage",
+                "progressLanguage",
+                "progressRevision",
                 "questionScore",
                 "questionTotal",
                 "questions",
                 "resultsSent",
                 "selectedAnswerIds",
                 "sendResultsAutomatically",
+                "serverUtc",
                 "startedAt",
                 "status"
             ],

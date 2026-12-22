@@ -42,6 +42,7 @@ public static partial class RefTestQueries
     /// <param name="sessionTokenService">Protects and resolves participant session credentials.</param>
     /// <param name="jobEnqueueService">Service for enqueuing and canceling job notifications.</param>
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
+    /// <param name="timeProvider">UTC clock for the pending and active windows.</param>
     /// <returns>The participant RefTest if found and valid; otherwise, throws an exception.</returns>
     /// <exception cref="RefTestNotFoundException"></exception>
     /// <exception cref="InvalidRefTestStatusException"></exception>
@@ -55,7 +56,8 @@ public static partial class RefTestQueries
         [Service] RefTestExpirationConfiguration configuration,
         [Service] IRefTestSessionTokenService sessionTokenService,
         [Service] IJobEnqueueService jobEnqueueService,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [Service] TimeProvider? timeProvider = null)
     {
         if (!RefTest.IsValidTokenFormat(token) && !RefTestSessionTokenService.HasSessionTokenFormat(token))
             throw new RefTestNotFoundException();
@@ -70,8 +72,8 @@ public static partial class RefTestQueries
         if (refTest.IsAnonymized)
             throw new InvalidRefTestStatusException("This RefTest's consent has been withdrawn");
 
-        if (!refTest.IsExpired(configuration.ExpirationIfNotStarted))
-            return refTest.ToParticipantDto();
+        if (!refTest.IsExpired(configuration.ExpirationIfNotStarted, timeProvider?.GetUtcNow().UtcDateTime))
+            return refTest.ToParticipantDto((timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime);
 
         // Enqueue a specific job to handle this expired test
         var action = refTest.Status == RefTestStatus.InProgress
@@ -79,7 +81,7 @@ public static partial class RefTestQueries
             : RefTestExpirationAction.MarkAsExpired;
 
         await jobEnqueueService.EnqueueRefTestExpirationAsync(
-            new RefTestExpirationPayload(refTest.Id, action),
+            new RefTestExpirationPayload(refTest.Id, action, refTest.Version),
             cancellationToken: cancellationToken);
 
         throw new RefTestExpiredException();

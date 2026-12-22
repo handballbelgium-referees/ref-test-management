@@ -6,7 +6,10 @@ using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using HotChocolate.Authorization;
+using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Creation;
 
@@ -45,7 +48,8 @@ public static partial class RefTestCreationMutations
         CancellationToken cancellationToken,
         [Service] TimeProvider? timeProvider = null)
     {
-        if (input.Users.Count > MaxBatchSize || input.NumberOfQuestions > MaxBatchSize)
+        if (input.Users.Count > MaxBatchSize || input.NumberOfQuestions > MaxBatchSize ||
+            input.SpecificQuestionNumbers?.Count > MaxBatchSize)
             throw new GraphQLException(ErrorBuilder.New()
                 .SetMessage($"A single request can create at most {MaxBatchSize} RefTests with at most {MaxBatchSize} questions each.")
                 .SetCode("REFTEST_BATCH_TOO_LARGE")
@@ -61,27 +65,62 @@ public static partial class RefTestCreationMutations
 
         var result = new CreateRefTestsResult { TotalRequested = input.Users.Count };
 
+        var (receipt, previous) = await OperationReplay.OpenAsync(httpContextAccessor, context,
+            nameof(CreateRefTestsAsync), input, cancellationToken, timeProvider);
+        if (previous != null) return await ReplayAsync(previous);
+
+        async Task<CreateRefTestsResult> ReplayAsync(string outcomeJson)
+        {
+            var saved = JsonSerializer.Deserialize<CreationReceipt>(outcomeJson)!;
+            var ids = saved.Created;
+            var rows = await context.RefTests.AsNoTracking().Include(x => x.Title)
+                .Where(x => ids.Contains(x.Id)).ToDictionaryAsync(x => x.Id, cancellationToken);
+            result.SuccessfullyCreated = ids.Length;
+            result.CreatedRefTests.AddRange(ids.Where(rows.ContainsKey).Select(id => rows[id].ToDto()));
+            foreach (var index in saved.Failed)
+                result.Errors.Add(new CreateRefTestsError { User = input.Users[index], ErrorMessage = MutationErrorHandling.GenericFailure });
+            result.Failed = result.Errors.Count;
+            return result;
+        }
+
         var (titleId, titleValue) = await ResolveTitleAsync(input.Title, context, cancellationToken);
 
         var handler = new CreateRefTestsHandler(
-            ihfRulesQuestionsService, subscriptionService, timeProvider ?? TimeProvider.System);
-        var outcome = await handler.HandleAsync(
-            new CreateRefTestsCommand(
-                [.. input.Users.Select(user => new RefTestParticipant(user.FirstName, user.LastName, user.Email))],
-                titleId,
-                titleValue,
-                input.NumberOfQuestions,
-                input.MaxTimeInMinutes,
-                input.RandomQuestionsForEachUser,
-                input.SpecificQuestionNumbers,
-                input.SendAutomatedInvitations,
-                input.SendAutomatedResults,
-                input.ScheduledAt,
-                requiresApproval,
-                creatorName,
-                creatorEmail),
-            new EfRefTestUnitOfWork(context, jobEnqueueService),
-            cancellationToken);
+            ihfRulesQuestionsService, subscriptionService, timeProvider ?? TimeProvider.System,
+            batch => receipt?.Stage(JsonSerializer.Serialize(new CreationReceipt(
+                [.. batch.Created.Select(x => x.Id)],
+                [.. batch.Failures.Select(x => input.Users.IndexOf(
+                    new User(x.Participant.FirstName, x.Participant.LastName, x.Participant.Email)))]))));
+        CreateRefTestsOutcome outcome;
+        try
+        {
+            outcome = await handler.HandleAsync(
+                new CreateRefTestsCommand(
+                    [.. input.Users.Select(user => new RefTestParticipant(user.FirstName, user.LastName, user.Email))],
+                    titleId,
+                    titleValue,
+                    input.NumberOfQuestions,
+                    input.MaxTimeInMinutes,
+                    input.RandomQuestionsForEachUser,
+                    input.SpecificQuestionNumbers,
+                    input.SendAutomatedInvitations,
+                    input.SendAutomatedResults,
+                    input.ScheduledAt,
+                    requiresApproval,
+                    creatorName,
+                    creatorEmail),
+                new EfRefTestUnitOfWork(context, jobEnqueueService),
+                cancellationToken);
+        }
+        catch (DbUpdateException) when (receipt != null)
+        {
+            return await ReplayAsync(await OperationReplay.RecoverAsync(context, receipt, cancellationToken));
+        }
+        catch (RefTestValidationException ex)
+        {
+            throw new GraphQLException(ErrorBuilder.New().SetCode("INVALID_QUESTION_SELECTION")
+                .SetMessage(ex.Message).Build());
+        }
 
         foreach (var failure in outcome.Failures)
         {
@@ -112,6 +151,8 @@ public static partial class RefTestCreationMutations
         result.CreatedRefTests.AddRange(outcome.Created.Select(refTest => refTest.ToDto()));
         return result;
     }
+
+    private sealed record CreationReceipt(Guid[] Created, int[] Failed);
 
     private static string ErrorMessage(CreateRefTestsFailure failure)
     {

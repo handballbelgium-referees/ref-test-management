@@ -110,6 +110,28 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
     public string? ProtectedInvitationToken { get; private set; }
     [NotMapped] public string? IssuedToken { get; private set; }
     public bool SendInvitationsAutomatically { get; private set; }
+    /// <summary>Shared by invitation and result handoff. Retains the original database column name.</summary>
+    public Guid? InvitationDispatchJobId { get; private set; }
+
+    public void ReserveMailDispatch(Guid jobId)
+    {
+        EnsureNoDispatch();
+        InvitationDispatchJobId = jobId;
+    }
+
+    public void ReleaseMailDispatch(Guid jobId)
+    {
+        if (InvitationDispatchJobId != jobId)
+            throw new InvalidOperationException("Mail dispatch reservation changed.");
+        InvitationDispatchJobId = null;
+    }
+
+    private void EnsureNoDispatch()
+    {
+        if (InvitationDispatchJobId.HasValue)
+            throw new InvalidRefTestStatusException("Mail dispatch is unresolved. Retry after reconciliation.");
+    }
+
     public DateTime? InvitationSentAt { get; private set; }
     public int NumberOfQuestions { get; private set; }
     public int MaxTimeInMinutes { get; private set; }
@@ -161,6 +183,25 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         ? CompletedAt.Value - StartedAt.Value
         : null;
 
+    public const int MaximumQuestionCount = 200;
+
+    public static void ValidateSelection(int count, IReadOnlyList<string>? numbers, bool random)
+    {
+        if (count is < 1 or > MaximumQuestionCount)
+            throw new RefTestValidationException("Question count must be between 1 and 200.");
+        if (numbers is null) return;
+        if (random)
+            throw new RefTestValidationException("Choose either specific or random questions.");
+        ValidateQuestions(count, numbers);
+    }
+
+    public static void ValidateQuestions(int count, IReadOnlyList<string> ids)
+    {
+        if (count is < 1 or > MaximumQuestionCount || ids.Count != count ||
+            ids.Any(string.IsNullOrWhiteSpace) || ids.Distinct(StringComparer.Ordinal).Count() != count)
+            throw new RefTestValidationException("Select the requested number of distinct, available questions.");
+    }
+
     public static RefTest Create(
         Guid titleId,
         string firstName,
@@ -192,8 +233,10 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         if (maxTimeInMinutes <= 0)
             throw new ArgumentException("Max time must be greater than 0", nameof(maxTimeInMinutes));
 
+        IReadOnlyList<string> selected = [.. questionIds ?? []];
+        ValidateQuestions(numberOfQuestions, selected);
         var refTest = new RefTest(titleId, firstName, lastName, email, numberOfQuestions, maxTimeInMinutes,
-            [.. questionIds ?? []], sendInvitationAutomatically, sendResultsAutomatically)
+            selected, sendInvitationAutomatically, sendResultsAutomatically)
         {
             Status = requiresApproval ? RefTestStatus.PendingApproval : RefTestStatus.Pending,
             ScheduledAt = scheduledAt,
@@ -287,6 +330,8 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         if (PrivacyNoticeVersion != requiredPrivacyNoticeVersion || !PrivacyNoticeAcceptedAt.HasValue)
             throw new RefTestValidationException("The current privacy notice must be accepted before starting");
 
+        // Legacy pending records may predate the cardinality invariant.
+        ValidateQuestions(NumberOfQuestions, QuestionIds);
         Status = RefTestStatus.InProgress;
         StartedAt = at;
         CurrentQuestionIndex = 0;
@@ -325,6 +370,9 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
         if (Status != RefTestStatus.InProgress)
             throw new InvalidRefTestStatusException("Can only complete in-progress RefTests");
+
+        if (source == RefTestCompletionSource.ExpirationService && !HasPassedDeadline(now))
+            throw new InvalidRefTestStatusException("This attempt is still open.");
 
         if (source == RefTestCompletionSource.Participant && HasPassedDeadline(now))
             throw new InvalidRefTestStatusException("The time limit for this RefTest has passed");
@@ -373,7 +421,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
             RefTestStatus.InProgress when StartedAt.HasValue =>
                 RefTestExpirationRules.IsInProgressDue(StartedAt.Value, MaxTimeInMinutes, at),
             RefTestStatus.Pending =>
-                RefTestExpirationRules.IsPendingDue(CreatedAt, expirationIfNotStarted, at),
+                RefTestExpirationRules.IsPendingDue(CreatedAt, ScheduledAt, expirationIfNotStarted, at),
             _ => false
         };
     }
@@ -399,6 +447,13 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         var oldFirstName = FirstName;
         var oldLastName = LastName;
         var oldEmail = Email;
+        if (PrivacyWithdrawalChallenge.NormalizeEmail(oldEmail) != PrivacyWithdrawalChallenge.NormalizeEmail(email))
+        {
+            EnsureNoDispatch();
+            // The previous recipient must lose access even when no replacement was requested.
+            IssueToken();
+            InvitationSentAt = null;
+        }
 
         FirstName = firstName;
         LastName = lastName;
@@ -428,6 +483,8 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         if (maxTimeInMinutes <= 0)
             throw new ArgumentException("Max time must be greater than 0", nameof(maxTimeInMinutes));
 
+        IReadOnlyList<string> selected = [.. questionIds ?? []];
+        ValidateQuestions(numberOfQuestions, selected);
         var oldNumberOfQuestions = NumberOfQuestions;
         var oldMaxTimeInMinutes = MaxTimeInMinutes;
         var oldTitleId = TitleId;
@@ -436,7 +493,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         TitleId = titleId;
         NumberOfQuestions = numberOfQuestions;
         MaxTimeInMinutes = maxTimeInMinutes;
-        QuestionIds = [.. questionIds ?? []];
+        QuestionIds = selected;
 
         RaiseDomainEvent(new RefTestConfigurationUpdatedEvent(
             OldTitleId: oldTitleId,
@@ -466,6 +523,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         bool? sendInvitationsAutomatically = null,
         bool? sendResultsAutomatically = null)
     {
+        EnsureNoDispatch();
         var oldSendInvite = SendInvitationsAutomatically;
         var oldSendResults = SendResultsAutomatically;
 
@@ -497,6 +555,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         if (IsAnonymized)
             throw new InvalidRefTestStatusException("Cannot regenerate token for a RefTest whose consent has been withdrawn");
 
+        EnsureNoDispatch();
         if (!CanRegenerateToken())
             throw new InvalidRefTestStatusException(
                 "Can only regenerate token for pending or expired tests");
@@ -518,6 +577,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
     public void SoftReset(bool regenerateToken = false)
     {
+        EnsureNoDispatch();
         if (IsAnonymized)
             throw new InvalidRefTestStatusException("Cannot reset a RefTest whose consent has been withdrawn");
 
@@ -561,6 +621,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
     public void HardReset(DateTime? now = null)
     {
+        EnsureNoDispatch();
         if (IsAnonymized)
             throw new InvalidRefTestStatusException("Cannot hard reset a RefTest whose consent has been withdrawn");
 

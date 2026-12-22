@@ -51,6 +51,17 @@
     </div>
   } @else {
     <div class="max-w-4xl mx-auto">
+      <div class="mb-3 flex flex-wrap items-center gap-3 text-sm">
+        @if (store.saveStatus() === 'unsaved') {
+          <span role="alert" class="font-semibold text-red-800">{{ 'save_unsaved' | translate }}</span>
+          <button type="button" class="underline py-2 px-1" (click)="retrySave()">{{ 'save_retry' | translate }}</button>
+        } @else {
+          <span class="text-neutral-700">{{ ('save_' + store.saveStatus()) | translate }}</span>
+        }
+      </div>
+      @if (store.timingUncertain()) {
+        <p role="status" class="mb-3 text-amber-900 bg-amber-50 p-3">{{ 'clock_warning' | translate }}</p>
+      }
       @if (store.showProgressRestored()) {
         <div
           class="mb-4 p-4 bg-blue-50 border border-blue-200 rounded-lg flex items-start gap-3 animate-fadeIn"

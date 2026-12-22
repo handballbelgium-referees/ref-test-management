@@ -109,7 +109,17 @@
 @if (isColumnVisible('invitation')) {
   <td class="px-4 py-3 whitespace-nowrap text-sm text-neutral-500">
     <div class="flex items-center gap-1.5">
-      @if (refTest().invitationSent) {
+      @if (refTest().delivery?.invitation; as state) {
+          <span class="text-xs font-medium">{{ ('delivery_' + state) | translate }}</span>
+          @if (state !== 'accepted' && refTest().invitationSent ) {
+            <span class="text-xs">{{ 'delivery_previous' | translate }}</span>
+          }
+          @if (state === 'failed' && showCheckboxes() && !selected() && !refTest().isAnonymized) {
+            <button type="button" class="underline" (click)="$event.stopPropagation(); toggleSelection.emit(refTest().id)">
+              {{ 'retry_select' | translate }}
+            </button>
+          }
+        } @else if (refTest().invitationSent) {
         <svg class="h-5 w-5 text-success-600" fill="currentColor" viewBox="0 0 20 20">
           <path
             fill-rule="evenodd"
@@ -149,7 +159,17 @@
 @if (isColumnVisible('results')) {
   <td class="px-4 py-3 whitespace-nowrap text-sm text-neutral-500">
     <div class="flex items-center gap-1.5">
-      @if (refTest().resultsSent) {
+      @if (refTest().delivery?.result; as state) {
+          <span class="text-xs font-medium">{{ ('delivery_' + state) | translate }}</span>
+          @if (state !== 'accepted' && refTest().resultsSent ) {
+            <span class="text-xs">{{ 'delivery_previous' | translate }}</span>
+          }
+          @if (state === 'failed' && showCheckboxes() && !selected() && !refTest().isAnonymized) {
+            <button type="button" class="underline" (click)="$event.stopPropagation(); toggleSelection.emit(refTest().id)">
+              {{ 'retry_select' | translate }}
+            </button>
+          }
+        } @else if (refTest().resultsSent) {
         <svg class="h-5 w-5 text-success-600" fill="currentColor" viewBox="0 0 20 20">
           <path
             fill-rule="evenodd"

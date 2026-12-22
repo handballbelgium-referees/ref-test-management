@@ -30,7 +30,8 @@ public sealed class RefTestExpirationJobHandler(
     IRefTestInvitationTokenProtection tokenProtection,
     ILogger<RefTestExpirationJobHandler> logger,
     ILogger<JobEnqueueService> jobEnqueueLogger,
-    TimeProvider? timeProvider = null) : IJobHandler
+    TimeProvider? timeProvider = null,
+    RefTestExpirationConfiguration? expiration = null) : IJobHandler
 {
     public async Task HandleAsync(Job job, CancellationToken cancellationToken)
     {
@@ -55,6 +56,16 @@ public sealed class RefTestExpirationJobHandler(
             logger.LogDebug(
                 "RefTest {Id} already in status {Status} or anonymized ({IsAnonymized}), skipping",
                 refTest.Id, refTest.Status, refTest.IsAnonymized);
+            return;
+        }
+
+        // A reset may keep the same token. Require the exact row observed by the producer.
+        // Legacy and superseded jobs are replaced by the next sweep if still due.
+        var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        var window = (expiration ?? new RefTestExpirationConfiguration()).ExpirationIfNotStarted;
+        if (payload.ObservedVersion != refTest.Version || !refTest.IsExpired(window, now))
+        {
+            logger.LogInformation("Skipped obsolete expiration job {JobId}", job.Id);
             return;
         }
 
@@ -91,14 +102,14 @@ public sealed class RefTestExpirationJobHandler(
                         break;
                     }
 
-                    refTest.Expire(timeProvider?.GetUtcNow().UtcDateTime);
+                    refTest.Expire(now);
                     await context.SaveChangesWithRetryAsync(cancellationToken);
 
                     // Publish subscription event
                     await subscriptionService.PublishRefTestExpiredAsync(
                         refTest.Id,
                         refTest.Status,
-                        DateTime.UtcNow,
+                        now,
                         cancellationToken);
 
                     ServiceLoggerMessages.LogExpired(logger, refTest.Id, refTest.Status);
@@ -110,6 +121,12 @@ public sealed class RefTestExpirationJobHandler(
                         refTest.Status);
                     break;
             }
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // An edit or submission won during scoring. The save (including mail) rolled back.
+            // Never reapply the previous score to a freshly loaded attempt.
+            logger.LogInformation("Expiration superseded during save for job {JobId}", job.Id);
         }
         catch (Exception ex)
         {

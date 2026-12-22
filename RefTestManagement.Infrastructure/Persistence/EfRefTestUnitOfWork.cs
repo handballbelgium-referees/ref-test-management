@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
@@ -56,6 +58,70 @@ public sealed class EfRefTestUnitOfWork(RefTestManagementContext context, IJobEn
         return await context.RefTests.FirstOrDefaultAsync(candidate => candidate.Id == refTestId, cancellationToken);
     }
 
+    public async Task<bool> ReconcileDeliveryAsync(RefTest test, bool invitation, bool disable, CancellationToken ct)
+    {
+        var kind = invitation ? JobType.InvitationEmail : JobType.ResultEmail;
+        var jobs = await context.Jobs.Where(x => x.JobType == kind && (x.RefTestId == test.Id || x.RefTestId == null)
+            && (x.Status == JobStatus.Pending || x.Status == JobStatus.Processing)).ToListAsync(ct);
+        var live = false;
+        foreach (var job in jobs)
+        {
+            DeliveryOrigin origin;
+            bool current;
+            if (invitation)
+            {
+                var payload = JsonSerializer.Deserialize<InvitationEmailPayload>(job.Payload, JsonSerializerOptions.Web);
+                if (payload?.RefTestId != test.Id) continue;
+                current = payload.TokenHash == test.Token;
+                origin = payload.Origin;
+            }
+            else
+            {
+                var payload = JsonSerializer.Deserialize<ResultEmailPayload>(job.Payload, JsonSerializerOptions.Web);
+                if (payload?.RefTestId != test.Id) continue;
+                current = payload.MatchesCompletion(test.CompletedAt) && payload.MatchesPriorDelivery(test.ResultsSentAt);
+                origin = payload.Origin;
+            }
+
+            if (origin == DeliveryOrigin.Legacy)
+            {
+                job.MarkAsPermanentlyFailed("Legacy delivery needs review");
+                continue;
+            }
+            if (!current || (disable && origin == DeliveryOrigin.Automatic))
+                job.Cancel("Delivery superseded");
+            else
+                live = true;
+        }
+        return live;
+    }
+
+    public async Task<InvitationIntent?> CancelInvitationsAsync(Guid id, string previousToken, CancellationToken cancellationToken)
+    {
+        var jobs = await context.Jobs
+            .Where(x => x.JobType == JobType.InvitationEmail && (x.RefTestId == id || x.RefTestId == null)
+                && (x.Status == JobStatus.Pending || x.Status == JobStatus.Processing))
+            .OrderBy(x => x.ExecuteAfter).ToListAsync(cancellationToken);
+        InvitationIntent? due = null;
+        string? recipient = null;
+        foreach (var job in jobs)
+        {
+            var payload = JsonSerializer.Deserialize<InvitationEmailPayload>(job.Payload, JsonSerializerOptions.Web);
+            if (payload?.RefTestId != id) continue;
+            if (payload.TokenHash == previousToken)
+            {
+                if (due != null && (due.Due != job.ExecuteAfter ||
+                    !string.Equals(recipient, payload.Email.Trim(), StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidRefTestStatusException("Conflicting invitations require review.");
+                recipient = payload.Email.Trim();
+                if (due == null || payload.Origin == DeliveryOrigin.Manual)
+                    due = new InvitationIntent(job.ExecuteAfter, payload.Origin);
+            }
+            job.Cancel("Invitation replaced");
+        }
+        return due;
+    }
+
     public Task CancelPendingJobsAsync(Guid refTestId, CancellationToken cancellationToken) =>
         jobEnqueueService.CancelPendingJobsForRefTestAsync(
             refTestId, saveChanges: false, unitOfWorkContext: context, cancellationToken: cancellationToken);
@@ -89,9 +155,9 @@ public sealed class EfRefTestUnitOfWork(RefTestManagementContext context, IJobEn
             request.ClearForPrivacyErasure();
     }
 
-    public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken) =>
+    public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken, DeliveryOrigin origin = DeliveryOrigin.Automatic) =>
         jobEnqueueService.EnqueueInvitationEmailAsync(
-            refTest,
+            refTest, origin,
             executeAfter: executeAfter,
             saveChanges: false,
             unitOfWorkContext: context,

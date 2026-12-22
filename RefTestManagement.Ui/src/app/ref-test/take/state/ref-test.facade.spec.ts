@@ -39,6 +39,8 @@ describe('RefTestFacade', () => {
           saveRefTestProgress: {
             participantRefTest: {
               id: 'ref-test',
+              progressRevision: 'ack',
+              progressLanguage: 'en',
               currentQuestionIndex: 0,
               selectedAnswerIds: ['answer-1'],
             },
@@ -232,7 +234,7 @@ describe('RefTestFacade', () => {
 
     expect(getRefTestByTokenFetch).toHaveBeenCalledWith({
       variables: { token: sessionToken },
-      fetchPolicy: 'network-only',
+      fetchPolicy: 'no-cache',
     });
     expect(store.completed()).toBe(true);
     expect(store.result()).toMatchObject({
@@ -291,6 +293,90 @@ describe('RefTestFacade', () => {
     expect(completeMutation.mock.calls[1][0].variables.input).toBe(originalInput);
   });
 
+  it('ignores an older timing response and rechecks zero before submitting once', () => {
+    const start = new Date('2026-01-01T10:00:00Z');
+    store.token.set(sessionToken);
+    store.setTimer(start, 30);
+    const old = new Subject<unknown>();
+    const sample = (minutes: number) => ({ data: { refTestByToken: {
+      __typename: 'ParticipantRefTest', status: 'IN_PROGRESS', maxTimeInMinutes: minutes,
+      serverUtc: '2026-01-01T10:30:00Z', deadlineUtc: new Date(+start + minutes * 60000).toISOString(),
+    } } });
+    getRefTestByTokenFetch.mockReturnValueOnce(old).mockReturnValueOnce(of(sample(45)));
+    facade.syncTiming();
+    facade.syncTiming();
+    old.next(sample(30));
+    expect(store.timeRemainingSeconds()).toBe(900);
+    expect(completeMutation).not.toHaveBeenCalled();
+    getRefTestByTokenFetch.mockReturnValueOnce(of(sample(30)));
+    facade.syncTiming();
+    facade.tick();
+    expect(completeMutation).toHaveBeenCalledOnce();
+  });
+
+  it('never clears a newer change with an old acknowledgment and stops on completion', () => {
+    vi.useFakeTimers();
+    try {
+      store.token.set(sessionToken);
+      const old = new Subject<unknown>();
+      saveProgressMutation.mockReturnValueOnce(old).mockReturnValueOnce(throwError(() => new Error('offline')));
+      facade.save();
+      store.currentQuestionIndex.set(1);
+      facade.triggerSave();
+      vi.advanceTimersByTime(501);
+      expect(saveProgressMutation).toHaveBeenCalledOnce();
+      old.next({ data: { saveRefTestProgress: { participantRefTest: {
+        progressRevision: 'first', selectedAnswerIds: [], currentQuestionIndex: 0, progressLanguage: 'en',
+      } } } });
+      expect(saveProgressMutation.mock.calls[1][0].variables.input.expectedRevision).toBe('first');
+      expect(store.saveStatus()).toBe('unsaved');
+      store.complete({});
+      vi.advanceTimersByTime(15000);
+      expect(saveProgressMutation).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('recognizes a lost save acknowledgment on reconnect without writing again', () => {
+    store.token.set(sessionToken);
+    saveProgressMutation.mockReturnValueOnce(throwError(() => new Error('lost')));
+    facade.save();
+    expect(store.saveStatus()).toBe('unsaved');
+    getRefTestByTokenFetch.mockReturnValueOnce(of({ data: { refTestByToken: {
+      __typename: 'ParticipantRefTest', status: 'IN_PROGRESS', progressRevision: 'committed',
+      currentQuestionIndex: 0, selectedAnswerIds: [], progressLanguage: 'en',
+    } } }));
+    window.dispatchEvent(new Event('online'));
+    expect(store.saveStatus()).toBe('saved');
+    expect(saveProgressMutation).toHaveBeenCalledOnce();
+  });
+
+  it('keeps unsaved visible until the latest snapshot persists after a lost response', () => {
+    vi.useFakeTimers();
+    try {
+      store.token.set(sessionToken);
+      saveProgressMutation.mockReturnValueOnce(throwError(() => new Error('lost')));
+      facade.save();
+      store.currentQuestionIndex.set(2);
+      facade.triggerSave();
+      expect(store.saveStatus()).toBe('unsaved');
+      getRefTestByTokenFetch.mockReturnValueOnce(of({ data: { refTestByToken: {
+        __typename: 'ParticipantRefTest', status: 'IN_PROGRESS', progressRevision: 'old',
+        currentQuestionIndex: 0, selectedAnswerIds: [], progressLanguage: 'en',
+      } } }));
+      const response = new Subject<unknown>();
+      saveProgressMutation.mockReturnValueOnce(response);
+      vi.advanceTimersByTime(501);
+      expect(saveProgressMutation.mock.calls[1][0].variables.input).toMatchObject({
+        expectedRevision: 'old', currentQuestionIndex: 2,
+      });
+      expect(store.saveStatus()).toBe('unsaved');
+      response.next({ data: { saveRefTestProgress: { participantRefTest: {
+        progressRevision: 'new', currentQuestionIndex: 2, selectedAnswerIds: [], progressLanguage: 'en',
+      } } } });
+      expect(store.saveStatus()).toBe('saved');
+    } finally { vi.useRealTimers(); }
+  });
+
   it('flushes a pending progress save immediately and cancels its debounce', async () => {
     const saveResponse = new Subject<unknown>();
     saveProgressMutation.mockReturnValue(saveResponse);
@@ -323,6 +409,8 @@ describe('RefTestFacade', () => {
           saveRefTestProgress: {
             participantRefTest: {
               id: 'ref-test',
+              progressRevision: 'ack',
+              progressLanguage: 'en',
               currentQuestionIndex: 0,
               selectedAnswerIds: ['answer-1'],
             },

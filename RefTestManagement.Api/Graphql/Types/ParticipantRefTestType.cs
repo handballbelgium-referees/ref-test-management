@@ -18,6 +18,10 @@ public sealed class ParticipantRefTestType : ObjectType<ParticipantRefTestDto>
         descriptor.Field(x => x.Email).Description("The participant email");
         descriptor.Field(x => x.NumberOfQuestions).Description("Number of questions");
         descriptor.Field(x => x.MaxTimeInMinutes).Description("Maximum time in minutes");
+        descriptor.Field(x => x.ProgressRevision);
+        descriptor.Field(x => x.ProgressLanguage);
+        descriptor.Field(x => x.ServerUtc);
+        descriptor.Field(x => x.DeadlineUtc).Description("Visible UTC deadline, excluding submission grace");
         descriptor.Field(x => x.StartedAt).Description("Start date and time");
         descriptor.Field(x => x.Status).Description("The RefTest status");
         descriptor.Field(x => x.CurrentQuestionIndex).Description("Current question index");

@@ -28,6 +28,22 @@ public sealed class CompleteRefTestHandlerTests
     }
 
     [Fact]
+    public async Task ExpirationCannotCompleteAnExtendedAttempt()
+    {
+        var test = InProgress(true, Now.AddMinutes(-32));
+        test.ExtendTime(15);
+        var (handler, events) = Handler();
+        var work = new FakeUnitOfWork();
+
+        await Assert.ThrowsAsync<InvalidRefTestStatusException>(() => handler.HandleAsync(test, [], null,
+            RefTestCompletionSource.ExpirationService, work, TestContext.Current.CancellationToken));
+
+        Assert.Equal(RefTestStatus.InProgress, test.Status);
+        Assert.Empty(work.Log);
+        Assert.Equal(0, events.Count);
+    }
+
+    [Fact]
     public async Task CompletionScoresStagesTheDelayedResultEmailSavesOnceThenPublishes()
     {
         var refTest = InProgress(sendResults: true, Now.AddMinutes(-10));
@@ -84,11 +100,14 @@ public sealed class CompleteRefTestHandlerTests
         Assert.Empty(unitOfWork.Log);
     }
 
-    private sealed class FakeScoring : IIhfRulesQuestionsService
+    internal sealed class FakeScoring(Func<Task>? duringScore = null) : IIhfRulesQuestionsService
     {
-        public Task<ScoreCalculation> CalculateScoreAsync(IReadOnlyList<string> questionIds,
-            IReadOnlyList<string> selectedAnswerIds, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new ScoreCalculation(1, 1, 2, 2, 50, ["q2"], ["a2"]));
+        public async Task<ScoreCalculation> CalculateScoreAsync(IReadOnlyList<string> questionIds,
+            IReadOnlyList<string> selectedAnswerIds, CancellationToken cancellationToken = default)
+        {
+            if (duringScore != null) await duringScore();
+            return new ScoreCalculation(1, 1, 2, 2, 50, ["q2"], ["a2"]);
+        }
 
         public Task<List<string>> GetRandomQuestionIdsAsync(int count, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<List<string>> GetQuestionIdsByNumberAsync(List<string> numbers, CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -119,8 +138,10 @@ public sealed class CompleteRefTestHandlerTests
         public Task<RefTest?> RevertRefTestAsync(RefTest refTest, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<RefTest?> DiscardChangesAsync(RefTest refTest, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task CancelPendingJobsAsync(Guid refTestId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<bool> ReconcileDeliveryAsync(RefTest test, bool invitation, bool disable, CancellationToken ct) => Task.FromResult(false);
+        public Task<InvitationIntent?> CancelInvitationsAsync(Guid id, string previousToken, CancellationToken cancellationToken) => Task.FromResult<InvitationIntent?>(null);
         public Task CancelPendingResultEmailsAsync(Guid refTestId, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken, DeliveryOrigin origin = DeliveryOrigin.Automatic) => throw new NotSupportedException();
         public Task StageApprovalNotificationAsync(ApprovalNotificationEmailPayload payload, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task StageApprovalDecisionEmailAsync(ApprovalDecisionEmailPayload payload, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task ClearPersonalDataExportRequestsAsync(string email, CancellationToken cancellationToken) => throw new NotSupportedException();

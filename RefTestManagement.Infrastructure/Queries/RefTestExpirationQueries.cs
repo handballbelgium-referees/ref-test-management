@@ -52,7 +52,8 @@ public static class RefTestExpirationQueries
                 || (
                     // Never started, and out of time to start.
                     refTest.Status == RefTestStatus.Pending
-                    && refTest.CreatedAt <= unstartedCutoff));
+                    && refTest.CreatedAt <= unstartedCutoff
+                    && (refTest.ScheduledAt == null || refTest.ScheduledAt <= unstartedCutoff)));
 
         // Deliberately absent, each for its own reason:
         //   Completed and Expired are terminal.

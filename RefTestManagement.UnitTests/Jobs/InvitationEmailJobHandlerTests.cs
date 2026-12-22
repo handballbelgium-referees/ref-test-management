@@ -1,3 +1,6 @@
+using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
 using System.Reflection;
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
@@ -14,6 +17,168 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public sealed class InvitationEmailJobHandlerTests
 {
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task CorrectionReplacesEvenAnUnsentInvitationWithoutChangingItsSchedule(bool resend, bool claimed)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var worker = db.CreateContext();
+        var protection = new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider());
+        var (test, stale) = await CreateInvitationJobAsync(worker, protection, ct);
+        if (claimed)
+        {
+            stale.MarkAsProcessing(TimeSpan.FromMinutes(1));
+            await worker.SaveChangesAsync(ct);
+        }
+        var original = test.Token;
+        await using var editor = db.CreateContext();
+        var queue = new JobEnqueueService(editor, protection, NullLogger<JobEnqueueService>.Instance);
+        const string corrected = "corrected@example.invalid";
+        await RefTestUpdateHandler.UpdateDetailsAsync(test.Id, test.FirstName, test.LastName, corrected,
+            resend, new EfRefTestUnitOfWork(editor, queue), ct);
+
+        var mail = CreateEmailService(true);
+        var recorder = (EmailServiceProxy)(object)mail;
+        var handler = new InvitationEmailJobHandler(mail, worker, CreateSubscriptionService(), protection,
+            NullLogger<InvitationEmailJobHandler>.Instance);
+        await handler.HandleAsync(stale, ct);
+        Assert.Empty(recorder.Recipients);
+        var replacement = await worker.Jobs.SingleAsync(x => x.Status == JobStatus.Pending, ct);
+        Assert.Equal(stale.ExecuteAfter, replacement.ExecuteAfter);
+        await handler.HandleAsync(replacement, ct);
+        Assert.Equal([corrected], recorder.Recipients);
+        Assert.NotEqual(original, test.Token);
+        Assert.Null(test.InvitationDispatchJobId);
+    }
+
+    [Fact]
+    public async Task RejectedReplacementRollsBackCorrectionAndCancellationTogether()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var seed = db.CreateContext();
+        var protection = new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider());
+        var (test, original) = await CreateInvitationJobAsync(seed, protection, ct);
+        await using var editor = db.CreateContext();
+        await editor.Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER reject_job BEFORE INSERT ON Jobs BEGIN SELECT RAISE(ABORT, 'fixture'); END;", ct);
+        var queue = new JobEnqueueService(editor, protection, NullLogger<JobEnqueueService>.Instance);
+        await Assert.ThrowsAsync<DbUpdateException>(() => RefTestUpdateHandler.UpdateDetailsAsync(
+            test.Id, test.FirstName, test.LastName, "corrected@example.invalid", true,
+            new EfRefTestUnitOfWork(editor, queue), ct));
+
+        await using var verify = db.CreateContext();
+        var persisted = await verify.RefTests.SingleAsync(ct);
+        Assert.Equal(test.Token, persisted.Token);
+        Assert.Equal(test.Email, persisted.Email);
+        var job = await verify.Jobs.SingleAsync(ct);
+        Assert.Equal(original.Id, job.Id);
+        Assert.Equal(JobStatus.Pending, job.Status);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RotationPreservesDueTimeAndOnlyTheLastGenerationCanSend(bool automatic)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var context = db.CreateContext();
+        var protection = new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider());
+        var queue = new JobEnqueueService(context, protection, NullLogger<JobEnqueueService>.Instance);
+        var title = RefTestTitle.Create("Fixture");
+        var due = DateTime.UtcNow.AddDays(1);
+        var test = RefTest.Create(title.Id, "Test", "Fixture", "test@example.invalid", 1, 30,
+            ["q1"], automatic, false, scheduledAt: due);
+        context.RefTestTitles.Add(title);
+        context.RefTests.Add(test);
+        var work = new EfRefTestUnitOfWork(context, queue);
+        var origin = automatic ? DeliveryOrigin.Automatic : DeliveryOrigin.Manual;
+        await work.StageInvitationEmailAsync(test, due, ct, origin);
+        await context.SaveChangesAsync(ct);
+        var jobs = new List<Job>();
+        for (var i = 0; i < 3; i++)
+        {
+            var current = await context.Jobs.SingleAsync(x => x.Status == JobStatus.Pending, ct);
+            jobs.Add(current);
+            if (i == 1)
+            {
+                current.MarkAsProcessing(TimeSpan.FromMinutes(1));
+                await context.SaveChangesAsync(ct);
+            }
+            var hash = test.Token;
+            await RefTestUpdateHandler.RegenerateTokenAsync(test.Id, work, ct);
+            Assert.NotEqual(hash, test.Token);
+        }
+        var latest = await context.Jobs.SingleAsync(x => x.Status == JobStatus.Pending, ct);
+        jobs.Add(latest);
+        Assert.Equal(due, latest.ExecuteAfter);
+        var data = JsonSerializer.Deserialize<InvitationEmailPayload>(latest.Payload, JsonSerializerOptions.Web)!;
+        Assert.Equal(origin, data.Origin);
+        Assert.Equal(test.Token, data.TokenHash);
+        var mail = CreateEmailService(true);
+        var handler = new InvitationEmailJobHandler(mail, context, CreateSubscriptionService(), protection,
+            NullLogger<InvitationEmailJobHandler>.Instance);
+        foreach (var job in jobs.AsEnumerable().Reverse()) await handler.HandleAsync(job, ct);
+        Assert.Single(((EmailServiceProxy)(object)mail).Recipients);
+    }
+
+    [Fact]
+    public async Task SupersededWorkerCannotCompleteAnotherWorkersClaim()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var worker = db.CreateContext();
+        var protection = new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider());
+        var (_, stale) = await CreateInvitationJobAsync(worker, protection, ct);
+        stale.MarkAsProcessing(TimeSpan.FromMinutes(1), DateTime.UtcNow.AddMinutes(-2));
+        await worker.SaveChangesAsync(ct);
+        await using var next = db.CreateContext();
+        var claimed = await next.Jobs.SingleAsync(ct);
+        claimed.MarkAsProcessing(TimeSpan.FromMinutes(1));
+        await next.SaveChangesAsync(ct);
+
+        var mail = CreateEmailService(true);
+        var handler = new InvitationEmailJobHandler(mail, worker, CreateSubscriptionService(), protection,
+            NullLogger<InvitationEmailJobHandler>.Instance);
+        await handler.HandleAsync(stale, ct);
+        stale.MarkAsCompleted();
+        await worker.SaveChangesAsync(ct);
+        Assert.Empty(((EmailServiceProxy)(object)mail).Recipients);
+        Assert.Equal(JobStatus.Processing, (await next.Jobs.AsNoTracking().SingleAsync(ct)).Status);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DisablingAfterClaimPreservesManualIntentOnly(bool manual)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var worker = db.CreateContext();
+        var protection = new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider());
+        var (test, old) = await CreateInvitationJobAsync(worker, protection, ct);
+        var queue = new JobEnqueueService(worker, protection, NullLogger<JobEnqueueService>.Instance);
+        if (manual)
+            await RefTestEmailHandler.SendInvitationsAsync([test.Id], new EfRefTestUnitOfWork(worker, queue), ct);
+        old.MarkAsProcessing(TimeSpan.FromMinutes(1));
+        await worker.SaveChangesAsync(ct);
+        await using var editor = db.CreateContext();
+        await RefTestUpdateHandler.UpdateNotificationSettingsAsync(test.Id, false, null,
+            new EfRefTestUnitOfWork(editor, queue), ct);
+        var mail = CreateEmailService(true);
+        var handler = new InvitationEmailJobHandler(mail, worker, CreateSubscriptionService(), protection,
+            NullLogger<InvitationEmailJobHandler>.Instance);
+        await handler.HandleAsync(old, ct);
+        foreach (var job in await worker.Jobs.Where(x => x.Status == JobStatus.Pending).ToListAsync(ct))
+            await handler.HandleAsync(job, ct);
+        Assert.Equal(manual ? 1 : 0, ((EmailServiceProxy)(object)mail).Recipients.Count);
+    }
+
     [Fact]
     public async Task MarksInvitationSentOnlyAfterProviderAcceptance()
     {
@@ -54,6 +219,7 @@ public sealed class InvitationEmailJobHandlerTests
 
         Assert.Null(refTest.InvitationSentAt);
         Assert.Equal(JobStatus.Pending, job.Status);
+        Assert.Null(refTest.InvitationDispatchJobId);
     }
 
     [Fact]
@@ -72,6 +238,11 @@ public sealed class InvitationEmailJobHandlerTests
             NullLogger<InvitationEmailJobHandler>.Instance);
 
         await Assert.ThrowsAsync<HttpRequestException>(() => handler.HandleAsync(job, ct));
+        await using var editor = database.CreateContext();
+        var current = await editor.RefTests.SingleAsync(ct);
+        Assert.Equal(job.Id, current.InvitationDispatchJobId);
+        Assert.Throws<InvalidRefTestStatusException>(() =>
+            current.UpdateBasicDetails(current.FirstName, current.LastName, "corrected@example.invalid"));
 
         Assert.Null(refTest.InvitationSentAt);
     }
@@ -92,7 +263,7 @@ public sealed class InvitationEmailJobHandlerTests
             "Ada",
             "Lovelace",
             "ada@example.org",
-            numberOfQuestions: 10,
+            numberOfQuestions: 1,
             maxTimeInMinutes: 30,
             questionIds: ["q1"],
             sendInvitationAutomatically: true,
@@ -141,7 +312,7 @@ public sealed class InvitationEmailJobHandlerTests
             "Ada",
             "Lovelace",
             "ada@example.org",
-            numberOfQuestions: 10,
+            numberOfQuestions: 1,
             maxTimeInMinutes: 30,
             questionIds: ["q1"],
             sendInvitationAutomatically: true,
@@ -154,7 +325,7 @@ public sealed class InvitationEmailJobHandlerTests
             refTest.Email,
             RefTest.HashToken(token),
             refTest.NumberOfQuestions,
-            refTest.MaxTimeInMinutes);
+            refTest.MaxTimeInMinutes, DeliveryOrigin.Automatic);
         var job = Job.Create(JobType.InvitationEmail, JsonSerializer.Serialize(payload));
         context.RefTests.Add(refTest);
         context.Jobs.Add(job);
@@ -176,6 +347,7 @@ public sealed class InvitationEmailJobHandlerTests
 
     public class EmailServiceProxy : DispatchProxy
     {
+        public List<string> Recipients { get; } = [];
         public bool WasAccepted { get; set; }
         public Exception? Failure { get; set; }
 
@@ -184,6 +356,7 @@ public sealed class InvitationEmailJobHandlerTests
             if (targetMethod?.Name != nameof(IEmailService.SendRefTestInvitationAsync))
                 throw new NotSupportedException();
 
+            Recipients.Add((string)args![2]!);
             if (Failure is not null)
                 throw Failure;
 

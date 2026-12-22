@@ -2879,3 +2879,16 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
     expect(harness.data.queryError()).toBeNull();
   });
 });
+
+describe('delivery acknowledgments', () => {
+  it('keeps queue rejection separate from provider acceptance', async () => {
+    const { queueOutcome, deliveryOutstanding } = await import('./ref-test-data');
+    const errors = [{ rejectedId: 'c', code: 'QUEUE_REJECTED' }];
+    expect(queueOutcome({ queuedIds: ['a', 'b'], errors }).errors).toEqual(errors);
+    expect(queueOutcome({ queuedIds: [], errors }).queuedIds).toEqual([]);
+    expect(() => queueOutcome(null)).toThrow();
+    expect(deliveryOutstanding({ invitation: 'queued', result: 'unknown' })).toBe(true);
+    expect(deliveryOutstanding({ invitation: 'accepted', result: 'processing' })).toBe(true);
+    expect(deliveryOutstanding({ invitation: 'accepted', result: 'failed' })).toBe(false);
+  });
+});

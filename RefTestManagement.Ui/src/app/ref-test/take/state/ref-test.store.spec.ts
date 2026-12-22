@@ -56,8 +56,8 @@ describe('RefTestStore', () => {
       store.setTimer(start, 30);
       expect(store.timeRemainingSeconds()).toBe(30 * 60);
 
-      // Nothing ticks here. Only wall-clock time passes, as it would in a throttled tab.
-      vi.setSystemTime(new Date('2026-01-01T10:10:00Z'));
+      // Advance the monotonic clock without updating the display.
+      vi.advanceTimersByTime(10 * 60000);
       store.updateRemainingTime();
 
       expect(store.timeRemainingSeconds()).toBe(20 * 60);
@@ -67,13 +67,32 @@ describe('RefTestStore', () => {
      * Auto-submit fires on exactly zero. If an overrun could produce a negative value the equality
      * check in the component's tick effect would never match and the assessment would run forever.
      */
+    it.each([-5, 5])('ignores a device clock offset of %i minutes and later changes', (offset) => {
+      vi.useFakeTimers();
+      const start = new Date('2026-01-01T10:00:00Z');
+      vi.setSystemTime(start.getTime() + offset * 60000);
+      store.setTimer(start, 30, start.getTime(), start.getTime() + 1800000);
+      expect(store.timeRemainingSeconds()).toBe(1800);
+      vi.setSystemTime(start.getTime() + 3600000);
+      vi.advanceTimersByTime(1000);
+      store.updateRemainingTime();
+      expect(store.timeRemainingSeconds()).toBe(1799);
+    });
+
+    it('bounds the time deducted for an unusually slow response', () => {
+      vi.useFakeTimers();
+      const start = new Date('2026-01-01T10:00:00Z');
+      store.setTimer(start, 30, +start, +start + 1800000, 100000);
+      expect(store.timeRemainingSeconds()).toBe(1799);
+    });
+
     it('clamps at zero so a late tick still triggers auto-submit', () => {
       vi.useFakeTimers();
       const start = new Date('2026-01-01T10:00:00Z');
       vi.setSystemTime(start);
       store.setTimer(start, 10);
 
-      vi.setSystemTime(new Date('2026-01-01T10:45:00Z'));
+      vi.advanceTimersByTime(45 * 60000);
       store.updateRemainingTime();
 
       expect(store.timeRemainingSeconds()).toBe(0);
@@ -94,8 +113,8 @@ describe('RefTestStore', () => {
       vi.setSystemTime(start);
       store.setTimer(start, 10);
 
-      vi.setSystemTime(new Date('2026-01-01T10:09:00Z'));
-      store.extendTime(20);
+      vi.advanceTimersByTime(9 * 60000);
+      store.setTimer(start, 20, start.getTime() + 9 * 60000);
 
       expect(store.timeRemainingSeconds()).toBe(11 * 60);
     });

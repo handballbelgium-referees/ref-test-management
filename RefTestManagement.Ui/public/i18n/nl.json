@@ -1,5 +1,22 @@
 {
+  "save_unsaved": "Niet-opgeslagen wijzigingen. Houd deze pagina open.",
+  "save_saving": "Opslaan…",
+  "save_saved": "Opgeslagen",
+  "save_retry": "Opnieuw opslaan",
+  "clock_warning": "De resterende tijd kan niet worden bevestigd. Controleer je verbinding. De klok loopt door.",
+  "retry_select": "Selecteer om opnieuw te proberen",
+  "delivery_previous": "Eerder geaccepteerd",
+  "mail_queued": "In wachtrij {{queued}} · Geweigerd {{rejected}}",
+  "report_queued": "Rapportaanvraag in wachtrij",
+  "delivery_queued": "In wachtrij",
+  "delivery_processing": "In verwerking",
+  "delivery_cancelled": "Geannuleerd",
+  "delivery_failed": "Mislukt",
+  "delivery_accepted": "Geaccepteerd door provider",
+  "delivery_unknown": "Onbevestigd",
+  "delivery_settings_note": "Automatische e-mail uitschakelen annuleert geplande automatische berichten. Handmatige aanvragen blijven in de wachtrij. Geaccepteerde berichten kunnen niet worden teruggeroepen.",
   "app": {
+    "unknown_outcome": "Uitkomst onbekend. Controleer de huidige status voor je het opnieuw probeert.",
     "title": "Handbal RefTest Beheer",
     "page_title": "Handbal RefTest Beheer"
   },
@@ -353,6 +370,8 @@
       "name": "Naam",
       "email": "E-mail",
       "edit_participant": {
+        "resend": "Stuur een nieuwe link naar het gecorrigeerde adres. De oude link vervalt sowieso.",
+        "queued": "Een geplande uitnodiging gaat op het geplande tijdstip naar het gecorrigeerde adres.",
         "title": "Deelnemer Bewerken",
         "subtitle": "Werk naam en e-mailadres van deelnemer bij",
         "edit_button": "Deelnemer gegevens bewerken",
@@ -370,6 +389,11 @@
         "error": "Kan deelnemergegevens niet bijwerken"
       },
       "edit_configuration": {
+        "mode": "Vraagselectie",
+        "keep": "Huidige vragen behouden",
+        "specific": "Vragen selecteren",
+        "random": "Nieuwe willekeurige reeks",
+        "invalid_set": "Kies 1 tot 200 verschillende vragen of wijzig de selectiemethode.",
         "title": "Testconfiguratie Bewerken",
         "subtitle": "Testinstellingen en vraagSelectie bijwerken",
         "edit_button": "Testconfiguratie bewerken",
@@ -420,7 +444,7 @@
         "subtitle": "Genereer een nieuwe testlink",
         "button": "Token opnieuw genereren",
         "warning_title": "Waarschuwing",
-        "warning_message": "Het opnieuw genereren van de token zal de huidige testlink ongeldig maken. De deelnemer moet de nieuwe link gebruiken om toegang te krijgen tot de test.",
+        "warning_message": "De oude link vervalt. Een geplande uitnodiging behoudt haar verzendtijd. Bij een al verstuurde uitnodiging voor een wachtende test komt er direct een nieuwe in de wachtrij. Anders wordt er geen e-mail gemaakt.",
         "confirm_button": "Token Opnieuw Genereren",
         "success": "Testtoken succesvol opnieuw gegenereerd",
         "error": "Kan testtoken niet opnieuw genereren"

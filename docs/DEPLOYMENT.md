@@ -147,3 +147,14 @@ Never put credentials, plans, state, database passwords, or certificate bytes in
 
 - Azure App Service: configured Web App names, runtime settings, database connectivity, and
   managed-identity access to required Azure services.
+
+### Invitation delivery reconciliation
+
+Stop old invitation consumers before enabling the updated API. A non-null
+InvitationDispatchJobId reserves the recipient during provider handoff. A
+definite rejection releases it. If the provider response or final save was
+lost, suspend that job and check provider records before retrying or changing
+the address. An authorized operator must reconcile the accepted timestamp or
+confirmed rejection and clear only the matching reservation in one audited,
+version-checked transaction with the worker stopped. Never replay a send of
+unknown outcome. Do not copy recipient data or invitation links into logs.

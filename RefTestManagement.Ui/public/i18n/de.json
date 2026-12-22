@@ -1,5 +1,22 @@
 {
+  "save_unsaved": "Ungespeicherte Änderungen. Diese Seite geöffnet lassen.",
+  "save_saving": "Speichern…",
+  "save_saved": "Gespeichert",
+  "save_retry": "Erneut speichern",
+  "clock_warning": "Restzeit konnte nicht bestätigt werden. Verbindung prüfen. Die Zeit läuft weiter.",
+  "retry_select": "Für erneuten Versuch auswählen",
+  "delivery_previous": "Zuvor angenommen",
+  "mail_queued": "In Warteschlange {{queued}} · Abgelehnt {{rejected}}",
+  "report_queued": "Bericht angefordert",
+  "delivery_queued": "Vorgemerkt",
+  "delivery_processing": "In Bearbeitung",
+  "delivery_cancelled": "Storniert",
+  "delivery_failed": "Fehlgeschlagen",
+  "delivery_accepted": "Vom Anbieter angenommen",
+  "delivery_unknown": "Unbestätigt",
+  "delivery_settings_note": "Beim Ausschalten entfallen geplante automatische Nachrichten. Manuelle Aufträge bleiben bestehen. Bereits angenommene Nachrichten können nicht zurückgerufen werden.",
   "app": {
+    "unknown_outcome": "Ergebnis unbekannt. Pr\u00fcfen Sie vor einem erneuten Versuch den aktuellen Status.",
     "title": "Handball-RefTest-Verwaltung",
     "page_title": "Handball-RefTest-Verwaltung"
   },
@@ -353,6 +370,8 @@
       "name": "Name",
       "email": "E-Mail",
       "edit_participant": {
+        "resend": "Neuen Link an die korrigierte Adresse senden. Der alte Link wird in jedem Fall ung\u00fcltig.",
+        "queued": "Eine geplante Einladung wird zum vorgesehenen Zeitpunkt an die korrigierte Adresse gesendet.",
         "title": "Teilnehmer bearbeiten",
         "subtitle": "Name und E-Mail-Adresse des Teilnehmers aktualisieren",
         "edit_button": "Teilnehmerdaten bearbeiten",
@@ -370,6 +389,11 @@
         "error": "Teilnehmerdaten konnten nicht aktualisiert werden"
       },
       "edit_configuration": {
+        "mode": "Fragenauswahl",
+        "keep": "Bisherige Fragen behalten",
+        "specific": "Fragen ausw\u00e4hlen",
+        "random": "Neue Zufallsauswahl",
+        "invalid_set": "W\u00e4hlen Sie 1 bis 200 verschiedene Fragen oder \u00e4ndern Sie die Auswahlmethode.",
         "title": "Testkonfiguration Bearbeiten",
         "subtitle": "Testeinstellungen und Fragenauswahl aktualisieren",
         "edit_button": "Testkonfiguration bearbeiten",
@@ -420,7 +444,7 @@
         "subtitle": "Einen neuen Testlink generieren",
         "button": "Token neu generieren",
         "warning_title": "Warnung",
-        "warning_message": "Das Neugenerieren des Tokens macht den aktuellen Testlink ung\u00fcltig. Der Teilnehmer muss den neuen Link verwenden, um auf den Test zuzugreifen.",
+        "warning_message": "Der alte Link wird ungültig. Geplante Einladungen behalten ihren Termin. Bei bereits versandter Einladung für einen ausstehenden Test wird sofort eine neue eingereiht. Sonst wird keine E-Mail erstellt.",
         "confirm_button": "Token Neu Generieren",
         "success": "Test-Token erfolgreich neu generiert",
         "error": "Test-Token konnte nicht neu generiert werden"

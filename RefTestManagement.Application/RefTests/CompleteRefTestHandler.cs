@@ -20,7 +20,7 @@ public static class ResultEmailPayloadFactory
             refTest.Percentage ?? 0,
             [.. refTest.SelectedAnswerIds],
             [.. refTest.WrongQuestionIds],
-            [.. refTest.WrongAnswerIds]);
+            [.. refTest.WrongAnswerIds], DeliveryOrigin.Automatic, refTest.CompletedAt, refTest.ResultsSentAt);
 }
 
 /// <summary>
@@ -48,6 +48,10 @@ public sealed class CompleteRefTestHandler(
     {
         if (refTest.Status != RefTestStatus.InProgress)
             throw new InvalidRefTestStatusException(refTest.Status, RefTestStatus.InProgress);
+
+        if (source == RefTestCompletionSource.ExpirationService &&
+            !refTest.HasPassedDeadline(timeProvider.GetUtcNow().UtcDateTime))
+            throw new InvalidRefTestStatusException("This attempt is still open.");
 
         var score = await questionsService.CalculateScoreAsync(refTest.QuestionIds, selectedAnswerIds, cancellationToken);
         var now = timeProvider.GetUtcNow().UtcDateTime;

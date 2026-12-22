@@ -1,4 +1,8 @@
 using System.Reflection;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Application.Models;
@@ -13,6 +17,61 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public sealed class ResultEmailJobHandlerTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DisablingRetiresAutomaticWorkAndReenableKeepsTheOriginalDelay(bool claimed)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var worker = db.CreateContext();
+        var (test, old) = await CreateResultJobAsync(worker, ct);
+        if (claimed)
+        {
+            old.MarkAsProcessing(TimeSpan.FromMinutes(1));
+            await worker.SaveChangesAsync(ct);
+        }
+        await using var editor = db.CreateContext();
+        var queue = new JobEnqueueService(editor, new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
+            NullLogger<JobEnqueueService>.Instance);
+        var work = new EfRefTestUnitOfWork(editor, queue);
+        foreach (var enabled in new[] { false, true, false, true })
+            await RefTestUpdateHandler.UpdateNotificationSettingsAsync(test.Id, null, enabled, work, ct, 20);
+
+        await CreateHandler(worker, false).HandleAsync(old, ct);
+        Assert.Null(test.ResultsSentAt);
+        var pending = await editor.Jobs.SingleAsync(x => x.Status == JobStatus.Pending, ct);
+        Assert.Equal(test.CompletedAt!.Value.AddMinutes(20), pending.ExecuteAfter);
+        // A reset invalidates even a job that survived cancellation.
+        await worker.Entry(test).ReloadAsync(ct);
+        test.SoftReset();
+        await worker.SaveChangesAsync(ct);
+        await CreateHandler(worker, false).HandleAsync(pending, ct);
+        Assert.Null(test.ResultsSentAt);
+    }
+
+    [Fact]
+    public async Task ManualResultReplacesDelayedAutomaticWorkAndSurvivesDisable()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var editor = db.CreateContext();
+        var (test, automatic) = await CreateResultJobAsync(editor, ct);
+        var queue = new JobEnqueueService(editor, new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
+            NullLogger<JobEnqueueService>.Instance);
+        var work = new EfRefTestUnitOfWork(editor, queue);
+        var outcome = await RefTestEmailHandler.SendResultsAsync([test.Id], work, ct);
+        Assert.Single(outcome.Sent);
+        Assert.Equal(JobStatus.Cancelled, automatic.Status);
+        await RefTestUpdateHandler.UpdateNotificationSettingsAsync(test.Id, null, false, work, ct);
+        var job = await editor.Jobs.SingleAsync(x => x.Status == JobStatus.Pending, ct);
+        await CreateHandler(editor, true).HandleAsync(job, ct);
+        Assert.NotNull(test.ResultsSentAt);
+        // A crash between recording acceptance and acknowledging the job must not resend.
+        await CreateHandler(editor, false).HandleAsync(job, ct);
+        Assert.NotNull(test.ResultsSentAt);
+    }
+
     [Fact]
     public async Task MarksResultsSentOnlyAfterProviderAcceptance()
     {
@@ -90,23 +149,15 @@ public sealed class ResultEmailJobHandlerTests
             "Ada",
             "Lovelace",
             "ada@example.org",
-            numberOfQuestions: 10,
+            numberOfQuestions: 1,
             maxTimeInMinutes: 30,
             questionIds: ["q1"],
             sendInvitationAutomatically: true,
             sendResultsAutomatically: true);
-        var payload = new ResultEmailPayload(
-            refTest.Id,
-            refTest.FullName,
-            refTest.Email,
-            QuestionScore: 8,
-            AnswerScore: 12,
-            TotalQuestions: 10,
-            AnswerTotal: 15,
-            Percentage: 80,
-            SelectedAnswerIds: [],
-            WrongQuestionIds: [],
-            WrongAnswerIds: []);
+        refTest.AcceptPrivacyNotice("v1");
+        refTest.Start("v1");
+        refTest.Complete(1, 1, 1, 100, ["a1"], [], []);
+        var payload = ResultEmailPayloadFactory.For(refTest);
         var job = Job.Create(JobType.ResultEmail, JsonSerializer.Serialize(payload));
         context.RefTests.Add(refTest);
         context.Jobs.Add(job);

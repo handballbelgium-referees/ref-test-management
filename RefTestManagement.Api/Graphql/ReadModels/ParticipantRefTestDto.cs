@@ -13,6 +13,10 @@ public sealed class ParticipantRefTestDto
     public int MaxTimeInMinutes { get; init; }
     public IReadOnlyList<string> QuestionIds { get; init; } = [];
 
+    public string ProgressRevision { get; init; } = string.Empty;
+    public string? ProgressLanguage { get; init; }
+    public DateTime ServerUtc { get; init; }
+    public DateTime? DeadlineUtc { get; init; }
     public DateTime? StartedAt { get; init; }
     public RefTestStatus Status { get; init; }
     public int? CurrentQuestionIndex { get; init; }

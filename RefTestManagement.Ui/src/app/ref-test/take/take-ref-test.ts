@@ -1,5 +1,5 @@
 import { Location } from '@angular/common';
-import { Component, effect, inject, signal } from '@angular/core';
+import { Component, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, CanDeactivate, Router } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
@@ -98,8 +98,12 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
 
   constructor() {
     effect(() => {
-      const lang = this._translate.getCurrentLang();
-      this.store.currentLanguage.set(lang);
+      const lang = this.currentLanguage();
+      untracked(() => {
+        if (this.store.currentLanguage() === lang) return;
+        this.store.currentLanguage.set(lang);
+        if (this.store.startTime()) this._facade.triggerSave();
+      });
     });
 
     effect(() => {
@@ -117,16 +121,7 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
 
       if (!start || completed || currentTick < 0) return;
 
-      this.store.updateRemainingTime();
-
-      // Auto-submit when timer reaches 0
-      if (
-        this.store.timeRemainingSeconds() === 0 &&
-        !this.store.completed() &&
-        this.store.beginAutoSubmit()
-      ) {
-        this._facade.submit();
-      }
+      this._facade.tick();
     });
   }
 
@@ -155,6 +150,8 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
     this.store.goToQuestion(index);
     this._facade.triggerSave();
   }
+
+  retrySave(): void { this._facade.save(); }
 
   submit() {
     this._facade.submit();

@@ -6,6 +6,7 @@ import {
   Subject,
   catchError,
   concatMap,
+  switchMap,
   debounce,
   defaultIfEmpty,
   distinctUntilChanged,
@@ -16,6 +17,9 @@ import {
   take,
   tap,
   timer,
+  timeout,
+  fromEvent,
+  merge,
 } from 'rxjs';
 import {
   CompleteRefTestGQL,
@@ -45,6 +49,9 @@ type WithdrawConsentPayload = WithdrawConsentMutation['withdrawConsent'];
 
 type SaveProgressRequest = {
   immediate: boolean;
+  revision: number;
+  token: string;
+  input: { currentQuestionIndex: number; selectedAnswerIds: string[]; language: string };
   result?: Subject<boolean>;
 };
 
@@ -67,15 +74,45 @@ export class RefTestFacade {
   private _submissionInProgress = false;
   private _submissionReconciliationInProgress = false;
 
+  private _revision = 0;
+  private _serverRevision?: string;
+  private _confirmed?: string;
+  private _uncertain?: string;
+  private _retryCount = 0;
+  private _retryTimer?: ReturnType<typeof setTimeout>;
+  private _sample = 0;
+  private _lastSync = 0;
+  private _syncing = false;
+
   constructor() {
+    this._destroyRef.onDestroy(() => clearTimeout(this._retryTimer));
+    fromEvent(window, 'online').pipe(takeUntilDestroyed(this._destroyRef)).subscribe(() => {
+      if (this._store.saveStatus() === 'unsaved') this.save();
+    });
+    merge(fromEvent(window, 'online'), fromEvent(document, 'visibilitychange'))
+      .pipe(takeUntilDestroyed(this._destroyRef))
+      .subscribe(() => {
+        if (!document.hidden) this.syncTiming();
+      });
     this._saveProgressTrigger
       .pipe(
         debounce((request) => (request.immediate ? of(0) : timer(500))),
-        concatMap((request) => this.saveInternal().pipe(map((saved) => ({ request, saved })))),
+        concatMap((request) => this.saveInternal(request).pipe(map((saved) => ({ request, saved })))),
         takeUntilDestroyed(this._destroyRef),
       )
       .subscribe(({ request, saved }) => {
-        request.result?.next(saved);
+        const latest = request.revision === this._revision && request.token === this._store.token();
+        if (latest && this.canSave()) {
+          this._store.saveStatus.set(saved ? 'saved' : 'unsaved');
+          if (saved) this._retryCount = 0;
+          else if (this._retryCount < 3) {
+            const delay = 1000 * 2 ** this._retryCount++;
+            this._retryTimer = setTimeout(() => {
+              if (this.canSave() && this._revision === request.revision) this.enqueueSave(true);
+            }, delay);
+          }
+        }
+        request.result?.next(latest && saved);
         request.result?.complete();
       });
   }
@@ -89,7 +126,7 @@ export class RefTestFacade {
     this._getRefTestByTokenGQL
       .fetch({
         variables: { token },
-        fetchPolicy: 'network-only',
+        fetchPolicy: 'no-cache',
       })
       .pipe(
         tap((result) => {
@@ -152,13 +189,14 @@ export class RefTestFacade {
   start(token: string): void {
     this._store.error.set(null);
 
+    const sentAt = performance.now();
     runMutation<StartRefTestMutation, StartRefTestPayload | null>(
-      this._startRefTestGQL.mutate({ variables: { input: { token } } }),
+      this._startRefTestGQL.mutate({ fetchPolicy: 'no-cache', variables: { input: { token } } }),
       this._destroyRef,
       {
         onStart: () => this._store.loading.set(true),
         onSuccess: (data) => {
-          if (data) this.handleStart(token, data);
+          if (data) this.handleStart(token, data, sentAt);
         },
         onError: () => this._store.error.set('general'),
         onComplete: () => this._store.loading.set(false),
@@ -167,7 +205,7 @@ export class RefTestFacade {
     );
   }
 
-  private handleStart(token: string, data?: StartRefTestPayload): void {
+  private handleStart(token: string, data: StartRefTestPayload, sentAt: number): void {
     const errors = data?.errors;
     if (errors && errors.length > 0) {
       this._store.error.set(toSnakeCase(errors[0].__typename!));
@@ -189,6 +227,8 @@ export class RefTestFacade {
           }) as QuestionModel,
       );
 
+    this._serverRevision = refTest.progressRevision;
+    this._confirmed = this.remoteSnapshot(refTest);
     this._store.initQuestions(questions);
     this._store.restoreProgress(
       refTest.selectedAnswerIds ?? [],
@@ -196,11 +236,79 @@ export class RefTestFacade {
       questions,
     );
 
-    const maxTime = refTest.maxTimeInMinutes;
-    const startTime = refTest.startedAt ? new Date(refTest.startedAt) : new Date();
-    this._store.setTimer(startTime, maxTime);
-
+    if (!refTest.startedAt || !refTest.deadlineUtc) {
+      this._store.error.set('general');
+      return;
+    }
+    this._lastSync = performance.now();
+    this._store.setTimer(new Date(refTest.startedAt), refTest.maxTimeInMinutes,
+      Date.parse(refTest.serverUtc), Date.parse(refTest.deadlineUtc), this._lastSync - sentAt);
     this.subscribeToTimeExtension(refTest.id);
+  }
+
+  tick(): void {
+    this._store.updateRemainingTime();
+    if (this._syncing || this._store.autoSubmitAttempted()) return;
+    const age = performance.now() - this._lastSync;
+    if (age >= 30000 || (this._store.timeRemainingSeconds() === 0 &&
+        (!this._store.timingUncertain() || age >= 3000))) this.syncTiming();
+  }
+
+  syncTiming(): void {
+    const token = this._store.token();
+    if (!token || !this._store.startTime() || this._store.completed() || this._store.withdrawalQueued() ||
+        this._store.error() || this._submission) return;
+    const sample = ++this._sample;
+    const sentAt = performance.now();
+    this._syncing = true;
+    const current = () => sample === this._sample && token === this._store.token() &&
+      !this._store.completed() && !this._store.withdrawalQueued() && !this._submission;
+    this._getRefTestByTokenGQL.fetch({
+      variables: { token, timingOnly: true }, fetchPolicy: 'no-cache',
+      context: { queryDeduplication: false },
+    }).pipe(
+      timeout(8000),
+      take(1),
+      finalize(() => {
+        if (sample === this._sample) {
+          this._syncing = false;
+          this._lastSync = performance.now();
+        }
+      }),
+      takeUntilDestroyed(this._destroyRef),
+    ).subscribe({
+      next: (response) => {
+        if (!current()) return;
+        const test = response.data?.refTestByToken;
+        if (response.error || !test) {
+          this._store.timingUncertain.set(true);
+          return;
+        }
+        if (test.__typename !== 'ParticipantRefTest') {
+          this._store.error.set(toSnakeCase(test.__typename));
+          return;
+        }
+        if (test.status === 'COMPLETED') {
+          this.reconcileSubmission(token);
+          return;
+        }
+        if (test.status !== 'IN_PROGRESS' || !test.deadlineUtc) {
+          this._store.error.set('general');
+          return;
+        }
+        const now = Date.parse(test.serverUtc);
+        const deadline = Date.parse(test.deadlineUtc);
+        if (!Number.isFinite(now) || !Number.isFinite(deadline)) {
+          this._store.timingUncertain.set(true);
+          return;
+        }
+        this._store.setTimer(this._store.startTime()!, test.maxTimeInMinutes,
+          now, deadline, performance.now() - sentAt);
+        // Transit estimates must never cause early submission.
+        if (now >= deadline && this._store.beginAutoSubmit()) this.submit();
+      },
+      error: () => { if (current()) this._store.timingUncertain.set(true); },
+    });
   }
 
   submit(): void {
@@ -215,6 +323,7 @@ export class RefTestFacade {
     const token = this._store.token();
     if (!token) return;
 
+    clearTimeout(this._retryTimer);
     const submission = (this._submission ??= {
       token,
       selectedAnswerIds: this._store.getSelectedAnswerIds(),
@@ -295,7 +404,7 @@ export class RefTestFacade {
     this._getRefTestByTokenGQL
       .fetch({
         variables: { token },
-        fetchPolicy: 'network-only',
+        fetchPolicy: 'no-cache',
       })
       .pipe(
         map((result) => result.data?.refTestByToken),
@@ -322,53 +431,118 @@ export class RefTestFacade {
       .subscribe();
   }
 
-  triggerSave(): void {
-    if (!this._store.token()) return;
-    this._saveProgressTrigger.next({ immediate: false });
+  private canSave(): boolean {
+    return !!this._store.token() && !this._submission && !this._submissionReconciliationInProgress &&
+      !this._store.completed() && !this._store.withdrawalQueued() && !this._store.withdrawing() &&
+      !this._store.error() && (!this._store.startTime() || this._store.timeRemainingSeconds() > 0);
   }
 
-  private saveInternal(): Observable<boolean> {
-    const token = this._store.token();
-    const lang = this._store.currentLanguage();
+  private remoteSnapshot(data: {
+    currentQuestionIndex?: number | null;
+    selectedAnswerIds?: string[] | null;
+    progressLanguage?: string | null;
+  }): string {
+    return JSON.stringify([data.currentQuestionIndex ?? 0, data.selectedAnswerIds ?? [], data.progressLanguage ?? null]);
+  }
 
-    if (!token) return of(true);
+  private enqueueSave(immediate: boolean, result?: Subject<boolean>): void {
+    clearTimeout(this._retryTimer);
+    if (!this.canSave()) {
+      result?.next(false);
+      result?.complete();
+      return;
+    }
+    const input = {
+      currentQuestionIndex: this._store.currentQuestionIndex(),
+      selectedAnswerIds: this._store.getSelectedAnswerIds(),
+      language: this._store.currentLanguage() ?? 'en',
+    };
+    if (this._store.saveStatus() !== 'unsaved') this._store.saveStatus.set('saving');
+    this._saveProgressTrigger.next({
+      immediate, result, input, token: this._store.token(), revision: ++this._revision,
+    });
+  }
 
-    return this._saveRefTestProgressGQL
-      .mutate({
-        variables: {
-          input: {
-            token,
-            currentQuestionIndex: this._store.currentQuestionIndex(),
-            selectedAnswerIds: this._store.getSelectedAnswerIds(),
-            language: lang ?? 'en',
-          },
-        },
-      })
-      .pipe(
+  triggerSave(): void {
+    this._retryCount = 0;
+    this.enqueueSave(false);
+  }
+
+  private saveInternal(request: SaveProgressRequest): Observable<boolean> {
+    const { token, input, revision } = request;
+    const valid = () => this.canSave() && this._store.token() === token;
+    if (!valid() || revision !== this._revision) return of(false);
+    const snapshot = JSON.stringify([input.currentQuestionIndex, input.selectedAnswerIds, input.language]);
+    const send = () => {
+      if (!valid() || revision !== this._revision) return of(false);
+      this._uncertain = snapshot;
+      return this._saveRefTestProgressGQL.mutate({
+        fetchPolicy: 'no-cache',
+        variables: { input: { ...input, token, expectedRevision: this._serverRevision } },
+      }).pipe(
         filter((result) => !result.loading),
         take(1),
-        map(
-          (result) =>
-            !!result.data?.saveRefTestProgress?.participantRefTest && !result.error,
-        ),
-        defaultIfEmpty(false),
-        catchError(() => of(false)),
+        map((result) => {
+          const ack = result.data?.saveRefTestProgress?.participantRefTest;
+          if (!valid() || result.error || !ack?.progressRevision || this.remoteSnapshot(ack) !== snapshot) return false;
+          this._serverRevision = ack.progressRevision;
+          this._confirmed = snapshot;
+          this._uncertain = undefined;
+          return true;
+        }),
       );
+    };
+
+    // Response loss may mean the write committed. Only rebase when the server still
+    // has our previous snapshot or the one whose acknowledgment went missing.
+    const save = this._uncertain === undefined ? send() : this._getRefTestByTokenGQL.fetch({
+      variables: { token, timingOnly: true }, fetchPolicy: 'no-cache', context: { queryDeduplication: false },
+    }).pipe(
+      take(1),
+      switchMap((response) => {
+        if (!valid() || response.error) return of(false);
+        const remote = response.data?.refTestByToken;
+        if (!remote) return of(false);
+        if (remote.__typename !== 'ParticipantRefTest') {
+          this._store.error.set(toSnakeCase(remote.__typename));
+          return of(false);
+        }
+        if (remote.status === 'COMPLETED') {
+          this.reconcileSubmission(token);
+          return of(false);
+        }
+        if (remote.status !== 'IN_PROGRESS' || !remote.progressRevision ||
+            (this._store.startTime() && Date.parse(remote.startedAt ?? '') !== this._store.startTime()?.getTime())) {
+          this._store.error.set('general');
+          return of(false);
+        }
+        const persisted = this.remoteSnapshot(remote);
+        if (persisted !== this._confirmed && persisted !== this._uncertain) {
+          this._retryCount = 3;
+          return of(false);
+        }
+        this._confirmed = persisted;
+        this._serverRevision = remote.progressRevision;
+        this._uncertain = undefined;
+        return persisted === snapshot ? of(true) : send();
+      }),
+    );
+    return save.pipe(timeout(10000), defaultIfEmpty(false), catchError(() => of(false)));
   }
 
   flushPendingSave(): Observable<boolean> {
     if (!this._store.token()) return of(true);
-
     return new Observable<boolean>((subscriber) => {
       const result = new Subject<boolean>();
-      const resultSubscription = result.pipe(take(1)).subscribe(subscriber);
-      this._saveProgressTrigger.next({ immediate: true, result });
-      return resultSubscription;
+      const subscription = result.pipe(take(1)).subscribe(subscriber);
+      this.enqueueSave(true, result);
+      return subscription;
     });
   }
 
   save(): void {
-    this._saveProgressTrigger.next({ immediate: true });
+    this._retryCount = 0;
+    this.enqueueSave(true);
   }
 
   private subscribeToTimeExtension(refTestId: string): void {
@@ -376,7 +550,11 @@ export class RefTestFacade {
       .subscribe({ variables: { id: refTestId } })
       .pipe(
         map((r) => r.data?.refTestTimeExtended?.newMaxTimeInMinutes),
-        tap((minutes) => minutes && this._store.extendTime(minutes)),
+        tap((minutes) => { if (minutes) this.syncTiming(); }),
+        catchError(() => {
+          this._store.timingUncertain.set(true);
+          return EMPTY;
+        }),
         takeUntilDestroyed(this._destroyRef),
       )
       .subscribe();

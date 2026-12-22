@@ -1,5 +1,22 @@
 {
+  "save_unsaved": "Modifications non enregistrées. Gardez cette page ouverte.",
+  "save_saving": "Enregistrement…",
+  "save_saved": "Enregistré",
+  "save_retry": "Réessayer",
+  "clock_warning": "Impossible de confirmer le temps restant. Vérifiez votre connexion. Le chronomètre continue.",
+  "retry_select": "Sélectionner pour réessayer",
+  "delivery_previous": "Accepté précédemment",
+  "mail_queued": "En attente {{queued}} · Refusés {{rejected}}",
+  "report_queued": "Demande de rapport en attente",
+  "delivery_queued": "En attente",
+  "delivery_processing": "En cours",
+  "delivery_cancelled": "Annulé",
+  "delivery_failed": "Échec",
+  "delivery_accepted": "Accepté par le fournisseur",
+  "delivery_unknown": "Non confirmé",
+  "delivery_settings_note": "La désactivation annule les envois automatiques prévus. Les demandes manuelles restent en attente. Un message déjà accepté ne peut plus être rappelé.",
   "app": {
+    "unknown_outcome": "Résultat inconnu. Vérifiez le statut actuel avant de réessayer.",
     "title": "Gestion du RefTest de Handball",
     "page_title": "Gestion du RefTest de Handball"
   },
@@ -353,6 +370,8 @@
       "name": "Nom",
       "email": "E-mail",
       "edit_participant": {
+        "resend": "Envoyer un nouveau lien à l’adresse corrigée. L’ancien lien sera désactivé dans tous les cas.",
+        "queued": "Toute invitation en attente sera envoyée à l’adresse corrigée à l’heure prévue.",
         "title": "Modifier le participant",
         "subtitle": "Mettre à jour le nom et l'adresse e-mail du participant",
         "edit_button": "Modifier les détails du participant",
@@ -370,6 +389,11 @@
         "error": "Échec de la mise à jour des détails du participant"
       },
       "edit_configuration": {
+        "mode": "Sélection des questions",
+        "keep": "Conserver les questions actuelles",
+        "specific": "Choisir les questions",
+        "random": "Nouveau tirage aléatoire",
+        "invalid_set": "Choisissez de 1 à 200 questions distinctes ou changez de mode.",
         "title": "Modifier la Configuration du Test",
         "subtitle": "Mettre à jour les paramètres du test et la sélection des questions",
         "edit_button": "Modifier la configuration du test",
@@ -420,7 +444,7 @@
         "subtitle": "Générer un nouveau lien de test",
         "button": "Regénérer le jeton",
         "warning_title": "Avertissement",
-        "warning_message": "La regénération du jeton invalidera le lien de test actuel. Le participant devra utiliser le nouveau lien pour accéder au test.",
+        "warning_message": "L’ancien lien sera invalidé. Une invitation programmée conserve son horaire. Si une invitation a déjà été envoyée pour un test en attente, une nouvelle sera mise en file immédiatement. Sinon, aucun courriel ne sera créé.",
         "confirm_button": "Regénérer le Jeton",
         "success": "Jeton du test regénéré avec succès",
         "error": "Échec de la regénération du jeton du test"

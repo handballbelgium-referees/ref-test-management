@@ -43,7 +43,12 @@
         {{ 'ref_tests.detail.invitation_sent' | translate }}
       </dt>
       <dd class="mt-1 flex items-center gap-1.5">
-        @if (invitationSent()) {
+        @if (delivery()?.invitation; as state) {
+          <span class="text-xs font-medium">{{ ('delivery_' + state) | translate }}</span>
+          @if (state !== 'accepted' && invitationSent()) {
+            <span class="text-xs">{{ 'delivery_previous' | translate }}</span>
+          }
+        } @else if (invitationSent()) {
           <svg class="h-5 w-5 text-success-600" fill="currentColor" viewBox="0 0 20 20">
             <path
               fill-rule="evenodd"
@@ -84,7 +89,12 @@
         {{ 'ref_tests.detail.results_sent' | translate }}
       </dt>
       <dd class="mt-1 flex items-center gap-1.5">
-        @if (resultsSent()) {
+        @if (delivery()?.result; as state) {
+          <span class="text-xs font-medium">{{ ('delivery_' + state) | translate }}</span>
+          @if (state !== 'accepted' && resultsSent()) {
+            <span class="text-xs">{{ 'delivery_previous' | translate }}</span>
+          }
+        } @else if (resultsSent()) {
           <svg class="h-5 w-5 text-success-600" fill="currentColor" viewBox="0 0 20 20">
             <path
               fill-rule="evenodd"

@@ -32,6 +32,34 @@ public sealed class CreateRefTestsHandlerTests
     private static CreateRefTestsHandler Handler(IRefTestSubscriptionService? subscriptions = null) =>
         new(new FakeQuestions(), subscriptions ?? SubscriptionCounter.Create().Service, new FixedTime(Now));
 
+    [Theory]
+    [InlineData(2, new string[] { })]
+    [InlineData(2, new[] { "q1" })]
+    [InlineData(2, new[] { "q1", "q1" })]
+    [InlineData(2, new[] { "q1", " " })]
+    public async Task InvalidSharedSetCannotCreateAnyRecordsOrJobs(int count, string[] ids)
+    {
+        var work = new FakeUnitOfWork();
+        var handler = new CreateRefTestsHandler(new FakeQuestions(ids), SubscriptionCounter.Create().Service, new FixedTime(Now));
+        await Assert.ThrowsAsync<RefTestValidationException>(() =>
+            handler.HandleAsync(Command() with { NumberOfQuestions = count }, work, TestContext.Current.CancellationToken));
+        Assert.Empty(work.Added);
+        Assert.Empty(work.Jobs);
+        Assert.Equal(0, work.Saves);
+    }
+
+    [Fact]
+    public async Task ShortRandomSetDropsOnlyTheAffectedParticipant()
+    {
+        var work = new FakeUnitOfWork();
+        var handler = new CreateRefTestsHandler(new FakeQuestions(["q1"]), SubscriptionCounter.Create().Service, new FixedTime(Now));
+        var result = await handler.HandleAsync(Command() with { RandomQuestionsForEachUser = true }, work,
+            TestContext.Current.CancellationToken);
+        Assert.Single(result.Failures);
+        Assert.Equal(2, Assert.Single(result.Created).QuestionTotal);
+        Assert.Single(work.Jobs);
+    }
+
     [Fact]
     public async Task InvitationsAreStagedAndEverythingIsSavedOnce()
     {
@@ -152,13 +180,15 @@ public sealed class CreateRefTestsHandlerTests
         public Task CancelPendingJobsAsync(Guid refTestId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
+        public Task<bool> ReconcileDeliveryAsync(RefTest test, bool invitation, bool disable, CancellationToken ct) => Task.FromResult(false);
+        public Task<InvitationIntent?> CancelInvitationsAsync(Guid id, string previousToken, CancellationToken cancellationToken) => Task.FromResult<InvitationIntent?>(null);
         public Task CancelPendingResultEmailsAsync(Guid refTestId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task StageApprovalDecisionEmailAsync(ApprovalDecisionEmailPayload payload, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken)
+        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken, DeliveryOrigin origin = DeliveryOrigin.Automatic)
         {
             Jobs.Add($"invitation:{refTest.Id}");
             if (CancelOnInvitation is not null)
@@ -194,10 +224,14 @@ public sealed class CreateRefTestsHandlerTests
         }
     }
 
-    private sealed class FakeQuestions : IIhfRulesQuestionsService
+    internal sealed class FakeQuestions(string[]? first = null) : IIhfRulesQuestionsService
     {
-        public Task<List<string>> GetRandomQuestionIdsAsync(int count, CancellationToken cancellationToken = default) =>
-            Task.FromResult<List<string>>([.. Enumerable.Range(1, count).Select(i => $"q{i}")]);
+        public Task<List<string>> GetRandomQuestionIdsAsync(int count, CancellationToken cancellationToken = default)
+        {
+            var supplied = first;
+            first = null;
+            return Task.FromResult(supplied?.ToList() ?? Enumerable.Range(1, count).Select(i => $"q{i}").ToList());
+        }
 
         public Task<List<string>> GetQuestionIdsByNumberAsync(List<string> numbers, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();

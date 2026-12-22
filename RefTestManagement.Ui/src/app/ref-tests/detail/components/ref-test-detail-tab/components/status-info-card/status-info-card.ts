@@ -11,6 +11,7 @@ import { Permissions } from '../../../../../../auth/models/permissions';
   host: { class: 'block' },
 })
 export class StatusInfoCard {
+  readonly delivery = input<{ invitation: string; result: string } | null>();
   readonly invitationSent = input.required<boolean>();
   readonly resultsSent = input.required<boolean>();
   readonly sendInvitationsAutomatically = input.required<boolean>();
