@@ -17,3 +17,15 @@ describe('bootstrap failure', () => {
       expect(retry).toHaveBeenCalledTimes(1);
     });
 });
+
+it('scopes route recovery to the active outlet and leaves the shell intact', () => {
+  const doc = document.implementation.createHTMLDocument();
+  doc.body.innerHTML = '<app-root><header>Header</header><main><div></div></main></app-root>';
+  const host = doc.querySelector('div')!;
+  const retry = vi.fn();
+  showStartupRecovery(doc, retry, host);
+  expect(doc.querySelectorAll('main')).toHaveLength(1);
+  expect(doc.querySelector('header')?.textContent).toBe('Header');
+  expect(host.querySelector('[role=alert]')).toBeTruthy();
+  expect(retry).not.toHaveBeenCalled();
+});

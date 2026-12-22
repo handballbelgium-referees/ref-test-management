@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { digest } from './startup-assets.mjs';
 import { monitor } from './beta-continuity.mjs';
 import { expectations, requiredMessages, sample, servingRevision, verify } from './verify-beta.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -317,6 +317,11 @@ test('beta verifies the deployed candidate from a read-only job', () => {
   assert.ok(monitor > 0 && monitor < upload && upload < deploy.steps.findIndex(step => step.id === 'continuity'));
   assert.ok(deploy.outputs.continuity);
   assert.equal(deploy.steps[monitor].env.INDEX_SHA256, gate.steps.at(-2).env.INDEX_SHA256);
+  assert.ok(jobs.build.steps.some(step => step.run?.includes('--stats-json')));
+  assert.match(jobs.build.steps.find(step => step.id === 'publish').run, /node scripts\/startup-assets.mjs/);
+  assert.equal(jobs.build.outputs['startup-assets'], '${{ steps.publish.outputs.startup-assets }}');
+  assert.equal(gate.steps.at(-2).env.STARTUP_ASSETS, '${{ needs.build.outputs.startup-assets }}');
+  assert.equal(deploy.steps[monitor].env.STARTUP_ASSETS, gate.steps.at(-2).env.STARTUP_ASSETS);
   const collect = deploy.steps.find(step => step.id === 'continuity');
   assert.match(collect.run, /date \+%s%3N/);
   assert.match(collect.run, /grep -qx passed/);
@@ -332,11 +337,14 @@ test('beta verifies the deployed candidate from a read-only job', () => {
 });
 
 const shell = '<app-root></app-root><script src="main-fixture.js" type="module"></script>';
-const candidate = { revision: 'a'.repeat(40), indexHash: createHash('sha256').update(shell).digest('hex') };
+const candidate = {
+  revision: 'a'.repeat(40), indexHash: digest(shell), main: 'main-fixture.js', home: 'chunk-home.js',
+  files: ['main-fixture.js', 'chunk-home.js', 'chunk-shared.js'].map(name => ({ name, hash: digest('bootstrap()') })),
+};
 const previous = { revision: 'b'.repeat(40), indexHash: 'old-index' };
 function asset(path) {
   if (path === '/index.html') return new Response(shell, { headers: { 'content-type': 'text/html' } });
-  if (path === '/main-fixture.js') return new Response('bootstrap()', { headers: { 'content-type': 'text/javascript' } });
+  if (candidate.files.some(file => '/' + file.name === path)) return new Response('bootstrap()', { headers: { 'content-type': 'text/javascript' } });
   if (/^\/i18n\/(en|nl|fr|de)\.json$/.test(path)) {
     return new Response(readFileSync(join(ROOT, 'RefTestManagement.Ui/public', path)),
       { headers: { 'content-type': 'application/json' } });
@@ -350,9 +358,8 @@ test('beta rejects stale builds, missing dependencies and null HTTP 200 configur
     privacyNotice: { noticeVersion: '1', noticeEffectiveDate: '2026-01-01', retentionYears: 3,
       controllerName: 'Fixture', controllerAddress: 'Fixture', contactEmail: 'fixture@example.invalid' },
   };
-  const expected = candidate.indexHash;
   function probe(overrides) {
-    return sample('sha', expected, async (url, options) => {
+    return sample(candidate, async (url, options) => {
       const path = new URL(url).pathname;
       assert.equal(options.redirect, 'error');
       if (path === '/graphql' && JSON.parse(options.body).query.startsWith('query GetEnabledLanguages')) {
@@ -361,7 +368,7 @@ test('beta rejects stale builds, missing dependencies and null HTTP 200 configur
       if (path === '/graphql') assert.match(JSON.parse(options.body).query, /^query BetaReadiness/);
       else assert.equal(options.method, 'GET');
       const responses = {
-        '/health/ready': Response.json({ revision: 'sha' }),
+        '/health/ready': Response.json({ revision: candidate.revision }),
         '/health/live': new Response(null),
         '/Account/IsAuthenticated': Response.json(false),
         '/graphql': Response.json({ data }),
@@ -381,6 +388,9 @@ test('beta rejects stale builds, missing dependencies and null HTTP 200 configur
     }
   }
   await probe({});
+  for (const path of ['/chunk-home.js', '/chunk-shared.js']) {
+    for (const fault of brokenScripts()) await assert.rejects(probe({ [path]: fault }), /chunk-/);
+  }
   const changes = {
     identityProvider: 'Auth0', enabledLanguages: ['en', 'fr', 'nl', 'nl'],
     resultsEmailDelayMinutes: 30, passingPercentage: 70, noticeVersion: '1.0',
@@ -400,7 +410,7 @@ test('beta rejects stale builds, missing dependencies and null HTTP 200 configur
   await probe({ '/graphql': Response.json({ data: { ...data, enabledLanguages: ['nl', 'fr', 'en', 'de'] } }) });
   for (const bad of [
     { '/health/ready': new Response(null, { status: 503 }) },
-    { '/health/ready': new Response(JSON.stringify({ revision: 'sha' })) },
+    { '/health/ready': new Response(JSON.stringify({ revision: candidate.revision })) },
     { '/health/live': new Response('<html>') },
     { languages: Response.json({ data: { enabledLanguages: null } }) },
     { languages: Response.json({ data: { enabledLanguages: [] } }) },
@@ -417,7 +427,7 @@ test('beta rejects stale builds, missing dependencies and null HTTP 200 configur
     { '/graphql': Response.json({ data, errors: [{ message: 'private' }] }) },
     ...Object.keys(data).map(key => ({ '/graphql': Response.json({ data: { ...data, [key]: null } }) })),
   ]) await assert.rejects(probe(bad), /^Error: Unhealthy beta sample at .*trace [a-f0-9]{32}\)$/);
-  await assert.rejects(sample('sha', expected, () => { throw new Error('timeout'); }, data), /health\/ready/);
+  await assert.rejects(sample(candidate, () => { throw new Error('timeout'); }, data), /health\/ready/);
 });
 
 test('beta resets the warmup count, bounds retries and fails on observation errors', async () => {
@@ -550,6 +560,15 @@ test('continuity deadline is measured from upload to completion, including delay
   }
 });
 
+function brokenScripts() {
+  const js = body => new Response(body, { headers: { 'content-type': 'text/javascript' } });
+  return [
+    new Response(null, { status: 404 }), new Response(null, { status: 503 }),
+    new Response(null, { status: 307 }), new Response('bootstrap()'),
+    js('<html>'), js(''), js('modified()'),
+  ];
+}
+
 test('public cutover probe rejects broken auth, scripts and every catalog even on the previous build', async () => {
   const request = (revision, bad, replacement) => async (url, options) => {
     assert.equal(options.cache, 'no-store');
@@ -572,6 +591,10 @@ test('public cutover probe rejects broken auth, scripts and every catalog even o
       else await assert.rejects(result, /i18n/);
     }
     assert.equal((await run()).revision, revision);
+    for (const path of ['/chunk-home.js', '/chunk-shared.js']) {
+      if (revision === previous.revision) await run(path, new Response(null, { status: 503 }));
+      else for (const fault of brokenScripts()) await assert.rejects(run(path, fault), /chunk-/);
+    }
     for (const path of ['/Account/IsAuthenticated', '/main-fixture.js', '/i18n/en.json',
       '/i18n/nl.json', '/i18n/fr.json', '/i18n/de.json']) {
       await assert.rejects(run(path, new Response('private', { status: 503 })), error =>
@@ -584,6 +607,22 @@ test('public cutover probe rejects broken auth, scripts and every catalog even o
     await assert.rejects(run('/main-fixture.js', new Response(null, { status: 307 })));
     await assert.rejects(run('/index.html', new Response('<app-root></app-root><script src="//other.invalid/main-test.js"></script>',
       { headers: { 'content-type': 'text/html' } })));
+  }
+
+  // The deadline must include reading a stalled shared module, not only receiving headers.
+  const keepAlive = setTimeout(() => {}, 1000);
+  try {
+    const healthy = request(candidate.revision);
+    await assert.rejects(servingRevision(candidate, 100, async (url, options) => {
+      if (!url.endsWith('/chunk-shared.js')) return healthy(url, options);
+      return {
+        status: 200, headers: new Headers({ 'content-type': 'application/javascript' }),
+        arrayBuffer: () => new Promise((_, reject) =>
+          options.signal.addEventListener('abort', () => reject(options.signal.reason))),
+      };
+    }), /chunk-shared/);
+  } finally {
+    clearTimeout(keepAlive);
   }
 
   let time = 0;

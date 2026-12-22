@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createRequire } from 'node:module';
+import { candidateFromEnv, digest, mainScript } from './startup-assets.mjs';
 
 // Node 26 can require erasable TypeScript without inferring the Angular package's module type.
 export const { hasMessages, requiredMessages } = createRequire(import.meta.url)(
@@ -98,8 +99,8 @@ export function expectations(
 }
 
 // A sample is read-only. Never print response bodies, redirect targets or exception messages.
-export async function sample(revision, indexHash, request = fetch, expected = expectations(), budget = 12_000) {
-  await probe(request, { revision, indexHash }, budget, expected);
+export async function sample(candidate, request = fetch, expected = expectations(), budget = 12_000) {
+  await probe(request, candidate, budget, expected);
 }
 
 export async function servingRevision(candidate, budget, request = fetch) {
@@ -161,17 +162,26 @@ async function probe(request, candidate, budget, expected) {
       if (type !== 'text/html') throw new Error();
       return response.arrayBuffer();
     });
-    const indexHash = createHash('sha256').update(new Uint8Array(index)).digest('hex');
+    const indexHash = digest(new Uint8Array(index));
     if (isCandidate && indexHash !== candidate.indexHash) throw failure('/index.html digest');
     const html = new TextDecoder().decode(index);
-    // Only fetch the locally built entry point. Never follow a URL supplied by arbitrary HTML.
-    const main = html.match(/<script\b[^>]*\ssrc=["'](?:\.\/|\/)?(main[-.][\w-]+\.js)["']/i)?.[1];
-    if (!main || !/<app-root\b/i.test(html)) throw failure('/index.html shell');
-    await read('/' + main, async (response, type) => {
+    const main = mainScript(html);
+    if (!main || !/<app-root\b/i.test(html) || (isCandidate && main !== candidate.main)) {
+      throw failure('/index.html shell');
+    }
+    // Only the validated build supplies the candidate asset names. The previous
+    // release may use a different Home chunk and retains its entry-point check.
+    const files = isCandidate ? candidate.files : [{ name: main }];
+    await Promise.all(files.map(({ name, hash }) => read('/' + name, async (response, type) => {
       if (!['text/javascript', 'application/javascript'].includes(type)) throw new Error();
-      const code = (await response.text()).trim();
-      if (!code || code.startsWith('<')) throw new Error();
-    });
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (isCandidate) {
+        if (digest(bytes) !== hash) throw new Error();
+      } else {
+        const code = new TextDecoder().decode(bytes).trim();
+        if (!code || code.startsWith('<')) throw new Error();
+      }
+    })));
 
     // A previous release can predate the language-switch error message.
     const keys = isCandidate ? requiredMessages : previousReleaseKeys;
@@ -217,9 +227,6 @@ export async function verify(probe, wait = sleep, now = () => performance.now())
 if (import.meta.main) {
   const expected = expectations();
   if (process.argv[2] === '--preflight') process.exit(0);
-  const { VALIDATED_SHA, INDEX_SHA256 } = process.env;
-  if (!/^[a-f0-9]{40}$/.test(VALIDATED_SHA) || !/^[a-f0-9]{64}$/.test(INDEX_SHA256)) {
-    throw new Error('Missing validated deployment identifiers');
-  }
-  await verify(budget => sample(VALIDATED_SHA, INDEX_SHA256, fetch, expected, budget));
+  const candidate = candidateFromEnv(process.env);
+  await verify(budget => sample(candidate, fetch, expected, budget));
 }

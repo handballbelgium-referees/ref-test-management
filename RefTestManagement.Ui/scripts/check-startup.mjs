@@ -11,24 +11,31 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH }); });
 after(() => browser?.close());
 
-async function fixture(t, locale, fault) {
+async function fixture(t, locale, fault, missingHome) {
   const page = await browser.newPage({ locale, serviceWorkers: 'block' });
   page.setDefaultTimeout(7500);
   t.after(() => page.close());
-  const state = { broken: true, writes: 0 };
+  const state = { broken: true, writes: 0, homeHits: 0, loads: 0 };
   await page.route('**/*', route => {
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin !== 'https://fixture.invalid') return route.abort();
     const path = url.pathname;
-    if (req.isNavigationRequest()) return route.fulfill({ path: join(root, 'index.html') });
+    if (req.isNavigationRequest()) {
+      state.loads++;
+      return route.fulfill({ path: join(root, 'index.html') });
+    }
+    if (path === '/' + missingHome) {
+      state.homeHits++;
+      if (state.broken) return route.fulfill({ status: 503, body: '' });
+    }
     if (path === '/graphql') {
       if (req.postDataJSON().query.startsWith('mutation')) state.writes++;
       return route.fulfill({ json: { data: { enabledLanguages: locales } } });
     }
     if (path === '/Account/IsAuthenticated') return route.fulfill({ status: fault, json: false });
     const file = join(root, path);
-    if (state.broken && path.startsWith('/i18n/')) {
+    if (!missingHome && state.broken && path.startsWith('/i18n/')) {
       const data = JSON.parse(readFileSync(file, 'utf8'));
       delete data.home.authenticationCheckFailed;
       delete data.home.accessDenied;
@@ -56,4 +63,31 @@ for (const locale of locales) {
       assert.equal(state.writes, 0);
     });
   }
+}
+
+// Use the actual build output rather than guessing a hash or matching minified JS.
+for (const locale of locales) {
+  test(locale + ' initial Home module outage allows a manual, repeatable recovery', async t => {
+    const stats = JSON.parse(readFileSync(join(root, '../browser-stats.json'), 'utf8'));
+    const matches = Object.keys(stats.outputs).filter(file => stats.outputs[file].entryPoint === 'src/app/home/home.ts');
+    assert.equal(matches.length, 1, 'build with --stats-json');
+    const { page, state } = await fixture(t, locale, 200, matches[0]);
+    const text = JSON.parse(readFileSync(join(root, 'i18n', locale + '.json'), 'utf8'));
+    await page.goto('https://fixture.invalid/');
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const button = page.locator('main button');
+      await button.waitFor();
+      assert.equal(await button.evaluate(el => el === document.activeElement), true);
+      assert.equal(await page.locator('main [role=alert]').count(), 1);
+      assert.equal(await page.evaluate(() => document.documentElement.lang), locale);
+      assert.equal(state.loads, attempt);
+      assert.equal(state.homeHits, attempt);
+      if (attempt === 2) state.broken = false;
+      await Promise.all([page.waitForEvent('load'), page.keyboard.press('Enter')]);
+    }
+    await page.locator('app-home').getByRole('heading', { name: text.home.hero.title, exact: true }).waitFor();
+    await page.locator('app-home').getByRole('button', { name: text.home.hero.login, exact: true }).waitFor();
+    assert.equal(state.loads, 3);
+    assert.equal(state.writes, 0);
+  });
 }

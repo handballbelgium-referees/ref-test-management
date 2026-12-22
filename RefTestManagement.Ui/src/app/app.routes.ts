@@ -1,3 +1,4 @@
+import { HomeRecovery } from '../startup-recovery';
 import { Routes } from '@angular/router';
 import { authGuard } from './auth/guards/auth-guard';
 import { permissionGuard } from './auth/guards/permission-guard';
@@ -17,7 +18,7 @@ function protectedBy(permission: string) {
 export const routes: Routes = [
   {
     path: '',
-    loadComponent: () => import('./home/home').then((m) => m.Home),
+    loadComponent: () => import('./home/home').then((m) => m.Home, () => HomeRecovery),
   },
   {
     path: 'privacy/export-request',

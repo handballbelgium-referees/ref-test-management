@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { candidateFromEnv } from './startup-assets.mjs';
 import { servingRevision } from './verify-beta.mjs';
 
 // The upload step writes epoch milliseconds. Use a monotonic clock throughout
@@ -52,14 +53,12 @@ export async function monitor(candidate, uploadedAt, probe = servingRevision, wa
 }
 
 if (import.meta.main) {
-  const { VALIDATED_SHA: revision, INDEX_SHA256: indexHash, RUNNER_TEMP } = process.env;
-  if (!/^[a-f0-9]{40}$/.test(revision) || !/^[a-f0-9]{64}$/.test(indexHash)) {
-    throw new Error('Missing validated deployment identifiers');
-  }
+  const candidate = candidateFromEnv(process.env);
+  const { RUNNER_TEMP } = process.env;
   const marker = name => join(RUNNER_TEMP, 'beta-' + name);
   const uploadedAt = () => existsSync(marker('uploaded'))
     ? Number(readFileSync(marker('uploaded'), 'utf8').trim()) : undefined;
-  const passed = await monitor({ revision, indexHash }, uploadedAt,
+  const passed = await monitor(candidate, uploadedAt,
     servingRevision, sleep, clock, () => writeFileSync(marker('started'), '1'));
   writeFileSync(marker('result'), passed ? 'passed' : 'failed');
 }

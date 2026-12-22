@@ -118,6 +118,17 @@ Each sample has at most 12 seconds. Sampling can miss shorter outages. A broken 
 failure to reach the candidate within five minutes after upload fails the continuity check, even if
 the later release probes pass. Inspect the deploy job's continuity log for UTC timestamps and traces.
 
+The beta publish job builds with `--stats-json`. It resolves the Angular entry, lazy Home
+module and their recursive static JavaScript imports from `browser-stats.json` outside
+wwwroot. The build passes a bounded manifest of published filenames and SHA-256 digests
+to both jobs, tied to the validated revision and index hash. Candidate samples check every
+listed file within the existing deadline, without redirects or executing remote code.
+The previous version retains its entry-point check. For a failed asset, compare the
+published bytes with the origin and public response and check content type and caching.
+A failed Home import offers a localized manual reload. A digest check alone cannot
+establish that the UI rendered. Build with statistics, then from RefTestManagement.Ui
+run `node --test scripts/check-startup.mjs` with CHROMIUM_PATH set for the browser checks.
+
 The current client and both candidate probes import the same required startup and
 account recovery paths from `RefTestManagement.Ui/src/app/services/required-messages.ts`.
 An incomplete selection offers a manual retry before activation. A failed switch leaves
