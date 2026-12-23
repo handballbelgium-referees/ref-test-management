@@ -1,3 +1,4 @@
+import { configurationAvailable, notificationFields } from '../../services/edit-eligibility';
 import {
   Component,
   ElementRef,
@@ -63,6 +64,13 @@ export class RefTestDetailTab {
 
   protected readonly refTest = this._dataService.refTestData;
 
+  protected readonly configurationAllowed = computed(() =>
+    this.permissions.hasPermission(Permissions.RefTests.UpdateConfiguration) &&
+    configurationAvailable(this._dataService.eligibility()));
+  protected readonly notificationsAllowed = computed(() =>
+    this.permissions.hasPermission(Permissions.RefTests.UpdateNotifications) &&
+    notificationFields(this._dataService.eligibility()).available);
+
   protected readonly regenerateTokenDialog = viewChild(RegenerateTokenDialog);
   protected readonly showRegenerateTokenDialog = signal(false);
 
@@ -76,14 +84,20 @@ export class RefTestDetailTab {
     { initialValue: 0 },
   );
 
+  private readonly host: HTMLElement = inject(ElementRef).nativeElement;
+
+  protected focusDetails(): void {
+    // The edit trigger disappeared. The active tab remains available after dismissal.
+    this.host.closest('app-ref-test-detail')?.querySelector<HTMLElement>('nav a[aria-current="page"]')?.focus();
+  }
+
   constructor() {
     // The parent loading branch would destroy the routed draft. Hide its summary
     // and the mounted editor together until the bounded access check finishes.
-    const element = inject(ElementRef<HTMLElement>).nativeElement;
     const renderer = inject(Renderer2);
     effect(onCleanup => {
       if (!this._dataService.verifyingAccess()) return;
-      const host = element.closest('app-ref-test-detail');
+      const host = this.host.closest('app-ref-test-detail');
       if (!host) return;
       renderer.setAttribute(host, 'hidden', '');
       onCleanup(() => renderer.removeAttribute(host, 'hidden'));
@@ -118,11 +132,11 @@ export class RefTestDetailTab {
   }
 
   protected confirmUpdateConfiguration(input: UpdateRefTestConfigurationInput): void {
-    this.operationManager.updateRefTestConfigurationDialog.confirm(input);
+    if (this.configurationAllowed()) this.operationManager.updateRefTestConfigurationDialog.confirm(input);
   }
 
   protected confirmUpdateNotificationSettings(input: UpdateRefTestNotificationSettingsInput): void {
-    this.operationManager.updateRefTestNotificationSettingsDialog.confirm(input);
+    if (this.notificationsAllowed()) this.operationManager.updateRefTestNotificationSettingsDialog.confirm(input);
   }
 
   protected extendTime(input: ExtendRefTestTimeInput): void {

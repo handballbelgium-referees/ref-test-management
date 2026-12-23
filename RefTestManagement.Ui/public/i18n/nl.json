@@ -423,6 +423,7 @@
       },
       "edit_ready": "De instellingen kunnen worden gecontroleerd.",
       "unknown_save": "We konden het opslaan niet bevestigen. Opnieuw proberen controleert de huidige versie zonder opnieuw op te slaan.",
+      "edit_unavailable": "Deze test is gewijzigd. Je kunt deze instellingen niet meer bewerken. Sluit dit bericht om de test te bekijken.",
       "review_edit": "De gegevens zijn gewijzigd. Controleer je wijzigingen voor je opslaat.",
       "discard_edits": "Wijzigingen verwerpen en opnieuw laden",
       "edit_configuration": {

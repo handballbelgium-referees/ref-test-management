@@ -49,7 +49,8 @@ export class RefTestDetail {
 
   protected readonly refTestData = this._dataService.refTestData;
   protected readonly loading = this._dataService.loading;
-  protected readonly refreshFailed = this._dataService.refreshFailed;
+  protected readonly refreshFailed = computed(() =>
+    !this._dataService.editing() && this._dataService.refreshFailed());
   protected retryRefresh(): void {
     this._dataService.refresh();
   }

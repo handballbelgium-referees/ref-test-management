@@ -2064,3 +2064,59 @@ for (const mode of ['same', 'changed', 'reduced', 'missing', 'cancel', 'replay']
     assert.equal(state.writes, 0);
   });
 }
+
+for (const locale of ['en', 'fr', 'nl', 'de']) {
+  for (const core of [true, false]) {
+    for (const config of [true, false]) {
+      test('ineligible editor explains status ' + locale + ' core=' + core + ' config=' + config, async t => {
+        const { page, state, dialog } = await openEditor(t, config, locale);
+        await page.setViewportSize({ width: 320, height: 600 });
+        if (config) await dialog.locator('#maxTimeInMinutes').fill('40');
+        else await dialog.locator('#sendResultsAutomatically').check();
+        let recovered = false;
+        await page.route('**/graphql', async route => {
+          const op = route.request().postDataJSON();
+          if (op.operationName !== 'GetRefTestById') return route.fallback();
+          if (op.variables.skipQuestions || recovered) {
+            state.changes = config ? { status: core ? 'IN_PROGRESS' : 'COMPLETED' }
+              : { status: 'COMPLETED', invitationSent: true, resultsSent: true };
+            state.revision = '2';
+            return route.fallback();
+          }
+          return route.fulfill({ json: { data: null, errors: [{
+            message: 'Unavailable', path: ['refTest', 'questions'],
+            extensions: core ? {} : { code: 'QUESTIONS_UNAVAILABLE' },
+          }] } });
+        });
+        await transition(page, 'pagehide');
+        await transition(page, 'pageshow');
+        if (!core) {
+          const retry = dialog.getByRole('alert').getByRole('button');
+          await retry.waitFor();
+          recovered = true;
+          await retry.click();
+        }
+        const notice = dialog.locator('[data-edit-unavailable]');
+        await notice.waitFor();
+        assert.ok(await notice.evaluate(el => el === document.activeElement));
+        const explanation = (await notice.innerText()).trim();
+        assert.ok(explanation.length > 0 && !explanation.includes('ref_tests.'));
+        assert.ok((await dialog.ariaSnapshot()).includes(explanation));
+        for (const width of [320, 1280, 640]) {
+          await page.setViewportSize({ width, height: 600 });
+          assert.ok(await notice.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+          assert.ok(await dialog.getByRole('button').evaluate(el =>
+            el.getBoundingClientRect().right <= innerWidth && el.getBoundingClientRect().left >= 0));
+        }
+        assert.equal(await dialog.getByRole('button').count(), 1);
+        assert.equal(await dialog.getByRole('status').count(), 0);
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Enter');
+        await dialog.waitFor({ state: 'detached' });
+        await page.waitForLoadState('networkidle');
+        await page.locator('app-ref-test-detail nav a[aria-current="page"]:focus').waitFor();
+        assert.equal(state.writes, 0);
+      });
+    }
+  }
+}

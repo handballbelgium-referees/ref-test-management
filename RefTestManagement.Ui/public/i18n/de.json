@@ -423,6 +423,7 @@
       },
       "edit_ready": "Die Einstellungen können überprüft werden.",
       "unknown_save": "Speichern nicht best\u00e4tigt. Erneut versuchen pr\u00fcft die aktuelle Version, ohne nochmals zu speichern.",
+      "edit_unavailable": "Dieser Test hat sich ge\u00e4ndert. Sie k\u00f6nnen diese Einstellungen nicht mehr bearbeiten. Schlie\u00dfen Sie diesen Hinweis, um den Test anzusehen.",
       "review_edit": "Die Daten haben sich geändert. Prüfen Sie Ihre Änderungen vor dem Speichern.",
       "discard_edits": "Änderungen verwerfen und neu laden",
       "edit_configuration": {

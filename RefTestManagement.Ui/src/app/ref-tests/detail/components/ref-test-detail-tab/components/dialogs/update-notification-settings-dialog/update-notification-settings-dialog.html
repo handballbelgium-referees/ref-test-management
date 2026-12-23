@@ -17,11 +17,23 @@
         <h2 id="dialog-title" class="[overflow-wrap:anywhere] text-xl font-bold text-neutral-900">
           {{ 'ref_tests.detail.edit_notification_settings.title' | translate }}
         </h2>
-        <p class="text-sm text-neutral-600 mt-1">
-          {{ 'ref_tests.detail.edit_notification_settings.subtitle' | translate }}
-        </p>
+        @if (available()) {
+          <p class="text-sm text-neutral-600 mt-1">
+            {{ 'ref_tests.detail.edit_notification_settings.subtitle' | translate }}
+          </p>
+        }
       </div>
 
+      @if (!available()) {
+        <div class="p-6 overflow-y-auto">
+          <p #notice data-edit-unavailable tabindex="-1" class="[overflow-wrap:anywhere] mb-4">
+            {{ 'ref_tests.detail.edit_unavailable' | translate }}
+          </p>
+          <button type="button" class="px-4 py-2 border rounded-lg" (click)="cancel.emit()">
+            {{ 'common.close' | translate }}
+          </button>
+        </div>
+      } @else {
       <!-- Banner Container -->
       <app-banner [bannerManager]="bannerManager()" containerClass="px-6 pt-4" />
 
@@ -39,14 +51,12 @@
             {{ (uncertain() ? 'ref_tests.detail.unknown_save' : 'ref_tests.detail.edit_participant.refresh_failed') | translate }}
             <button type="button" class="underline" (click)="dismiss.focus(); retry.emit()">{{ 'common.retry' | translate }}</button>
           </p>
-        } @else if (edit.conflict() || !allowed()) {
+        } @else if (edit.conflict()) {
           <p role="alert" class="mb-4">
             {{ 'ref_tests.detail.review_edit' | translate }}
-            @if (allowed()) {
               <button type="button" class="underline" [disabled]="refreshing()" (click)="dismiss.focus(); edit.reload()">
                 {{ 'ref_tests.detail.discard_edits' | translate }}
               </button>
-            }
           </p>
         }
         <div class="space-y-6">
@@ -121,6 +131,7 @@
           }
         </button>
       </div>
+      }
     </div>
   </div>
 }

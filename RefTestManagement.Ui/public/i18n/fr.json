@@ -423,6 +423,7 @@
       },
       "edit_ready": "Les paramètres sont prêts à être vérifiés.",
       "unknown_save": "Enregistrement non confirmé. Réessayer vérifie la version actuelle sans renvoyer les modifications.",
+      "edit_unavailable": "Ce test a changé. Vous ne pouvez plus modifier ces paramètres. Fermez ce message pour consulter le test.",
       "review_edit": "Ces données ont changé. Vérifiez vos modifications avant d’enregistrer.",
       "discard_edits": "Abandonner les modifications et recharger",
       "edit_configuration": {

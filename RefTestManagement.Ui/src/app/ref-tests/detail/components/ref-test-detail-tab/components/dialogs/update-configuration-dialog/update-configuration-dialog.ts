@@ -1,7 +1,8 @@
+import { configurationAvailable } from '../../../../../services/edit-eligibility';
 import { editBaseline, reconcile, type EditSnapshot as RefTest } from '../../../../../services/edit-baseline';
 import { map, Observable, timeout } from 'rxjs';
 import { durationError } from '../../../../../../shared/ref-test-duration';
-import { Component, computed, inject, input, output, signal, viewChild } from '@angular/core';
+import { afterRenderEffect, Component, computed, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
 import { disabled, form, FormField, min, required, validate } from '@angular/forms/signals';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import {
@@ -81,10 +82,20 @@ export class UpdateConfigurationDialog {
     (latest, previous) => this.merge(latest, previous),
   );
 
+  private readonly notice = viewChild<ElementRef<HTMLElement>>('notice');
+  protected readonly available = computed(() => {
+    const record = this.initialData();
+    return !!record && this.allowed() && configurationAvailable(record);
+  });
+
+  constructor() {
+    afterRenderEffect(() => this.notice()?.nativeElement.focus());
+  }
+
   protected readonly ready = computed(() => {
     const current = this.edit.baseline();
     return !!current?.editRevision && current === this.initialData() && !current.isAnonymized &&
-      this.show() && this.allowed() && !this.edit.conflict() && !this.loading() &&
+      this.show() && this.available() && !this.edit.conflict() && !this.loading() &&
       !this.refreshing() && !this.failed();
   });
 
@@ -101,8 +112,7 @@ export class UpdateConfigurationDialog {
   protected readonly canSave = computed(() => {
     const count = this.mode() === 'specific' ? this.selectedQuestions().length :
       this.mode() === 'keep' ? this.initialData()?.numberOfQuestions : this.configurationModel().numberOfQuestions;
-    const status = this.initialData()?.status;
-    return this.ready() && this.titleResolved() && status !== 'IN_PROGRESS' && status !== 'COMPLETED' && !!count && Number.isInteger(count) && count > 0 && count <= 200 &&
+    return this.ready() && this.titleResolved() && !!count && Number.isInteger(count) && count > 0 && count <= 200 &&
       this.configurationForm().valid();
   });
 
@@ -154,7 +164,7 @@ export class UpdateConfigurationDialog {
         const row = match?.edges?.[0]?.node;
         return !error && match?.totalCount === 1 && match.pageInfo?.hasNextPage === false &&
           match.edges?.length === 1 && row?.id === assigned.id && row.value === assigned.value &&
-          this.show() && this.allowed() && this.initialData() === latest && latest.editRevision === revision &&
+          this.show() && this.available() && this.initialData() === latest && latest.editRevision === revision &&
           this.titleControl() === control && this.proposal === proposal && control.matches(proposal) &&
           this.configurationModel().title === proposal && this.merge(latest, previous, true) === true;
       }));

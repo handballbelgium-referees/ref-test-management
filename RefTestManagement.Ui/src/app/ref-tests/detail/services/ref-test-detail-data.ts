@@ -1,3 +1,4 @@
+import { configurationAvailable, notificationFields } from './edit-eligibility';
 import { PendingDetailEdits } from './pending-detail-edits';
 import { Dialog } from '../../../shared/components/dialog/dialog';
 import { afterNextRender, computed, DestroyRef, DOCUMENT, inject, Injector, Service, Signal, signal } from '@angular/core';
@@ -150,6 +151,12 @@ export class RefTestDetailData {
 
   private activeRecordId?: string;
   readonly verifyingAccess = signal(false);
+  // A core-only read can revoke eligibility, but cannot provide a new edit baseline.
+  private readonly coreState = signal<Pick<RefTest, 'id' | 'status' | 'invitationSent' | 'resultsSent'> | undefined>(undefined);
+  readonly eligibility = computed(() => {
+    const core = this.coreState();
+    return core && core.id === this.refTestId() ? core : this.refTestData();
+  });
 
   private readonly _queryResult = toSignal(
     toObservable(this._refTestId).pipe(
@@ -182,6 +189,7 @@ export class RefTestDetailData {
                   if (record?.__typename === 'RefTestNotFoundError') {
                     this._cacheUpdater.confirmMissing(id);
                   } else if (record?.__typename === 'RefTest' && record.id === id) {
+                    this.coreState.set(undefined);
                     if (record.isAnonymized === false) this.activeRecordId = id;
                     if (editing && dataState === 'complete') {
                       this._cacheUpdater.retirement.observe(record);
@@ -195,7 +203,9 @@ export class RefTestDetailData {
               }),
               switchMap(result => {
                 const failure = questionFailure(result.error);
-                if (result.loading || !failure || !editing || skipQuestions ||
+                // Dismissing an unavailable editor starts a normal detail read.
+                // Keep verifying access if its question field is still unavailable.
+                if (result.loading || !failure || (!editing && this.coreState()?.id !== id) || skipQuestions ||
                     this.activeRecordId !== id || this._refTestId() !== id) return of(result);
 
                 // Never promote partial results to an edit baseline. Older servers lack
@@ -215,7 +225,10 @@ export class RefTestDetailData {
                 if (failure === 'temporary' && !partial) return of(retry);
                 this.readReady.set(false);
                 const host = this.document.activeElement?.closest<HTMLElement>('app-ref-test-detail');
-                const restore = host ? Dialog.captureFocus(host) : undefined;
+                const tab = host?.querySelector<HTMLElement>('nav a[aria-current="page"]:focus');
+                const restore = tab ? () => {
+                  if (tab.isConnected && !tab.closest('[hidden], [inert]')) tab.focus();
+                } : host && Dialog.captureFocus(host);
                 this.verifyingAccess.set(true);
                 return this._getRefTestByIdGQL.fetch({
                   variables: { id, skipQuestions: true },
@@ -229,6 +242,10 @@ export class RefTestDetailData {
                     if (core?.__typename === 'RefTestNotFoundError') this._cacheUpdater.confirmMissing(id);
                     if (core?.__typename !== 'RefTest' || core.id !== id || !completeEdit(core, true)) return result;
                     this._cacheUpdater.retirement.observe(core);
+                    if (core.isAnonymized === false) {
+                      const { status, invitationSent, resultsSent } = core;
+                      this.coreState.set({ id, status, invitationSent, resultsSent });
+                    }
                     return !core.isAnonymized && !this._cacheUpdater.retirement.has(id) ? retry : result;
                   }),
                   catchError(() => of(result)),
@@ -322,7 +339,10 @@ export class RefTestDetailData {
   /* ------------------------------------------------------------------------ */
 
   setRefTestId(id: string): void {
-    if (id !== this._refTestId()) this.activeRecordId = undefined;
+    if (id !== this._refTestId()) {
+      this.activeRecordId = undefined;
+      this.coreState.set(undefined);
+    }
     this._refTestId.set(id);
   }
 
@@ -451,6 +471,7 @@ export class RefTestDetailData {
     const id = this.refTestId();
     const revision = input.expectedRevision;
     if (!this.editorReady() || input.id !== id || !revision || revision !== this.refTestData()?.editRevision) return;
+    if (!configurationAvailable(this.eligibility())) return;
     return this.edits.run(id, revision,
       () => this._updateRefTestConfigurationGQL.mutate({
         fetchPolicy: 'no-cache', refetchQueries: ['GetRefTests'], variables: { input },
@@ -467,6 +488,7 @@ export class RefTestDetailData {
     const id = this.refTestId();
     const revision = input.expectedRevision;
     if (!this.editorReady() || input.id !== id || !revision || revision !== this.refTestData()?.editRevision) return;
+    if (!notificationFields(this.eligibility()).available) return;
     return this.edits.run(id, revision,
       () => this._updateRefTestNotificationSettingsGQL.mutate({
         fetchPolicy: 'no-cache', refetchQueries: ['GetRefTests'], variables: { input },

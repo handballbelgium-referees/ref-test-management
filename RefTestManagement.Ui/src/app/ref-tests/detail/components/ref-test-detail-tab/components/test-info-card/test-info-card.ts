@@ -1,3 +1,4 @@
+import { configurationAvailable } from '../../../../services/edit-eligibility';
 import { Component, computed, input, output } from '@angular/core';
 import { TranslatePipe } from '@ngx-translate/core';
 import { GetRefTestByIdQuery, RefTestStatus } from '../../../../../../../../graphql/generated';
@@ -23,6 +24,8 @@ export class TestInfoCard {
   readonly status = input.required<RefTestStatus>();
   readonly isAnonymized = input<boolean>(false);
   protected readonly Permissions = Permissions;
+  protected readonly canConfigure = computed(() =>
+    configurationAvailable({ status: this.status(), isAnonymized: this.isAnonymized() }));
   protected readonly edit = output<void>();
   protected readonly regenerateToken = output<void>();
 

@@ -1,0 +1,14 @@
+import type { RefTestStatus } from '../../../../../graphql/generated';
+
+type State = { status: RefTestStatus; isAnonymized?: boolean };
+type NotificationState = State & { invitationSent: boolean; resultsSent: boolean };
+
+export function configurationAvailable(record: State): boolean {
+  return !record.isAnonymized && ['PENDING', 'PENDING_APPROVAL', 'REJECTED', 'EXPIRED'].includes(record.status);
+}
+
+export function notificationFields(record: NotificationState) {
+  const invitations = !record.isAnonymized && record.status === 'PENDING' && !record.invitationSent;
+  const results = !record.isAnonymized && record.status !== 'EXPIRED' && !record.resultsSent;
+  return { invitations, results, available: invitations || results };
+}

@@ -1,5 +1,9 @@
+import { notificationFields } from '../../../../../services/edit-eligibility';
 import { editBaseline, reconcile, type EditSnapshot as RefTest } from '../../../../../services/edit-baseline';
 import {
+  afterRenderEffect,
+  ElementRef,
+  viewChild,
   Component,
   computed,
   input,
@@ -62,22 +66,26 @@ export class UpdateNotificationSettingsDialog {
     (latest, previous) => this.merge(latest, previous),
   );
 
+  private readonly notice = viewChild<ElementRef<HTMLElement>>('notice');
+  protected readonly available = computed(() => {
+    const record = this.initialData();
+    return !!record && this.allowed() && notificationFields(record).available;
+  });
+
+  constructor() {
+    afterRenderEffect(() => this.notice()?.nativeElement.focus());
+  }
+
   protected readonly ready = computed(() => {
     const current = this.edit.baseline();
     return !!current?.editRevision && current === this.initialData() && !current.isAnonymized &&
-      this.show() && this.allowed() && !this.edit.conflict() && !this.loading() &&
+      this.show() && this.available() && !this.edit.conflict() && !this.loading() &&
+      current.delivery?.invitation !== 'processing' && current.delivery?.result !== 'processing' &&
       !this.refreshing() && !this.failed();
   });
 
-  protected readonly canEditInvitations = computed(() => {
-    // Can update sendInvitationsAutomatically only if pending and invitation not yet sent
-    return this.settingsModel().status === 'PENDING' && !this.settingsModel().invitationSent;
-  });
-
-  protected readonly canEditResults = computed(() => {
-    // Can update sendResultsAutomatically only if not expired and results not yet sent
-    return this.settingsModel().status !== 'EXPIRED' && !this.settingsModel().resultsSent;
-  });
+  protected readonly canEditInvitations = computed(() => notificationFields(this.settingsModel()).invitations);
+  protected readonly canEditResults = computed(() => notificationFields(this.settingsModel()).results);
 
   private merge(latest: RefTest, previous?: RefTest): boolean {
     const draft = previous ? this.settingsModel() : latest;
@@ -97,8 +105,7 @@ export class UpdateNotificationSettingsDialog {
   }
 
   protected readonly canSave = computed(() => this.ready() &&
-    this.initialData()?.delivery?.invitation !== 'processing' &&
-    this.initialData()?.delivery?.result !== 'processing' && this.settingsForm().valid() &&
+    this.settingsForm().valid() &&
     (this.canEditInvitations() || this.canEditResults()));
 
   protected onSave(): void {
