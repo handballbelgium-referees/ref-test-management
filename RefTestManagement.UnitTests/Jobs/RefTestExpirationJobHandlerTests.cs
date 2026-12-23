@@ -74,6 +74,7 @@ public sealed class RefTestExpirationJobHandlerTests
     }
 
     [Theory]
+    [InlineData("short")]
     [InlineData("read")]
     [InlineData("score")]
     [InlineData("replacement-held")]
@@ -113,13 +114,16 @@ public sealed class RefTestExpirationJobHandlerTests
             update => update.SetProperty(j => j.LockedUntil, DateTime.UtcNow.AddSeconds(-1)), ct);
         var bank = new CompleteRefTestHandlerTests.FakeScoring(async () =>
         {
-            if (++calls != 1 || scenario == "read") return;
+            if (++calls != 1 || scenario is "read" or "short") return;
             await LoseLease();
             if (scenario == "score") return;
             replacement = await other.ClaimJobAsync(id, 3, lease, ct);
             if (scenario == "replacement-first") await Process(replacement!, other);
         });
         if (scenario == "read") bank.DuringRead = LoseLease;
+        if (scenario == "short")
+            bank.DuringRead = () => b.Jobs.Where(j => j.Id == id).ExecuteUpdateAsync(
+                update => update.SetProperty(j => j.LockedUntil, DateTime.UtcNow.AddSeconds(5)), ct);
         var handler = new RefTestExpirationJobHandler(new Factory(db), events, bank, new EmailConfiguration(),
             protection, NullLogger<RefTestExpirationJobHandler>.Instance, logger, CompleteRefTestHandlerTests.Rules);
         await using var container = new ServiceCollection()
@@ -134,14 +138,15 @@ public sealed class RefTestExpirationJobHandlerTests
             var held = await check.Jobs.AsNoTracking().SingleAsync(ct);
             Assert.Equal(JobStatus.Processing, held.Status);
             Assert.NotNull(held.ActiveExpirationKey);
-            Assert.Equal(scenario == "read" ? 0 : 1, calls);
+            Assert.Equal(scenario is "read" or "short" ? 0 : 1, calls);
+            if (scenario == "short") await LoseLease();
             bank.DuringRead = null;
             replacement ??= await other.ClaimJobAsync(id, 3, lease, ct);
             Assert.NotNull(replacement);
             await Process(replacement, other);
         }
         Assert.Equal(1, recorder.Count);
-        Assert.Equal(scenario == "read" ? 1 : 2, calls);
+        Assert.Equal(scenario is "read" or "short" ? 1 : 2, calls);
         Assert.Equal(1, await check.Jobs.CountAsync(j => j.JobType == JobType.ResultEmail, ct));
         var finished = await check.Jobs.SingleAsync(j => j.Id == id, ct);
         Assert.Equal(JobStatus.Completed, finished.Status);
@@ -309,7 +314,7 @@ public sealed class RefTestExpirationJobHandlerTests
         await using var editor = db.CreateContext();
         var title = RefTestTitle.Create("Timing");
         editor.RefTestTitles.Add(title);
-        var start = DateTime.UtcNow;
+        var start = DateTime.UtcNow.Date.AddTicks(1234);
         var test = RefTest.Create(title.Id, "Test", "Fixture", "test@example.invalid", 2, 30,
             ["q1", "q2"], false, true, now: start);
         test.AcceptPrivacyNotice("v1", start);

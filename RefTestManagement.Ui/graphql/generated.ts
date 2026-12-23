@@ -372,6 +372,7 @@ export type TitleInput = {
 };
 
 export type UpdateRefTestConfigurationInput = {
+  expectedRevision?: string | null | undefined;
   id: string | number;
   maxTimeInMinutes: number;
   numberOfQuestions: number;
@@ -382,6 +383,7 @@ export type UpdateRefTestConfigurationInput = {
 
 export type UpdateRefTestDetailsInput = {
   email: string;
+  expectedRevision?: string | null | undefined;
   firstName: string;
   id: string | number;
   lastName: string;
@@ -389,6 +391,7 @@ export type UpdateRefTestDetailsInput = {
 };
 
 export type UpdateRefTestNotificationSettingsInput = {
+  expectedRevision?: string | null | undefined;
   id: string | number;
   sendInvitationsAutomatically?: boolean | null | undefined;
   sendResultsAutomatically?: boolean | null | undefined;
@@ -639,7 +642,7 @@ export type UpdateRefTestConfigurationMutationVariables = Exact<{
 }>;
 
 
-export type UpdateRefTestConfigurationMutation = { updateRefTestConfiguration: { refTest: { id: string, numberOfQuestions: number, maxTimeInMinutes: number, title: { id: string, value: string } | null, questions: Array<{ id: string, number: string, phrase: unknown, answers: Array<{ id: string, number: string | null, phrase: unknown, isCorrect: boolean }> } | null> | null } | null, errors: Array<{ message: string }> | null } };
+export type UpdateRefTestConfigurationMutation = { updateRefTestConfiguration: { refTest: { id: string, editRevision: string } | null, errors: Array<{ message: string }> | null } };
 
 export type UpdateRefTestDetailsMutationVariables = Exact<{
   input: UpdateRefTestDetailsInput;
@@ -653,7 +656,7 @@ export type UpdateRefTestNotificationSettingsMutationVariables = Exact<{
 }>;
 
 
-export type UpdateRefTestNotificationSettingsMutation = { updateRefTestNotificationSettings: { refTest: { id: string, sendInvitationsAutomatically: boolean, sendResultsAutomatically: boolean } | null, errors: Array<{ message: string }> | null } };
+export type UpdateRefTestNotificationSettingsMutation = { updateRefTestNotificationSettings: { refTest: { id: string, editRevision: string, sendInvitationsAutomatically: boolean, sendResultsAutomatically: boolean } | null, errors: Array<{ message: string }> | null } };
 
 export type GetEnabledLanguagesQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -691,7 +694,7 @@ export type GetRefTestByIdQueryVariables = Exact<{
 
 
 export type GetRefTestByIdQuery = { refTest:
-    | { __typename: 'RefTest', id: string, firstName: string, lastName: string, name: string, email: string, invitationSent: boolean, resultsSent: boolean, sendInvitationsAutomatically: boolean, sendResultsAutomatically: boolean, status: RefTestStatus, numberOfQuestions: number, maxTimeInMinutes: number, scheduledAt: string | null, startedAt: string | null, completedAt: string | null, questionScore: number | null, answerScore: number | null, questionTotal: number, answerTotal: number | null, percentage: number | null, selectedAnswerIds: Array<string>, rejectionReason: string | null, isAnonymized: boolean, anonymizedAt: string | null, language: string | null, title: { id: string, value: string } | null, delivery: { invitation: string, result: string } | null, questions?: Array<{ id: string, number: string, phrase: unknown, answers: Array<{ id: string, number: string | null, phrase: unknown, isCorrect: boolean }> } | null> | null }
+    | { __typename: 'RefTest', id: string, editRevision: string, firstName: string, lastName: string, name: string, email: string, invitationSent: boolean, resultsSent: boolean, sendInvitationsAutomatically: boolean, sendResultsAutomatically: boolean, status: RefTestStatus, numberOfQuestions: number, maxTimeInMinutes: number, scheduledAt: string | null, startedAt: string | null, completedAt: string | null, questionScore: number | null, answerScore: number | null, questionTotal: number, answerTotal: number | null, percentage: number | null, selectedAnswerIds: Array<string>, rejectionReason: string | null, isAnonymized: boolean, anonymizedAt: string | null, language: string | null, title: { id: string, value: string } | null, delivery: { invitation: string, result: string } | null, questions?: Array<{ id: string, number: string, phrase: unknown, answers: Array<{ id: string, number: string | null, phrase: unknown, isCorrect: boolean }> } | null> | null }
     | { __typename: 'RefTestNotFoundError', message: string }
    };
 
@@ -727,6 +730,13 @@ export type GetRefTestTitlesQueryVariables = Exact<{
 
 
 export type GetRefTestTitlesQuery = { refTestTitles: { totalCount: number, edges: Array<{ cursor: string, node: { id: string, value: string } }> | null, pageInfo: { hasNextPage: boolean, endCursor: string | null } } | null };
+
+export type ResolveTitleMatchQueryVariables = Exact<{
+  value: string;
+}>;
+
+
+export type ResolveTitleMatchQuery = { refTestTitles: { totalCount: number, edges: Array<{ node: { id: string, value: string } }> | null, pageInfo: { hasNextPage: boolean } } | null };
 
 export type SearchQuestionsByNumberQueryVariables = Exact<{
   number?: string | null | undefined;
@@ -1563,23 +1573,7 @@ export const UpdateRefTestConfigurationDocument = gql`
   updateRefTestConfiguration(input: $input) {
     refTest {
       id
-      title {
-        id
-        value
-      }
-      numberOfQuestions
-      maxTimeInMinutes
-      questions(includeNumber: true, includeIsCorrect: true, randomAnswerOrder: false) {
-        id
-        number
-        phrase
-        answers {
-          id
-          number
-          phrase
-          isCorrect
-        }
-      }
+      editRevision
     }
     errors {
       ... on RefTestNotFoundError {
@@ -1640,6 +1634,7 @@ export const UpdateRefTestNotificationSettingsDocument = gql`
   updateRefTestNotificationSettings(input: $input) {
     refTest {
       id
+      editRevision
       sendInvitationsAutomatically
       sendResultsAutomatically
     }
@@ -1740,6 +1735,7 @@ export const GetRefTestByIdDocument = gql`
     __typename
     ... on RefTest {
       id
+      editRevision
       title {
         id
         value
@@ -1920,6 +1916,33 @@ export const GetRefTestTitlesDocument = gql`
   })
   export class GetRefTestTitlesGQL extends Apollo.Query<GetRefTestTitlesQuery, GetRefTestTitlesQueryVariables> {
     override document = GetRefTestTitlesDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const ResolveTitleMatchDocument = gql`
+    query ResolveTitleMatch($value: String!) {
+  refTestTitles: resolveTitleMatch(value: $value, first: 2) {
+    edges {
+      node {
+        id
+        value
+      }
+    }
+    totalCount
+    pageInfo {
+      hasNextPage
+    }
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class ResolveTitleMatchGQL extends Apollo.Query<ResolveTitleMatchQuery, ResolveTitleMatchQueryVariables> {
+    override document = ResolveTitleMatchDocument;
     
     constructor(apollo: Apollo.Apollo) {
       super(apollo);

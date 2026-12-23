@@ -210,7 +210,7 @@ public class TranslationService : ITranslationService
                 ["failedMessage"] = "📚 Keep studying and good luck next time!",
                 ["greeting"] = "Dear",
                 ["passedText"] = "Congratulations! You have successfully passed the RefTest! Your knowledge of handball regulations is excellent.",
-                ["failedText"] = "Thank you for taking the RefTest. A score of 80% or higher is required to pass. Please review the rules and try again.",
+                ["failedText"] = "Thank you for taking the RefTest. A score of {0}% or higher is required to pass. Please review the rules and try again.",
                 ["pdfNote"] = "📎 <strong>Detailed results are available in the attached PDF documents</strong>"
             },
             ["nl"] = new()
@@ -226,7 +226,7 @@ public class TranslationService : ITranslationService
                 ["failedMessage"] = "📚 Blijf studeren en veel succes volgende keer!",
                 ["greeting"] = "Beste",
                 ["passedText"] = "Gefeliciteerd! Je bent geslaagd voor de RefTest! Je kennis van handbalregels is uitstekend.",
-                ["failedText"] = "Bedankt voor het deelnemen aan de RefTest. Een score van 80% of hoger is vereist om te slagen. Bekijk de regels en probeer het opnieuw.",
+                ["failedText"] = "Bedankt voor het deelnemen aan de RefTest. Een score van {0}% of hoger is vereist om te slagen. Bekijk de regels en probeer het opnieuw.",
                 ["pdfNote"] = "📎 <strong>Gedetailleerde resultaten zijn beschikbaar in de bijgevoegde PDF-documenten</strong>"
             },
             ["fr"] = new()
@@ -242,7 +242,7 @@ public class TranslationService : ITranslationService
                 ["failedMessage"] = "📚 Continuez à étudier et bonne chance la prochaine fois !",
                 ["greeting"] = "Bonjour",
                 ["passedText"] = "Félicitations! Vous avez réussi le RefTest ! Votre connaissance des règles de handball est excellente.",
-                ["failedText"] = "Merci d'avoir participé au RefTest. Un score de 80% ou plus est requis pour réussir. Veuillez réviser les règles et réessayer.",
+                ["failedText"] = "Merci d'avoir participé au RefTest. Un score de {0} % ou plus est requis pour réussir. Veuillez réviser les règles et réessayer.",
                 ["pdfNote"] = "📎 <strong>Les résultats détaillés sont disponibles dans les documents PDF joints</strong>"
             },
             ["de"] = new()
@@ -258,7 +258,7 @@ public class TranslationService : ITranslationService
                 ["failedMessage"] = "📚 Lernen Sie weiter und viel Glück beim nächsten Mal!",
                 ["greeting"] = "Hallo",
                 ["passedText"] = "Herzlichen Glückwunsch! Sie haben das RefTest bestanden! Ihre Kenntnisse der Handballregeln sind ausgezeichnet.",
-                ["failedText"] = "Vielen Dank, dass Sie am RefTest teilgenommen haben. Eine Punktzahl von 80% oder höher ist erforderlich zum Bestehen. Bitte überprüfen Sie die Regeln und versuchen Sie es erneut.",
+                ["failedText"] = "Vielen Dank, dass Sie am RefTest teilgenommen haben. Eine Punktzahl von {0} % oder höher ist erforderlich zum Bestehen. Bitte überprüfen Sie die Regeln und versuchen Sie es erneut.",
                 ["pdfNote"] = "📎 <strong>Detaillierte Ergebnisse sind in den beigefügten PDF-Dokumenten verfügbar</strong>"
             }
         };

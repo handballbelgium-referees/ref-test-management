@@ -2,23 +2,7 @@ mutation UpdateRefTestConfiguration($input: UpdateRefTestConfigurationInput!) {
   updateRefTestConfiguration(input: $input) {
     refTest {
       id
-      title {
-        id
-        value
-      }
-      numberOfQuestions
-      maxTimeInMinutes
-      questions(includeNumber: true, includeIsCorrect: true, randomAnswerOrder: false) {
-        id
-        number
-        phrase
-        answers {
-          id
-          number
-          phrase
-          isCorrect
-        }
-      }
+      editRevision
     }
     errors {
       ... on RefTestNotFoundError {

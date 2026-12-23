@@ -100,6 +100,23 @@ describe('CreateRefTests', () => {
     expect(field().disabled()).toBe(false);
   });
 
+  it('does not submit a previous choice or replay a submit after resolving its replacement', () => {
+    const { component, fixture } = render();
+    component.refTestModel.update(model => ({
+      ...model, title: { id: 'old', name: 'Old' },
+      users: [{ firstName: 'Test', lastName: 'User', email: 'test@example.invalid' }],
+    }));
+    fixture.componentInstance['onTitleSelect']({ name: '' });
+    component.onSubmit();
+    fixture.componentInstance['onTitleSelect']({ id: 'new', name: 'New' });
+    expect(mutate).not.toHaveBeenCalled();
+    component.onSubmit();
+    expect(mutate).toHaveBeenCalledOnce();
+    expect(mutate).toHaveBeenCalledWith(expect.objectContaining({
+      variables: { input: expect.objectContaining({ title: { id: 'new' } }) },
+    }));
+  });
+
   it('keeps mutation loading active and ignores duplicate submits until the request completes', () => {
     const { component } = render();
     component.refTestModel.set({

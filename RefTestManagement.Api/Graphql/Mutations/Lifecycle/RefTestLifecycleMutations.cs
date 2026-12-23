@@ -1,5 +1,7 @@
+using Handball.Belgium.RefTestManagement.Infrastructure.IhfRules;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Microsoft.EntityFrameworkCore;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
@@ -329,12 +331,22 @@ public static partial class RefTestLifecycleMutations
         }
 
         // If this request is interrupted the worker can recover only this frozen selection.
-        var ownership = new ExpirationCommit(context, claim, clock);
-        await new CompleteRefTestHandler(ihfRulesQuestionsService, subscriptionService, emailConfiguration,
-                clock, scoreConfiguration)
-            .HandleAsync(refTest, refTest.SelectedAnswerIds, refTest.Language, RefTestCompletionSource.ExpirationService,
-                new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken,
-                ct => ownership.VerifyAsync(refTest.Id, refTest.Version, ct), ownership.SaveAsync, questions);
+        using var trace = ScoringDiagnostics.StartClaim(claim, "api");
+        var ownership = new ExpirationCommit(context, claim, clock, jobs);
+        try
+        {
+            await new CompleteRefTestHandler(ihfRulesQuestionsService, subscriptionService, emailConfiguration,
+                    clock, scoreConfiguration)
+                .HandleAsync(refTest, refTest.SelectedAnswerIds, refTest.Language, RefTestCompletionSource.ExpirationService,
+                    new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken,
+                    ct => ownership.VerifyScoreAsync(refTest.Id, refTest.Version, true, ct), ownership.SaveScoreAsync, questions);
+        }
+        catch (ScoringRedirectException error)
+        {
+            await ownership.FailRedirectAsync(error, cancellationToken);
+            throw new InvalidRefTestStatusException("Submission saved. Check the assessment for results.");
+        }
+        ScoringDiagnostics.Record("published");
         return refTest.ToParticipantDto();
     }
 }

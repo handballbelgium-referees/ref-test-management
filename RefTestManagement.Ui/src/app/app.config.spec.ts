@@ -337,6 +337,7 @@ describe('operation retry policy', () => {
     const query = parse('query Read { example }');
     expect(mayRetry(1, { operationName: 'Read', query })).toBe(true);
     expect(mayRetry(4, { operationName: 'Read', query })).toBe(false);
+    expect(mayRetry(1, { operationName: 'GetEnabledLanguages', query })).toBe(false);
     expect(mayRetry(1, { operationName: 'GetRefTestByToken', query })).toBe(false);
   });
 });

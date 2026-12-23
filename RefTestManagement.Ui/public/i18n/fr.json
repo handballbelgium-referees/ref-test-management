@@ -39,6 +39,7 @@
   "report_queued": "Rapport en attente",
   "delivery_settings_note": "La désactivation annule les envois automatiques prévus. Les demandes manuelles restent en attente. Un message déjà accepté ne peut plus être rappelé.",
   "app": {
+    "language_failed": "Impossible de changer de langue.",
     "recover_committed": "L’action précédente a été enregistrée. Choisissez OK pour retrouver le résultat avec les mêmes données ou Annuler pour examiner les autres options.",
     "recover_batch": "Le traitement a commencé. Certains éléments sont peut-être en attente. Choisissez OK uniquement avec la sélection initiale pour reprendre le traitement ou Annuler pour les autres options.",
     "recover_new": "Avez-vous vérifié le résultat précédent et souhaitez-vous lancer une nouvelle action ? OK peut créer un doublon. En cas de doute, annulez et vérifiez les données.",
@@ -93,6 +94,7 @@
       "subtitle": "Créer et gérer des RefTests sur les règles de handball pour les arbitres et délégués de la Fédération Belge de Handball",
       "login": "Accéder au Tableau de Bord"
     },
+    "accessDenied": "Accès refusé.",
     "authenticationCheckFailed": {
       "title": "Statut de connexion indisponible",
       "description": "Impossible de vérifier votre statut de connexion. Réessayez la vérification."
@@ -397,6 +399,8 @@
       "name": "Nom",
       "email": "E-mail",
       "edit_participant": {
+        "conflict": "Les données ont changé. Copiez vos modifications avant de recharger, puis appliquez-les aux dernières données.",
+        "refresh_failed": "Impossible d’actualiser les données. Réessayez avant d’enregistrer.",
         "legacy_review": "Le lien précédent sera désactivé. Les invitations d’origine inconnue restent en attente de vérification. Vérifiez l’historique avant de demander un nouvel envoi.",
         "new_acceptance": "Après un changement d’adresse e-mail, le destinataire doit accepter à nouveau la déclaration de confidentialité.",
         "resend": "Envoyer un nouveau lien à l’adresse corrigée. L’ancien lien sera désactivé dans tous les cas.",
@@ -417,6 +421,11 @@
         "success": "Détails du participant mis à jour avec succès",
         "error": "Échec de la mise à jour des détails du participant"
       },
+      "edit_ready": "Les paramètres sont prêts à être vérifiés.",
+      "unknown_save": "Enregistrement non confirmé. Réessayer vérifie la version actuelle sans renvoyer les modifications.",
+      "edit_unavailable": "Ce test a changé. Vous ne pouvez plus modifier ces paramètres. Fermez ce message pour consulter le test.",
+      "review_edit": "Ces données ont changé. Vérifiez vos modifications avant d’enregistrer.",
+      "discard_edits": "Abandonner les modifications et recharger",
       "edit_configuration": {
         "mode": "Sélection des questions",
         "keep": "Conserver les questions actuelles",
@@ -560,6 +569,8 @@
           "create_new": "Appuyez sur Entrée pour créer un nouveau titre avec ce nom",
           "search_error": "Impossible de rechercher les titres. Veuillez réessayer.",
           "existing_title": "Utilisation du titre existant",
+          "ambiguous": "Plusieurs titres correspondent. Choisissez-en un dans la liste.",
+          "option": "Option {{number}}",
           "new_title": "Créera un nouveau titre",
           "clear": "Effacer le titre"
         },

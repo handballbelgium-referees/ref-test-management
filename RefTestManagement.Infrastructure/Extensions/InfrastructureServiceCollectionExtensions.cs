@@ -105,20 +105,45 @@ public static class InfrastructureServiceCollectionExtensions
     public static IServiceCollection AddIhfRulesQuestionsHttpClient(this IServiceCollection services, string? baseAddress)
     {
         // This client sits on the test-creation path, so an upstream hang without a timeout fails
-        // test creation after a two-minute wait with nothing to show for it. It only issues GraphQL
-        // queries, never mutations, so retrying is safe.
+        // test creation after a two-minute wait with nothing to show for it.
+        services.AddTransient<ScoringAttemptHandler>();
         services.AddIHFRulesQuestionsClient(ExecutionStrategy.CacheFirst)
             .ConfigureHttpClient(
                 (sp, c) =>
                 {
-                    c.BaseAddress = new Uri(baseAddress!);
+                    if (!Uri.TryCreate(baseAddress, UriKind.Absolute, out var endpoint) ||
+                        !(endpoint.Scheme == Uri.UriSchemeHttps || endpoint.IsLoopback && endpoint.Scheme == Uri.UriSchemeHttp) ||
+                        endpoint.UserInfo.Length != 0 || endpoint.Fragment.Length != 0)
+                        throw new InvalidOperationException("Configure the direct HTTPS question-bank endpoint.");
+                    c.BaseAddress = endpoint;
                     var langConfig = sp.GetRequiredService<LanguageConfiguration>();
                     c.DefaultRequestHeaders.Add("Accept-Language", langConfig.DefaultPhraseLanguage);
-                    c.Timeout = TimeSpan.FromSeconds(30);
+                    c.Timeout = ScoringAttemptHandler.RequestTimeout;
                 },
                 // StrawberryShake wraps the registration in its own builder, so the resilience handler has
                 // to be added through this hook rather than chained off the call.
-                clientBuilder => clientBuilder.AddStandardResilienceHandler());
+                clientBuilder =>
+                {
+                    // Automatic redirects occur below the resilience and attempt handlers.
+                    // Both operations must use the final, configured bank endpoint directly.
+                    clientBuilder.ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+                    {
+                        AllowAutoRedirect = false
+                    });
+                    clientBuilder.AddStandardResilienceHandler(options =>
+                    {
+                        // Only the durable claim may retry scoring. Ordinary question reads
+                        // keep their standard transport retries, circuit breaker and timeouts.
+                        var shouldRetry = options.Retry.ShouldHandle;
+                        options.Retry.ShouldHandle = args => ScoringAttemptHandler.IsScoring
+                            ? ValueTask.FromResult(false)
+                            : shouldRetry(args);
+                    });
+                    clientBuilder.AddHttpMessageHandler<ScoringAttemptHandler>();
+                    // Factory request logs include the bank address. Retain the safe scoring
+                    // counters and leave logging for unrelated clients unchanged.
+                    clientBuilder.RemoveAllLoggers();
+                });
 
         return services;
     }

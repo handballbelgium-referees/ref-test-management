@@ -31,7 +31,7 @@ describe('Home', () => {
         provideTranslateService({ fallbackLang: 'en' }),
         {
           provide: Auth,
-          useValue: { authenticationState, retryAuthenticationCheck, login },
+          useValue: { authenticationState, retryAuthenticationCheck, login, cancelRecovery: vi.fn() },
         },
         {
           provide: PermissionsService,
@@ -99,6 +99,20 @@ describe('Home', () => {
 
     expect(login).toHaveBeenCalledOnce();
     expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('leaves deliberate focus outside Home when recovery appears', () => {
+    const external = document.createElement('button');
+    document.body.append(external);
+    try {
+      external.focus();
+      authenticationState.set({ status: 'error' });
+      fixture.detectChanges();
+      expect(button('Retry')).toBeDefined();
+      expect(document.activeElement).toBe(external);
+    } finally {
+      external.remove();
+    }
   });
 
   it('offers retry on failure and recovers without showing a misleading login action', () => {

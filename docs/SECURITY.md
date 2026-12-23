@@ -130,7 +130,7 @@ unauthorized.
 | `ref-tests:view-list`             | `refTests` query + `refTestsUpdated` subscription | Query    |
 | `ref-tests:view-detail`           | `refTest` query + `refTestUpdated` subscription   | Query    |
 | `ref-tests:view-detail-questions` | `questions` field on `RefTest` (detail page)      | Query    |
-| `ref-tests:view-titles`           | `refTestTitles` query                             | Query    |
+| `ref-tests:view-titles`           | `refTestTitles`, `resolveTitleMatch` queries                             | Query    |
 | `ref-tests:*`                     | Wildcard — grants all `ref-tests:*` permissions   | Wildcard |
 
 The `RefTest.questions` field requires `ref-tests:view-detail-questions`; `ref-tests:view-detail`
@@ -298,7 +298,7 @@ event callback. Revocation is therefore handled in two layers:
   Management API (Auth0) or Admin API (Keycloak) lookup for that user, bounded by
   `Identity:LivePermissionTimeoutSeconds` (default `2`). A revoked grant is therefore rejected on the
   next write, not after the cache expires. A timeout, provider error, or missing subject fails closed.
-- **Reads and UI visibility use the cache.** Queries and the `/Account/Permissions` snapshot use the
+- **Reads and UI visibility use the cache.** Queries and the `/Account/Session` and `/Account/Permissions` snapshots use the
   cached snapshot. A revocation there is observed at the next authentication validation after the
   cached snapshot expires, with a maximum four-minute snapshot age per API process. The UI can still
   show a control for up to that long; the mutation check above is what enforces it.
@@ -308,11 +308,10 @@ refreshed, so a user who signs in again gets current grants immediately.
 
 When a snapshot expires, a Management API 429, outage, or other refresh failure never falls back to
 the cached grants. Cookie and bearer authentication fail closed if a fresh snapshot is unavailable.
-When an authenticated request reaches `/Account/Permissions` but no current snapshot is available,
+When an authenticated request reaches `/Account/Session` or `/Account/Permissions` but no current snapshot is available,
 the endpoint returns an empty-body `503 Service Unavailable` rather than a permission list; a
 failure during authentication can instead reject the cookie or bearer authentication before the
-controller runs. The UI treats any permissions-request error, including 503, as an empty permission
-set and retries on its next one-minute poll while still authenticated; callers can also request an
+controller runs. The UI drops protected content on a failed check. Callers can also request an
 immediate refresh after a role change.
 
 **Token refresh.** Interactive sign-in stores the provider's refresh token in the encrypted
@@ -336,7 +335,49 @@ the revocation is observed, within about 30 seconds of the change.
 
 ### `PermissionsService`
 
-Fetches permissions from `/Account/Permissions` when the user is authenticated and refreshes them every minute. Exposes a reactive `permissions` signal (`undefined` while loading) and a `hasPermission(permission)` helper.
+The current client reads identity and grants together from authenticated, non-cacheable
+`GET /Account/Session` at sign-in and every minute. Older clients retain their original
+`/Account/User` and `/Account/Permissions` endpoints. An unavailable snapshot returns 503.
+A cookie challenge or forbid on the matched Session action returns an empty, non-cacheable
+401 or 403 without a login redirect, regardless of the browser's request headers. A rejected
+cookie can cause a 401 before the controller runs. Interactive sign-in still uses Account/Login.
+A new client cannot use two unrelated responses as a fallback on an older API.
+
+A changed subject, reduced access or failed verification closes the organizer view, cancels
+its active requests and streams, and evicts organizer records. The next view uses new component
+stores. Restored tabs revalidate before revealing a suspended organizer view, including when
+a public page was opened before the tab was hidden. An interrupted initial check or manual
+retry restarts on visibility, even before an identity exists. Hidden first visits wait for
+visibility before starting the check. Leaving the view during
+verification discards protected records but keeps access pending. Browser history cannot restore
+the prior account’s destination after a subject change. A participant
+attempt and privacy flows have independent lifetimes. Revocation detection is bounded by the
+upstream snapshot and polling cadence while online. API policies still apply to every operation.
+
+If a mounted page loses verification, the client leaves it for Home. A 401 offers sign-in
+and a 403 shows denial. A temporary outage offers a manual retry with one ten-second
+deadline. Only a sanitized organizer path is retained for recovery. Cancellation, changed identity,
+denial or leaving Home discards it. A successful retry runs the guards again and restarts
+periodic checks. No mutation is replayed.
+
+When a retry requires a full sign-in, the browser returns to Home first. The initiating tab
+keeps one short-lived organizer path, an opaque continuity reference and its separate cancellation
+proof in session storage. The next document removes the matching local copy and requests a fresh
+session. An authenticated POST to `/Account/CompleteReturn` checks the issuing account and live
+permissions before inserting one receipt for the server-issued attempt.
+
+An abandoned attempt can send its purpose-bound proof to `/Account/CancelReturn` even while signed
+out. Both POSTs require the current protocol header and an allowed origin. The completion and
+cancellation proofs cannot be substituted for each other. Both operations compete for the same
+receipt key. A committed cancellation blocks every later completion of that attempt. If completion
+commits first, only that caller may restore. On an uncertain response the local tab stays on Home
+without claiming that cancellation took effect in the other copies. An acknowledged duplicate
+cancellation requires reading a committed cancellation receipt.
+
+Receipts contain neither identity nor destination. The proofs expire after ten minutes and confer
+no authentication or authorization. No participant link or draft is stored.
+
+PermissionsService exposes a reactive `permissions` signal (`undefined` while loading) and a `hasPermission(permission)` helper.
 
 ```typescript
 // Force a re-fetch after role changes (optional)
@@ -529,3 +570,13 @@ checks its lease again after remote scoring. The conditional job update and the
 versioned assessment, audit and result dispatch commit together. Only the original
 pending job may recover a submitted attempt. Failed-job recovery is an offline
 operator action with a version check and is unavailable to participant clients.
+
+### Concurrent organizer edits
+
+Only organizers with detail access can read the edit revision. Treat it as an opaque string scoped to the current record. Participant, configuration and notification updates require the revision from the complete detail read. The input remains optional in the schema so older documents still validate. Missing, malformed and stale values produce a conflict before changes are staged. The database checks the version again at commit, including for unchanged submissions. A conflict requires a new read and explicit user confirmation. Never automatically replay the original change with a replacement revision.
+
+Configuration and notification edits keep their submission guard across navigation. A single recognized validation rejection allows correction after a complete fresh read of the same revision. Mixed errors, missing confirmations and lost responses leave the guard in place until a newer revision supersedes that write. Retry only reads the record. Saving always requires a separate action. A temporary authentication error removes the protected view and cached contents. A memory-only operation hold survives for the same verified organizer and record if the organizer still has detail and relevant edit access. An interrupted dispatch without a conclusive outcome becomes unknown. A different organizer, definitive sign-out or loss of edit access clears the suspended guard.
+
+### Participant retirement during editing
+
+A settled read for the current organizer and record can confirm removal or complete masking even if edit-only fields are missing. Discard the prior draft and cached details on confirmation. When a current response suggests retirement but lacks proof, hide the affected list and detail content and block writes. Treat a mismatched detail ID as uncertain for the requested record. Preserve a permitted participant draft in memory while the view waits. A complete detail read started after concealment may restore it for the same organizer. A changed revision requires explicit conflict review. A failed read without retirement evidence follows ordinary temporary recovery.

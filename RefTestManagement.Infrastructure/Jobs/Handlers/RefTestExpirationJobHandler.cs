@@ -34,7 +34,8 @@ public sealed class RefTestExpirationJobHandler(
     ILogger<JobEnqueueService> jobEnqueueLogger,
     ScoreConfiguration scoreConfiguration,
     TimeProvider? timeProvider = null,
-    RefTestExpirationConfiguration? expiration = null) : IJobHandler
+    RefTestExpirationConfiguration? expiration = null,
+    BackgroundJobConfiguration? jobs = null) : IJobHandler
 {
     public async Task HandleAsync(Job job, CancellationToken cancellationToken) =>
         await ProcessClaimAsync(job, cancellationToken);
@@ -44,7 +45,7 @@ public sealed class RefTestExpirationJobHandler(
         var clock = timeProvider ?? TimeProvider.System;
         var payload = JobPayload.Deserialize<RefTestExpirationPayload>(job, logger);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var commit = new ExpirationCommit(context, job, clock);
+        var commit = new ExpirationCommit(context, job, clock, jobs);
         if (job.Status != JobStatus.Processing) return ExpirationOutcome.LostClaim;
         if (payload.ObservedVersion is not { } version || job.RefTestId != payload.RefTestId ||
             job.ActiveExpirationKey != Job.ExpirationKey(payload.RefTestId, version, (int)payload.Action))
@@ -58,6 +59,8 @@ public sealed class RefTestExpirationJobHandler(
             !reserved && (refTest.Version != version || !refTest.IsExpired(window, now)))
             return await commit.RetireAsync(cancellationToken);
 
+        using var trace = payload.Action == RefTestExpirationAction.AutoComplete
+            ? ScoringDiagnostics.StartClaim(job, "worker") : null;
         Task Verify(CancellationToken ct) => commit.VerifyAsync(refTest.Id, refTest.Version, ct);
         try
         {
@@ -70,7 +73,9 @@ public sealed class RefTestExpirationJobHandler(
                             emailConfiguration, clock, scoreConfiguration)
                         .HandleAsync(refTest, refTest.SelectedAnswerIds, refTest.Language,
                             RefTestCompletionSource.ExpirationService, new EfRefTestUnitOfWork(context, enqueue),
-                            cancellationToken, Verify, commit.SaveAsync);
+                            cancellationToken, token => commit.VerifyScoreAsync(refTest.Id, refTest.Version, reserved, token),
+                            commit.SaveScoreAsync);
+                    ScoringDiagnostics.Record("published");
                     ServiceLoggerMessages.LogAutoCompleted(logger, refTest.Id);
                     break;
                 case RefTestExpirationAction.MarkAsExpired when refTest.Status == RefTestStatus.Pending:

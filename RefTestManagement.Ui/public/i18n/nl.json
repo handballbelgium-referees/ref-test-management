@@ -39,6 +39,7 @@
   "report_queued": "Rapport in afwachting",
   "delivery_settings_note": "Automatische e-mail uitschakelen annuleert geplande automatische berichten. Handmatige aanvragen blijven in de wachtrij. Geaccepteerde berichten kunnen niet worden teruggeroepen.",
   "app": {
+    "language_failed": "De taal kon niet worden gewijzigd.",
     "recover_committed": "De vorige actie is geregistreerd. Kies OK om het resultaat met dezelfde gegevens op te halen of Annuleren voor andere opties.",
     "recover_batch": "De vorige reeks is gestart. Sommige items zijn mogelijk nog in behandeling. Kies alleen met de oorspronkelijke selectie OK om door te gaan of Annuleren voor andere opties.",
     "recover_new": "Heb je het vorige resultaat gecontroleerd en wil je een nieuwe actie starten? OK kan een duplicaat maken. Annuleer bij twijfel en controleer eerst de gegevens.",
@@ -93,6 +94,7 @@
       "subtitle": "Creëer en beheer RefTests voor scheidsrechters en waarnemers van de Belgische Handbalbond",
       "login": "Inloggen op Dashboard"
     },
+    "accessDenied": "Toegang geweigerd.",
     "authenticationCheckFailed": {
       "title": "Aanmeldstatus niet beschikbaar",
       "description": "We konden uw aanmeldstatus niet controleren. Probeer de controle opnieuw."
@@ -397,6 +399,8 @@
       "name": "Naam",
       "email": "E-mail",
       "edit_participant": {
+        "conflict": "De gegevens zijn gewijzigd. Kopieer je wijzigingen voordat je opnieuw laadt en pas ze daarna opnieuw toe.",
+        "refresh_failed": "De gegevens konden niet worden vernieuwd. Probeer het opnieuw voordat je opslaat.",
         "legacy_review": "De oude link vervalt. Uitnodigingen van onbekende herkomst wachten op controle. Controleer de verzendgeschiedenis voordat je opnieuw verzendt.",
         "new_acceptance": "Na wijziging van het e-mailadres moet de ontvanger de privacyverklaring opnieuw aanvaarden.",
         "resend": "Stuur een nieuwe link naar het gecorrigeerde adres. De oude link vervalt sowieso.",
@@ -417,6 +421,11 @@
         "success": "Deelnemersgegevens succesvol bijgewerkt",
         "error": "Kan deelnemergegevens niet bijwerken"
       },
+      "edit_ready": "De instellingen kunnen worden gecontroleerd.",
+      "unknown_save": "We konden het opslaan niet bevestigen. Opnieuw proberen controleert de huidige versie zonder opnieuw op te slaan.",
+      "edit_unavailable": "Deze test is gewijzigd. Je kunt deze instellingen niet meer bewerken. Sluit dit bericht om de test te bekijken.",
+      "review_edit": "De gegevens zijn gewijzigd. Controleer je wijzigingen voor je opslaat.",
+      "discard_edits": "Wijzigingen verwerpen en opnieuw laden",
       "edit_configuration": {
         "mode": "Vraagselectie",
         "keep": "Huidige vragen behouden",
@@ -559,6 +568,8 @@
           "create_new": "Druk op Enter om een nieuwe titel aan te maken met deze naam",
           "search_error": "Titels zoeken is mislukt. Probeer het opnieuw.",
           "existing_title": "Gebruik bestaande titel",
+          "ambiguous": "Meerdere titels komen overeen. Kies er één uit de lijst.",
+          "option": "Optie {{number}}",
           "new_title": "Zal nieuwe titel aanmaken",
           "clear": "Wis titel"
         },

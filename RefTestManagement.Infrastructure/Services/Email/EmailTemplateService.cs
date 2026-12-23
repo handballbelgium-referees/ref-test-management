@@ -24,13 +24,13 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
 
     public async Task<string> BuildCompleteResultsEmailAsync(
         List<LanguageContent> enabledLanguages, string name, int questionScore, int answerScore,
-        int totalQuestions, int answerTotal, double percentage, bool passed, string resultColor,
+        int totalQuestions, int answerTotal, double percentage, bool passed, int passingPercentage, string resultColor,
         string resultBgColor, string resultIcon, string enabledLanguagesDisplay)
     {
         var logoTag = await CreateLogoImageTag();
 
         var languageSections = BuildAllResultsLanguageSections(enabledLanguages, name, questionScore, answerScore,
-            totalQuestions, answerTotal, percentage, passed, resultColor, resultBgColor, resultIcon,
+            totalQuestions, answerTotal, percentage, passed, passingPercentage, resultColor, resultBgColor, resultIcon,
             enabledLanguagesDisplay);
         return BuildResultsEmail(logoTag, languageSections);
     }
@@ -201,7 +201,7 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
 
     private static string BuildAllResultsLanguageSections(List<LanguageContent> enabledLanguages, string name,
         int questionScore, int answerScore,
-        int totalQuestions, int answerTotal, double percentage, bool passed, string resultColor, string resultBgColor,
+        int totalQuestions, int answerTotal, double percentage, bool passed, int passingPercentage, string resultColor, string resultBgColor,
         string resultIcon, string enabledLanguagesDisplay)
     {
         var languageSections = new StringBuilder();
@@ -211,7 +211,7 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
             var langContent = enabledLanguages[i];
             var isLast = i == enabledLanguages.Count - 1;
             languageSections.Append(BuildResultsLanguageSection(langContent, name, questionScore, answerScore,
-                totalQuestions, answerTotal, percentage, passed, resultColor, resultBgColor, resultIcon, isLast,
+                totalQuestions, answerTotal, percentage, passed, passingPercentage, resultColor, resultBgColor, resultIcon, isLast,
                 enabledLanguagesDisplay));
         }
 
@@ -669,7 +669,7 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
 
     private static string BuildResultsLanguageSection(LanguageContent langContent, string name, int questionScore,
         int answerScore, int totalQuestions, int answerTotal,
-        double percentage, bool passed, string resultColor, string resultBgColor, string resultIcon, bool isLast,
+        double percentage, bool passed, int passingPercentage, string resultColor, string resultBgColor, string resultIcon, bool isLast,
         string enabledLanguagesDisplay)
     {
         var t = langContent.Translations;
@@ -695,7 +695,7 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
                 <p style='color: #404040; font-size: 16px; margin: 0 0 20px 0;'>{t["greeting"]} {name},</p>
 
                 <p style='color: #404040; font-size: 16px; margin: 0 0 16px 0;'>
-                    {(passed ? t["passedText"] : t["failedText"])}
+                    {(passed ? t["passedText"] : string.Format(System.Globalization.CultureInfo.InvariantCulture, t["failedText"], passingPercentage))}
                 </p>
 
                 <!-- PDF Reference -->

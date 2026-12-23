@@ -1,5 +1,6 @@
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Infrastructure.IhfRules;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 
@@ -218,8 +219,10 @@ public class BackgroundJobService : PollingBackgroundService
             {
                 if (handler is RefTestExpirationJobHandler expiration)
                 {
-                    var outcome = await expiration.ProcessClaimAsync(job, cancellationToken);
+                    // Renewal advances the detached claim in the handler's own context.
+                    // Even the failure path uses a conditional write with that exact version.
                     jobQueueStore.DetachClaim(job);
+                    var outcome = await expiration.ProcessClaimAsync(job, cancellationToken);
                     logger.LogDebug("Expiration job {JobId} finished with {Outcome}", job.Id, outcome);
                     return;
                 }
@@ -275,10 +278,10 @@ public class BackgroundJobService : PollingBackgroundService
                 // Quarantine them before they can send data, and clear the payload.
                 job.Cancel(errorMessage, clock?.GetUtcNow().UtcDateTime);
             }
-            else if (ex is JobPayloadException)
+            else if (ex is JobPayloadException or ScoringRedirectException)
             {
-                // The payload will not parse on a retry either, so stop here instead of holding a
-                // slot in the queue for two more passes.
+                // Retrying cannot repair a malformed payload or a redirected bank endpoint.
+                // Expiration failures are still conditional on this claim's live version.
                 job.MarkAsPermanentlyFailed(errorMessage, clock?.GetUtcNow().UtcDateTime);
             }
             else

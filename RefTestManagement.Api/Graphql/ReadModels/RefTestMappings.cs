@@ -9,6 +9,7 @@ public static class RefTestMappings
         refTest => new RefTestDto
         {
             Id = refTest.Id,
+            Version = refTest.Version,
             Title = refTest.Title == null
                 ? null
                 : new RefTestTitleDto

@@ -1,4 +1,7 @@
-import { Routes } from '@angular/router';
+import { HomeRecovery } from '../startup-recovery';
+import { inject } from '@angular/core';
+import { CanActivateFn, RedirectCommand, Router, Routes } from '@angular/router';
+import { refTestRouteId } from './ref-tests/ref-test-route-id';
 import { authGuard } from './auth/guards/auth-guard';
 import { permissionGuard } from './auth/guards/permission-guard';
 import { Permissions } from './auth/models/permissions';
@@ -10,10 +13,24 @@ import {
 } from './ref-test/guards/ref-test-token.guard';
 import { refTestGuard } from './ref-test/take/guards/can-deactivate-ref-test.guard';
 
+// Redirect before mounting the detail watch, including on a parameter-only route change.
+const canonicalRefTest: CanActivateFn = (route, state) => {
+  const router = inject(Router);
+  const id = refTestRouteId(route.paramMap.get('id'));
+  if (!id) return new RedirectCommand(router.parseUrl('/'), { replaceUrl: true });
+  const tab = route.firstChild?.routeConfig?.path === 'questions' ? 'questions' : 'details';
+  const canonical = '/ref-tests/' + id + '/' + tab;
+  return state.url === canonical || new RedirectCommand(router.parseUrl(canonical), { replaceUrl: true });
+};
+
+function protectedBy(permission: string) {
+  return { data: { permission }, canActivate: [authGuard, permissionGuard(permission)] };
+}
+
 export const routes: Routes = [
   {
     path: '',
-    loadComponent: () => import('./home/home').then((m) => m.Home),
+    loadComponent: () => import('./home/home').then((m) => m.Home, () => HomeRecovery),
   },
   {
     path: 'privacy/export-request',
@@ -58,47 +75,54 @@ export const routes: Routes = [
     loadComponent: () => import('./cookie-policy/cookie-policy').then((m) => m.CookiePolicy),
   },
   {
-    path: 'ref-tests',
-    loadComponent: () => import('./ref-tests/list/list-ref-tests').then((m) => m.ListRefTests),
-    canActivate: [authGuard, permissionGuard(Permissions.RefTests.ViewList)],
-  },
-  {
-    path: 'ref-tests/create',
-    loadComponent: () =>
-      import('./ref-tests/create/create-ref-tests').then((m) => m.CreateRefTests),
-    canActivate: [authGuard, permissionGuard(Permissions.RefTests.Create)],
-  },
-  {
-    path: 'ref-tests/:id',
-    loadComponent: () => import('./ref-tests/detail/ref-test-detail').then((m) => m.RefTestDetail),
-    canActivate: [authGuard, permissionGuard(Permissions.RefTests.ViewDetail)],
+    path: '',
+    loadComponent: () => import('./auth/services/organizer-operations').then(m => m.OrganizerOperations),
     children: [
       {
-        path: '',
-        redirectTo: 'details',
-        pathMatch: 'full',
+        path: 'ref-tests',
+        loadComponent: () => import('./ref-tests/list/list-ref-tests').then((m) => m.ListRefTests),
+        ...protectedBy(Permissions.RefTests.ViewList),
       },
       {
-        path: 'details',
+        path: 'ref-tests/create',
         loadComponent: () =>
-          import('./ref-tests/detail/components/ref-test-detail-tab/ref-test-detail-tab').then(
-            (m) => m.RefTestDetailTab,
-          ),
+          import('./ref-tests/create/create-ref-tests').then((m) => m.CreateRefTests),
+        ...protectedBy(Permissions.RefTests.Create),
       },
       {
-        path: 'questions',
-        loadComponent: () =>
-          import('./ref-tests/detail/components/ref-test-questions-tab/ref-test-questions-tab').then(
-            (m) => m.RefTestQuestionsTab,
-          ),
-        canActivate: [permissionGuard(Permissions.RefTests.ViewDetailQuestions)],
+        path: 'ref-tests/:id',
+        loadComponent: () => import('./ref-tests/detail/ref-test-detail').then((m) => m.RefTestDetail),
+        data: { permission: Permissions.RefTests.ViewDetail },
+        canActivate: [authGuard, permissionGuard(Permissions.RefTests.ViewDetail), canonicalRefTest],
+        children: [
+          {
+            path: '',
+            redirectTo: 'details',
+            pathMatch: 'full',
+          },
+          {
+            path: 'details',
+            loadComponent: () =>
+              import('./ref-tests/detail/components/ref-test-detail-tab/ref-test-detail-tab').then(
+                (m) => m.RefTestDetailTab,
+              ),
+          },
+          {
+            path: 'questions',
+            loadComponent: () =>
+              import('./ref-tests/detail/components/ref-test-questions-tab/ref-test-questions-tab').then(
+                (m) => m.RefTestQuestionsTab,
+              ),
+            ...protectedBy(Permissions.RefTests.ViewDetailQuestions),
+          },
+        ],
+      },
+      {
+        path: 'audit-logs',
+        loadComponent: () => import('./audit-logs/list-audit-logs').then((m) => m.ListAuditLogs),
+        ...protectedBy(Permissions.AuditLogs.View),
       },
     ],
-  },
-  {
-    path: 'audit-logs',
-    loadComponent: () => import('./audit-logs/list-audit-logs').then((m) => m.ListAuditLogs),
-    canActivate: [authGuard, permissionGuard(Permissions.AuditLogs.View)],
   },
   {
     path: 'ref-test',

@@ -29,7 +29,7 @@ function page(name: keyof typeof writes, options: {
       if (options.status === 'denied') return throwError(() => new Error('Forbidden'));
       return of({ data: { [kind + 'OperationStatus']: options.status ?? 'COMMITTED' } });
     }
-    const headers = op.getContext().headers;
+    const headers = op.getContext()['headers'];
     if (!(headers instanceof HttpHeaders)) throw new Error('Missing headers');
     keys.push(headers.get('Idempotency-Key') ?? '');
     if (options.loss === 'transport') return throwError(() => new Error('lost'));
@@ -101,4 +101,12 @@ it('warns before dispatch when tab storage is unavailable', async () => {
   await expect(next.send()).rejects.toThrow();
   expect(next.confirm).toHaveBeenCalledWith('recover_storage');
   expect(next.keys).toHaveLength(0);
+});
+
+it('stops an operation awaiting identity binding when the account changes', async () => {
+  const first = page('SendRefTestInvitations');
+  const pending = first.send();
+  first.recovery.bind('another');
+  await expect(pending).rejects.toThrow('identity changed');
+  expect(first.keys).toEqual([]);
 });

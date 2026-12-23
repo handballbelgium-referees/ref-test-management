@@ -30,6 +30,11 @@ public class RefTestType : ObjectType<RefTestDto>
             Permissions.RefTests.ViewDetail,
             Permissions.RefTests.ViewDetailQuestions);
 
+        descriptor.Field("editRevision")
+            .Type<NonNullType<StringType>>()
+            .Resolve(ctx => ctx.Parent<RefTestDto>().Version.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .Authorize(Permissions.RefTests.ViewDetail);
+
         descriptor.Field(x => x.Title)
             .Description("Title of the RefTest")
             .Authorize(viewRefTests);

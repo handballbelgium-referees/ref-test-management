@@ -11,6 +11,27 @@ internal sealed class ApiReadiness(IServiceScopeFactory scopes, ILogger<ApiReadi
     internal static readonly string Revision = typeof(ApiReadiness).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+').Last() ?? "unknown";
 
+    internal static void MapRoutes(WebApplication app)
+    {
+        app.MapGet("/health/live", (HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok();
+        }).AllowAnonymous();
+
+        app.MapGet("/health/ready", async (HttpContext context, ApiReadiness readiness) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return await readiness.CheckAsync()
+                ? Results.Ok(new { revision = ApiReadiness.Revision })
+                : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }).AllowAnonymous();
+
+        // An unknown service path is never a browser navigation to the Angular shell.
+        foreach (var prefix in new[] { "/health", "/graphql", "/Account" })
+            app.MapFallback(prefix + "/{**path}", () => Results.NotFound());
+    }
+
     private readonly Lock _gate = new();
     private Task<bool>? _probe;
     private DateTime _nextProbe;

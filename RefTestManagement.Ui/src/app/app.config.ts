@@ -11,15 +11,16 @@ import {
   provideBrowserGlobalErrorListeners,
   provideZonelessChangeDetection,
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { provideRouter } from '@angular/router';
-import { provideTranslateService } from '@ngx-translate/core';
-import { provideTranslateHttpLoader } from '@ngx-translate/http-loader';
+import { provideCatalogs } from './services/catalog-loader';
 import { GlobalErrorHandler } from './services/global-error-handler';
 import { ErrorReporter } from './services/error-reporter';
 
 import { provideServiceWorker } from '@angular/service-worker';
 import { Banner } from './services/banner';
 import { TranslateService } from '@ngx-translate/core';
+import { OrganizerSession } from './auth/services/organizer-session';
 import { Auth } from './auth/services/auth';
 import { OperationRecovery } from './ref-tests/services/operation-recovery';
 import { operationIdLink } from './ref-tests/services/operation-id';
@@ -107,7 +108,8 @@ export function createSseLink(
         // When the PWA returns from the background the SSE connection may be
         // dead. Force a fresh subscribe so events are never missed.
         const onVisibilityChange = () => {
-          if (visibilityDocument.visibilityState === 'visible') start();
+          // The outer organizer link owns reconnection after the fresh account check.
+          if (!operation.getContext()['organizerStream'] && visibilityDocument.visibilityState === 'visible') start();
         };
 
         visibilityDocument.addEventListener('visibilitychange', onVisibilityChange);
@@ -137,7 +139,7 @@ export function createAppApolloCache(): InMemoryCache {
 
 /** Token lookup can enqueue expiration. Only ordinary reads and idempotent start may replay. */
 export function mayRetry(count: number, operation: Pick<ApolloLink.Operation, 'operationName' | 'query'>) {
-  if (count > 3 || operation.operationName === 'GetRefTestByToken') return false;
+  if (count > 3 || ['GetRefTestByToken', 'GetEnabledLanguages'].includes(operation.operationName ?? '')) return false;
   const definition = getMainDefinition(operation.query);
   return definition.kind === Kind.OPERATION_DEFINITION &&
     (definition.operation === OperationTypeNode.QUERY ||
@@ -164,13 +166,7 @@ export const appConfig: ApplicationConfig = {
         return `${languageConfigService.initialLanguage}-BE`;
       },
     },
-    provideTranslateService({
-      loader: provideTranslateHttpLoader({
-        prefix: '/i18n/',
-        suffix: '.json',
-        enforceLoading: true,
-      }),
-    }),
+    provideCatalogs(),
     {
       provide: OperationRecovery,
       useFactory: () => {
@@ -181,10 +177,19 @@ export const appConfig: ApplicationConfig = {
     provideAppInitializer(() => {
       const auth = inject(Auth);
       const recovery = inject(OperationRecovery);
+      const organizer = inject(OrganizerSession);
+      // Synchronous so a poll or reconnect cannot slip through before the next render.
+      auth.authenticationState$.pipe(takeUntilDestroyed()).subscribe(state => {
+        if (state.status === 'checking') organizer.pause();
+      });
+      let owner: string | null | undefined;
       effect(() => {
         const user = auth.user();
-        if (auth.authenticationState().status === 'unauthenticated') recovery.bind(null);
-        else if (user?.sub) recovery.bind(user.sub);
+        const next = auth.authenticationState().status === 'unauthenticated' ? null : user?.sub;
+        if (next !== undefined && owner !== next) {
+          owner = next;
+          recovery.bind(next);
+        }
       });
     }),
     provideApollo(
@@ -275,11 +280,12 @@ export const appConfig: ApplicationConfig = {
         // errorLink sits above the split so subscription failures are reported too, and above
         // retryLink so an operation is reported once after its retries are exhausted rather than
         // once per failed attempt.
-        const link = ApolloLink.from([errorLink, transport]);
+        const cache = createAppApolloCache();
+        const link = ApolloLink.from([inject(OrganizerSession).link(cache), errorLink, transport]);
 
         return {
           link,
-          cache: createAppApolloCache(),
+          cache,
         };
       },
       {

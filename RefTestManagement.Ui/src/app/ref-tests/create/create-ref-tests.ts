@@ -175,6 +175,12 @@ export class CreateRefTests {
     this.showQuestionImport.update((v) => !v);
   }
 
+  private readonly titleControl = viewChild(TitleAutocomplete);
+  protected readonly titleResolved = computed(() => {
+    const title = this.refTestModel().title;
+    return !!title?.name.trim() && (this.titleControl()?.matches(title) ?? true);
+  });
+
   protected onTitleSelect(title: { id?: string; name: string }): void {
     const current = this.refTestModel();
     this.refTestModel.set({
@@ -360,7 +366,7 @@ export class CreateRefTests {
     }
 
     // Check form validity
-    if (this.refTestForm().invalid()) {
+    if (!this.titleResolved() || this.refTestForm().invalid()) {
       // Mark all fields as touched to reveal validation errors
       this.refTestForm().markAsTouched();
       this._bannerService.error(this._translate.instant('ref_tests.create.form.validation_error'));

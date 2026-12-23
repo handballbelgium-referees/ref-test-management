@@ -39,6 +39,7 @@
   "report_queued": "Bericht ausstehend",
   "delivery_settings_note": "Beim Ausschalten entfallen geplante automatische Nachrichten. Manuelle Aufträge bleiben bestehen. Bereits angenommene Nachrichten können nicht zurückgerufen werden.",
   "app": {
+    "language_failed": "Die Sprache konnte nicht ge\u00e4ndert werden.",
     "recover_committed": "Die vorherige Aktion wurde erfasst. Mit OK rufen Sie das Ergebnis mit denselben Eingaben ab. Abbrechen zeigt weitere Optionen.",
     "recover_batch": "Die Verarbeitung wurde begonnen. Einzelne Eintr\u00e4ge k\u00f6nnen noch offen sein. Nur mit der urspr\u00fcnglichen Auswahl mit OK fortfahren. Abbrechen zeigt weitere Optionen.",
     "recover_new": "Haben Sie das vorige Ergebnis gepr\u00fcft und m\u00f6chten eine neue Aktion starten? OK kann ein Duplikat erzeugen. Im Zweifel abbrechen und zuerst die Daten pr\u00fcfen.",
@@ -93,6 +94,7 @@
       "subtitle": "Erstellen und verwalten Sie Handball-RefTests f\u00fcr Schiedsrichter und Delegierte des Belgischen Handballverbands",
       "login": "Zum Dashboard"
     },
+    "accessDenied": "Zugriff verweigert.",
     "authenticationCheckFailed": {
       "title": "Anmeldestatus nicht verf\u00fcgbar",
       "description": "Ihr Anmeldestatus konnte nicht \u00fcberpr\u00fcft werden. Bitte versuchen Sie die Pr\u00fcfung erneut."
@@ -397,6 +399,8 @@
       "name": "Name",
       "email": "E-Mail",
       "edit_participant": {
+        "conflict": "Die Angaben haben sich ge\u00e4ndert. Kopieren Sie Ihre \u00c4nderungen vor dem Neuladen und wenden Sie sie danach erneut an.",
+        "refresh_failed": "Die Angaben konnten nicht aktualisiert werden. Versuchen Sie es vor dem Speichern erneut.",
         "legacy_review": "Der alte Link wird ung\u00fcltig. Einladungen unbekannter Herkunft werden zur Pr\u00fcfung zur\u00fcckgehalten. Pr\u00fcfen Sie vor dem erneuten Versand den Versandverlauf.",
         "new_acceptance": "Nach einer \u00c4nderung der E-Mail-Adresse muss der Empf\u00e4nger die Datenschutzerkl\u00e4rung erneut akzeptieren.",
         "resend": "Neuen Link an die korrigierte Adresse senden. Der alte Link wird in jedem Fall ung\u00fcltig.",
@@ -417,6 +421,11 @@
         "success": "Teilnehmerdaten erfolgreich aktualisiert",
         "error": "Teilnehmerdaten konnten nicht aktualisiert werden"
       },
+      "edit_ready": "Die Einstellungen können überprüft werden.",
+      "unknown_save": "Speichern nicht best\u00e4tigt. Erneut versuchen pr\u00fcft die aktuelle Version, ohne nochmals zu speichern.",
+      "edit_unavailable": "Dieser Test hat sich ge\u00e4ndert. Sie k\u00f6nnen diese Einstellungen nicht mehr bearbeiten. Schlie\u00dfen Sie diesen Hinweis, um den Test anzusehen.",
+      "review_edit": "Die Daten haben sich geändert. Prüfen Sie Ihre Änderungen vor dem Speichern.",
+      "discard_edits": "Änderungen verwerfen und neu laden",
       "edit_configuration": {
         "mode": "Fragenauswahl",
         "keep": "Bisherige Fragen behalten",
@@ -559,6 +568,8 @@
           "create_new": "Dr\u00fccken Sie Enter, um einen neuen Titel mit diesem Namen zu erstellen",
           "search_error": "Titel konnten nicht gesucht werden. Bitte versuchen Sie es erneut.",
           "existing_title": "Vorhandenen Titel verwenden",
+          "ambiguous": "Mehrere Titel stimmen \u00fcberein. W\u00e4hlen Sie einen aus der Liste.",
+          "option": "Option {{number}}",
           "new_title": "Wird neuen Titel erstellen",
           "clear": "Titel l\u00f6schen"
         },

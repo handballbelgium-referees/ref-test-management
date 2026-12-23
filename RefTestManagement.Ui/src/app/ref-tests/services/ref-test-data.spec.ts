@@ -1,10 +1,11 @@
+import { provideTranslateService } from '@ngx-translate/core';
 import { DestroyRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ApolloCache, ApolloClient, ApolloLink, gql } from '@apollo/client';
 import { Router } from '@angular/router';
 import { Apollo } from 'apollo-angular';
 import type { DocumentNode } from 'graphql';
-import { BehaviorSubject, firstValueFrom, NEVER, Observable, Subject, throwError } from 'rxjs';
+import { BehaviorSubject, firstValueFrom, NEVER, Observable, Subject, take, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ApproveRefTestsDocument,
@@ -38,6 +39,8 @@ import { RefTestDetailData } from '../detail/services/ref-test-detail-data';
 import { RefTestFilterState } from '../list/services/ref-test-filter-state';
 import { RefTestQueryBuilder } from '../list/services/ref-test-query-builder';
 import { IRefTestFilter } from '../list/services/types';
+import { RefTestSelectionManager } from '../list/services/ref-test-selection-manager';
+import { RefTestLocalStateManager } from '../list/services/ref-test-local-state-manager';
 import { RefTestCacheUpdater } from './ref-test-cache-updater';
 import { RefTestData } from './ref-test-data';
 
@@ -269,7 +272,7 @@ type TestSubscriptionEvent = {
 };
 type ListQueryResult = { data?: TestListData; loading?: boolean; error?: unknown };
 type CountsQueryResult = { data?: TestCountsData; loading?: boolean };
-type DetailQueryResult = { data?: { refTest?: TestRefTest }; loading: boolean };
+type DetailQueryResult = { dataState?: 'complete' | 'partial'; data?: { refTest?: TestRefTest }; loading: boolean };
 type ListSubscriptionResult = { data?: { refTestsUpdated: TestSubscriptionEvent } };
 type DetailSubscriptionResult = { data?: { refTestUpdated: TestSubscriptionEvent } };
 
@@ -338,6 +341,7 @@ function makeRefTest(
 function createHarness(
   filter: Partial<IRefTestFilter> = {},
   detailTest = makeRefTest('detail'),
+  responses?: Subject<ApolloLink.Result>,
 ): TestHarness {
   const cache = createAppApolloCache();
   let networkRequestCount = 0;
@@ -345,7 +349,7 @@ function createHarness(
     cache,
     link: new ApolloLink(
       () =>
-        new Observable(() => {
+        responses?.pipe(take(1)) ?? new Observable(() => {
           networkRequestCount++;
         }),
     ),
@@ -395,6 +399,7 @@ function createHarness(
       RefTestCacheUpdater,
       RefTestData,
       RefTestDetailData,
+      provideTranslateService(),
       RefTestFilterState,
       RefTestQueryBuilder,
       { provide: Apollo, useValue: { client } },
@@ -863,6 +868,32 @@ function expectTransitionedOnce(harness: TestHarness, transition: TransitionCase
 
 describe('RefTestCacheUpdater subscription reconciliation', () => {
   afterEach(() => TestBed.resetTestingModule());
+
+  it.each(['partial', 'complete'] as const)('T83-03 retires a matching mask on a %s read', async dataState => {
+    const row = makeRefTest('retired');
+    const harness = createHarness({}, row);
+    const detail = harness.detailData;
+    detail.setRefTestId(row.id);
+    await vi.waitFor(() => expect(detail.refTestData()?.id).toBe(row.id));
+    detail.editing.set(true);
+    await vi.waitFor(() => expect(harness.detailWatch).toHaveBeenCalledTimes(2));
+    const mask = { ...row, isAnonymized: true, firstName: '***', lastName: '***',
+      name: '*** ***', email: '***', rejectionReason: null };
+    const emit = (refTest: TestRefTest, loading = false) =>
+      harness.detailQueryResults.next({ data: { refTest }, loading, dataState });
+    emit(mask, true);
+    emit({ ...mask, id: 'unrelated' });
+    emit({ ...mask, email: row.email });
+    expect(harness.cacheUpdater.retirement.has(row.id)).toBe(false);
+    expect(harness.cacheUpdater.retirement.has('unrelated')).toBe(false);
+    expect(detail.participantReady()).toBe(false);
+    emit(mask);
+    expect(harness.cacheUpdater.retirement.has(row.id)).toBe(true);
+    expect(detail.refTestData()).toBeUndefined();
+    emit(row);
+    expect(detail.refTestData()).toBeUndefined();
+    expect(detail.participantReady()).toBe(false);
+  });
 
   it('uses the approved CreatedAt without fabricating a target connection cursor', () => {
     const harness = createHarness();
@@ -1802,6 +1833,115 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
     subscription.unsubscribe();
   });
 
+  it.each(['list', 'detail'])('retires before a held read completes on the %s path', async source => {
+    const row = makeRefTest('retiring', { status: 'PENDING' });
+    const harness = createHarness({}, row);
+    seedDetail(harness, row);
+    harness.detailData.setRefTestId(row.id);
+    const subscription = TestBed.runInInjectionContext(() =>
+      harness.detailData.subscribeToRefTestUpdates(testDestroyRef()).subscribe(),
+    );
+    await vi.waitFor(() => expect(harness.detailData.refTestData()?.id).toBe(row.id));
+    harness.detailQueryResults.next({ data: { refTest: row }, loading: true });
+    const event = {
+      __typename: 'RefTestAnonymized', id: row.id, name: '*** ***', email: '***', status: 'PENDING',
+    } as const;
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate');
+    harness.cacheUpdater.updateCacheFromSubscription({ ...event, id: 'other' }, undefined, 'list');
+    expect(harness.detailData.refTestData()?.id).toBe(row.id);
+    for (const origin of source === 'list' ? ['list', 'detail'] as const : ['detail', 'list'] as const) {
+      harness.cacheUpdater.updateCacheFromSubscription(event, row, origin);
+      expect(harness.detailData.refTestData()).toBeUndefined();
+    }
+    expect(navigate).toHaveBeenCalledTimes(1);
+    harness.detailQueryResults.next({ data: { refTest: row }, loading: false });
+    expect(harness.detailData.refTestData()).toBeUndefined();
+    subscription.unsubscribe();
+  });
+
+  it('clears only the retired projection and rejects delayed reads before normalization', async () => {
+    const row = makeRefTest('retiring');
+    const other = makeRefTest('unrelated');
+    const replies = new Subject<ApolloLink.Result>();
+    const harness = createHarness({}, row, replies);
+    const client = TestBed.inject(Apollo).client;
+    const cache = harness.cache;
+    const guard = harness.cacheUpdater.retirement;
+    const key = cache.identify(row)!;
+    const get = () => client.query({
+      query: gql`query GetRefTestById($id: ID!) {
+        refTest(id: $id) { __typename id isAnonymized firstName lastName name email rejectionReason }
+      }`,
+      fetchPolicy: 'network-only', variables: { id: row.id },
+    });
+    seedDetail(harness, row);
+    seedDetail(harness, other);
+    const stale = get();
+    await vi.waitFor(() => expect(replies.observed).toBe(true));
+    expect(cache.extract()[key]).toBeDefined();
+    const masked = { ...row, isAnonymized: true, firstName: '***', lastName: '***',
+      name: '*** ***', email: '***', rejectionReason: null };
+    guard.observe(masked);
+    expect(cache.extract()[key]).toBeUndefined();
+    expect(cache.extract()[cache.identify(other)!]).toBeDefined();
+    replies.next({ data: { refTest: row } });
+    await expect(stale).rejects.toThrow();
+    expect(cache.extract()[key]).toBeUndefined();
+
+    const revisit = get();
+    await vi.waitFor(() => expect(replies.observed).toBe(true));
+    replies.next({ data: { refTest: masked } });
+    await revisit;
+    expect(cache.extract()[key]).toMatchObject({ firstName: '***', email: '***' });
+    const pending = client.query({
+      query: gql`query GetRefTests {
+        refTests { edges { node { __typename id firstName } } }
+      }`,
+      fetchPolicy: 'network-only',
+    });
+    await vi.waitFor(() => expect(replies.observed).toBe(true));
+    harness.cacheUpdater.confirmMissing(row.id);
+    expect(cache.extract()[key]).toBeUndefined();
+    replies.next({ data: { refTests: { edges: [{ node: row }, { node: other }] } } });
+    const result = await pending;
+    expect(result.data).toMatchObject({ refTests: { edges: [{ node: { id: other.id } }] } });
+    expect(cache.extract()[key]).toBeUndefined();
+    expect(cache.extract()[cache.identify(other)!]).toBeDefined();
+  });
+
+  it('rejects mixed data after a partial write and permanently hides a confirmed deletion', () => {
+    const harness = createHarness();
+    const guard = harness.cacheUpdater.retirement;
+    const selection = TestBed.inject(RefTestSelectionManager);
+    const pages = TestBed.inject(RefTestLocalStateManager);
+    const row = makeRefTest('retiring', { status: 'PENDING' });
+    const sanitized = { ...row, isAnonymized: true, firstName: '***', lastName: '***',
+      name: '*** ***', email: '***', rejectionReason: null };
+    selection.toggleSelection(row.id);
+    selection.toggleSelection('other');
+    pages.addLoadedRefTests([{ ...row, delivery: { invitation: 'none', result: 'none' } } as import('../list/services/types').RefTestNode]);
+    const retired = vi.fn();
+    const subscription = guard.retired.subscribe(retired);
+    guard.observe({ ...sanitized, rejectionReason: undefined });
+    guard.observe({ ...sanitized, firstName: 'previous' });
+    expect(retired).not.toHaveBeenCalled();
+    guard.observe(sanitized);
+    guard.observe(sanitized);
+    guard.confirm(row.id, 'anonymized');
+    expect(selection.selectedIds()).toEqual(new Set(['other']));
+    expect(pages.getAdditionalLoadedRefTests()).toEqual([]);
+    expect(guard.visible(sanitized)).toBe(true);
+    expect(guard.visible({ ...sanitized, firstName: row.firstName })).toBe(false);
+    expect(guard.visible({ ...sanitized, rejectionReason: 'old' })).toBe(false);
+    expect(guard.visible(row)).toBe(false);
+    harness.cacheUpdater.updateDeleteCache(harness.cache, { data: { deleteRefTests: {
+      deleteRefTestsResult: { deletedRefTests: [{ id: row.id, status: row.status }] },
+    } } } as Parameters<RefTestCacheUpdater['updateDeleteCache']>[1]);
+    expect(guard.visible(sanitized)).toBe(false);
+    expect(retired).toHaveBeenCalledTimes(2);
+    subscription.unsubscribe();
+  });
+
   it('redacts anonymized participant fields and invalidates search-filtered connections', () => {
     const harness = createHarness({ searchTerm: 'Firstanonymous' });
     const refTest = makeRefTest('anonymous', {
@@ -2384,7 +2524,7 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
         },
       },
     });
-    expect(navigate).toHaveBeenCalledWith(['/ref-tests']);
+    expect(navigate).toHaveBeenCalledWith(['/ref-tests'], { state: { retired: true } });
 
     harness.cache.writeQuery({
       query: REF_TEST_DETAIL_QUERY,
@@ -2455,7 +2595,7 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
         fragment: REF_TEST_STATE_FRAGMENT,
       }),
     ).toBeNull();
-    expect(navigate).toHaveBeenCalledWith(['/ref-tests']);
+    expect(navigate).toHaveBeenCalledWith(['/ref-tests'], { state: { retired: true } });
     expect(harness.detailQueryRef.refetch).not.toHaveBeenCalled();
     expect(harness.listQueryRef.refetch).toHaveBeenCalledTimes(1);
     expect(harness.countsQueryRef.refetch).toHaveBeenCalledTimes(1);

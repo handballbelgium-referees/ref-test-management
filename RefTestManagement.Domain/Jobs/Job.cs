@@ -42,6 +42,16 @@ public class Job
     public JobStatus Status { get; private set; }
     public int Attempts { get; private set; }
     public DateTime? LockedUntil { get; private set; }
+    /// <summary>Advance the detached claim only after its conditional renewal succeeded.</summary>
+    public void ObserveExpirationRenewal(DateTime until)
+    {
+        if (JobType != JobType.RefTestExpiration || Status != JobStatus.Processing ||
+            LockedUntil is null || until <= LockedUntil)
+            throw new InvalidOperationException("Invalid expiration renewal.");
+        Version = checked(Version + 1);
+        LockedUntil = until;
+    }
+
     public DateTime CreatedAt { get; private set; }
     public DateTime ExecuteAfter { get; private set; }
     public DateTime? CompletedAt { get; private set; }

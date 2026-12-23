@@ -1,8 +1,9 @@
+import { CatalogLoader } from './catalog-loader';
 import { DOCUMENT } from '@angular/common';
 import { DestroyRef, Service, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TranslateService } from '@ngx-translate/core';
-import { Observable, catchError, first, map, of, shareReplay, switchMap } from 'rxjs';
+import { Observable, defer, first, map, retry, shareReplay, switchMap, throwError, timeout, timer } from 'rxjs';
 import { GetEnabledLanguagesGQL } from '../../../graphql/generated';
 
 export type Language = 'en' | 'nl' | 'fr' | 'de';
@@ -12,13 +13,17 @@ export interface ILanguageInfo {
   name: string;
 }
 
-// Default fallback languages
-const DEFAULT_LANGUAGES: ILanguageInfo[] = [
-  { code: 'en', name: 'English' },
-  { code: 'nl', name: 'Nederlands' },
-  { code: 'fr', name: 'Français' },
-  { code: 'de', name: 'Deutsch' },
-];
+// Retry only this startup read. Apollo's general retry link skips it so the budgets cannot multiply.
+function retryDelay(error: unknown, attempt: number) {
+  const failure = error as { status?: number; statusCode?: number; errors?: { extensions?: { code?: string } }[] };
+  const status = failure?.status ?? failure?.statusCode;
+  if ((status !== undefined && ![0, 200, 502, 503, 504].includes(status)) ||
+      failure?.errors?.some(e => ['UNAUTHENTICATED', 'FORBIDDEN', 'AUTH_NOT_AUTHORIZED', 'GRAPHQL_VALIDATION_FAILED']
+        .includes(e.extensions?.code ?? ''))) {
+    return throwError(() => error);
+  }
+  return timer(1000 * 2 ** (attempt - 1) + Math.floor(Math.random() * 250));
+}
 
 export const LANGUAGE_NAMES: Record<Language, string> = {
   en: 'English',
@@ -32,6 +37,7 @@ export class LanguageConfig {
   private readonly _document = inject(DOCUMENT);
   private readonly _destroyRef = inject(DestroyRef);
   private readonly _getEnabledLanguagesGQL = inject(GetEnabledLanguagesGQL);
+  private readonly catalogs = inject(CatalogLoader);
   private readonly _translate = inject(TranslateService);
   private _availableLanguages$: Observable<ILanguageInfo[]> | undefined;
   private _initialLanguage: Language | undefined;
@@ -55,20 +61,22 @@ export class LanguageConfig {
 
   getAvailableLanguages(): Observable<ILanguageInfo[]> {
     if (!this._availableLanguages$) {
-      this._availableLanguages$ = this._getEnabledLanguagesGQL.fetch().pipe(
+      this._availableLanguages$ = defer(() => this._getEnabledLanguagesGQL.fetch({
+        fetchPolicy: 'no-cache', context: { queryDeduplication: false },
+      })).pipe(
+        timeout(5000),
         first(),
         map((result) => {
-          const enabledLangs = result.data?.enabledLanguages || [];
-          return enabledLangs
-            .filter((lang): lang is Language => this.isValidLanguage(lang))
-            .map((lang) => ({
-              code: lang,
-              name: LANGUAGE_NAMES[lang],
-            }));
+          if (result.error) throw result.error;
+          const codes = result.data?.enabledLanguages;
+          if (!Array.isArray(codes) || !codes.length || new Set(codes).size !== codes.length ||
+              !codes.every((code): code is Language => this.isValidLanguage(code))) {
+            throw new Error('Invalid language configuration.');
+          }
+          return codes.map(code => ({ code, name: LANGUAGE_NAMES[code] }));
         }),
-        catchError(() => {
-          return of(DEFAULT_LANGUAGES);
-        }),
+        retry({ count: 3, delay: retryDelay }),
+        timeout(30_000),
         shareReplay(1),
       );
     }
@@ -90,7 +98,6 @@ export class LanguageConfig {
         if (newLangs.length > 0) {
           this._translate.addLangs(newLangs);
         }
-        this._translate.setFallbackLang(firstEnabledLanguage);
 
         // Set initial language from localStorage or browser
         const savedLang = localStorage.getItem('app-language');
@@ -102,7 +109,7 @@ export class LanguageConfig {
 
         this._initialLanguage = initialLanguage;
         this._document.documentElement.lang = initialLanguage;
-        return this._translate.use(initialLanguage).pipe(map(() => initialLanguage));
+        return this.catalogs.initialize(initialLanguage, firstEnabledLanguage).pipe(map(() => initialLanguage));
       }),
     );
   }

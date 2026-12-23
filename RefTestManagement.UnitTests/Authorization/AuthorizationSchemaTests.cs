@@ -1,4 +1,7 @@
 using System.Reflection;
+using Handball.Belgium.RefTestManagement.Api.Graphql;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using System.Security.Claims;
 using System.Text;
@@ -24,6 +27,15 @@ public class AuthorizationSchemaTests
     private const string ResultQuestionId = "result-question-id";
     private const string ResultAnswerId = "result-answer-id";
     private const string SelectedAnswerId = "selected-answer-id";
+
+    [Theory]
+    [InlineData(nameof(RefTestQueries.GetRefTestTitles))]
+    [InlineData(nameof(RefTestQueries.ResolveTitleMatchAsync))]
+    public void TitleReadsRequireTheSamePermission(string name)
+    {
+        var field = typeof(RefTestQueries).GetMethod(name)!;
+        Assert.Equal(Permissions.RefTests.ViewTitles, field.GetCustomAttribute<AuthorizeAttribute>()?.Policy);
+    }
 
     [Theory]
     [InlineData(nameof(OperationStatusQueries.GetCreateOperationStatusAsync), Permissions.RefTests.Create)]
@@ -125,6 +137,8 @@ public class AuthorizationSchemaTests
 
         Assert.Equal(["id"], AnonymousFields(refTest));
 
+        Assert.Contains(refTest.Fields, field => field.Name == "editRevision");
+        Assert.DoesNotContain(participantRefTest.Fields, field => field.Name == "editRevision");
         Assert.Empty(AnonymousFields(question));
         Assert.Equal(["id"], AnonymousFields(answer));
 
@@ -173,12 +187,35 @@ public class AuthorizationSchemaTests
     }
 
     [Fact]
+    public async Task RefTestAndAuditLinksUseTheSameUrlSafeNodeId()
+    {
+        var questions = DispatchProxy.Create<IIhfRulesQuestionsService, QuestionAuthorizationQuestionsService>();
+        await using var app = await BuildQuestionAuthorizationTestServer(questions);
+        using var client = app.GetTestClient();
+        using var response = await ExecuteGraphQlAsync(client, "query { refTest { id } audit { nodeId } }",
+            TestContext.Current.CancellationToken, Permissions.RefTests.ViewDetail, Permissions.RefTests.ViewList);
+        Assert.Empty(GraphQlErrors(response));
+        var data = response.RootElement.GetProperty("data");
+        var id = data.GetProperty("refTest").GetProperty("id").GetString();
+        Assert.Equal("UmVmVGVzdDr7-_v7-_v7-_v7-_v7-_v7", id);
+        Assert.Equal(id, data.GetProperty("audit").GetProperty("nodeId").GetString());
+    }
+
+    [Fact]
     public async Task RefTestQuestionIdentifiersRequireQuestionPermissionButResultIdsRemainAvailable()
     {
         var questionsService =
             DispatchProxy.Create<IIhfRulesQuestionsService, QuestionAuthorizationQuestionsService>();
         await using var app = await BuildQuestionAuthorizationTestServer(questionsService);
         var client = app.GetTestClient();
+
+        using var deniedRevision = await ExecuteGraphQlAsync(client, "query { refTest { editRevision } }",
+            TestContext.Current.CancellationToken, Permissions.RefTests.ViewList);
+        Assert.NotEmpty(GraphQlErrors(deniedRevision));
+        using var revision = await ExecuteGraphQlAsync(client, "query { refTest { editRevision } }",
+            TestContext.Current.CancellationToken, Permissions.RefTests.ViewDetail);
+        Assert.Equal("9007199254740993", revision.RootElement.GetProperty("data")
+            .GetProperty("refTest").GetProperty("editRevision").GetString());
 
         using var deniedQuestionsExecution = await ExecuteGraphQlAsync(
             client,
@@ -251,7 +288,7 @@ public class AuthorizationSchemaTests
         return services.BuildServiceProvider();
     }
 
-    private static async Task<WebApplication> BuildQuestionAuthorizationTestServer(
+    internal static async Task<WebApplication> BuildQuestionAuthorizationTestServer(
         IIhfRulesQuestionsService questionsService)
     {
         var builder = WebApplication.CreateBuilder();
@@ -262,7 +299,11 @@ public class AuthorizationSchemaTests
         builder.Services
             .AddGraphQLServer()
             .AddQueryType<QuestionAuthorizationSchemaQuery>()
+            .AddApplicationService<IHttpContextAccessor>()
+            .AddApplicationService<ILogger<UnhandledExceptionLoggingErrorFilter>>()
+            .AddErrorFilter<UnhandledExceptionLoggingErrorFilter>()
             .AddType<RefTestType>()
+            .AddType<AuditLogType>()
             .AddType<QuestionType>()
             .AddType<AnswerType>()
             .AddDefaultNodeIdSerializer(useUrlSafeBase64: true)
@@ -283,7 +324,7 @@ public class AuthorizationSchemaTests
         return app;
     }
 
-    private static ServiceProvider BuildApiSchemaProvider()
+    internal static ServiceProvider BuildApiSchemaProvider()
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -309,7 +350,7 @@ public class AuthorizationSchemaTests
         return services.BuildServiceProvider();
     }
 
-    private static async Task<JsonDocument> ExecuteGraphQlAsync(
+    internal static async Task<JsonDocument> ExecuteGraphQlAsync(
         HttpClient client,
         string query,
         CancellationToken cancellationToken,
@@ -331,7 +372,7 @@ public class AuthorizationSchemaTests
             cancellationToken: cancellationToken);
     }
 
-    private static JsonElement[] GraphQlErrors(JsonDocument result) =>
+    internal static JsonElement[] GraphQlErrors(JsonDocument result) =>
         result.RootElement.TryGetProperty("errors", out var errors)
             ? [.. errors.EnumerateArray()]
             : [];
@@ -353,9 +394,19 @@ public class AuthorizationSchemaTests
 
     public sealed class QuestionAuthorizationSchemaQuery
     {
+        private static readonly Guid RecordId = new(Enumerable.Repeat((byte)251, 16).ToArray());
+
+        public AuditLogDto Audit => new()
+        {
+            StreamId = RecordId.ToString(),
+            Headers = """{"entityType":"RefTest"}""",
+            RefTestExists = true,
+        };
+
         public RefTestDto RefTest => new()
         {
-            Id = Guid.Empty,
+            Version = 9007199254740993,
+            Id = RecordId,
             FirstName = "Test",
             LastName = "User",
             FullName = "Test User",

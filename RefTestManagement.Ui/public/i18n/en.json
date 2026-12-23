@@ -39,6 +39,7 @@
   "report_queued": "Report pending",
   "delivery_settings_note": "Turning off automatic mail cancels scheduled automatic messages. Manual requests stay queued. Messages already accepted cannot be recalled.",
   "app": {
+    "language_failed": "Could not change language.",
     "recover_committed": "The previous action was recorded. Choose OK to retrieve its result using the same input. Cancel to review other options.",
     "recover_batch": "The previous batch started. Some items may still be pending. Choose OK only with the original selection to resume unfinished items. Cancel for other options.",
     "recover_new": "Have you verified the previous outcome and want a separate new action? OK may create a duplicate. Cancel if unsure and check the records first.",
@@ -93,6 +94,7 @@
       "subtitle": "Create and manage handball rules RefTests for referees and delegates of the Belgian Handball Federation",
       "login": "Login to Dashboard"
     },
+    "accessDenied": "Access denied.",
     "authenticationCheckFailed": {
       "title": "Sign-in status unavailable",
       "description": "We couldn't confirm your sign-in status. Retry the check to continue."
@@ -397,6 +399,8 @@
       "name": "Name",
       "email": "Email",
       "edit_participant": {
+        "conflict": "These details changed. Copy your edits before reloading, then reapply them to the latest details.",
+        "refresh_failed": "Could not refresh the details. Try again before saving.",
         "legacy_review": "The old link will stop working. Invitations of unknown origin are held for review. Check delivery history before requesting a new send.",
         "new_acceptance": "Changing the email address requires the recipient to accept the privacy notice again.",
         "resend": "Send a new link to the corrected address. The old link will stop working either way.",
@@ -417,6 +421,11 @@
         "success": "Participant details updated successfully",
         "error": "Failed to update participant details"
       },
+      "edit_ready": "Settings ready for review.",
+      "unknown_save": "We could not confirm the save. Retry checks the current version without sending your changes again.",
+      "edit_unavailable": "This test has changed. You can no longer edit these settings. Close this message to review the test.",
+      "review_edit": "This record changed. Review your edits before saving.",
+      "discard_edits": "Discard edits and reload",
       "edit_configuration": {
         "mode": "Question selection",
         "keep": "Keep existing questions",
@@ -559,6 +568,8 @@
           "create_new": "Press Enter to create a new title with this name",
           "search_error": "Could not search titles. Please try again.",
           "existing_title": "Using existing title",
+          "ambiguous": "Several titles match. Choose one from the list.",
+          "option": "Option {{number}}",
           "new_title": "Will create new title",
           "clear": "Clear title"
         },

@@ -165,9 +165,8 @@ public class IhfRulesQuestionsService(
             PenalizeGuessingStrategy = scoreConfiguration.PenalizeGuessingStrategy
         };
 
-        var result =
-            await client.CalculateScore.ExecuteAsync(questionIds, selectedAnswerIds, scoreConfigInput,
-                cancellationToken);
+        var result = await ScoringAttemptHandler.InvokeAsync(() =>
+            client.CalculateScore.ExecuteAsync(questionIds, selectedAnswerIds, scoreConfigInput, cancellationToken));
         if (result.Errors.Any())
             throw new Exception(result.Errors[0].Message);
 

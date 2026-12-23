@@ -102,7 +102,7 @@ jobs:
         run: npm ci
 
       - name: 🧪 Test repository policy checkers
-        run: node --test scripts/check-npm-audit.test.mjs scripts/check-renovate-automerge.test.mjs scripts/release-safety.test.mjs
+        run: node --test scripts/check-npm-audit.test.mjs scripts/check-renovate-automerge.test.mjs scripts/release-safety.test.mjs scripts/startup-assets.test.mjs
 
       - name: 🛡 Audit root and Angular dependencies
         run: node scripts/check-npm-audit.mjs

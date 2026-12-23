@@ -10,6 +10,7 @@ import { chromium } from 'playwright-core';
 
 const root = join(import.meta.dirname, '../dist/RefTestManagement.Ui/browser');
 const index = join(root, 'index.html');
+const recordId = 'UmVmVGVzdDr7-_v7-_v7-_v7-_v7-_v7';
 let browser;
 
 before(async () => {
@@ -26,7 +27,7 @@ async function render(t, locale, path, { status = 'COMPLETED', permissions = [] 
   page.setDefaultTimeout(5000);
   const organizer = path.startsWith('/ref-tests');
   const node = {
-    __typename: 'RefTest', id: 'one', title: null, firstName: 'Test', lastName: 'Fixture',
+    __typename: 'RefTest', id: recordId, editRevision: '1', title: null, firstName: 'Test', lastName: 'Fixture',
     name: 'Test Fixture', email: 'test@example.invalid', status, isAnonymized: false,
     invitationSent: true, resultsSent: true, sendInvitationsAutomatically: true, sendResultsAutomatically: true,
     delivery: { __typename: 'DeliveryState', invitation: 'accepted', result: 'queued' },
@@ -43,6 +44,9 @@ async function render(t, locale, path, { status = 'COMPLETED', permissions = [] 
     switch (url.pathname) {
       case '/Account/IsAuthenticated':
         return route.fulfill({ json: organizer });
+      case '/Account/Session':
+        return route.fulfill({ json: { user: { name: 'Fixture', sub: 'test' },
+          permissions: ['ref-tests:create', 'ref-tests:view-list', 'ref-tests:view-detail', ...permissions] } });
       case '/Account/User':
         return route.fulfill({ json: { name: 'Fixture', sub: 'test' } });
       case '/Account/Permissions':
@@ -122,7 +126,7 @@ for (const locale of ['en', 'nl', 'fr', 'de']) {
       [detail.edit_participant.edit_button, detail.revive.revive_button]],
   ]) {
     test(`${locale} participant card fits for ${status} with ${labels.length} actions`, async (t) => {
-      const page = await render(t, locale, '/ref-tests/one/details', { status, permissions });
+      const page = await render(t, locale, '/ref-tests/' + recordId + '/details', { status, permissions });
       await page.locator('app-cookie-banner button').click();
       const card = page.locator('app-details-card');
       const heading = card.getByRole('heading', { name: detail.participant_info, exact: true });
@@ -196,7 +200,7 @@ for (const locale of ['en', 'nl', 'fr', 'de']) {
 
   test(locale + ' pointer and keyboard can inspect mail hints in rows, cards and details', async (t) => {
     const text = JSON.parse(readFileSync(join(root, 'i18n', locale + '.json'), 'utf8'));
-    for (const path of ['/ref-tests', '/ref-tests/one/details']) {
+    for (const path of ['/ref-tests', '/ref-tests/' + recordId + '/details']) {
       const page = await render(t, locale, path);
       await page.locator('app-cookie-banner button').click();
       for (const width of [1440, 720, 320]) {

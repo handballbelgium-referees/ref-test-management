@@ -171,7 +171,7 @@ public sealed class PersonalDataExportRequestTests
                     refTestId,
                     "Ada",
                     "Lovelace",
-                    "new-owner@example.org"),
+                    "new-owner@example.org", ExpectedRevision: "1"),
                 context,
                 jobs,
                 cancellationToken);

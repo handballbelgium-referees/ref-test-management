@@ -1,5 +1,6 @@
 import { computed, DestroyRef, ErrorHandler, inject, Service, Signal, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { OrganizerSession } from '../../auth/services/organizer-session';
 import { ApolloClient } from '@apollo/client';
 import { Apollo } from 'apollo-angular';
 import {
@@ -99,6 +100,10 @@ export class RefTestData {
   private _activeFilter: IRefTestFilter = this._filterState.filter();
 
   constructor() {
+    inject(OrganizerSession).suspensionChanges.pipe(takeUntilDestroyed()).subscribe(paused => {
+      if (paused) this._queryRef.stopPolling();
+      else this.refreshActiveQueries({ lists: true, counts: true });
+    });
     this._cacheUpdater.refreshRequests
       .pipe(takeUntilDestroyed(this._destroyRef))
       .subscribe((refresh) => this.refreshActiveQueries(refresh));
@@ -150,7 +155,16 @@ export class RefTestData {
   readonly queryResult = computed(() => {
     const result = this._queryResult();
     const lastData = this._lastQueryData();
-    return result && !result.data && lastData ? { ...result, data: lastData } : result;
+    const current = result && !result.data && lastData ? { ...result, data: lastData } : result;
+    const connection = current?.data?.refTests;
+    const edges = connection?.edges;
+    if (!current?.data || !connection || !edges) return current;
+    const visible = edges.filter(({ node }) => !node || this._cacheUpdater.retirement.visible(node));
+    if (visible.length === edges.length) return current;
+    return {
+      ...current,
+      data: { ...current.data, refTests: { ...connection, edges: visible } },
+    };
   });
 
   readonly queryError = this._queryError.asReadonly();
