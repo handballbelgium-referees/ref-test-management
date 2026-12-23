@@ -6,13 +6,17 @@ import { MutationCallbacks, runMutation } from '../../../shared/utils/apollo-uti
 
 type Hold = { phase: 'saving' | 'unknown' | 'refreshing'; revision: string };
 
-/** Provided by the organizer shell. A detail route owns its dialog, never the lifetime of a write. */
+/** Reset by OrganizerSession when the account or its access changes. A detail route owns its dialog, never the lifetime of a write. */
 @Service()
 export class PendingDetailEdits {
   private readonly lifetime = inject(DestroyRef);
   private readonly holds = signal(new Map<string, Hold>());
   private readonly outcomes = new Subject<string>();
   readonly settled = this.outcomes.asObservable();
+
+  reset() {
+    this.holds.set(new Map());
+  }
 
   current(id: string) {
     return this.holds().get(id);
@@ -45,10 +49,12 @@ export class PendingDetailEdits {
     return runMutation<T, void>(defer(request), this.lifetime, {
       ...callbacks,
       onSuccess: () => {
+        if (this.current(id) !== claim) return;
         known = true;
         callbacks.onSuccess?.();
       },
       onError: error => {
+        if (this.current(id) !== claim) return;
         known = CombinedGraphQLErrors.is(error) && error.errors.some(issue =>
           ['CONCURRENT_MODIFICATION', 'INVALID_DURATION', 'AMBIGUOUS_TITLE'].includes(String(issue.extensions?.['code'])));
         callbacks.onError?.(error);

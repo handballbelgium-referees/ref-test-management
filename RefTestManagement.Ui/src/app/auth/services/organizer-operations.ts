@@ -2,7 +2,6 @@ import { afterNextRender, Component, DestroyRef, ElementRef, inject, Injector, s
 import { RouterOutlet } from '@angular/router';
 import { Dialog } from '../../shared/components/dialog/dialog';
 import { AuditLogData } from '../../audit-logs/audit-log-data';
-import { PendingDetailEdits } from '../../ref-tests/detail/services/pending-detail-edits';
 import { RefTestDetailData } from '../../ref-tests/detail/services/ref-test-detail-data';
 import { RefTestFilterActions } from '../../ref-tests/list/services/ref-test-filter-actions';
 import { RefTestFilterState } from '../../ref-tests/list/services/ref-test-filter-state';
@@ -22,7 +21,7 @@ import { OrganizerSession } from './organizer-session';
   template: '@if (!closed()) { <router-outlet /> }',
   providers: [
     RefTestData, RefTestFilterState, RefTestFilterActions, RefTestSelectionManager, RefTestQueryBuilder,
-    PendingDetailEdits, RefTestLocalStateManager, RefTestDetailData, RefTestCacheUpdater, RefTestCacheWriter, AuditLogData,
+    RefTestLocalStateManager, RefTestDetailData, RefTestCacheUpdater, RefTestCacheWriter, AuditLogData,
   ],
   host: {
     '(document:visibilitychange)': 'visibilityChanged()',

@@ -1,3 +1,4 @@
+import { PendingDetailEdits } from '../../ref-tests/detail/services/pending-detail-edits';
 import { inject, Service } from '@angular/core';
 import { ActivatedRouteSnapshot, Router } from '@angular/router';
 import { ApolloLink, InMemoryCache } from '@apollo/client';
@@ -27,6 +28,7 @@ export class OrganizerSession {
   private readonly router = inject(Router);
   private readonly recovery = inject(RecoveryDestination);
   private readonly banner = inject(Banner);
+  private readonly edits = inject(PendingDetailEdits);
   private readonly retired = new Subject<void>();
   private readonly suspension = new Subject<boolean>();
   // A retired view must never receive a later owner's resume event.
@@ -105,6 +107,7 @@ export class OrganizerSession {
       return (!permission || grantsAccess(grants, permission)) && route.children.every(allowedChild);
     });
     if (changed || reduced || (this.close && !allowed)) {
+      this.edits.reset();
       this.identity = undefined;
       this.close?.();
       this.discardView();
