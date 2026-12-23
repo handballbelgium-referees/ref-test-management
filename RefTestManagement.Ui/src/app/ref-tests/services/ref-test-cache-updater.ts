@@ -11,7 +11,7 @@ import { MutationCallbacks } from '../../shared/utils/apollo-utils';
 import { RefTestSelectionManager } from '../list/services/ref-test-selection-manager';
 import { RefTestLocalStateManager } from '../list/services/ref-test-local-state-manager';
 import { RefTestFilterState } from '../list/services/ref-test-filter-state';
-import { defer, from, Observable, Subject, tap } from 'rxjs';
+import { defer, from, map, Observable, Subject, tap } from 'rxjs';
 import {
   getRefTestCacheStatus,
   planRefTestCacheUpdate,
@@ -78,6 +78,7 @@ const CREATED_AT_REPLACING_EVENTS: ReadonlySet<string> = new Set([
 // route. Keep only irreversible outcomes and IDs, never the former record.
 @Service()
 export class RetiredRecords {
+  private readonly cache = inject(Apollo).client.cache;
   private readonly outcomes = signal(new Map<string, 'deleted' | 'anonymized'>());
   private readonly changes = new Subject<string>();
   readonly retired = this.changes.asObservable();
@@ -91,8 +92,8 @@ export class RetiredRecords {
       if (!list && (operation.operationName !== 'GetRefTestById' || operation.getContext()['editingDetail'])) {
         return forward(operation);
       }
-      return forward(operation).pipe(tap(result => {
-        if (!result.data || result.errors?.length) return;
+      return forward(operation).pipe(map(result => {
+        if (!result.data || result.errors?.length) return result;
         if (list) {
           const data = result.data as import('../../../../graphql/generated').GetRefTestsQuery;
           let incomplete = false;
@@ -102,6 +103,15 @@ export class RetiredRecords {
             else incomplete = true;
           }
           if (incomplete) throw new TypeError('Incomplete list projection');
+          // A delayed list can still contain unrelated valid rows. Drop only
+          // superseded copies before Apollo writes normalized entities.
+          const edges = data.refTests?.edges;
+          if (edges) {
+            const current = edges.filter(edge => !edge?.node?.id || this.visible(edge.node));
+            if (current.length !== edges.length) {
+              return { ...result, data: { ...data, refTests: { ...data.refTests, edges: current } } };
+            }
+          }
         } else {
           const { refTest } = result.data as import('../../../../graphql/generated').GetRefTestByIdQuery;
           if (refTest?.__typename === 'RefTest' && refTest.id === operation.variables['id']) {
@@ -110,8 +120,10 @@ export class RetiredRecords {
               throw new TypeError('Incomplete detail projection');
             }
             this.observe(refTest);
+            if (!this.visible(refTest)) throw new Error('Superseded detail projection');
           }
         }
+        return result;
       }));
     });
     client.setLink(ApolloLink.from([projection, client.link]));
@@ -133,7 +145,7 @@ export class RetiredRecords {
   /** A complete projection can confirm retirement even if the stream was disconnected. */
   observe(record: Parameters<RetiredRecords['visible']>[0]): void {
     if (record.id && this.completeRedaction(record)) {
-      this.confirm(record.id, 'anonymized');
+      this.confirmRead(record.id, 'anonymized');
     }
   }
 
@@ -148,6 +160,16 @@ export class RetiredRecords {
     // A partial Apollo write can mix old fields with a newer flag. Only the
     // complete redacted projection from RefTest.Anonymize may be displayed.
     return this.completeRedaction(record);
+  }
+
+  confirmRead(id: string, outcome: 'deleted' | 'anonymized'): void {
+    if (this.has(id) && (outcome === 'anonymized' || !this.isAnonymized(id))) return;
+    // Event-driven retirement uses the cache writer's pre-event snapshot.
+    // Read-only confirmations need their own cleanup without triggering refetch.
+    const entity = this.cache.identify({ __typename: 'RefTest', id });
+    this.cache.evict({ id: 'ROOT_QUERY', fieldName: 'refTest', args: { id }, broadcast: false });
+    if (entity) this.cache.evict({ id: entity, broadcast: false });
+    this.confirm(id, outcome);
   }
 
   confirm(id: string, outcome: 'deleted' | 'anonymized'): void {
@@ -447,7 +469,7 @@ export class RefTestCacheUpdater {
 
   confirmMissing(id: string): void {
     if (this.retirement.has(id) && !this.retirement.isAnonymized(id)) return;
-    this.retirement.confirm(id, 'deleted');
+    this.retirement.confirmRead(id, 'deleted');
     this.requestRefresh({ lists: true, counts: true });
   }
 

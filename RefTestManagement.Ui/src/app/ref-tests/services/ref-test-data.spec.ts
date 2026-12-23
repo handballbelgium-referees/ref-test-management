@@ -5,7 +5,7 @@ import { ApolloCache, ApolloClient, ApolloLink, gql } from '@apollo/client';
 import { Router } from '@angular/router';
 import { Apollo } from 'apollo-angular';
 import type { DocumentNode } from 'graphql';
-import { BehaviorSubject, firstValueFrom, NEVER, Observable, Subject, throwError } from 'rxjs';
+import { BehaviorSubject, firstValueFrom, NEVER, Observable, Subject, take, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ApproveRefTestsDocument,
@@ -341,6 +341,7 @@ function makeRefTest(
 function createHarness(
   filter: Partial<IRefTestFilter> = {},
   detailTest = makeRefTest('detail'),
+  responses?: Subject<ApolloLink.Result>,
 ): TestHarness {
   const cache = createAppApolloCache();
   let networkRequestCount = 0;
@@ -348,7 +349,7 @@ function createHarness(
     cache,
     link: new ApolloLink(
       () =>
-        new Observable(() => {
+        responses?.pipe(take(1)) ?? new Observable(() => {
           networkRequestCount++;
         }),
     ),
@@ -1830,6 +1831,56 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
     harness.detailQueryResults.next({ data: { refTest: row }, loading: false });
     expect(harness.detailData.refTestData()).toBeUndefined();
     subscription.unsubscribe();
+  });
+
+  it('clears only the retired projection and rejects delayed reads before normalization', async () => {
+    const row = makeRefTest('retiring');
+    const other = makeRefTest('unrelated');
+    const replies = new Subject<ApolloLink.Result>();
+    const harness = createHarness({}, row, replies);
+    const client = TestBed.inject(Apollo).client;
+    const cache = harness.cache;
+    const guard = harness.cacheUpdater.retirement;
+    const key = cache.identify(row)!;
+    const get = () => client.query({
+      query: gql`query GetRefTestById($id: ID!) {
+        refTest(id: $id) { __typename id isAnonymized firstName lastName name email rejectionReason }
+      }`,
+      fetchPolicy: 'network-only', variables: { id: row.id },
+    });
+    seedDetail(harness, row);
+    seedDetail(harness, other);
+    const stale = get();
+    await vi.waitFor(() => expect(replies.observed).toBe(true));
+    expect(cache.extract()[key]).toBeDefined();
+    const masked = { ...row, isAnonymized: true, firstName: '***', lastName: '***',
+      name: '*** ***', email: '***', rejectionReason: null };
+    guard.observe(masked);
+    expect(cache.extract()[key]).toBeUndefined();
+    expect(cache.extract()[cache.identify(other)!]).toBeDefined();
+    replies.next({ data: { refTest: row } });
+    await expect(stale).rejects.toThrow();
+    expect(cache.extract()[key]).toBeUndefined();
+
+    const revisit = get();
+    await vi.waitFor(() => expect(replies.observed).toBe(true));
+    replies.next({ data: { refTest: masked } });
+    await revisit;
+    expect(cache.extract()[key]).toMatchObject({ firstName: '***', email: '***' });
+    const pending = client.query({
+      query: gql`query GetRefTests {
+        refTests { edges { node { __typename id firstName } } }
+      }`,
+      fetchPolicy: 'network-only',
+    });
+    await vi.waitFor(() => expect(replies.observed).toBe(true));
+    harness.cacheUpdater.confirmMissing(row.id);
+    expect(cache.extract()[key]).toBeUndefined();
+    replies.next({ data: { refTests: { edges: [{ node: row }, { node: other }] } } });
+    const result = await pending;
+    expect(result.data).toMatchObject({ refTests: { edges: [{ node: { id: other.id } }] } });
+    expect(cache.extract()[key]).toBeUndefined();
+    expect(cache.extract()[cache.identify(other)!]).toBeDefined();
   });
 
   it('rejects mixed data after a partial write and permanently hides a confirmed deletion', () => {
