@@ -48,7 +48,10 @@ export class RefTestDetailOperationManager {
         this.reviveDialog, this.approveDialog, this.rejectDialog, this.updateRefTestDetailsDialog,
         this.updateRefTestConfigurationDialog, this.updateRefTestNotificationSettingsDialog,
         this.extendRefTestTimeDialog, this.regenerateRefTestTokenDialog,
-      ]) dialog.cancel();
+      ]) {
+        if (dialog.show()) dialog.bannerManager().clear();
+        dialog.cancel();
+      }
     });
   }
 

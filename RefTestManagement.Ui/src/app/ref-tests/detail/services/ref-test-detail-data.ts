@@ -178,23 +178,30 @@ export class RefTestDetailData {
             this._cacheUpdater.setDetailQueryLoading(id, ref.getCurrentResult().loading);
             return ref.valueChanges.pipe(
               map(({ loading, data, dataState, error }) => {
+                const projection = data?.refTest;
+                // The session link and switchMap cancel obsolete requests. Only a settled,
+                // current network result can retire an editor, even if edit fields are absent.
+                const current = !loading && !error && id === this._refTestId() && ref === this._queryRef;
+                if (current && projection?.__typename === 'RefTestNotFoundError') {
+                  this._cacheUpdater.confirmMissing(id);
+                  return { loading, error, incomplete: false, data: undefined };
+                }
+                if (current && editing && projection?.__typename === 'RefTest' && projection.id === id &&
+                    this._cacheUpdater.retirement.completeRedaction(projection)) {
+                  this._cacheUpdater.retirement.observe(projection);
+                  return { loading, error, incomplete: false, data: undefined };
+                }
                 if (dataState === 'partial') return { loading, error, incomplete: true, data: undefined };
                 const record = data?.refTest;
                 if (editing && record?.__typename === 'RefTest' &&
-                    (record.id !== id || !completeEdit(record, skipQuestions) ||
-                     (!this._cacheUpdater.retirement.completeRedaction(record) && !completeParticipant(record, id)))) {
+                    (record.id !== id || !completeEdit(record, skipQuestions) || !completeParticipant(record, id))) {
                   return { loading, error, incomplete: true, data: undefined };
                 }
-                if (!loading && !error && id === this._refTestId()) {
-                  if (record?.__typename === 'RefTestNotFoundError') {
-                    this._cacheUpdater.confirmMissing(id);
-                  } else if (record?.__typename === 'RefTest' && record.id === id) {
-                    this.coreState.set(undefined);
-                    if (record.isAnonymized === false) this.activeRecordId = id;
-                    if (editing && dataState === 'complete') {
-                      this._cacheUpdater.retirement.observe(record);
-                      if (record.isAnonymized === false) this.edits.reconcile(id, outcome, record.editRevision);
-                    }
+                if (current && record?.__typename === 'RefTest' && record.id === id) {
+                  this.coreState.set(undefined);
+                  if (record.isAnonymized === false) {
+                    this.activeRecordId = id;
+                    if (editing && dataState === 'complete') this.edits.reconcile(id, outcome, record.editRevision);
                   }
                 }
                 const visible = record?.__typename !== 'RefTest' ||
@@ -240,8 +247,9 @@ export class RefTestDetailData {
                     const core = data?.refTest;
                     if (error || id !== this._refTestId()) return result;
                     if (core?.__typename === 'RefTestNotFoundError') this._cacheUpdater.confirmMissing(id);
-                    if (core?.__typename !== 'RefTest' || core.id !== id || !completeEdit(core, true)) return result;
+                    if (core?.__typename !== 'RefTest' || core.id !== id) return result;
                     this._cacheUpdater.retirement.observe(core);
+                    if (!completeEdit(core, true)) return result;
                     if (core.isAnonymized === false) {
                       const { status, invitationSent, resultsSent } = core;
                       this.coreState.set({ id, status, invitationSent, resultsSent });
@@ -311,6 +319,8 @@ export class RefTestDetailData {
       if (id !== this._refTestId()) return;
       if (this.activeRecordId !== id && this._cacheUpdater.retirement.isAnonymized(id)) return;
       this.activeRecordId = undefined;
+      this.readReady.set(false);
+      this.coreState.set(undefined);
       this._refTestId.set('');
       this._queryRef?.stopPolling?.();
       this._queryRef = undefined;

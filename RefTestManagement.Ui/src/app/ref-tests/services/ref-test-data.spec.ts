@@ -272,7 +272,7 @@ type TestSubscriptionEvent = {
 };
 type ListQueryResult = { data?: TestListData; loading?: boolean; error?: unknown };
 type CountsQueryResult = { data?: TestCountsData; loading?: boolean };
-type DetailQueryResult = { data?: { refTest?: TestRefTest }; loading: boolean };
+type DetailQueryResult = { dataState?: 'complete' | 'partial'; data?: { refTest?: TestRefTest }; loading: boolean };
 type ListSubscriptionResult = { data?: { refTestsUpdated: TestSubscriptionEvent } };
 type DetailSubscriptionResult = { data?: { refTestUpdated: TestSubscriptionEvent } };
 
@@ -868,6 +868,32 @@ function expectTransitionedOnce(harness: TestHarness, transition: TransitionCase
 
 describe('RefTestCacheUpdater subscription reconciliation', () => {
   afterEach(() => TestBed.resetTestingModule());
+
+  it.each(['partial', 'complete'] as const)('T83-03 retires a matching mask on a %s read', async dataState => {
+    const row = makeRefTest('retired');
+    const harness = createHarness({}, row);
+    const detail = harness.detailData;
+    detail.setRefTestId(row.id);
+    await vi.waitFor(() => expect(detail.refTestData()?.id).toBe(row.id));
+    detail.editing.set(true);
+    await vi.waitFor(() => expect(harness.detailWatch).toHaveBeenCalledTimes(2));
+    const mask = { ...row, isAnonymized: true, firstName: '***', lastName: '***',
+      name: '*** ***', email: '***', rejectionReason: null };
+    const emit = (refTest: TestRefTest, loading = false) =>
+      harness.detailQueryResults.next({ data: { refTest }, loading, dataState });
+    emit(mask, true);
+    emit({ ...mask, id: 'unrelated' });
+    emit({ ...mask, email: row.email });
+    expect(harness.cacheUpdater.retirement.has(row.id)).toBe(false);
+    expect(harness.cacheUpdater.retirement.has('unrelated')).toBe(false);
+    expect(detail.participantReady()).toBe(false);
+    emit(mask);
+    expect(harness.cacheUpdater.retirement.has(row.id)).toBe(true);
+    expect(detail.refTestData()).toBeUndefined();
+    emit(row);
+    expect(detail.refTestData()).toBeUndefined();
+    expect(detail.participantReady()).toBe(false);
+  });
 
   it('uses the approved CreatedAt without fabricating a target connection cursor', () => {
     const harness = createHarness();

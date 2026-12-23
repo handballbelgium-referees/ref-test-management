@@ -564,3 +564,7 @@ operator action with a version check and is unavailable to participant clients.
 ### Concurrent organizer edits
 
 Only organizers with detail access can read the edit revision. Treat it as an opaque string scoped to the current record. Participant, configuration and notification updates require the revision from the complete detail read. The input remains optional in the schema so older documents still validate. Missing, malformed and stale values produce a conflict before changes are staged. The database checks the version again at commit, including for unchanged submissions. A conflict requires a new read and explicit user confirmation. Never automatically replay the original change with a replacement revision.
+
+### Participant retirement during editing
+
+A settled read for the current organizer and record can confirm removal or complete masking even if edit-only fields are missing. Discard the prior draft and cached details on confirmation. A flag alone, a mismatched record or an interrupted read cannot establish retirement. Keep submission disabled until a complete current read and require review if the edit revision changes.

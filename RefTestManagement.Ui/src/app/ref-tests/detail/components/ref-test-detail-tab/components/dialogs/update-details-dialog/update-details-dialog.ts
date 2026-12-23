@@ -83,6 +83,11 @@ export class UpdateDetailsDialog {
   constructor() {
     effect(() => {
       if (!this.show()) {
+        if (this.original) {
+          this.participantForm().reset({ id: '', firstName: '', lastName: '', email: '' });
+          this.resend.set(false);
+          this.conflict.set(false);
+        }
         this.original = undefined;
         this.originalRevision.set(undefined);
         return;

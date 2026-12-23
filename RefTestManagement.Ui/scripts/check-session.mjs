@@ -1601,7 +1601,7 @@ for (const creating of [true, false]) {
 }
 
 for (const config of [true, false]) {
-  for (const mode of ['legacy', 'classified', 'denied', 'removed', 'retired']) {
+  for (const mode of ['legacy', 'classified', 'denied', 'removed', 'retired', 'masked core']) {
     test('question refresh recovery ' + mode + (config ? ' configuration' : ' notifications'), { timeout: 20000 }, async t => {
       const { page, state, dialog, save } = await openEditor(t, config);
       const field = dialog.locator(config ? '#maxTimeInMinutes' : '#sendResultsAutomatically');
@@ -1617,6 +1617,10 @@ for (const config of [true, false]) {
         if (op.operationName !== 'GetRefTestById' || !broken) return route.fallback();
         if (op.variables.skipQuestions) {
           confirmations++;
+          if (mode === 'masked core') {
+            state.redacted = true;
+            state.omit = 'editRevision';
+          }
           checking.resolve();
           await proceed.promise;
           if (mode === 'removed') return route.fulfill({ json: { data: {
@@ -1635,16 +1639,16 @@ for (const config of [true, false]) {
       });
       await transition(page, 'pagehide');
       await transition(page, 'pageshow');
-      if (mode === 'legacy' || mode === 'removed') {
+      if (mode === 'legacy' || mode === 'removed' || mode === 'masked core') {
         await checking.promise;
         await page.waitForTimeout(500);
         assert.doesNotMatch(await page.locator('body').innerText(), /Synthetic Record|fixture@example/);
         proceed.resolve();
       }
-      if (mode === 'denied' || mode === 'removed' || mode === 'retired') {
+      if (mode === 'denied' || mode === 'removed' || mode === 'retired' || mode === 'masked core') {
         await page.waitForURL('**/ref-tests');
         assert.equal(await dialog.count(), 0);
-        assert.equal(confirmations, mode === 'removed' ? 1 : 0);
+        assert.equal(confirmations, mode === 'removed' || mode === 'masked core' ? 1 : 0);
         assert.equal(state.writes, 0);
         return;
       }
@@ -2342,5 +2346,95 @@ for (const winnerFirst of [true, false]) {
     assert.equal(state.lastInput.lastName, 'Winner');
     assert.equal(state.lastInput.firstName, 'Reapplied');
     assert.equal(state.writes, 2);
+  });
+}
+
+for (const [locale, omit] of [
+  ['en', 'editRevision'], ['nl', 'maxTimeInMinutes'], ['fr', 'numberOfQuestions'],
+  ['de', 'sendInvitationsAutomatically'], ['en', 'sendResultsAutomatically'],
+  ['en', 'invitationSent'], ['en', 'resultsSent'], ['en', 'title'], ['en', 'delivery'],
+]) {
+  test('T83 retirement before edit completeness ' + omit, async t => {
+    const { page, state } = await open(t, '/ref-tests/' + id + '/details', locale);
+    await page.locator('app-cookie-banner button').first().click();
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.locator('app-details-card button').first().click();
+    await page.locator('#participantFirstName').fill('DraftMarker');
+    const gate = Promise.withResolvers();
+    t.after(() => gate.resolve());
+    await page.route('**/graphql', async route => {
+      if (route.request().postDataJSON().operationName === 'GetRefTests') await gate.promise;
+      return route.fallback();
+    });
+    state.priorProjection = 'GetRefTests';
+    state.omit = omit;
+    state.redacted = true;
+    const read = page.waitForResponse(r => r.url().endsWith('/graphql') &&
+      r.request().postDataJSON().operationName === 'GetRefTestById');
+    await transition(page, 'pagehide');
+    await transition(page, 'pageshow');
+    const record = (await (await read).json()).data.refTest;
+    assert.equal(record.isAnonymized, true);
+    assert.equal(omit in record, false);
+    await page.waitForFunction(() => !document.querySelector('#participantFirstName') ||
+      document.querySelector('[role=dialog] [role=alert] button'));
+    assert.equal(await page.locator('#participantFirstName').count(), 0);
+    assert.doesNotMatch(await page.locator('body').ariaSnapshot(), /Synthetic Record|DraftMarker/);
+    await page.waitForURL('**/ref-tests');
+    gate.resolve();
+    await page.waitForLoadState('networkidle');
+    await page.waitForFunction(() => document.activeElement?.tagName === 'H1');
+    assert.doesNotMatch(await page.locator('body').innerText(), /Synthetic Record|DraftMarker/);
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    assert.equal(state.writes, 0);
+  });
+}
+
+for (const outcome of ['new revision', 'other organizer', 'lost grant']) {
+  test('T83 pending participant Retry with ' + outcome, async t => {
+    const { page, state } = await open(t, '/ref-tests/' + id + '/details');
+    await page.locator('app-cookie-banner button').first().click();
+    await page.locator('app-details-card button').first().click();
+    const field = page.locator('#participantFirstName');
+    await field.fill('DraftMarker');
+    state.omit = 'editRevision';
+    state.priorProjection = 'GetRefTests';
+    await transition(page, 'pagehide');
+    await transition(page, 'pageshow');
+    const dialog = page.getByRole('dialog');
+    const retry = dialog.getByRole('button', { name: 'Retry' });
+    await retry.waitFor();
+    assert.ok(await dialog.locator('button').last().isDisabled());
+    const held = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    t.after(() => held.resolve());
+    await page.route('**/graphql', async route => {
+      if (route.request().postDataJSON().operationName === 'GetRefTestById') {
+        started.resolve();
+        await held.promise;
+      }
+      return route.fallback();
+    });
+    state.omit = undefined;
+    state.revision = '2';
+    await retry.click();
+    await started.promise;
+    if (outcome === 'new revision') {
+      held.resolve();
+      await dialog.getByRole('button', { name: 'Discard edits and reload' }).waitFor();
+      assert.equal(await field.inputValue(), 'DraftMarker');
+      assert.ok(await dialog.locator('button').last().isDisabled());
+    } else {
+      await transition(page, 'pagehide');
+      if (outcome === 'other organizer') state.subject = 'BetaViewer';
+      else state.grants = [list, detail];
+      await transition(page, 'pageshow');
+      await field.waitFor({ state: 'detached' });
+      held.resolve();
+      await page.waitForLoadState('networkidle');
+      assert.doesNotMatch(await page.locator('body').ariaSnapshot(), /DraftMarker/);
+      assert.equal(await field.count(), 0);
+    }
+    assert.equal(state.writes, 0);
   });
 }
