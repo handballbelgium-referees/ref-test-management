@@ -382,6 +382,19 @@ Refresh tokens are requested with `offline_access`, and both providers must issu
 If the provider issues no refresh token, the access token cannot be renewed: the user is signed out when it nears
 expiry (60 seconds before) and must sign in again.
 
+#### Returning to an organizer page
+
+After a temporary session failure, the UI can remember one destination in memory for Retry.
+It accepts the test list, creation form, audit log and a test's base, details or questions page.
+Test links may use the application ID from the list or audit log, or a legacy GUID.
+The UI removes query parameters and fragments and applies the same path rules to sign-in returns.
+Participant links and privacy pages stay outside this flow.
+
+Retry checks the session again. A successful return consumes the destination once.
+Cancelling recovery, signing out, changing accounts or being denied access clears the pending return.
+The destination identifies a page only. The current account still needs permission to open it.
+Recovery never submits a draft.
+
 ### EmailConfiguration
 
 | Key                     | Description                                  | Required | Default |
