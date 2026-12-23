@@ -1346,6 +1346,7 @@ for (const late of ['success', 'failure']) {
     assert.deepEqual(cursors, [null, 'old', null, 'fresh']);
     assert.equal(exact, 0);
     assert.equal(state.writes, 0);
+    await field.press('ArrowDown');
     await field.press('Enter');
     await page.waitForFunction(() => document.getElementById('title-autocomplete-input')?.value === 'Training fresh');
     assert.equal(exact, 0);
