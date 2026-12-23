@@ -4,7 +4,6 @@
     (click)="cancel.emit()"
   >
     <div
-      #dialog
       appDialog
       class="bg-white rounded-xl shadow-xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col"
       (click)="$event.stopPropagation()"
@@ -14,51 +13,19 @@
     >
       <!-- Header -->
       <div class="px-6 py-4 border-b border-neutral-200">
-        <h2 id="dialog-title" class="[overflow-wrap:anywhere] text-xl font-bold text-neutral-900">
+        <h2 id="dialog-title" class="text-xl font-bold text-neutral-900">
           {{ 'ref_tests.detail.edit_configuration.title' | translate }}
         </h2>
-        @if (available() || checking()) {
-          <p class="text-sm text-neutral-600 mt-1">
-            {{ 'ref_tests.detail.edit_configuration.subtitle' | translate }}
-          </p>
-        }
+        <p class="text-sm text-neutral-600 mt-1">
+          {{ 'ref_tests.detail.edit_configuration.subtitle' | translate }}
+        </p>
       </div>
 
-      @if (!available() && !checking()) {
-        <div class="p-6 overflow-y-auto">
-          <p #notice data-edit-unavailable tabindex="-1" class="[overflow-wrap:anywhere] mb-4">
-            {{ 'ref_tests.detail.edit_unavailable' | translate }}
-          </p>
-          <button type="button" class="px-4 py-2 border rounded-lg" (click)="cancel.emit()">
-            {{ 'common.close' | translate }}
-          </button>
-        </div>
-      } @else {
       <!-- Banner Container -->
       <app-banner [bannerManager]="bannerManager()" containerClass="px-6 pt-4" />
 
       <!-- Form Content -->
       <div class="px-6 py-6 overflow-y-auto flex-1 scrollbar-hide">
-        <span class="sr-only" role="status" aria-atomic="true">
-          @if (!failed() && refreshing()) {
-            {{ 'common.refreshing' | translate }}
-          } @else if (ready()) {
-            {{ 'ref_tests.detail.edit_ready' | translate }}
-          }
-        </span>
-        @if (failed()) {
-          <p role="alert" class="mb-4">
-            {{ (uncertain() ? 'ref_tests.detail.unknown_save' : 'ref_tests.detail.edit_participant.refresh_failed') | translate }}
-            <button type="button" class="underline" (click)="dismiss.focus(); retry.emit()">{{ 'common.retry' | translate }}</button>
-          </p>
-        } @else if (edit.conflict()) {
-          <p role="alert" class="mb-4">
-            {{ 'ref_tests.detail.review_edit' | translate }}
-              <button type="button" class="underline" [disabled]="refreshing()" (click)="dismiss.focus(); edit.reload()">
-                {{ 'ref_tests.detail.discard_edits' | translate }}
-              </button>
-          </p>
-        }
         <div class="space-y-6">
           <!-- Title Field -->
           <div>
@@ -73,41 +40,27 @@
             }
           </div>
 
-          <fieldset class="flex flex-wrap gap-4 text-sm">
-            <legend class="mb-2 font-medium">{{ 'ref_tests.detail.edit_configuration.mode' | translate }}</legend>
-            @for (option of modes; track option) {
-              <label>
-                <input type="radio" name="questionMode" [checked]="mode() === option" (change)="choose(option)" />
-                {{ ('ref_tests.detail.edit_configuration.' + option) | translate }}
-              </label>
+          <!-- Question Selection -->
+          <div>
+            <label class="block text-sm font-medium text-neutral-700 mb-2">
+              {{ 'ref_tests.detail.edit_configuration.specific_questions' | translate }}
+            </label>
+            <app-question-search-autocomplete
+              [selectedQuestions]="selectedQuestions()"
+              [currentLanguage]="currentLanguage() ?? 'en'"
+              (selectQuestion)="onQuestionSelect($event)"
+              (removeQuestion)="onQuestionRemove($event)"
+            />
+            @if (selectedQuestions().length > 0) {
+              <p class="text-xs text-neutral-600 mt-2">
+                {{
+                  'ref_tests.detail.edit_configuration.selected_questions_count'
+                    | translate: { count: selectedQuestions().length }
+                }}
+              </p>
             }
-          </fieldset>
-          @if (mode() === 'specific') {
-            <!-- Question Selection -->
-            <div>
-              <label class="block text-sm font-medium text-neutral-700 mb-2">
-                {{ 'ref_tests.detail.edit_configuration.specific_questions' | translate }}
-              </label>
-              <app-question-search-autocomplete
-                [selectedQuestions]="selectedQuestions()"
-                [currentLanguage]="currentLanguage() ?? 'en'"
-                (selectQuestion)="onQuestionSelect($event)"
-                (removeQuestion)="onQuestionRemove($event)"
-              />
-              @if (selectedQuestions().length > 0) {
-                <p class="text-xs text-neutral-600 mt-2">
-                  {{
-                    'ref_tests.detail.edit_configuration.selected_questions_count'
-                      | translate: { count: selectedQuestions().length }
-                  }}
-                </p>
-              }
-            </div>
+          </div>
 
-            @if (!selectedQuestions().length) {
-              <p role="alert">{{ 'ref_tests.detail.edit_configuration.invalid_set' | translate }}</p>
-            }
-          }
           <!-- Number of Questions -->
           <div>
             <label for="numberOfQuestions" class="block text-sm font-medium text-neutral-700 mb-2">
@@ -134,11 +87,29 @@
                 {{ configurationForm.numberOfQuestions().errors()[0]?.message | translate }}
               </p>
             }
-            @if (mode() === 'specific' && selectedQuestions().length > 0) {
+            @if (selectedQuestions().length > 0) {
               <p class="text-xs text-neutral-600 mt-1">
                 {{ 'ref_tests.detail.edit_configuration.questions_disabled_hint' | translate }}
               </p>
             }
+          </div>
+
+          <!-- Random Questions Checkbox -->
+          <div class="flex items-start gap-3">
+            <input
+              id="randomQuestionsForEachUser"
+              type="checkbox"
+              [formField]="configurationForm.randomQuestionsForEachUser"
+              class="w-4 h-4 text-primary-600 border-2 border-neutral-300 rounded focus:ring-primary-500 mt-0.5"
+            />
+            <label for="randomQuestionsForEachUser" class="text-sm text-neutral-700 flex-1">
+              <div class="font-medium mb-0.5">
+                {{ 'ref_tests.detail.edit_configuration.random_questions_label' | translate }}
+              </div>
+              <p class="text-xs text-neutral-500">
+                {{ 'ref_tests.detail.edit_configuration.random_questions_description' | translate }}
+              </p>
+            </label>
           </div>
 
           <!-- Max Time -->
@@ -175,7 +146,6 @@
       <div class="px-6 py-4 border-t border-neutral-200 flex gap-3 justify-end">
         <button
           type="button"
-          #dismiss
           (click)="cancel.emit()"
           class="px-4 py-2 text-sm font-medium text-neutral-700 bg-white border border-neutral-300 rounded-lg hover:bg-neutral-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-neutral-500"
           [disabled]="loading()"
@@ -184,7 +154,7 @@
         </button>
         <button
           type="button"
-          (click)="dialog.focus({ preventScroll: true }); onConfirm()"
+          (click)="onConfirm()"
           [disabled]="!canSave() || loading()"
           class="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed"
         >
@@ -196,7 +166,6 @@
           }
         </button>
       </div>
-      }
     </div>
   </div>
 }

@@ -58,10 +58,6 @@ public sealed class RefTestEmailMutationPersistenceTests
 
         Assert.Equal(2, result.TotalRequested);
         Assert.Equal(1, result.SuccessfullySent);
-        Assert.Equal(1, result.QueuedCount);
-        Assert.Equal([pendingRefTestId], result.QueuedIds);
-        Assert.Equal("QUEUE_REJECTED", Assert.Single(result.Errors).Code);
-        Assert.Equal(invalidRefTestId, Assert.Single(result.Errors).RejectedId);
         Assert.Equal(1, result.Failed);
         Assert.Equal(invalidRefTestId, Assert.Single(result.Errors).RefTestId);
 
@@ -251,7 +247,7 @@ public sealed class RefTestEmailMutationPersistenceTests
             firstName: firstName,
             lastName: lastName,
             email: email,
-            numberOfQuestions: 2,
+            numberOfQuestions: 10,
             maxTimeInMinutes: 30,
             questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false,
@@ -374,21 +370,19 @@ public sealed class RefTestEmailMutationPersistenceTests
         public string? SentToken { get; private set; }
         public int SentCount { get; private set; }
 
-        public async Task<bool> SendRefTestInvitationAsync(
+        public Task<bool> SendRefTestInvitationAsync(
             Guid refTestId,
             string name,
             string email,
             string token,
             int numberOfQuestions,
             int maxTimeInMinutes,
-            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken)
         {
-            if (!await finalDeliverabilityCheck(cancellationToken)) return false;
             SentRefTestId = refTestId;
             SentToken = token;
             SentCount++;
-            return true;
+            return Task.FromResult(true);
         }
 
         public Task<bool> SendRefTestResultsAsync(
@@ -405,7 +399,6 @@ public sealed class RefTestEmailMutationPersistenceTests
             List<string> wrongAnswerIds,
             List<Question> questionsWithCorrectAnswers,
             bool scheduleEmail,
-            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task SendReportEmailAsync(

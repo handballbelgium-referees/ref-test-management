@@ -56,8 +56,7 @@ public sealed record CreateRefTestsOutcome(
 public sealed class CreateRefTestsHandler(
     IIhfRulesQuestionsService questionsService,
     IRefTestSubscriptionService subscriptionService,
-    TimeProvider timeProvider,
-    Action<CreateRefTestsOutcome>? beforeCommit = null)
+    TimeProvider timeProvider)
 {
     public async Task<CreateRefTestsOutcome> HandleAsync(
         CreateRefTestsCommand command,
@@ -65,11 +64,7 @@ public sealed class CreateRefTestsHandler(
         CancellationToken cancellationToken)
     {
         var failures = new List<CreateRefTestsFailure>();
-        RefTestDuration.Validate(command.MaxTimeInMinutes, command.ScheduledAt);
-        RefTest.ValidateSelection(command.NumberOfQuestions, command.SpecificQuestionNumbers, command.RandomQuestionsForEachUser);
         var sharedQuestionIds = await ResolveSharedQuestionIdsAsync(command, cancellationToken);
-        if (!command.RandomQuestionsForEachUser)
-            RefTest.ValidateQuestions(command.NumberOfQuestions, sharedQuestionIds);
         var refTests = await BuildRefTestsAsync(command, sharedQuestionIds, failures, cancellationToken);
 
         if (refTests.Count == 0)
@@ -99,7 +94,6 @@ public sealed class CreateRefTestsHandler(
 
         // Payloads were built before the save: RefTest ids are domain-generated, not database-generated.
         unitOfWork.AddRefTests(refTests);
-        beforeCommit?.Invoke(new CreateRefTestsOutcome(refTests, failures));
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         foreach (var refTest in refTests)

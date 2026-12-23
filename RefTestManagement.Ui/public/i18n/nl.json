@@ -1,50 +1,5 @@
 {
-  "submission_cutoff": "Dien op tijd in. Zodra de server je antwoorden op tijd heeft gecontroleerd en opgeslagen, tellen ze ook als de score later wordt berekend.",
-  "submission_check": "Resultaat bekijken",
-  "submission_failed": "Je antwoorden zijn opgeslagen, maar de score kon niet worden berekend. Neem contact op met de organisator.",
-  "submission_pending": "Je antwoorden zijn ontvangen. We berekenen je score. Je kunt later terugkomen via je link.",
-  "duration_extra": "Vul hele minuten in binnen de beschikbare limiet.",
-  "duration_available": "Nog toe te voegen minuten",
-  "duration_limit": "Vul 1 tot 1440 hele minuten in (maximaal 24 uur).",
-  "questions_unavailable": "De test kon niet volledig worden geladen. Probeer het opnieuw. Was de test al gestart? Neem dan contact op met de organisator over de verloren tijd.",
-  "questions_retry": "Vragen opnieuw laden",
-  "save_unsaved": "Niet-opgeslagen wijzigingen. Houd deze pagina open.",
-  "save_saving": "Opslaan…",
-  "save_saved": "Opgeslagen",
-  "save_retry": "Opnieuw opslaan",
-  "clock_frozen": "De tijd op dit apparaat is verstreken. De antwoorden zijn vergrendeld terwijl we de eindtijd controleren. Houd deze pagina open.",
-  "clock_retry": "Resterende tijd controleren",
-  "answers_not_submitted": "De test werd afgesloten voordat alle wijzigingen waren opgeslagen. De resultaten tonen de ontvangen antwoorden. Neem contact op met de organisator.",
-  "clock_warning": "De resterende tijd kan niet worden bevestigd. Controleer je verbinding. De klok loopt door.",
-  "retry_select": "Selecteer om opnieuw te proberen",
-  "mail_status": {
-    "invitation": {
-      "sent": "Uitnodiging verzonden",
-      "pending": "Uitnodiging in afwachting",
-      "resending": "Nieuwe uitnodiging in afwachting",
-      "failed": "Uitnodiging mislukt",
-      "cancelled": "Uitnodiging geannuleerd",
-      "unknown": "Status uitnodiging onbekend"
-    },
-    "result": {
-      "sent": "Resultaten verzonden",
-      "pending": "Resultaten in afwachting",
-      "resending": "Opnieuw verzenden in afwachting",
-      "failed": "Verzending resultaten mislukt",
-      "cancelled": "Verzending resultaten geannuleerd",
-      "unknown": "Verzendstatus resultaten onbekend"
-    }
-  },
-  "mail_queued": "In afwachting {{queued}} · Niet ingepland {{rejected}}",
-  "report_queued": "Rapport in afwachting",
-  "delivery_settings_note": "Automatische e-mail uitschakelen annuleert geplande automatische berichten. Handmatige aanvragen blijven in de wachtrij. Geaccepteerde berichten kunnen niet worden teruggeroepen.",
   "app": {
-    "language_failed": "De taal kon niet worden gewijzigd.",
-    "recover_committed": "De vorige actie is geregistreerd. Kies OK om het resultaat met dezelfde gegevens op te halen of Annuleren voor andere opties.",
-    "recover_batch": "De vorige reeks is gestart. Sommige items zijn mogelijk nog in behandeling. Kies alleen met de oorspronkelijke selectie OK om door te gaan of Annuleren voor andere opties.",
-    "recover_new": "Heb je het vorige resultaat gecontroleerd en wil je een nieuwe actie starten? OK kan een duplicaat maken. Annuleer bij twijfel en controleer eerst de gegevens.",
-    "recover_storage": "De opslag van dit tabblad is niet beschikbaar. Controleer na het herladen de gegevens voordat je het opnieuw probeert. Doorgaan?",
-    "unknown_outcome": "Uitkomst onbekend. Controleer de huidige status voor je het opnieuw probeert.",
     "title": "Handbal RefTest Beheer",
     "page_title": "Handbal RefTest Beheer"
   },
@@ -94,7 +49,6 @@
       "subtitle": "Creëer en beheer RefTests voor scheidsrechters en waarnemers van de Belgische Handbalbond",
       "login": "Inloggen op Dashboard"
     },
-    "accessDenied": "Toegang geweigerd.",
     "authenticationCheckFailed": {
       "title": "Aanmeldstatus niet beschikbaar",
       "description": "We konden uw aanmeldstatus niet controleren. Probeer de controle opnieuw."
@@ -399,12 +353,6 @@
       "name": "Naam",
       "email": "E-mail",
       "edit_participant": {
-        "conflict": "De gegevens zijn gewijzigd. Kopieer je wijzigingen voordat je opnieuw laadt en pas ze daarna opnieuw toe.",
-        "refresh_failed": "De gegevens konden niet worden vernieuwd. Probeer het opnieuw voordat je opslaat.",
-        "legacy_review": "De oude link vervalt. Uitnodigingen van onbekende herkomst wachten op controle. Controleer de verzendgeschiedenis voordat je opnieuw verzendt.",
-        "new_acceptance": "Na wijziging van het e-mailadres moet de ontvanger de privacyverklaring opnieuw aanvaarden.",
-        "resend": "Stuur een nieuwe link naar het gecorrigeerde adres. De oude link vervalt sowieso.",
-        "queued": "Een geplande uitnodiging gaat op het geplande tijdstip naar het gecorrigeerde adres.",
         "title": "Deelnemer Bewerken",
         "subtitle": "Werk naam en e-mailadres van deelnemer bij",
         "edit_button": "Deelnemer gegevens bewerken",
@@ -421,17 +369,7 @@
         "success": "Deelnemersgegevens succesvol bijgewerkt",
         "error": "Kan deelnemergegevens niet bijwerken"
       },
-      "edit_ready": "De instellingen kunnen worden gecontroleerd.",
-      "unknown_save": "We konden het opslaan niet bevestigen. Opnieuw proberen controleert de huidige versie zonder opnieuw op te slaan.",
-      "edit_unavailable": "Deze test is gewijzigd. Je kunt deze instellingen niet meer bewerken. Sluit dit bericht om de test te bekijken.",
-      "review_edit": "De gegevens zijn gewijzigd. Controleer je wijzigingen voor je opslaat.",
-      "discard_edits": "Wijzigingen verwerpen en opnieuw laden",
       "edit_configuration": {
-        "mode": "Vraagselectie",
-        "keep": "Huidige vragen behouden",
-        "specific": "Vragen selecteren",
-        "random": "Nieuwe willekeurige reeks",
-        "invalid_set": "Kies 1 tot 200 verschillende vragen of wijzig de selectiemethode.",
         "title": "Testconfiguratie Bewerken",
         "subtitle": "Testinstellingen en vraagSelectie bijwerken",
         "edit_button": "Testconfiguratie bewerken",
@@ -482,7 +420,7 @@
         "subtitle": "Genereer een nieuwe testlink",
         "button": "Token opnieuw genereren",
         "warning_title": "Waarschuwing",
-        "warning_message": "De oude link vervalt. Een geplande uitnodiging behoudt haar verzendtijd. Bij een al verstuurde uitnodiging voor een wachtende test komt er direct een nieuwe in de wachtrij. Anders wordt er geen e-mail gemaakt.",
+        "warning_message": "Het opnieuw genereren van de token zal de huidige testlink ongeldig maken. De deelnemer moet de nieuwe link gebruiken om toegang te krijgen tot de test.",
         "confirm_button": "Token Opnieuw Genereren",
         "success": "Testtoken succesvol opnieuw gegenereerd",
         "error": "Kan testtoken niet opnieuw genereren"
@@ -568,8 +506,6 @@
           "create_new": "Druk op Enter om een nieuwe titel aan te maken met deze naam",
           "search_error": "Titels zoeken is mislukt. Probeer het opnieuw.",
           "existing_title": "Gebruik bestaande titel",
-          "ambiguous": "Meerdere titels komen overeen. Kies er één uit de lijst.",
-          "option": "Optie {{number}}",
           "new_title": "Zal nieuwe titel aanmaken",
           "clear": "Wis titel"
         },
@@ -802,7 +738,7 @@
     },
     "recipients": {
       "title": "Ontvangers en dienstverleners",
-      "body": "Persoonsgegevens worden gedeeld met toetsbeheerders van Handbal België die toetsen beheren en resultatenrapporten ontvangen, en wanneer goedkeuring vereist is met aangewezen goedkeurders die goedkeuringsmeldingen ontvangen. We gebruiken ook {{ provider }} voor authenticatie, Brevo voor e-mailbezorging en de IHF Rules Questions-dienst om toetsinhoud op te halen en resultaten te berekenen. Deze ontvangers en dienstverleners krijgen alleen gegevens die nodig zijn voor deze doelen."
+      "body": "Persoonsgegevens worden gedeeld met toetsbeheerders van Handbal België die toetsen beheren en resultatenrapporten ontvangen, en wanneer goedkeuring vereist is met aangewezen goedkeurders die goedkeuringsmeldingen ontvangen. We gebruiken ook Auth0 voor authenticatie, Brevo voor e-mailbezorging en de IHF Rules Questions-dienst om toetsinhoud op te halen en resultaten te berekenen. Deze ontvangers en dienstverleners krijgen alleen gegevens die nodig zijn voor deze doelen."
     },
     "retention": {
       "title": "Bewaartermijn",
@@ -862,8 +798,6 @@
     "storageTitle": "Browseropslag",
     "storageBody": "Wij slaan uw taalkeuze (app-language) en of u deze cookiemelding heeft gesloten (cookie-notice-acknowledged) op in de lokale opslag. Deze waarden verlaten uw browser nooit.",
     "thirdPartyTitle": "Identity provider",
-    "providerFallback": "onze aanmeldservice",
-    "providerUnavailable": "De naam van de aanmeldservice kon niet worden geladen.",
     "thirdPartyBody": "Inloggen verloopt via {{ provider }}. Bij het inloggen kan {{ provider }} eigen cookies op zijn domein plaatsen volgens het eigen beleid. Die cookies vallen buiten onze controle."
   },
   "audit-logs": {

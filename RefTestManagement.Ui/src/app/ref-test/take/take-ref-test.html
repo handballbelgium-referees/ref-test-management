@@ -1,16 +1,6 @@
 <div class="bg-neutral-50 py-8 px-4">
   @if (store.withdrawalQueued()) {
     <app-ref-test-withdrawal-queued />
-  } @else if (store.submissionState(); as state) {
-    <div class="mx-auto max-w-xl p-6 text-center">
-      <p role="status">{{ (state === 'pending' ? 'submission_pending' : 'submission_failed') | translate }}</p>
-      <button type="button" class="mt-4 p-3 underline" (click)="checkSubmission()">
-        {{ 'submission_check' | translate }}
-      </button>
-      <button type="button" class="p-3 underline" (click)="store.showWithdrawDialog.set(true)">
-        {{ 'ref_test.withdraw_link' | translate }}
-      </button>
-    </div>
   } @else if (store.loading()) {
     <div class="flex items-center justify-center min-h-[60vh]">
       <div class="text-center">
@@ -20,18 +10,8 @@
         <p class="mt-4 text-neutral-600">{{ 'ref_test.loading' | translate }}</p>
       </div>
     </div>
-  } @else if (store.error() === 'rules_questions_unavailable_error') {
-    <div class="mx-auto max-w-xl p-6 text-center">
-      <p role="alert">{{ 'questions_unavailable' | translate }}</p>
-      <button type="button" class="mt-4 p-3 underline" (click)="retryQuestions()">
-        {{ 'questions_retry' | translate }}
-      </button>
-    </div>
   } @else if (store.error()) {
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-      @if (store.saveStatus() !== 'saved') {
-        <p role="alert" class="mb-4 text-red-800">{{ 'save_unsaved' | translate }}</p>
-      }
       <app-ref-test-error [errorType]="store.error()!" />
       @if (store.error() === 'submit_failed') {
         <div class="mt-6 text-center">
@@ -46,9 +26,6 @@
       }
     </div>
   } @else if (store.completed()) {
-    @if (store.unsubmittedChanges()) {
-      <p role="alert" class="mx-auto max-w-4xl bg-amber-50 p-4 text-amber-900">{{ 'answers_not_submitted' | translate }}</p>
-    }
     <app-ref-test-results
       [questions]="store.questions()"
       [questionScore]="store.result()?.questionScore ?? 0"
@@ -74,20 +51,6 @@
     </div>
   } @else {
     <div class="max-w-4xl mx-auto">
-      <div class="mb-3 flex flex-wrap items-center gap-3 text-sm">
-        @if (store.saveStatus() === 'unsaved') {
-          <span role="alert" class="font-semibold text-red-800">{{ 'save_unsaved' | translate }}</span>
-          <button type="button" class="underline py-2 px-1" (click)="retrySave()">{{ 'save_retry' | translate }}</button>
-        } @else {
-          <span class="text-neutral-700">{{ ('save_' + store.saveStatus()) | translate }}</span>
-        }
-      </div>
-      @if (store.timingUncertain()) {
-        <div class="mb-3 text-amber-900 bg-amber-50 p-3">
-          <p role="status">{{ (store.readOnly() ? 'clock_frozen' : 'clock_warning') | translate }}</p>
-          <button type="button" class="py-2 underline" (click)="retryTiming()">{{ 'clock_retry' | translate }}</button>
-        </div>
-      }
       @if (store.showProgressRestored()) {
         <div
           class="mb-4 p-4 bg-blue-50 border border-blue-200 rounded-lg flex items-start gap-3 animate-fadeIn"
@@ -141,7 +104,6 @@
 
       @if (store.currentQuestion(); as question) {
         <app-question-card
-          [disabled]="store.readOnly()"
           [question]="question"
           [currentIndex]="store.currentQuestionIndex()"
           [totalQuestions]="store.questions().length"
@@ -151,9 +113,7 @@
         />
       }
 
-      <p class="my-3 text-sm text-neutral-700">{{ 'submission_cutoff' | translate }}</p>
       <app-ref-test-navigation
-        [disabled]="store.readOnly()"
         [questions]="store.questions()"
         [currentQuestionIndex]="store.currentQuestionIndex()"
         [answeredCount]="store.answeredCount()"
@@ -181,7 +141,7 @@
   }
 
   <app-submit-ref-test-dialog
-    [show]="store.showSubmitDialog() && !store.readOnly()"
+    [show]="store.showSubmitDialog()"
     [answeredCount]="store.answeredCount()"
     [totalQuestions]="store.questions().length"
     (confirm)="submit()"

@@ -2,8 +2,6 @@
   saveRefTestProgress(input: $input) {
     participantRefTest {
       id
-      progressRevision
-      progressLanguage
       currentQuestionIndex
       selectedAnswerIds
     }

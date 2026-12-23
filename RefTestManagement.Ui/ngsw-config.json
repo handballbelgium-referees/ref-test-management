@@ -30,7 +30,6 @@
     "/**",
     "!/Account/**",
     "!/graphql**",
-    "!/health/**",
     "!/callback**",
     "!/Account/Login**",
     "!/Account/Logout**"

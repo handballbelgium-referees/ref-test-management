@@ -31,17 +31,11 @@ public interface IRefTestUnitOfWork
     /// <summary>Cancels the RefTest's pending invitation, result and expiration jobs; nothing is saved.</summary>
     Task CancelPendingJobsAsync(Guid refTestId, CancellationToken cancellationToken);
 
-    /// <summary>Cancels the RefTest's pending result and expiration jobs; nothing is saved.</summary>
+    /// <summary>Cancels the RefTest's pending result emails only; nothing is saved.</summary>
     Task CancelPendingResultEmailsAsync(Guid refTestId, CancellationToken cancellationToken);
 
-    /// <summary>Retire obsolete work and check for a surviving current delivery.</summary>
-    Task<bool> ReconcileDeliveryAsync(RefTest test, bool invitation, bool disable, CancellationToken ct);
-
-    /// <summary>Retires outstanding invitations and returns the current generation's due time.</summary>
-    Task<InvitationIntent?> CancelInvitationsAsync(Guid id, string previousToken, CancellationToken cancellationToken);
-
     /// <summary>Stages the invitation email job for <paramref name="refTest"/>; nothing is saved.</summary>
-    Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken, DeliveryOrigin origin = DeliveryOrigin.Automatic);
+    Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken);
 
     /// <summary>Stages the approval notification job; nothing is saved.</summary>
     Task StageApprovalNotificationAsync(ApprovalNotificationEmailPayload payload, CancellationToken cancellationToken);

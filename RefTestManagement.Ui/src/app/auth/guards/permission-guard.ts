@@ -2,8 +2,6 @@ import { toObservable } from '@angular/core/rxjs-interop';
 import { inject } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
 import { filter, first, map } from 'rxjs';
-import { Auth } from '../services/auth';
-import { RecoveryDestination } from '../services/recovery-destination';
 import { PermissionsService } from '../services/permissions';
 
 /**
@@ -16,8 +14,6 @@ export function permissionGuard(permission: string): CanActivateFn {
   return () => {
     const permissionsService = inject(PermissionsService);
     const router = inject(Router);
-    const auth = inject(Auth);
-    const recovery = inject(RecoveryDestination);
 
     return toObservable(permissionsService.permissions).pipe(
       filter((perms) => perms != null),
@@ -26,8 +22,6 @@ export function permissionGuard(permission: string): CanActivateFn {
         if (permissionsService.hasPermission(permission)) {
           return true;
         }
-        // A concurrent auth guard owns temporary failures and login redirects.
-        if (auth.isAuthenticated()) recovery.deny();
         return router.createUrlTree(['/']);
       }),
     );

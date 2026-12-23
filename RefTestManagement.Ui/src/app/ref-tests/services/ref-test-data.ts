@@ -1,6 +1,5 @@
 import { computed, DestroyRef, ErrorHandler, inject, Service, Signal, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
-import { OrganizerSession } from '../../auth/services/organizer-session';
 import { ApolloClient } from '@apollo/client';
 import { Apollo } from 'apollo-angular';
 import {
@@ -39,20 +38,6 @@ import { RefTestCacheUpdater } from './ref-test-cache-updater';
 /* -------------------------------------------------------------------------- */
 /* Service                                                                    */
 /* -------------------------------------------------------------------------- */
-
-export interface QueueOutcome {
-  queuedIds: string[];
-  errors: { rejectedId: string; code: string }[];
-}
-
-export function queueOutcome(result: QueueOutcome | null | undefined): QueueOutcome {
-  if (!result) throw new Error('Missing queue acknowledgment');
-  return result;
-}
-
-export function deliveryOutstanding(state?: { invitation?: string; result?: string } | null): boolean {
-  return !!state && [state.invitation, state.result].some((value) => value === 'queued' || value === 'processing');
-}
 
 /** Facade for RefTest list state, queries, pagination, and mutations. */
 @Service()
@@ -100,10 +85,6 @@ export class RefTestData {
   private _activeFilter: IRefTestFilter = this._filterState.filter();
 
   constructor() {
-    inject(OrganizerSession).suspensionChanges.pipe(takeUntilDestroyed()).subscribe(paused => {
-      if (paused) this._queryRef.stopPolling();
-      else this.refreshActiveQueries({ lists: true, counts: true });
-    });
     this._cacheUpdater.refreshRequests
       .pipe(takeUntilDestroyed(this._destroyRef))
       .subscribe((refresh) => this.refreshActiveQueries(refresh));
@@ -128,13 +109,6 @@ export class RefTestData {
         });
         return this._queryRef.valueChanges.pipe(
           tap((result) => {
-            if (!result.loading && result.data) {
-              if (result.data.refTests?.edges?.some(({ node }) => deliveryOutstanding(node?.delivery))) {
-                this._queryRef.startPolling(10000);
-              } else {
-                this._queryRef.stopPolling?.();
-              }
-            }
             if (result.data) this._lastQueryData.set(result.data);
             this._queryError.set(result.error ?? null);
             this._queryLoading.set(result.loading);
@@ -155,16 +129,7 @@ export class RefTestData {
   readonly queryResult = computed(() => {
     const result = this._queryResult();
     const lastData = this._lastQueryData();
-    const current = result && !result.data && lastData ? { ...result, data: lastData } : result;
-    const connection = current?.data?.refTests;
-    const edges = connection?.edges;
-    if (!current?.data || !connection || !edges) return current;
-    const visible = edges.filter(({ node }) => !node || this._cacheUpdater.retirement.visible(node));
-    if (visible.length === edges.length) return current;
-    return {
-      ...current,
-      data: { ...current.data, refTests: { ...connection, edges: visible } },
-    };
+    return result && !result.data && lastData ? { ...result, data: lastData } : result;
   });
 
   readonly queryError = this._queryError.asReadonly();
@@ -318,26 +283,26 @@ export class RefTestData {
   sendInvitations(
     ids: string[],
     destroyRef: DestroyRef,
-    callbacks: MutationCallbacks<QueueOutcome> = {},
+    callbacks: MutationCallbacks<string[]> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     return runMutation(
-      this._sendInvitationsGQL.mutate({ refetchQueries: ['GetRefTests', 'GetRefTestById'], variables: { input: { ids } } }),
+      this._sendInvitationsGQL.mutate({ variables: { input: { ids } } }),
       destroyRef,
       callbacks,
-      (r) => queueOutcome(r.data?.sendInvitations?.sendInvitationsResult),
+      (r) => r.data?.sendInvitations?.sendInvitationsResult?.sentRefTests.map((s) => s.id) ?? [],
     );
   }
 
   sendResults(
     ids: string[],
     destroyRef: DestroyRef,
-    callbacks: MutationCallbacks<QueueOutcome> = {},
+    callbacks: MutationCallbacks<string[]> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     return runMutation(
-      this._sendResultsGQL.mutate({ refetchQueries: ['GetRefTests', 'GetRefTestById'], variables: { input: { ids } } }),
+      this._sendResultsGQL.mutate({ variables: { input: { ids } } }),
       destroyRef,
       callbacks,
-      (r) => queueOutcome(r.data?.sendResults?.sendResultsResult),
+      (r) => r.data?.sendResults?.sendResultsResult?.sentRefTests.map((s) => s.id) ?? [],
     );
   }
 
@@ -353,7 +318,7 @@ export class RefTestData {
       (r) => {
         const res = r.data?.sendReport?.sendReportResult;
         return {
-          success: res?.queued ?? false,
+          success: res?.success ?? false,
           refTestCount: res?.refTestCount ?? 0,
         };
       },

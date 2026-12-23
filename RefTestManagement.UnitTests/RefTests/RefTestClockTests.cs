@@ -1,7 +1,4 @@
-using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Update;
-using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Application.Models;
-using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
@@ -25,20 +22,6 @@ public sealed class RefTestClockTests
             numberOfQuestions: 2, maxTimeInMinutes: 30, questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false, sendResultsAutomatically: false,
             scheduledAt: scheduledAt, now: T0);
-
-    [Fact]
-    public void ParticipantDeadlineTracksExtensionWithoutAddingGrace()
-    {
-        var test = NewRefTest();
-        Assert.Null(test.ToParticipantDto(T0).DeadlineUtc);
-        test.AcceptPrivacyNotice("v1", T0);
-        test.Start("v1", T0);
-        var sample = test.ToParticipantDto(T0.AddMinutes(2));
-        Assert.Equal(T0.AddMinutes(2), sample.ServerUtc);
-        Assert.Equal(T0.AddMinutes(30), sample.DeadlineUtc);
-        test.ExtendTime(5);
-        Assert.Equal(T0.AddMinutes(35), test.ToParticipantDto(T0).DeadlineUtc);
-    }
 
     [Fact]
     public void Create_StampsTheSuppliedTime()
@@ -108,47 +91,6 @@ public sealed class RefTestClockTests
         Assert.Equal(JobType.ReportEmail, job.JobType);
         Assert.Equal(T0, job.CreatedAt);
         Assert.Equal(T0, job.ExecuteAfter);
-    }
-
-    [Theory]
-    [InlineData(7, 0, 7, false)]
-    [InlineData(7, 0, 12, false)]
-    [InlineData(2, 0, 2, false)]
-    [InlineData(2, 10, 9, true)]
-    [InlineData(2, 10, 12, false)]
-    [InlineData(7, 10, 17, true, -1)]
-    public async Task ReenableUsesPendingWindowWithoutExtendingIt(
-        int days, int opening, int elapsed, bool eligible, int ticks = 0)
-    {
-        var ct = TestContext.Current.CancellationToken;
-        using var database = SqliteTestDatabase.Create();
-        await using var context = database.CreateContext();
-        var title = RefTestTitle.Create("Fixture");
-        var test = RefTest.Create(title.Id, "Test", "Fixture", "test@example.invalid", 1, 30,
-            ["q"], false, false, scheduledAt: opening == 0 ? null : T0.AddDays(opening), now: T0);
-        context.RefTestTitles.Add(title);
-        context.RefTests.Add(test);
-        await context.SaveChangesAsync(ct);
-        var original = test.Token;
-        var clock = new FixedTimeProvider(T0.AddDays(elapsed).AddTicks(ticks));
-        var queue = new JobEnqueueService(context,
-            new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
-            NullLogger<JobEnqueueService>.Instance, clock);
-        foreach (var enabled in new[] { true, false, true })
-            await RefTestUpdateMutations.UpdateRefTestNotificationSettingsAsync(
-                new(test.Id, enabled, ExpectedRevision: test.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-                context, queue, ct,
-                expiration: days == 7 ? null : new RefTestExpirationConfiguration { ExpirationIfNotStarted = TimeSpan.FromDays(days) },
-                timeProvider: clock);
-
-        await using var verify = database.CreateContext();
-        var saved = await verify.RefTests.SingleAsync(ct);
-        Assert.True(saved.SendInvitationsAutomatically);
-        Assert.Null(saved.InvitationSentAt);
-        Assert.Equal(eligible, original != saved.Token);
-        var jobs = await verify.Jobs.Where(j => j.Status == JobStatus.Pending).ToListAsync(ct);
-        if (eligible) Assert.Equal(test.ScheduledAt, Assert.Single(jobs).ExecuteAfter);
-        else Assert.Empty(await verify.Jobs.ToListAsync(ct));
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider

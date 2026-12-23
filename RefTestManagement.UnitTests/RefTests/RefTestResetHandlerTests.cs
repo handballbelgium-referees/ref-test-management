@@ -135,15 +135,13 @@ public sealed class RefTestResetHandlerTests
             return Task.CompletedTask;
         }
 
-        public Task<bool> ReconcileDeliveryAsync(RefTest test, bool invitation, bool disable, CancellationToken ct) => Task.FromResult(false);
-        public Task<InvitationIntent?> CancelInvitationsAsync(Guid id, string previousToken, CancellationToken cancellationToken) => Task.FromResult<InvitationIntent?>(null);
         public Task CancelPendingResultEmailsAsync(Guid refTestId, CancellationToken cancellationToken)
         {
             Log.Add($"cancel-results:{refTestId}");
             return Task.CompletedTask;
         }
 
-        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken, DeliveryOrigin origin = DeliveryOrigin.Automatic)
+        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken)
         {
             if (refTest.Id == FailInvitationFor)
                 throw new InvalidOperationException("token protection failed");

@@ -31,7 +31,6 @@ var hostingProvider = HostingProviderConfiguration.Create(
 
 services.AddSecurityConfiguration(configuration);
 services.AddTaskBasedAuthorization();
-services.AddScoped<Handball.Belgium.RefTestManagement.Api.Identity.OrganizerReturnCompletion>();
 services.AddControllersWithViews();
 services.Configure<HstsOptions>(options => options.MaxAge = TimeSpan.FromDays(365));
 
@@ -144,15 +143,10 @@ graphQlBuilder
         await Task.CompletedTask;
     });
 
-services.AddSingleton<ApiReadiness>();
 var app = builder.Build();
-app.Logger.LogInformation("API initialized in {Mode} mode at revision {Revision}", hostingMode, ApiReadiness.Revision);
 
 if (hostingMode == HostingMode.All)
-{
     await app.Services.MigrateRefTestManagementDatabase();
-    app.Logger.LogInformation("Database migration completed");
-}
 
 var hasUnsafeForwardedHeadersRateLimitConfig =
     graphQlLimitsConfig.EnableRateLimiting &&
@@ -281,7 +275,6 @@ if (graphQlLimitsConfig.EnableRateLimiting)
     graphQlEndpoint.RequireRateLimiting(graphQlRateLimiterPolicy);
 }
 
-ApiReadiness.MapRoutes(app);
 app.MapFallbackToFile("index.html");
 
 app.RunWithGraphQLCommands(args);

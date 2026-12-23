@@ -1,12 +1,9 @@
-/// <reference types="node" />
-import { readFileSync } from 'node:fs';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
-import { of, throwError } from 'rxjs';
+import { of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Auth } from './auth/services/auth';
-import { CatalogLoader } from './services/catalog-loader';
 import { App } from './app';
 import { LanguageConfig } from './services/language-config';
 import { PwaUpdate } from './services/pwa-update';
@@ -20,7 +17,6 @@ describe('App language selector', () => {
       imports: [App],
       providers: [
         provideRouter([]),
-        { provide: CatalogLoader, useValue: { activate: (lang: string) => translate.use(lang) } },
         provideTranslateService({ fallbackLang: 'en' }),
         {
           provide: Auth,
@@ -74,25 +70,6 @@ describe('App language selector', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
-  it('retains the working language and preference on failure, then retries once', () => {
-    localStorage.setItem('app-language', 'en');
-    const activate = vi.spyOn(TestBed.inject(CatalogLoader), 'activate')
-      .mockReturnValueOnce(throwError(() => new Error('offline')));
-    const root = fixture.nativeElement as HTMLElement;
-    root.querySelector<HTMLButtonElement>('button[aria-label="Language"]')!.click();
-    fixture.detectChanges();
-    root.querySelector<HTMLButtonElement>('button[aria-label="Switch to Nederlands"]')!.click();
-    fixture.detectChanges();
-    expect(translate.getCurrentLang()).toBe('en');
-    expect(localStorage.getItem('app-language')).toBe('en');
-    root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click();
-    fixture.detectChanges();
-    expect(activate).toHaveBeenCalledTimes(2);
-    expect(root.querySelector('[role="alert"]')).toBeNull();
-    expect(localStorage.getItem('app-language')).toBe('nl');
-    localStorage.removeItem('app-language');
-  });
-
   it('uses native disclosure buttons and restores focus after Escape or selection', async () => {
     const toggle = fixture.nativeElement.querySelector(
       'button[aria-label="Language"]',
@@ -128,17 +105,4 @@ describe('App language selector', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(toggle);
   }, 15_000);
-});
-
-describe('touch accessibility', () => {
-  it('keeps the responsive viewport zoomable after startup', async () => {
-    const index = readFileSync('src/index.html', 'utf8');
-    const startup = readFileSync('src/main.ts', 'utf8');
-    expect(startup).not.toMatch(/user-scalable|maximum-scale|documentElement\.style\.width/i);
-    const page = new DOMParser().parseFromString(index, 'text/html');
-    const viewports = page.querySelectorAll<HTMLMetaElement>('meta[name="viewport"]');
-    expect(viewports).toHaveLength(1);
-    expect(viewports[0].content).toContain('width=device-width');
-    expect(viewports[0].content).not.toMatch(/maximum-scale|user-scalable/i);
-  });
 });

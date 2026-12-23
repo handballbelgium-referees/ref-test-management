@@ -31,7 +31,7 @@ public class RefTestExpirationQueriesTests
             firstName: "Ada",
             lastName: "Lovelace",
             email: "ada@example.org",
-            numberOfQuestions: 2,
+            numberOfQuestions: 10,
             maxTimeInMinutes: 30,
             questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false,
@@ -65,49 +65,6 @@ public class RefTestExpirationQueriesTests
         context.RefTestTitles.Add(title);
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         return (database, title.Id);
-    }
-
-    [Theory]
-    [InlineData(6, 0)]
-    [InlineData(7, 0)]
-    [InlineData(10, 0)]
-    [InlineData(6, 9)]
-    public async Task PendingWindowStartsAtLaterOfOpeningAndApproval(int opening, int approval)
-    {
-        var (database, titleId) = await SeedTitleAsync();
-        using var db = database;
-        await using var context = db.CreateContext();
-        var test = RefTest.Create(titleId, "Test", "Fixture", "test@example.invalid", 1, 30, ["q1"],
-            true, false, requiresApproval: true, scheduledAt: Now.AddDays(opening), now: Now);
-        test.Approve(Now.AddDays(approval));
-        context.RefTests.Add(test);
-        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-        var expiry = Now.AddDays(Math.Max(opening, approval)) + UnstartedWindow;
-        Assert.False(test.IsExpired(UnstartedWindow, expiry.AddSeconds(-1)));
-        Assert.Empty(await DueIdsAsync(db, expiry.AddSeconds(-1)));
-        Assert.True(test.IsExpired(UnstartedWindow, expiry));
-        Assert.Contains(test.Id, await DueIdsAsync(db, expiry));
-    }
-
-    [Theory]
-    [InlineData(3, 28, 1, 2)]
-    [InlineData(10, 24, 2, 1)]
-    public async Task PendingWindowUsesElapsedUtcTimeAcrossClockChanges(int month, int day, int before, int after)
-    {
-        var opening = new DateTimeOffset(2026, month, day, 9, 0, 0, TimeSpan.FromHours(before));
-        var expiry = opening.AddDays(7).ToOffset(TimeSpan.FromHours(after));
-        var (database, titleId) = await SeedTitleAsync();
-        using var db = database;
-        await using var context = db.CreateContext();
-        var test = RefTest.Create(titleId, "Test", "Fixture", "test@example.invalid", 1, 30, ["q1"],
-            true, false, scheduledAt: opening.UtcDateTime, now: opening.AddDays(-10).UtcDateTime);
-        context.RefTests.Add(test);
-        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
-        Assert.Empty(await DueIdsAsync(db, expiry.UtcDateTime.AddTicks(-1)));
-        Assert.Contains(test.Id, await DueIdsAsync(db, expiry.UtcDateTime));
-        Assert.False(test.IsExpired(UnstartedWindow, opening.UtcDateTime));
-        Assert.True(test.IsExpired(UnstartedWindow, expiry.UtcDateTime));
     }
 
     [Fact]
@@ -190,29 +147,6 @@ public class RefTestExpirationQueriesTests
     /// <summary>
     /// Extending time moves the deadline, so a test that was due must stop being due.
     /// </summary>
-    [Fact]
-    public async Task CorruptDurationsCannotBreakTheSweepOrShortenLegacyTests()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        using var database = SqliteTestDatabase.Create();
-        await using var db = database.CreateContext();
-        var title = RefTestTitle.Create("Legacy");
-        db.Add(title);
-        var tests = new[] { 30, 1441, int.MinValue, 0, int.MaxValue }
-            .Select(minutes => (Test: StartedRefTest(title.Id), Minutes: minutes)).ToList();
-        foreach (var (test, minutes) in tests)
-        {
-            db.Add(test);
-            db.Entry(test).Property(t => t.MaxTimeInMinutes).CurrentValue = minutes;
-        }
-        await db.SaveChangesAsync(ct);
-        var start = DateTime.UtcNow;
-        Assert.Equal([tests[0].Test.Id], await DueIdsAsync(database, start.AddHours(24)));
-        Assert.Equal(2, (await DueIdsAsync(database, start.AddDays(2))).Count);
-        Assert.Throws<RefTestValidationException>(() => tests[1].Test.ExtendTime(1));
-        Assert.False(RefTestDuration.CanProject(DateTime.MaxValue.AddMinutes(-60), 1));
-    }
-
     [Fact]
     public async Task ExtendingTimeMovesTheDeadline()
     {
@@ -347,7 +281,6 @@ public class RefTestExpirationQueriesTests
         Assert.Contains("Pending", sql, StringComparison.Ordinal);
         Assert.Contains("StartedAt", sql, StringComparison.Ordinal);
         Assert.Contains("CreatedAt", sql, StringComparison.Ordinal);
-        Assert.Contains("ScheduledAt", sql, StringComparison.Ordinal);
         Assert.Contains("MaxTimeInMinutes", sql, StringComparison.Ordinal);
         Assert.Contains("IsAnonymized", sql, StringComparison.Ordinal);
     }

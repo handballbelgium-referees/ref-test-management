@@ -1,7 +1,0 @@
-query ResolveTitleMatch($value: String!) {
-  refTestTitles: resolveTitleMatch(value: $value, first: 2) {
-    edges { node { id value } }
-    totalCount
-    pageInfo { hasNextPage }
-  }
-}

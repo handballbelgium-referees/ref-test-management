@@ -1,6 +1,5 @@
 import { computed, inject, Service, signal } from '@angular/core';
-import { OrganizerSession } from '../auth/services/organizer-session';
-import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { catchError, map, of, startWith, Subject, switchMap } from 'rxjs';
 import {
   AuditLogDtoFilterInput,
@@ -58,12 +57,6 @@ export class AuditLogData {
 
   readonly queryError = computed(() => this._retryError() ?? this.queryResult().error);
   readonly loading = computed(() => !this.queryError() && this.queryResult().loading);
-
-  constructor() {
-    inject(OrganizerSession).suspensionChanges.pipe(takeUntilDestroyed()).subscribe(paused => {
-      if (!paused) this.retry();
-    });
-  }
 
   applyFilter(where: AuditLogDtoFilterInput | null): void {
     this.filter.set(where);

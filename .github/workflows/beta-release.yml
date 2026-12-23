@@ -62,7 +62,7 @@ jobs:
         run: npm ci
 
       - name: 🧪 Test npm audit policy checker
-        run: node --test scripts/check-npm-audit.test.mjs scripts/release-safety.test.mjs scripts/startup-assets.test.mjs
+        run: node --test scripts/check-npm-audit.test.mjs scripts/release-safety.test.mjs
 
       - name: 🛡 Audit root and Angular dependencies
         run: node scripts/check-npm-audit.mjs
@@ -207,8 +207,6 @@ jobs:
       validated-sha: ${{ steps.verify-source.outputs.sha }}
       artifact-name: ${{ steps.verify-source.outputs.artifact-name }}
       application-sha256: ${{ steps.publish.outputs.application-sha256 }}
-      index-sha256: ${{ steps.publish.outputs.index-sha256 }}
-      startup-assets: ${{ steps.publish.outputs.startup-assets }}
       node-version: ${{ steps.publish.outputs.node-version }}
       npm-version: ${{ steps.publish.outputs.npm-version }}
       dotnet-sdk-version: ${{ steps.publish.outputs.dotnet-sdk-version }}
@@ -281,7 +279,7 @@ jobs:
 
       - name: 🏗 Build Angular application
         working-directory: ./RefTestManagement.Ui
-        run: npm run build -- --configuration production --stats-json
+        run: npm run build -- --configuration production
 
       - name: 🗂 Prepare wwwroot folder
         run: mkdir -p RefTestManagement.Api/wwwroot
@@ -313,12 +311,6 @@ jobs:
             --configuration Release \
             --no-build \
             --output ./release-artifact/application
-          INDEX_SHA256="$(sha256sum ./release-artifact/application/wwwroot/index.html | cut -d ' ' -f 1)"
-          echo "index-sha256=$INDEX_SHA256" >> "$GITHUB_OUTPUT"
-          STARTUP_ASSETS="$(node scripts/startup-assets.mjs \
-            RefTestManagement.Ui/dist/RefTestManagement.Ui/browser-stats.json \
-            ./release-artifact/application/wwwroot)"
-          echo "startup-assets=$STARTUP_ASSETS" >> "$GITHUB_OUTPUT"
           APPLICATION_SHA256="$(cd ./release-artifact/application && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d ' ' -f 1)"
           : "${ImageOS:?GitHub-hosted runner image name is required}"
           : "${ImageVersion:?GitHub-hosted runner image version is required}"
@@ -356,8 +348,6 @@ jobs:
     name: 🧪 Deploy to Testing v${{needs.release.outputs.new-release-version}}
     runs-on: ubuntu-latest
     needs: [release, build, validate]
-    outputs:
-      continuity: ${{ steps.continuity.outputs.status }}
     if: needs.release.outputs.new-release-published == 'true'
     environment:
       name: testing
@@ -368,18 +358,6 @@ jobs:
       actions: read
 
     steps:
-      - name: Checkout verified probe
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.validate.outputs.validated-sha }}
-          persist-credentials: false
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          package-manager-cache: false
-      - name: Validate approved beta settings before deployment
-        run: node scripts/verify-beta.mjs --preflight
       - name: ⬇️ Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -424,20 +402,6 @@ jobs:
             exit 1
           fi
 
-      - name: Start public continuity sampling before deployment
-        env:
-          VALIDATED_SHA: ${{ needs.validate.outputs.validated-sha }}
-          INDEX_SHA256: ${{ needs.build.outputs.index-sha256 }}
-          STARTUP_ASSETS: ${{ needs.build.outputs.startup-assets }}
-        run: |
-          node scripts/beta-continuity.mjs </dev/null >"$RUNNER_TEMP/beta-probes.log" 2>&1 &
-          for attempt in {1..20}; do
-            if [[ -f "$RUNNER_TEMP/beta-started" ]]; then exit 0; fi
-            sleep 1
-          done
-          echo "::error::Continuity monitor failed to start."
-          exit 1
-
       - name: 🔑 Azure Login
         uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
         with:
@@ -452,51 +416,3 @@ jobs:
           app-name: ${{ secrets.AZURE_WEBAPP_TESTING_NAME }}
           package: ${{ github.workspace }}/release-artifact/application
           clean: true
-
-      - name: Collect continuity observations through cutover
-        id: continuity
-        run: |
-          date +%s%3N > "$RUNNER_TEMP/beta-uploaded.tmp"
-          mv "$RUNNER_TEMP/beta-uploaded.tmp" "$RUNNER_TEMP/beta-uploaded"
-          for attempt in {1..170}; do
-            if [[ -f "$RUNNER_TEMP/beta-result" ]]; then break; fi
-            sleep 2
-          done
-          cat "$RUNNER_TEMP/beta-probes.log"
-          if grep -qx passed "$RUNNER_TEMP/beta-result"; then
-            echo "status=passed" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::Public continuity was interrupted or could not be verified."
-            echo "status=failed" >> "$GITHUB_OUTPUT"
-          fi
-
-  verify-beta:
-    name: Verify public beta readiness
-    needs: [validate, build, deploy-testing]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    environment: testing
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout verified probe
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.validate.outputs.validated-sha }}
-          persist-credentials: false
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          package-manager-cache: false
-      - name: Verify API revision, UI digest and public configuration
-        env:
-          VALIDATED_SHA: ${{ needs.validate.outputs.validated-sha }}
-          INDEX_SHA256: ${{ needs.build.outputs.index-sha256 }}
-          STARTUP_ASSETS: ${{ needs.build.outputs.startup-assets }}
-        run: node scripts/verify-beta.mjs
-      - name: Require uninterrupted public service
-        if: needs.deploy-testing.outputs.continuity != 'passed'
-        run: |
-          echo "::error::Review public continuity samples in the deployment job."
-          exit 1

@@ -4,11 +4,10 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { RefTestStatus } from '../../../../../../../graphql/generated';
 import { LocalizedDate } from '../../../../../shared/pipes/localized-date';
 import { RefTestNode } from '../../../services/types';
-import { MailStatus } from '../../../../shared/mail-status/mail-status';
 
 @Component({
   selector: 'app-ref-test-mobile-card',
-  imports: [MailStatus, TranslatePipe, LocalizedDate],
+  imports: [TranslatePipe, LocalizedDate],
   templateUrl: './ref-test-mobile-card.html',
   host: {
     '[class]': 'canNavigate() ? "block cursor-pointer" : "block cursor-default"',

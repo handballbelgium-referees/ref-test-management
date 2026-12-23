@@ -1,50 +1,5 @@
 {
-  "submission_cutoff": "Envoyez vos réponses à temps. Si le serveur les valide et les enregistre à temps, elles compteront même si le calcul du score se termine plus tard.",
-  "submission_check": "Consulter les résultats",
-  "submission_failed": "Vos réponses ont été enregistrées, mais le calcul du score a échoué. Contactez l’organisateur.",
-  "submission_pending": "Vos réponses ont été reçues. Le calcul du score est en cours. Vous pouvez revenir plus tard avec votre lien.",
-  "duration_extra": "Saisissez un nombre entier de minutes dans la limite disponible.",
-  "duration_available": "Minutes supplémentaires disponibles",
-  "duration_limit": "Saisissez un nombre entier de 1 à 1440 minutes (24 heures maximum).",
-  "questions_unavailable": "Le test n’a pas pu être chargé en entier. Réessayez. Si le test avait déjà commencé, contactez l’organisateur au sujet du temps perdu.",
-  "questions_retry": "Recharger les questions",
-  "save_unsaved": "Modifications non enregistrées. Gardez cette page ouverte.",
-  "save_saving": "Enregistrement…",
-  "save_saved": "Enregistré",
-  "save_retry": "Réessayer",
-  "clock_frozen": "Le temps est écoulé sur cet appareil. Les réponses sont verrouillées pendant la vérification du délai. Gardez cette page ouverte.",
-  "clock_retry": "Vérifier le temps restant",
-  "answers_not_submitted": "Le test a pris fin avant la sauvegarde de toutes vos modifications. Les résultats indiquent les réponses reçues par le serveur. Contactez l’organisateur.",
-  "clock_warning": "Impossible de confirmer le temps restant. Vérifiez votre connexion. Le chronomètre continue.",
-  "retry_select": "Sélectionner pour réessayer",
-  "mail_status": {
-    "invitation": {
-      "sent": "Invitation envoyée",
-      "pending": "Invitation en attente",
-      "resending": "Renvoi de l’invitation en attente",
-      "failed": "Échec de l’envoi de l’invitation",
-      "cancelled": "Envoi de l’invitation annulé",
-      "unknown": "Statut de l’invitation inconnu"
-    },
-    "result": {
-      "sent": "Résultats envoyés",
-      "pending": "Résultats en attente",
-      "resending": "Renvoi des résultats en attente",
-      "failed": "Échec de l’envoi des résultats",
-      "cancelled": "Envoi des résultats annulé",
-      "unknown": "Statut de l’envoi des résultats inconnu"
-    }
-  },
-  "mail_queued": "En attente {{queued}} · Non planifiés {{rejected}}",
-  "report_queued": "Rapport en attente",
-  "delivery_settings_note": "La désactivation annule les envois automatiques prévus. Les demandes manuelles restent en attente. Un message déjà accepté ne peut plus être rappelé.",
   "app": {
-    "language_failed": "Impossible de changer de langue.",
-    "recover_committed": "L’action précédente a été enregistrée. Choisissez OK pour retrouver le résultat avec les mêmes données ou Annuler pour examiner les autres options.",
-    "recover_batch": "Le traitement a commencé. Certains éléments sont peut-être en attente. Choisissez OK uniquement avec la sélection initiale pour reprendre le traitement ou Annuler pour les autres options.",
-    "recover_new": "Avez-vous vérifié le résultat précédent et souhaitez-vous lancer une nouvelle action ? OK peut créer un doublon. En cas de doute, annulez et vérifiez les données.",
-    "recover_storage": "Le stockage de cet onglet est indisponible. Après un rechargement, vérifiez les données avant de réessayer. Continuer ?",
-    "unknown_outcome": "Résultat inconnu. Vérifiez le statut actuel avant de réessayer.",
     "title": "Gestion du RefTest de Handball",
     "page_title": "Gestion du RefTest de Handball"
   },
@@ -94,7 +49,6 @@
       "subtitle": "Créer et gérer des RefTests sur les règles de handball pour les arbitres et délégués de la Fédération Belge de Handball",
       "login": "Accéder au Tableau de Bord"
     },
-    "accessDenied": "Accès refusé.",
     "authenticationCheckFailed": {
       "title": "Statut de connexion indisponible",
       "description": "Impossible de vérifier votre statut de connexion. Réessayez la vérification."
@@ -399,12 +353,6 @@
       "name": "Nom",
       "email": "E-mail",
       "edit_participant": {
-        "conflict": "Les données ont changé. Copiez vos modifications avant de recharger, puis appliquez-les aux dernières données.",
-        "refresh_failed": "Impossible d’actualiser les données. Réessayez avant d’enregistrer.",
-        "legacy_review": "Le lien précédent sera désactivé. Les invitations d’origine inconnue restent en attente de vérification. Vérifiez l’historique avant de demander un nouvel envoi.",
-        "new_acceptance": "Après un changement d’adresse e-mail, le destinataire doit accepter à nouveau la déclaration de confidentialité.",
-        "resend": "Envoyer un nouveau lien à l’adresse corrigée. L’ancien lien sera désactivé dans tous les cas.",
-        "queued": "Toute invitation en attente sera envoyée à l’adresse corrigée à l’heure prévue.",
         "title": "Modifier le participant",
         "subtitle": "Mettre à jour le nom et l'adresse e-mail du participant",
         "edit_button": "Modifier les détails du participant",
@@ -421,17 +369,7 @@
         "success": "Détails du participant mis à jour avec succès",
         "error": "Échec de la mise à jour des détails du participant"
       },
-      "edit_ready": "Les paramètres sont prêts à être vérifiés.",
-      "unknown_save": "Enregistrement non confirmé. Réessayer vérifie la version actuelle sans renvoyer les modifications.",
-      "edit_unavailable": "Ce test a changé. Vous ne pouvez plus modifier ces paramètres. Fermez ce message pour consulter le test.",
-      "review_edit": "Ces données ont changé. Vérifiez vos modifications avant d’enregistrer.",
-      "discard_edits": "Abandonner les modifications et recharger",
       "edit_configuration": {
-        "mode": "Sélection des questions",
-        "keep": "Conserver les questions actuelles",
-        "specific": "Choisir les questions",
-        "random": "Nouveau tirage aléatoire",
-        "invalid_set": "Choisissez de 1 à 200 questions distinctes ou changez de mode.",
         "title": "Modifier la Configuration du Test",
         "subtitle": "Mettre à jour les paramètres du test et la sélection des questions",
         "edit_button": "Modifier la configuration du test",
@@ -482,7 +420,7 @@
         "subtitle": "Générer un nouveau lien de test",
         "button": "Regénérer le jeton",
         "warning_title": "Avertissement",
-        "warning_message": "L’ancien lien sera invalidé. Une invitation programmée conserve son horaire. Si une invitation a déjà été envoyée pour un test en attente, une nouvelle sera mise en file immédiatement. Sinon, aucun courriel ne sera créé.",
+        "warning_message": "La regénération du jeton invalidera le lien de test actuel. Le participant devra utiliser le nouveau lien pour accéder au test.",
         "confirm_button": "Regénérer le Jeton",
         "success": "Jeton du test regénéré avec succès",
         "error": "Échec de la regénération du jeton du test"
@@ -569,8 +507,6 @@
           "create_new": "Appuyez sur Entrée pour créer un nouveau titre avec ce nom",
           "search_error": "Impossible de rechercher les titres. Veuillez réessayer.",
           "existing_title": "Utilisation du titre existant",
-          "ambiguous": "Plusieurs titres correspondent. Choisissez-en un dans la liste.",
-          "option": "Option {{number}}",
           "new_title": "Créera un nouveau titre",
           "clear": "Effacer le titre"
         },
@@ -803,7 +739,7 @@
     },
     "recipients": {
       "title": "Destinataires et prestataires de services",
-      "body": "Les données des participants sont partagées avec les administrateurs des évaluations de Handball Belgique qui les gèrent et reçoivent les rapports de résultats, et, lorsqu'une approbation est requise, avec les approbateurs désignés qui reçoivent les notifications d'approbation. Nous utilisons également {{ provider }} pour l'authentification, Brevo pour l'envoi d'e-mails et le service IHF Rules Questions pour obtenir le contenu de l'évaluation et calculer les résultats. Ces destinataires et prestataires ne reçoivent que les données nécessaires à ces fins."
+      "body": "Les données des participants sont partagées avec les administrateurs des évaluations de Handball Belgique qui les gèrent et reçoivent les rapports de résultats, et, lorsqu'une approbation est requise, avec les approbateurs désignés qui reçoivent les notifications d'approbation. Nous utilisons également Auth0 pour l'authentification, Brevo pour l'envoi d'e-mails et le service IHF Rules Questions pour obtenir le contenu de l'évaluation et calculer les résultats. Ces destinataires et prestataires ne reçoivent que les données nécessaires à ces fins."
     },
     "retention": {
       "title": "Conservation",
@@ -863,8 +799,6 @@
     "storageTitle": "Stockage du navigateur",
     "storageBody": "Nous enregistrons votre choix de langue (app-language) et si vous avez fermé cet avis sur les cookies (cookie-notice-acknowledged) dans le stockage local. Ces valeurs ne quittent jamais votre navigateur.",
     "thirdPartyTitle": "Fournisseur d’identité",
-    "providerFallback": "notre service de connexion",
-    "providerUnavailable": "Impossible de charger le nom du service de connexion.",
     "thirdPartyBody": "La connexion est gérée par {{ provider }}. Lors de la connexion, {{ provider }} peut définir ses propres cookies sur son domaine, selon sa propre politique. Nous ne contrôlons pas ces cookies."
   },
   "audit-logs": {

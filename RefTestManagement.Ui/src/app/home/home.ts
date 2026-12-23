@@ -1,9 +1,7 @@
-import { afterNextRender, afterRenderEffect, Component, computed, DestroyRef, effect, ElementRef, inject, viewChild } from '@angular/core';
-import { Router } from '@angular/router';
+import { Component, computed, inject } from '@angular/core';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { HasPermission } from '../auth/directives/has-permission.directive';
 import { Permissions } from '../auth/models/permissions';
-import { RecoveryDestination } from '../auth/services/recovery-destination';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
 import { LANGUAGE_NAMES } from '../services/language-config';
@@ -59,38 +57,8 @@ export class Home {
     return false;
   });
 
-  protected readonly recovery = inject(RecoveryDestination);
-  protected readonly denied = computed(() =>
-    this._auth.authenticationState().status === 'denied' || this.recovery.accessDenied());
-  private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
-  private readonly retryButton = viewChild<ElementRef<HTMLButtonElement>>('retryButton');
-
-  constructor() {
-    const previous = inject(Router).currentNavigation()?.previousNavigation?.finalUrl?.toString();
-    if (previous && this.recovery.parse(previous)) {
-      afterNextRender(() => {
-        const heading = this.heading()?.nativeElement;
-        if (heading && !this.retryButton() && heading.ownerDocument.activeElement === heading.ownerDocument.body) {
-          heading.focus();
-        }
-      });
-    }
-    afterRenderEffect(() => {
-      const retry = this.retryButton()?.nativeElement;
-      if (retry && retry.ownerDocument.activeElement === retry.ownerDocument.body) retry.focus();
-    });
-    inject(DestroyRef).onDestroy(() => this.recovery.clear());
-    effect(() => {
-      if (this.isLoggedIn() && this.recovery.destination()) this.recovery.resume();
-    });
-  }
-
   protected retryAuthenticationCheck(): void {
     this._auth.retryAuthenticationCheck();
-  }
-
-  protected cancelRecovery(): void {
-    this._auth.cancelRecovery();
   }
 
   protected login(): void {

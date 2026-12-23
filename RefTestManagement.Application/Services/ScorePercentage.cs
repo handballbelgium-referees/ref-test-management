@@ -19,26 +19,12 @@ namespace Handball.Belgium.RefTestManagement.Application.Services;
 /// </remarks>
 public static class ScorePercentage
 {
-    /// <summary>Compare the raw percentage or the bank's formatted ratio.</summary>
-    internal static bool Matches(double percentage, int points, int total)
-    {
-        if (total <= 0 || !double.IsFinite(percentage)) return false;
-
-        // The bank uses the .NET percent formatter. Multiplying before Math.Round changes
-        // midpoint results, e.g. 1/160 is formatted as 0.63% rather than 0.62%.
-        var ratio = (double)points / total;
-        return percentage == ratio * 100 || percentage == Formatted("P2") || percentage == Formatted("P3");
-
-        double Formatted(string format) => double.Parse(
-            ratio.ToString(format, CultureInfo.InvariantCulture).TrimEnd('%'), CultureInfo.InvariantCulture);
-    }
-
     /// <summary>
     /// Parses a percentage as returned by the scoring API, accepting both <c>"85.5%"</c> and
     /// <c>"85.5"</c>.
     /// </summary>
     /// <exception cref="FormatException">
-    /// The value is null, empty, or not a finite culture-invariant number.
+    /// The value is null, empty, or not a culture-invariant number.
     /// </exception>
     public static double Parse(string? value)
     {
@@ -47,8 +33,7 @@ public static class ScorePercentage
 
         var number = value.EndsWith('%') ? value[..^1] : value;
 
-        if (!double.TryParse(number, NumberStyles.Float, CultureInfo.InvariantCulture, out var percentage)
-            || !double.IsFinite(percentage))
+        if (!double.TryParse(number, NumberStyles.Float, CultureInfo.InvariantCulture, out var percentage))
             throw new FormatException("Invalid percentage format");
 
         return percentage;

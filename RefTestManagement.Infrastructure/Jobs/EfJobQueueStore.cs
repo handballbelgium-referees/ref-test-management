@@ -124,43 +124,8 @@ public sealed class EfJobQueueStore(
         return await context.Jobs.FirstOrDefaultAsync(job => job.Id == jobId, cancellationToken);
     }
 
-    // The reservation release, provider timestamp and claim version must commit together.
-    internal static async Task CommitAcceptanceAsync(
-        RefTestManagementContext db, Job job, DateTime acceptedAt, CancellationToken ct)
-    {
-        job.MarkAsCompleted(acceptedAt);
-        try
-        {
-            await db.SaveChangesWithRetryAsync(ct);
-        }
-        catch
-        {
-            // The scope processes a batch. Never let a later save flush an uncertain release.
-            db.ChangeTracker.Clear();
-            if (await db.Jobs.AsNoTracking().AnyAsync(x => x.Id == job.Id && x.Status == JobStatus.Completed, ct))
-                return;
-            throw;
-        }
-    }
-
     public Task SaveChangesAsync(CancellationToken cancellationToken) =>
         context.SaveChangesWithRetryAsync(cancellationToken);
-
-    public void DetachClaim(Job job) => context.Entry(job).State = EntityState.Detached;
-
-    public async Task<bool> SaveExpirationFailureAsync(Job job, string? key, DateTime now, CancellationToken ct)
-    {
-        DetachClaim(job);
-        return await ExpirationCommit.Owned(context, job.Id, job.Version, key, now)
-            .ExecuteUpdateAsync(set => set
-                .SetProperty(j => j.Status, job.Status)
-                .SetProperty(j => j.CompletedAt, job.CompletedAt)
-                .SetProperty(j => j.ErrorMessage, job.ErrorMessage)
-                .SetProperty(j => j.Attempts, job.Attempts)
-                .SetProperty(j => j.ActiveExpirationKey, job.ActiveExpirationKey)
-                .SetProperty(j => j.LockedUntil, (DateTime?)null)
-                .SetProperty(j => j.Version, j => j.Version + 1), ct) == 1;
-    }
 
     public async Task<int> DeleteOldJobsAsync(
         DateTime completedCutoff,
@@ -168,7 +133,6 @@ public sealed class EfJobQueueStore(
         CancellationToken cancellationToken)
     {
         var oldJobs = await context.Jobs
-            .Where(job => !context.RefTests.Any(t => t.PendingSubmissionId == job.Id))
             .Where(job =>
                 (job.Status == JobStatus.Completed && job.CompletedAt != null && job.CompletedAt < completedCutoff) ||
                 ((job.Status == JobStatus.Failed || job.Status == JobStatus.Cancelled)

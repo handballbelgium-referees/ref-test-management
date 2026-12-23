@@ -30,11 +30,6 @@ public class RefTestType : ObjectType<RefTestDto>
             Permissions.RefTests.ViewDetail,
             Permissions.RefTests.ViewDetailQuestions);
 
-        descriptor.Field("editRevision")
-            .Type<NonNullType<StringType>>()
-            .Resolve(ctx => ctx.Parent<RefTestDto>().Version.ToString(System.Globalization.CultureInfo.InvariantCulture))
-            .Authorize(Permissions.RefTests.ViewDetail);
-
         descriptor.Field(x => x.Title)
             .Description("Title of the RefTest")
             .Authorize(viewRefTests);
@@ -52,12 +47,6 @@ public class RefTestType : ObjectType<RefTestDto>
         descriptor.Field(x => x.Email)
             .Description("Email of the user who started the RefTest")
             .Authorize(viewRefTests);
-        descriptor.Field("delivery")
-            .Type<ObjectType<DeliveryState>>()
-            .Authorize(viewRefTests)
-            .Resolve((ctx, ct) => ctx.DataLoader<DeliveryByIdDataLoader>()
-                .LoadAsync(ctx.Parent<RefTestDto>().Id, ct));
-
         descriptor.Field(x => x.InvitationSent)
             .Description("Indication of invitation was sent")
             .Authorize(viewRefTests);

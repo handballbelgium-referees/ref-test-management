@@ -1,4 +1,3 @@
-import { durationError } from '../shared/ref-test-duration';
 import {
   Component,
   computed,
@@ -9,7 +8,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { applyEach, disabled, email, form, FormField, min, required, validate } from '@angular/forms/signals';
+import { applyEach, disabled, email, form, FormField, min, required } from '@angular/forms/signals';
 import { Router } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { catchError, map, of, tap } from 'rxjs';
@@ -126,7 +125,12 @@ export class CreateRefTests {
       message: 'ref_tests.create.form.number_of_questions.min',
     });
 
-    validate(schemaPath.maxTimeInMinutes, ({ value }) => durationError(value()));
+    required(schemaPath.maxTimeInMinutes, {
+      message: 'ref_tests.create.form.max_time_in_minutes.required',
+    });
+    min(schemaPath.maxTimeInMinutes, 1, {
+      message: 'ref_tests.create.form.max_time_in_minutes.min',
+    });
   });
 
   // Additional state signals
@@ -174,12 +178,6 @@ export class CreateRefTests {
   protected toggleQuestionImport(): void {
     this.showQuestionImport.update((v) => !v);
   }
-
-  private readonly titleControl = viewChild(TitleAutocomplete);
-  protected readonly titleResolved = computed(() => {
-    const title = this.refTestModel().title;
-    return !!title?.name.trim() && (this.titleControl()?.matches(title) ?? true);
-  });
 
   protected onTitleSelect(title: { id?: string; name: string }): void {
     const current = this.refTestModel();
@@ -366,7 +364,7 @@ export class CreateRefTests {
     }
 
     // Check form validity
-    if (!this.titleResolved() || this.refTestForm().invalid()) {
+    if (this.refTestForm().invalid()) {
       // Mark all fields as touched to reveal validation errors
       this.refTestForm().markAsTouched();
       this._bannerService.error(this._translate.instant('ref_tests.create.form.validation_error'));
@@ -384,14 +382,6 @@ export class CreateRefTests {
       .split(',')
       .map((q) => q.trim())
       .filter((q) => q.length > 0);
-
-    if (!Number.isInteger(formData.numberOfQuestions) || formData.numberOfQuestions > 200 ||
-        (specificQuestions.length > 0 && (formData.randomQuestionsForEachUser ||
-          specificQuestions.length !== formData.numberOfQuestions ||
-          new Set(specificQuestions).size !== specificQuestions.length))) {
-      this._bannerService.error(this._translate.instant('ref_tests.detail.edit_configuration.invalid_set'));
-      return;
-    }
 
     runMutation(
       this._createRefTestsGQL.mutate({

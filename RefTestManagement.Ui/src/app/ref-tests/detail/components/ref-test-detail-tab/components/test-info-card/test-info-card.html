@@ -18,7 +18,7 @@
       {{ 'ref_tests.detail.test_info' | translate }}
     </h2>
     <div class="flex items-center gap-1">
-      @if (canConfigure()) {
+      @if (!isAnonymized() && status() !== 'IN_PROGRESS' && status() !== 'COMPLETED') {
         <button
           *hasPermission="Permissions.RefTests.UpdateConfiguration"
           type="button"

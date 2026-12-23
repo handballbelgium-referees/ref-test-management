@@ -1,6 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
-using Handball.Belgium.RefTestManagement.Infrastructure.IhfRules;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 
@@ -217,15 +216,6 @@ public class BackgroundJobService : PollingBackgroundService
                 jobExecution.CurrentJobId = job.Id;
             try
             {
-                if (handler is RefTestExpirationJobHandler expiration)
-                {
-                    // Renewal advances the detached claim in the handler's own context.
-                    // Even the failure path uses a conditional write with that exact version.
-                    jobQueueStore.DetachClaim(job);
-                    var outcome = await expiration.ProcessClaimAsync(job, cancellationToken);
-                    logger.LogDebug("Expiration job {JobId} finished with {Outcome}", job.Id, outcome);
-                    return;
-                }
                 await handler.HandleAsync(job, cancellationToken);
             }
             finally
@@ -233,9 +223,6 @@ public class BackgroundJobService : PollingBackgroundService
                 if (jobExecution is not null)
                     jobExecution.CurrentJobId = null;
             }
-
-            // Mail handlers already committed the claim together with acceptance.
-            if (job.Status == JobStatus.Completed) return;
 
             // Mark as completed
             job.MarkAsCompleted(clock?.GetUtcNow().UtcDateTime);
@@ -245,14 +232,6 @@ public class BackgroundJobService : PollingBackgroundService
         }
         catch (Exception ex)
         {
-            if (job.Status == JobStatus.Completed && job.JobType is JobType.InvitationEmail or JobType.ResultEmail)
-            {
-                // Publication failed after commit, or the database outcome is uncertain.
-                // Neither permits a retry from this in-memory snapshot.
-                logger.LogWarning("Check mail finalization or event publication for job {JobId}", job.Id);
-                return;
-            }
-
             // Mark as failed. The message is persisted to Job.ErrorMessage and that column is not
             // reached by the privacy erasure path, so scrub any address an exception or a
             // third-party API response may have embedded before it is stored or logged.
@@ -271,17 +250,16 @@ public class BackgroundJobService : PollingBackgroundService
                 errorMessage = MaskingFailedMessage;
             }
 
-            var expirationKey = job.ActiveExpirationKey;
             if (ex is LegacyReportPayloadException)
             {
                 // Legacy report payloads cannot be safely associated with a participant.
                 // Quarantine them before they can send data, and clear the payload.
                 job.Cancel(errorMessage, clock?.GetUtcNow().UtcDateTime);
             }
-            else if (ex is JobPayloadException or ScoringRedirectException)
+            else if (ex is JobPayloadException)
             {
-                // Retrying cannot repair a malformed payload or a redirected bank endpoint.
-                // Expiration failures are still conditional on this claim's live version.
+                // The payload will not parse on a retry either, so stop here instead of holding a
+                // slot in the queue for two more passes.
                 job.MarkAsPermanentlyFailed(errorMessage, clock?.GetUtcNow().UtcDateTime);
             }
             else
@@ -289,12 +267,7 @@ public class BackgroundJobService : PollingBackgroundService
                 job.MarkAsFailed(errorMessage, maxAttempts, clock?.GetUtcNow().UtcDateTime);
             }
 
-            if (job.JobType == JobType.RefTestExpiration)
-            {
-                if (!await jobQueueStore.SaveExpirationFailureAsync(job, expirationKey,
-                        clock?.GetUtcNow().UtcDateTime ?? DateTime.UtcNow, cancellationToken)) return;
-            }
-            else await jobQueueStore.SaveChangesAsync(cancellationToken);
+            await jobQueueStore.SaveChangesAsync(cancellationToken);
 
             if (job.Status == JobStatus.Failed)
             {

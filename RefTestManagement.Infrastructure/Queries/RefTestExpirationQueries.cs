@@ -35,10 +35,7 @@ public static class RefTestExpirationQueries
         // every provider can parameterise. Adding the window to CreatedAt instead would put date
         // arithmetic on a column for no benefit.
         var unstartedCutoff = now - expirationIfNotStarted;
-        var cutoff = now - RefTestExpirationRules.DeadlineGrace;
-        // Bound the operand inside DATEADD even when the optimizer reorders predicates.
-        // Year 1000 is the earliest portable date across our four providers.
-        var available = (int)(cutoff - new DateTime(1000, 1, 1)).TotalMinutes;
+        var deadlineGraceSeconds = RefTestExpirationRules.DeadlineGrace.TotalSeconds;
 
         return refTest =>
             // An anonymized test has no participant left to expire, and erasure already moved it
@@ -48,17 +45,14 @@ public static class RefTestExpirationQueries
                     // Ran out of time. MaxTimeInMinutes is per test and can be extended while the
                     // test is in progress, so this arithmetic has to read the column.
                     refTest.Status == RefTestStatus.InProgress
-                    && refTest.PendingSubmissionId == null
                     && refTest.StartedAt != null
-                    && refTest.MaxTimeInMinutes > 0 && refTest.MaxTimeInMinutes <= available
-                    && refTest.StartedAt.Value <= cutoff.AddMinutes(
-                        -(refTest.MaxTimeInMinutes > 0 && refTest.MaxTimeInMinutes <= available
-                            ? refTest.MaxTimeInMinutes : 0)))
+                    && refTest.StartedAt.Value
+                        .AddMinutes(refTest.MaxTimeInMinutes)
+                        .AddSeconds(deadlineGraceSeconds) <= now)
                 || (
                     // Never started, and out of time to start.
                     refTest.Status == RefTestStatus.Pending
-                    && refTest.CreatedAt <= unstartedCutoff
-                    && (refTest.ScheduledAt == null || refTest.ScheduledAt <= unstartedCutoff)));
+                    && refTest.CreatedAt <= unstartedCutoff));
 
         // Deliberately absent, each for its own reason:
         //   Completed and Expired are terminal.

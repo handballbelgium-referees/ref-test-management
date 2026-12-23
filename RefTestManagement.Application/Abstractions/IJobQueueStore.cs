@@ -35,14 +35,6 @@ public interface IJobQueueStore
     /// <summary>Saves changes made to a claimed job by its handler or the worker.</summary>
     Task SaveChangesAsync(CancellationToken cancellationToken);
 
-    void DetachClaim(Job job) { }
-
-    async Task<bool> SaveExpirationFailureAsync(Job job, string? key, DateTime now, CancellationToken ct)
-    {
-        await SaveChangesAsync(ct);
-        return true;
-    }
-
     /// <summary>Deletes completed and terminal jobs past their separate retention cutoffs.</summary>
     Task<int> DeleteOldJobsAsync(
         DateTime completedCutoff,

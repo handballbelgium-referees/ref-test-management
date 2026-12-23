@@ -15,43 +15,6 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public sealed class AccountControllerTests
 {
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task SessionUsesTheSamePrincipalAndDoesNotCacheGrants(bool empty)
-    {
-        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "fixture")], "test"));
-        var service = new NullPermissionSnapshotService
-        {
-            Grants = empty ? [] : new HashSet<string> { "second", "first" }
-        };
-        var controller = new AccountController(service, CreateEnvironment("Production"), new ConfigurationBuilder().Build())
-        {
-            ControllerContext = new() { HttpContext = new DefaultHttpContext { User = principal } }
-        };
-        var result = Assert.IsType<OkObjectResult>(await controller.GetSession(CancellationToken.None));
-        Assert.Same(principal, service.Caller);
-        var body = System.Text.Json.JsonSerializer.SerializeToElement(result.Value, System.Text.Json.JsonSerializerOptions.Web);
-        Assert.Equal("fixture", body.GetProperty("user").GetProperty("sub").GetString());
-        Assert.Equal(empty ? [] : new[] { "first", "second" },
-            body.GetProperty("permissions").EnumerateArray().Select(p => p.GetString()).ToArray());
-        var method = typeof(AccountController).GetMethod(nameof(AccountController.GetSession))!;
-        Assert.True(method.IsDefined(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), false));
-        Assert.True(Assert.Single(method.GetCustomAttributes(typeof(ResponseCacheAttribute), false)
-            .Cast<ResponseCacheAttribute>()).NoStore);
-    }
-
-    [Fact]
-    public async Task SessionRejectsMissingIdentityAndUnavailableSnapshot()
-    {
-        var controller = new AccountController(new NullPermissionSnapshotService(), CreateEnvironment("Production"),
-            new ConfigurationBuilder().Build()) { ControllerContext = new() { HttpContext = new DefaultHttpContext() } };
-        Assert.IsType<UnauthorizedResult>(await controller.GetSession(CancellationToken.None));
-        controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "fixture")], "test"));
-        var result = Assert.IsType<StatusCodeResult>(await controller.GetSession(CancellationToken.None));
-        Assert.Equal(StatusCodes.Status503ServiceUnavailable, result.StatusCode);
-    }
-
     [Fact]
     public async Task GetPermissionsReturnsServiceUnavailableWhenSnapshotIsUnavailable()
     {
@@ -160,16 +123,10 @@ public sealed class AccountControllerTests
 
     private sealed class NullPermissionSnapshotService : IPermissionSnapshotService
     {
-        public HashSet<string>? Grants { get; init; }
-        public ClaimsPrincipal? Caller { get; private set; }
-
         public Task<IReadOnlySet<string>?> GetCurrentPermissionsAsync(
             ClaimsPrincipal principal,
-            CancellationToken cancellationToken = default)
-        {
-            Caller = principal;
-            return Task.FromResult<IReadOnlySet<string>?>(Grants);
-        }
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlySet<string>?>(null);
 
         public Task<IReadOnlySet<string>?> RefreshForSubjectAsync(
             ClaimsPrincipal principal,

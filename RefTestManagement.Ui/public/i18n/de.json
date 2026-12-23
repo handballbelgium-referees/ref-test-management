@@ -1,50 +1,5 @@
 {
-  "submission_cutoff": "Geben Sie rechtzeitig ab. Wenn der Server Ihre Antworten rechtzeitig pr\u00fcft und speichert, z\u00e4hlen sie auch bei sp\u00e4terer Auswertung.",
-  "submission_check": "Ergebnis pr\u00fcfen",
-  "submission_failed": "Ihre Antworten wurden gespeichert. Bitte wenden Sie sich wegen der Auswertung an den Veranstalter.",
-  "submission_pending": "Ihre Antworten sind eingegangen. Ihr Ergebnis wird berechnet. Sie k\u00f6nnen sp\u00e4ter \u00fcber Ihren Link zur\u00fcckkehren.",
-  "duration_extra": "Geben Sie ganze Minuten innerhalb des verf\u00fcgbaren Limits ein.",
-  "duration_available": "Noch verf\u00fcgbare Zusatzminuten",
-  "duration_limit": "Geben Sie 1 bis 1440 ganze Minuten ein (maximal 24 Stunden).",
-  "questions_unavailable": "Der Test konnte nicht vollst\u00e4ndig geladen werden. Versuchen Sie es erneut. Falls der Test bereits lief, wenden Sie sich wegen der verlorenen Zeit an den Veranstalter.",
-  "questions_retry": "Fragen erneut laden",
-  "save_unsaved": "Ungespeicherte Änderungen. Diese Seite geöffnet lassen.",
-  "save_saving": "Speichern…",
-  "save_saved": "Gespeichert",
-  "save_retry": "Erneut speichern",
-  "clock_frozen": "Die Zeit auf diesem Ger\u00e4t ist abgelaufen. Die Antworten sind gesperrt, bis die Frist best\u00e4tigt ist. Lassen Sie diese Seite ge\u00f6ffnet.",
-  "clock_retry": "Verbleibende Zeit pr\u00fcfen",
-  "answers_not_submitted": "Der Test endete, bevor alle \u00c4nderungen gespeichert wurden. Die Ergebnisse zeigen die empfangenen Antworten. Wenden Sie sich an den Veranstalter.",
-  "clock_warning": "Restzeit konnte nicht bestätigt werden. Verbindung prüfen. Die Zeit läuft weiter.",
-  "retry_select": "Für erneuten Versuch auswählen",
-  "mail_status": {
-    "invitation": {
-      "sent": "Einladung gesendet",
-      "pending": "Einladung ausstehend",
-      "resending": "Erneuter Einladungsversand ausstehend",
-      "failed": "Einladungsversand fehlgeschlagen",
-      "cancelled": "Einladungsversand abgebrochen",
-      "unknown": "Status der Einladung unbekannt"
-    },
-    "result": {
-      "sent": "Ergebnisse gesendet",
-      "pending": "Ergebnisversand ausstehend",
-      "resending": "Erneuter Ergebnisversand ausstehend",
-      "failed": "Ergebnisversand fehlgeschlagen",
-      "cancelled": "Ergebnisversand abgebrochen",
-      "unknown": "Status des Ergebnisversands unbekannt"
-    }
-  },
-  "mail_queued": "Ausstehend {{queued}} \u00b7 Nicht eingeplant {{rejected}}",
-  "report_queued": "Bericht ausstehend",
-  "delivery_settings_note": "Beim Ausschalten entfallen geplante automatische Nachrichten. Manuelle Aufträge bleiben bestehen. Bereits angenommene Nachrichten können nicht zurückgerufen werden.",
   "app": {
-    "language_failed": "Die Sprache konnte nicht ge\u00e4ndert werden.",
-    "recover_committed": "Die vorherige Aktion wurde erfasst. Mit OK rufen Sie das Ergebnis mit denselben Eingaben ab. Abbrechen zeigt weitere Optionen.",
-    "recover_batch": "Die Verarbeitung wurde begonnen. Einzelne Eintr\u00e4ge k\u00f6nnen noch offen sein. Nur mit der urspr\u00fcnglichen Auswahl mit OK fortfahren. Abbrechen zeigt weitere Optionen.",
-    "recover_new": "Haben Sie das vorige Ergebnis gepr\u00fcft und m\u00f6chten eine neue Aktion starten? OK kann ein Duplikat erzeugen. Im Zweifel abbrechen und zuerst die Daten pr\u00fcfen.",
-    "recover_storage": "Der Tabspeicher ist nicht verf\u00fcgbar. Pr\u00fcfen Sie nach dem Neuladen die Daten, bevor Sie es erneut versuchen. Fortfahren?",
-    "unknown_outcome": "Ergebnis unbekannt. Pr\u00fcfen Sie vor einem erneuten Versuch den aktuellen Status.",
     "title": "Handball-RefTest-Verwaltung",
     "page_title": "Handball-RefTest-Verwaltung"
   },
@@ -94,7 +49,6 @@
       "subtitle": "Erstellen und verwalten Sie Handball-RefTests f\u00fcr Schiedsrichter und Delegierte des Belgischen Handballverbands",
       "login": "Zum Dashboard"
     },
-    "accessDenied": "Zugriff verweigert.",
     "authenticationCheckFailed": {
       "title": "Anmeldestatus nicht verf\u00fcgbar",
       "description": "Ihr Anmeldestatus konnte nicht \u00fcberpr\u00fcft werden. Bitte versuchen Sie die Pr\u00fcfung erneut."
@@ -399,12 +353,6 @@
       "name": "Name",
       "email": "E-Mail",
       "edit_participant": {
-        "conflict": "Die Angaben haben sich ge\u00e4ndert. Kopieren Sie Ihre \u00c4nderungen vor dem Neuladen und wenden Sie sie danach erneut an.",
-        "refresh_failed": "Die Angaben konnten nicht aktualisiert werden. Versuchen Sie es vor dem Speichern erneut.",
-        "legacy_review": "Der alte Link wird ung\u00fcltig. Einladungen unbekannter Herkunft werden zur Pr\u00fcfung zur\u00fcckgehalten. Pr\u00fcfen Sie vor dem erneuten Versand den Versandverlauf.",
-        "new_acceptance": "Nach einer \u00c4nderung der E-Mail-Adresse muss der Empf\u00e4nger die Datenschutzerkl\u00e4rung erneut akzeptieren.",
-        "resend": "Neuen Link an die korrigierte Adresse senden. Der alte Link wird in jedem Fall ung\u00fcltig.",
-        "queued": "Eine geplante Einladung wird zum vorgesehenen Zeitpunkt an die korrigierte Adresse gesendet.",
         "title": "Teilnehmer bearbeiten",
         "subtitle": "Name und E-Mail-Adresse des Teilnehmers aktualisieren",
         "edit_button": "Teilnehmerdaten bearbeiten",
@@ -421,17 +369,7 @@
         "success": "Teilnehmerdaten erfolgreich aktualisiert",
         "error": "Teilnehmerdaten konnten nicht aktualisiert werden"
       },
-      "edit_ready": "Die Einstellungen können überprüft werden.",
-      "unknown_save": "Speichern nicht best\u00e4tigt. Erneut versuchen pr\u00fcft die aktuelle Version, ohne nochmals zu speichern.",
-      "edit_unavailable": "Dieser Test hat sich ge\u00e4ndert. Sie k\u00f6nnen diese Einstellungen nicht mehr bearbeiten. Schlie\u00dfen Sie diesen Hinweis, um den Test anzusehen.",
-      "review_edit": "Die Daten haben sich geändert. Prüfen Sie Ihre Änderungen vor dem Speichern.",
-      "discard_edits": "Änderungen verwerfen und neu laden",
       "edit_configuration": {
-        "mode": "Fragenauswahl",
-        "keep": "Bisherige Fragen behalten",
-        "specific": "Fragen ausw\u00e4hlen",
-        "random": "Neue Zufallsauswahl",
-        "invalid_set": "W\u00e4hlen Sie 1 bis 200 verschiedene Fragen oder \u00e4ndern Sie die Auswahlmethode.",
         "title": "Testkonfiguration Bearbeiten",
         "subtitle": "Testeinstellungen und Fragenauswahl aktualisieren",
         "edit_button": "Testkonfiguration bearbeiten",
@@ -482,7 +420,7 @@
         "subtitle": "Einen neuen Testlink generieren",
         "button": "Token neu generieren",
         "warning_title": "Warnung",
-        "warning_message": "Der alte Link wird ungültig. Geplante Einladungen behalten ihren Termin. Bei bereits versandter Einladung für einen ausstehenden Test wird sofort eine neue eingereiht. Sonst wird keine E-Mail erstellt.",
+        "warning_message": "Das Neugenerieren des Tokens macht den aktuellen Testlink ung\u00fcltig. Der Teilnehmer muss den neuen Link verwenden, um auf den Test zuzugreifen.",
         "confirm_button": "Token Neu Generieren",
         "success": "Test-Token erfolgreich neu generiert",
         "error": "Test-Token konnte nicht neu generiert werden"
@@ -568,8 +506,6 @@
           "create_new": "Dr\u00fccken Sie Enter, um einen neuen Titel mit diesem Namen zu erstellen",
           "search_error": "Titel konnten nicht gesucht werden. Bitte versuchen Sie es erneut.",
           "existing_title": "Vorhandenen Titel verwenden",
-          "ambiguous": "Mehrere Titel stimmen \u00fcberein. W\u00e4hlen Sie einen aus der Liste.",
-          "option": "Option {{number}}",
           "new_title": "Wird neuen Titel erstellen",
           "clear": "Titel l\u00f6schen"
         },
@@ -802,7 +738,7 @@
     },
     "recipients": {
       "title": "Empf\u00e4nger und Dienstleister",
-      "body": "Teilnehmerdaten werden an die Pr\u00fcfungsadministratoren von Handball Belgien weitergegeben, die Pr\u00fcfungen verwalten und Ergebnisberichte erhalten, sowie, wenn eine Genehmigung erforderlich ist, an die benannten Genehmiger, die Genehmigungsmitteilungen erhalten. Wir verwenden au\u00dferdem {{ provider }} zur Authentifizierung, Brevo f\u00fcr den E-Mail-Versand und den Dienst IHF Rules Questions, um Testinhalte abzurufen und Ergebnisse zu berechnen. Diese Empf\u00e4nger und Dienstleister erhalten nur die f\u00fcr diese Zwecke erforderlichen Daten."
+      "body": "Teilnehmerdaten werden an die Pr\u00fcfungsadministratoren von Handball Belgien weitergegeben, die Pr\u00fcfungen verwalten und Ergebnisberichte erhalten, sowie, wenn eine Genehmigung erforderlich ist, an die benannten Genehmiger, die Genehmigungsmitteilungen erhalten. Wir verwenden au\u00dferdem Auth0 zur Authentifizierung, Brevo f\u00fcr den E-Mail-Versand und den Dienst IHF Rules Questions, um Testinhalte abzurufen und Ergebnisse zu berechnen. Diese Empf\u00e4nger und Dienstleister erhalten nur die f\u00fcr diese Zwecke erforderlichen Daten."
     },
     "retention": {
       "title": "Speicherdauer",
@@ -862,8 +798,6 @@
     "storageTitle": "Browser-Speicher",
     "storageBody": "Wir speichern Ihre Sprachauswahl (app-language) und ob Sie diesen Cookie-Hinweis geschlossen haben (cookie-notice-acknowledged) im lokalen Speicher. Diese Werte verlassen Ihren Browser nie.",
     "thirdPartyTitle": "Identitätsanbieter",
-    "providerFallback": "unseren Anmeldedienst",
-    "providerUnavailable": "Der Name des Anmeldedienstes konnte nicht geladen werden.",
     "thirdPartyBody": "Die Anmeldung wird von {{ provider }} bereitgestellt. Bei der Anmeldung kann {{ provider }} eigene Cookies auf seiner Domain gemäß der eigenen Richtlinie setzen. Diese Cookies liegen nicht in unserer Kontrolle."
   },
   "audit-logs": {

@@ -1,5 +1,4 @@
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
-using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Application.RefTests;
@@ -21,18 +20,18 @@ public static class RefTestUpdateHandler
     {
         var refTest = await LoadAsync(id, unitOfWork, cancellationToken);
         var previousEmail = refTest.Email;
-        var previousToken = refTest.Token;
+        var emailChanged = previousEmail != email;
         var invitationWasSent = refTest.InvitationSentAt.HasValue;
 
         refTest.UpdateBasicDetails(firstName, lastName, email);
 
-        if (refTest.Token != previousToken)
-        {
+        if (emailChanged)
             await unitOfWork.ClearPersonalDataExportRequestsAsync(previousEmail, cancellationToken);
-            var due = await unitOfWork.CancelInvitationsAsync(id, previousToken, cancellationToken);
-            if (refTest.Status == RefTestStatus.Pending && (due != null || (resendInvitation && invitationWasSent)))
-                await unitOfWork.StageInvitationEmailAsync(refTest, due?.Due, cancellationToken,
-                    due?.Origin ?? DeliveryOrigin.Manual);
+
+        if (emailChanged && resendInvitation && invitationWasSent)
+        {
+            refTest.RegenerateToken();
+            await unitOfWork.StageInvitationEmailAsync(refTest, executeAfter: null, cancellationToken);
         }
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -40,8 +39,8 @@ public static class RefTestUpdateHandler
     }
 
     /// <summary>
-    /// Updates title, question count, time limit and questions. Specific and random
-    /// selection are mutually exclusive. With neither, the current questions are kept.
+    /// Updates title, question count, time limit and questions. Specific question numbers win over
+    /// random questions; with neither, the current questions are kept.
     /// </summary>
     public static async Task<RefTest> UpdateConfigurationAsync(
         Guid id, Guid titleId, int numberOfQuestions, int maxTimeInMinutes,
@@ -50,7 +49,6 @@ public static class RefTestUpdateHandler
     {
         var refTest = await LoadAsync(id, unitOfWork, cancellationToken);
 
-        RefTest.ValidateSelection(numberOfQuestions, specificQuestionNumbers, randomQuestions);
         IReadOnlyList<string> questionIds;
         if (specificQuestionNumbers is not null)
             questionIds = await questionsService.GetQuestionIdsByNumberAsync([.. specificQuestionNumbers], cancellationToken);
@@ -67,12 +65,11 @@ public static class RefTestUpdateHandler
     /// <summary>Gives an in-progress participant more time and tells connected clients.</summary>
     public static async Task<RefTest> ExtendTimeAsync(
         Guid id, int additionalMinutes, IRefTestSubscriptionService subscriptionService, TimeProvider timeProvider,
-        IRefTestUnitOfWork unitOfWork, CancellationToken cancellationToken, Action? beforeCommit = null)
+        IRefTestUnitOfWork unitOfWork, CancellationToken cancellationToken)
     {
         var refTest = await LoadAsync(id, unitOfWork, cancellationToken);
 
         refTest.ExtendTime(additionalMinutes);
-        beforeCommit?.Invoke();
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         await subscriptionService.PublishTimeExtendedAsync(
@@ -88,8 +85,7 @@ public static class RefTestUpdateHandler
     /// </summary>
     public static async Task<RefTest> UpdateNotificationSettingsAsync(
         Guid id, bool? sendInvitationsAutomatically, bool? sendResultsAutomatically,
-        IRefTestUnitOfWork unitOfWork, CancellationToken cancellationToken, int resultDelayMinutes = 0,
-        TimeSpan? pendingWindow = null, DateTime? now = null)
+        IRefTestUnitOfWork unitOfWork, CancellationToken cancellationToken)
     {
         var refTest = await LoadAsync(id, unitOfWork, cancellationToken);
         var invitationsWereAutomatic = refTest.SendInvitationsAutomatically;
@@ -99,28 +95,17 @@ public static class RefTestUpdateHandler
 
         refTest.UpdateNotificationSettings(sendInvitationsAutomatically, sendResultsAutomatically);
 
-        if (invitationsWereAutomatic != refTest.SendInvitationsAutomatically &&
-            !await unitOfWork.ReconcileDeliveryAsync(refTest, true, !refTest.SendInvitationsAutomatically, cancellationToken)
-            && refTest.SendInvitationsAutomatically && refTest.Status == RefTestStatus.Pending && !invitationWasSent
-            && !refTest.IsAnonymized
-            && !refTest.IsExpired(pendingWindow ?? new RefTestExpirationConfiguration().ExpirationIfNotStarted, now))
+        if (sendInvitationsAutomatically == true && !invitationsWereAutomatic
+            && refTest.Status == RefTestStatus.Pending && !invitationWasSent)
         {
             refTest.RegenerateToken();
-            await unitOfWork.StageInvitationEmailAsync(refTest, refTest.ScheduledAt, cancellationToken);
+            await unitOfWork.StageInvitationEmailAsync(refTest, executeAfter: null, cancellationToken);
         }
 
-        if (resultsWereAutomatic != refTest.SendResultsAutomatically &&
-            !await unitOfWork.ReconcileDeliveryAsync(refTest, false, !refTest.SendResultsAutomatically, cancellationToken)
-            && refTest.SendResultsAutomatically && refTest.Status == RefTestStatus.Completed && !resultWasSent)
+        if (sendResultsAutomatically == true && !resultsWereAutomatic
+            && refTest.Status == RefTestStatus.Completed && !resultWasSent)
         {
-            // Unknown pre-upgrade history requires an operator decision.
-            if (refTest.ResultScheduleKnown && !refTest.IsAnonymized)
-            {
-                if (refTest.AutomaticResultDueAt == null)
-                    refTest.RecordResultSchedule(refTest.CompletedAt!.Value.AddMinutes(resultDelayMinutes));
-                await unitOfWork.StageResultEmailAsync(
-                    ResultEmailPayloadFactory.For(refTest), refTest.AutomaticResultDueAt, cancellationToken);
-            }
+            await unitOfWork.StageResultEmailAsync(ResultEmailPayloadFactory.For(refTest), executeAfter: null, cancellationToken);
         }
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -137,13 +122,9 @@ public static class RefTestUpdateHandler
         var refTest = await LoadAsync(id, unitOfWork, cancellationToken);
         var invitationWasSent = refTest.InvitationSentAt.HasValue;
 
-        var intent = await unitOfWork.CancelInvitationsAsync(id, refTest.Token, cancellationToken);
         refTest.RegenerateToken();
-        if (refTest.Status == RefTestStatus.Pending &&
-            (invitationWasSent || (intent != null &&
-                (intent.Origin == DeliveryOrigin.Manual || refTest.SendInvitationsAutomatically))))
-            await unitOfWork.StageInvitationEmailAsync(refTest, intent?.Due, cancellationToken,
-                intent?.Origin ?? DeliveryOrigin.Manual);
+        if (invitationWasSent)
+            await unitOfWork.StageInvitationEmailAsync(refTest, executeAfter: null, cancellationToken);
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return refTest;

@@ -1,4 +1,3 @@
-using Handball.Belgium.RefTestManagement.Application.RefTests;
 using System.Security.Cryptography;
 using System.Text;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
@@ -19,12 +18,6 @@ public sealed class ParticipantRefTestType : ObjectType<ParticipantRefTestDto>
         descriptor.Field(x => x.Email).Description("The participant email");
         descriptor.Field(x => x.NumberOfQuestions).Description("Number of questions");
         descriptor.Field(x => x.MaxTimeInMinutes).Description("Maximum time in minutes");
-        descriptor.Field(x => x.SubmissionPending);
-        descriptor.Field(x => x.SubmissionFailed);
-        descriptor.Field(x => x.ProgressRevision);
-        descriptor.Field(x => x.ProgressLanguage);
-        descriptor.Field(x => x.ServerUtc);
-        descriptor.Field(x => x.DeadlineUtc).Description("Visible UTC deadline, excluding submission grace");
         descriptor.Field(x => x.StartedAt).Description("Start date and time");
         descriptor.Field(x => x.Status).Description("The RefTest status");
         descriptor.Field(x => x.CurrentQuestionIndex).Description("Current question index");
@@ -43,18 +36,30 @@ public sealed class ParticipantRefTestType : ObjectType<ParticipantRefTestDto>
                 (ctx, ct) =>
                 {
                     var refTest = ctx.Parent<ParticipantRefTestDto>();
-                    return GetQuestions(refTest, ctx.Service<IIhfRulesQuestionsService>(), ct);
+                    return GetQuestions(
+                        refTest.Id,
+                        refTest.QuestionIds,
+                        ctx.Service<IIhfRulesQuestionsService>(),
+                        refTest.Status == RefTestStatus.Completed,
+                        refTest.Status == RefTestStatus.Completed,
+                        ct);
                 });
     }
 
-    internal static async Task<List<ParticipantQuestionDto>> GetQuestions(
-        ParticipantRefTestDto refTest, IIhfRulesQuestionsService service, CancellationToken cancellationToken)
+    private static async Task<List<ParticipantQuestionDto>> GetQuestions(
+        Guid refTestId,
+        IReadOnlyList<string> questionIds,
+        IIhfRulesQuestionsService service,
+        bool includeNumber,
+        bool includeIsCorrect,
+        CancellationToken cancellationToken)
     {
-        if (refTest.SubmissionPending || refTest.SubmissionFailed) return [];
-        var completed = refTest.Status == RefTestStatus.Completed;
-        RefTest.ValidateQuestions(refTest.NumberOfQuestions, refTest.QuestionIds);
-        var questions = refTest.LoadedQuestions ?? await QuestionSetValidator.LoadAsync(
-            service, refTest.QuestionIds, completed, completed, cancellationToken);
+        var questions = await service.GetQuestionsByIdAsync(
+            questionIds,
+            includeNumber,
+            includeIsCorrect,
+            randomAnswerOrder: false,
+            cancellationToken: cancellationToken);
 
         return questions.Select(question =>
         {
@@ -62,16 +67,16 @@ public sealed class ParticipantRefTestType : ObjectType<ParticipantRefTestDto>
             return new ParticipantQuestionDto
             {
                 Id = participantQuestion.Id,
-                Number = completed ? participantQuestion.Number : null,
+                Number = includeNumber ? participantQuestion.Number : null,
                 Phrase = participantQuestion.Phrase,
                 Answers = participantQuestion.Answers
-                    .OrderBy(answer => GetStableAnswerOrderKey(refTest.Id, participantQuestion.Id, answer.Id))
+                    .OrderBy(answer => GetStableAnswerOrderKey(refTestId, participantQuestion.Id, answer.Id))
                     .Select(answer => new ParticipantAnswerDto
                     {
                         Id = answer.Id,
-                        Number = completed ? answer.Number : null,
+                        Number = includeNumber ? answer.Number : null,
                         Phrase = answer.Phrase,
-                        IsCorrect = completed ? answer.IsCorrect : null
+                        IsCorrect = includeIsCorrect ? answer.IsCorrect : null
                     }).ToList()
             };
         }).ToList();

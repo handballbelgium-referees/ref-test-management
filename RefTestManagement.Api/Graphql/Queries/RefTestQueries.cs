@@ -1,4 +1,3 @@
-using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Types;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
@@ -43,7 +42,6 @@ public static partial class RefTestQueries
     /// <param name="sessionTokenService">Protects and resolves participant session credentials.</param>
     /// <param name="jobEnqueueService">Service for enqueuing and canceling job notifications.</param>
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
-    /// <param name="timeProvider">UTC clock for the pending and active windows.</param>
     /// <returns>The participant RefTest if found and valid; otherwise, throws an exception.</returns>
     /// <exception cref="RefTestNotFoundException"></exception>
     /// <exception cref="InvalidRefTestStatusException"></exception>
@@ -57,8 +55,7 @@ public static partial class RefTestQueries
         [Service] RefTestExpirationConfiguration configuration,
         [Service] IRefTestSessionTokenService sessionTokenService,
         [Service] IJobEnqueueService jobEnqueueService,
-        CancellationToken cancellationToken,
-        [Service] TimeProvider? timeProvider = null)
+        CancellationToken cancellationToken)
     {
         if (!RefTest.IsValidTokenFormat(token) && !RefTestSessionTokenService.HasSessionTokenFormat(token))
             throw new RefTestNotFoundException();
@@ -73,23 +70,8 @@ public static partial class RefTestQueries
         if (refTest.IsAnonymized)
             throw new InvalidRefTestStatusException("This RefTest's consent has been withdrawn");
 
-        if (refTest.PendingSubmissionId is { } submissionId)
-        {
-            var active = await context.Jobs.AnyAsync(j => j.Id == submissionId &&
-                (j.Status == Domain.Jobs.JobStatus.Processing || j.Status == Domain.Jobs.JobStatus.Pending), cancellationToken);
-            if (!active)
-            {
-                // A completion or reset may have committed between the two reads.
-                refTest = await context.RefTests.AsNoTracking()
-                    .FindByParticipantCredentialAsync(token, sessionTokenService, cancellationToken)
-                    ?? throw new RefTestNotFoundException();
-            }
-            return refTest.ToParticipantDto((timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime,
-                submissionFailed: !active && refTest.PendingSubmissionId == submissionId);
-        }
-
-        if (!refTest.IsExpired(configuration.ExpirationIfNotStarted, timeProvider?.GetUtcNow().UtcDateTime))
-            return refTest.ToParticipantDto((timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime);
+        if (!refTest.IsExpired(configuration.ExpirationIfNotStarted))
+            return refTest.ToParticipantDto();
 
         // Enqueue a specific job to handle this expired test
         var action = refTest.Status == RefTestStatus.InProgress
@@ -97,23 +79,10 @@ public static partial class RefTestQueries
             : RefTestExpirationAction.MarkAsExpired;
 
         await jobEnqueueService.EnqueueRefTestExpirationAsync(
-            new RefTestExpirationPayload(refTest.Id, action, refTest.Version),
+            new RefTestExpirationPayload(refTest.Id, action),
             cancellationToken: cancellationToken);
 
         throw new RefTestExpiredException();
-    }
-
-    /// <summary>
-    /// Check the save-time comparison independently of suggestion filters and pagination.
-    /// The bounded list and count come from the same materialized read.
-    /// </summary>
-    [Authorize(Policy = Permissions.RefTests.ViewTitles)]
-    [UsePaging(IncludeTotalCount = true)]
-    public static async Task<List<RefTestTitleDto>> ResolveTitleMatchAsync(
-        string value, RefTestManagementContext context, CancellationToken cancellationToken)
-    {
-        var rows = await RefTestTitleResolution.MatchesAsync(context, value, cancellationToken);
-        return rows.Select(row => new RefTestTitleDto { Id = row.Id, Value = row.Value }).ToList();
     }
 
     /// <summary>

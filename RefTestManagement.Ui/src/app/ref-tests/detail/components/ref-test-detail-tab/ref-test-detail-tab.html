@@ -1,5 +1,4 @@
-@if (!_dataService.participantConcealed()) {
-<div class="p-6 sm:p-8" [hidden]="_dataService.verifyingAccess()">
+<div class="p-6 sm:p-8">
   @if (refTest(); as test) {
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <!-- Participant Info -->
@@ -8,7 +7,7 @@
         [email]="test.email"
         [status]="test.status"
         [isAnonymized]="test.isAnonymized"
-        (edit)="_dataService.participantEditable() && operationManager.updateRefTestDetailsDialog.initiate(test)"
+        (edit)="operationManager.updateRefTestDetailsDialog.initiate(test)"
         (reset)="operationManager.resetDialog.initiate()"
         (revive)="operationManager.reviveDialog.initiate()"
       />
@@ -19,22 +18,21 @@
         [numberOfQuestions]="test.numberOfQuestions"
         [maxTimeInMinutes]="test.maxTimeInMinutes"
         [language]="test.language"
-        [status]="_dataService.eligibility().status"
+        [status]="test.status"
         [isAnonymized]="test.isAnonymized"
-        (edit)="configurationAllowed() && operationManager.updateRefTestConfigurationDialog.initiate(test)"
+        (edit)="operationManager.updateRefTestConfigurationDialog.initiate(test)"
         (regenerateToken)="operationManager.regenerateRefTestTokenDialog.initiate()"
       />
 
       <!-- Status Info -->
       <app-status-info-card
-        [delivery]="test.delivery"
-        [invitationSent]="_dataService.eligibility().invitationSent"
-        [resultsSent]="_dataService.eligibility().resultsSent"
+        [invitationSent]="test.invitationSent"
+        [resultsSent]="test.resultsSent"
         [sendInvitationsAutomatically]="test.sendInvitationsAutomatically"
         [sendResultsAutomatically]="test.sendResultsAutomatically"
-        [status]="_dataService.eligibility().status"
+        [status]="test.status"
         [isAnonymized]="test.isAnonymized"
-        (edit)="notificationsAllowed() && operationManager.updateRefTestNotificationSettingsDialog.initiate(test)"
+        (edit)="operationManager.updateRefTestNotificationSettingsDialog.initiate(test)"
       />
 
       <!-- Timeline -->
@@ -63,37 +61,34 @@
     }
   }
 
+  <!-- Update Details Dialog -->
+  <app-update-details-dialog
+    [loading]="operationManager.updateRefTestDetailsDialog.loading()"
+    [show]="operationManager.updateRefTestDetailsDialog.show()"
+    [initialData]="operationManager.updateRefTestDetailsDialog.initialData()"
+    [bannerManager]="operationManager.updateRefTestDetailsDialog.bannerManager()"
+    (confirm)="confirmUpdateDetails($event)"
+    (cancel)="operationManager.updateRefTestDetailsDialog.cancel()"
+  />
+
   <!-- Update Configuration Dialog -->
   <app-update-configuration-dialog
     [loading]="operationManager.updateRefTestConfigurationDialog.loading()"
     [show]="operationManager.updateRefTestConfigurationDialog.show()"
-    [initialData]="refTest()"
-    [allowed]="configurationAllowed()"
-    [checking]="permissions.permissions() === undefined"
-    [refreshing]="!_dataService.editorReady() || _dataService.refreshing()"
-    [failed]="_dataService.refreshFailed() || _dataService.uncertain()"
-    [uncertain]="_dataService.uncertain()"
-    (retry)="_dataService.retryEditRead()"
+    [initialData]="operationManager.updateRefTestConfigurationDialog.initialData()"
     [bannerManager]="operationManager.updateRefTestConfigurationDialog.bannerManager()"
     (confirm)="confirmUpdateConfiguration($event)"
-    (cancel)="operationManager.updateRefTestConfigurationDialog.cancel(); !configurationAllowed() && focusDetails()"
+    (cancel)="operationManager.updateRefTestConfigurationDialog.cancel()"
   />
 
   <!-- Update Notification Settings Dialog -->
   <app-update-notification-settings-dialog
     [loading]="operationManager.updateRefTestNotificationSettingsDialog.loading()"
     [show]="operationManager.updateRefTestNotificationSettingsDialog.show()"
-    [initialData]="refTest()"
-    [allowed]="notificationsAllowed()"
-    [checking]="permissions.permissions() === undefined"
-    [fields]="notificationAccess()"
-    [refreshing]="!_dataService.editorReady() || _dataService.refreshing()"
-    [failed]="_dataService.refreshFailed() || _dataService.uncertain()"
-    [uncertain]="_dataService.uncertain()"
-    (retry)="_dataService.retryEditRead()"
+    [initialData]="operationManager.updateRefTestNotificationSettingsDialog.initialData()"
     [bannerManager]="operationManager.updateRefTestNotificationSettingsDialog.bannerManager()"
     (confirm)="confirmUpdateNotificationSettings($event)"
-    (cancel)="operationManager.updateRefTestNotificationSettingsDialog.cancel(); !notificationsAllowed() && focusDetails()"
+    (cancel)="operationManager.updateRefTestNotificationSettingsDialog.cancel()"
   />
 
   <!-- Extend Time Dialog -->
@@ -133,13 +128,3 @@
     (cancel)="operationManager.reviveDialog.cancel()"
   />
 </div>
-}
-  <!-- Update Details Dialog -->
-  <app-update-details-dialog
-    [loading]="operationManager.updateRefTestDetailsDialog.loading()"
-    [show]="operationManager.updateRefTestDetailsDialog.show()"
-    [initialData]="operationManager.updateRefTestDetailsDialog.initialData()"
-    [bannerManager]="operationManager.updateRefTestDetailsDialog.bannerManager()"
-    (confirm)="confirmUpdateDetails($event)"
-    (cancel)="operationManager.updateRefTestDetailsDialog.cancel()"
-  />

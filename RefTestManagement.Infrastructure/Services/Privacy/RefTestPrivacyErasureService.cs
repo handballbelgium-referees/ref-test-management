@@ -4,7 +4,6 @@ using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
-using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
 using Microsoft.EntityFrameworkCore;
 // Aliased: this namespace also has its own RefTestStartedEvent/RefTestCompletedEvent records
@@ -160,16 +159,7 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
         // Completed jobs are not cancelled; related approval-decision payloads are scrubbed below.
         var cancellableJobs = await FindCancellableJobsAsync(refTest.Id, ct);
 
-        // An already reserved handoff may have reached the provider. Keep only a redacted
-        // reconciliation marker even if the worker has failed or lost its response.
-        if (refTest.InvitationDispatchJobId is { } dispatchId)
-        {
-            var dispatch = await context.Jobs.SingleOrDefaultAsync(j => j.Id == dispatchId, ct);
-            dispatch?.Cancel(MailDispatch.ErasedDuringHandoff, timeProvider?.GetUtcNow().UtcDateTime);
-            refTest.ReleaseMailDispatch(dispatchId);
-        }
-
-        foreach (var job in cancellableJobs.Where(job => job.Status != JobStatus.Cancelled))
+        foreach (var job in cancellableJobs)
             job.Cancel("RefTest personal data was erased", timeProvider?.GetUtcNow().UtcDateTime);
 
         // Redact personal data in place, keep the record and its audit trail for accountability.
@@ -343,11 +333,11 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
         var id = refTestId.ToString();
         var candidates = await context.Jobs
             .Where(job => (job.Status == JobStatus.Pending || job.Status == JobStatus.Processing)
-                          && (job.RefTestId == refTestId || job.Payload.Contains(id)))
+                          && job.Payload.Contains(id))
             .ToListAsync(ct);
 
         return candidates
-            .Where(job => job.RefTestId == refTestId || job.Payload.Contains(id, StringComparison.OrdinalIgnoreCase))
+            .Where(job => job.Payload.Contains(id, StringComparison.OrdinalIgnoreCase))
             .ToList();
     }
 }

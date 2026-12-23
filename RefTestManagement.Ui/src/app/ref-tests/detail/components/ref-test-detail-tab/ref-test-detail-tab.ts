@@ -1,16 +1,10 @@
-import { configurationAvailable, notificationFields } from '../../services/edit-eligibility';
 import {
   Component,
-  ElementRef,
-  Renderer2,
   computed,
-  effect,
   inject,
   signal,
   viewChild,
 } from '@angular/core';
-import { Permissions } from '../../../../auth/models/permissions';
-import { PermissionsService } from '../../../../auth/services/permissions';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { onlyCompleteData } from 'apollo-angular';
 import { map } from 'rxjs';
@@ -57,20 +51,10 @@ import { TimelineCard } from './components/timeline-card/timeline-card';
   templateUrl: './ref-test-detail-tab.html',
 })
 export class RefTestDetailTab {
-  protected readonly _dataService = inject(RefTestDetailData);
-  protected readonly permissions = inject(PermissionsService);
-  protected readonly Permissions = Permissions;
+  private readonly _dataService = inject(RefTestDetailData);
   protected readonly operationManager = inject(RefTestDetailOperationManager);
 
   protected readonly refTest = this._dataService.refTestData;
-
-  protected readonly configurationAllowed = computed(() =>
-    this.permissions.hasPermission(Permissions.RefTests.UpdateConfiguration) &&
-    configurationAvailable(this._dataService.eligibility()));
-  protected readonly notificationAccess = computed(() => notificationFields(this._dataService.eligibility()));
-  protected readonly notificationsAllowed = computed(() =>
-    this.permissions.hasPermission(Permissions.RefTests.UpdateNotifications) &&
-    this.notificationAccess().available);
 
   protected readonly regenerateTokenDialog = viewChild(RegenerateTokenDialog);
   protected readonly showRegenerateTokenDialog = signal(false);
@@ -84,35 +68,6 @@ export class RefTestDetailTab {
       ),
     { initialValue: 0 },
   );
-
-  private readonly host: HTMLElement = inject(ElementRef).nativeElement;
-
-  protected focusDetails(): void {
-    // The edit trigger disappeared. The active tab remains available after dismissal.
-    this.host.closest('app-ref-test-detail')?.querySelector<HTMLElement>('nav a[aria-current="page"]')?.focus();
-  }
-
-  constructor() {
-    // The parent loading branch would destroy the routed draft. Hide its summary
-    // and the mounted editor together until the bounded access check finishes.
-    const renderer = inject(Renderer2);
-    effect(onCleanup => {
-      if (!this._dataService.verifyingAccess() || this._dataService.participantConcealed()) return;
-      const host = this.host.closest('app-ref-test-detail');
-      if (!host) return;
-      renderer.setAttribute(host, 'hidden', '');
-      onCleanup(() => renderer.removeAttribute(host, 'hidden'));
-    });
-    effect(() => {
-      this._dataService.editing.set(this.operationManager.updateRefTestDetailsDialog.show() ||
-        this.operationManager.updateRefTestConfigurationDialog.show() ||
-        this.operationManager.updateRefTestNotificationSettingsDialog.show());
-    });
-  }
-
-  ngOnDestroy(): void {
-    this._dataService.editing.set(false);
-  }
 
   protected readonly hasScore = computed(() => {
     const refTest = this.refTest();
@@ -129,15 +84,15 @@ export class RefTestDetailTab {
   });
 
   protected confirmUpdateDetails(input: UpdateRefTestDetailsInput): void {
-    if (this._dataService.participantReady()) this.operationManager.updateRefTestDetailsDialog.confirm(input);
+    this.operationManager.updateRefTestDetailsDialog.confirm(input);
   }
 
   protected confirmUpdateConfiguration(input: UpdateRefTestConfigurationInput): void {
-    if (this.configurationAllowed()) this.operationManager.updateRefTestConfigurationDialog.confirm(input);
+    this.operationManager.updateRefTestConfigurationDialog.confirm(input);
   }
 
   protected confirmUpdateNotificationSettings(input: UpdateRefTestNotificationSettingsInput): void {
-    if (this.notificationsAllowed()) this.operationManager.updateRefTestNotificationSettingsDialog.confirm(input);
+    this.operationManager.updateRefTestNotificationSettingsDialog.confirm(input);
   }
 
   protected extendTime(input: ExtendRefTestTimeInput): void {

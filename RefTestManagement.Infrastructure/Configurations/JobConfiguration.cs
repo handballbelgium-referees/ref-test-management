@@ -51,10 +51,6 @@ public class JobConfiguration : IEntityTypeConfiguration<Job>
         builder.Property(j => j.RefTestId)
             .IsRequired(false);
 
-        builder.Property(j => j.ActiveExpirationKey).HasMaxLength(64);
-        // SQL Server adds its nullable unique-index filter by convention.
-        builder.HasIndex(j => j.ActiveExpirationKey).IsUnique();
-
         // Indexes for efficient querying
         builder.HasIndex(j => new { j.Status, j.ExecuteAfter, j.LockedUntil })
             .HasDatabaseName("IX_Jobs_Status_ExecuteAfter_LockedUntil");

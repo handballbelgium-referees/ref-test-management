@@ -1,5 +1,4 @@
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
-using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Application.RefTests;
@@ -30,25 +29,20 @@ public static class RefTestEmailHandler
                 throw new InvalidRefTestStatusException(refTest.Status, RefTestStatus.Pending);
 
             refTest.RegenerateToken();
-            await unitOfWork.StageInvitationEmailAsync(refTest, null, cancellationToken, DeliveryOrigin.Manual);
+            await unitOfWork.StageInvitationEmailAsync(refTest, executeAfter: null, cancellationToken);
         }, cancellationToken);
 
     /// <summary>Sends the results of each completed RefTest.</summary>
     public static Task<SendRefTestEmailsOutcome> SendResultsAsync(
         IReadOnlyList<Guid> ids, IRefTestUnitOfWork unitOfWork, CancellationToken cancellationToken) =>
-        SendAsync(ids, unitOfWork, async refTest =>
+        SendAsync(ids, unitOfWork, refTest =>
         {
             if (refTest.IsAnonymized)
                 throw new InvalidRefTestStatusException("Cannot send results for a RefTest whose consent has been withdrawn");
             if (refTest.Status != RefTestStatus.Completed)
                 throw new InvalidRefTestStatusException(refTest.Status, RefTestStatus.Completed);
 
-            if (refTest.InvitationDispatchJobId.HasValue)
-                throw new InvalidRefTestStatusException("Mail dispatch is unresolved.");
-            // A manual request advances delayed delivery. Preserve any explicit job already queued.
-            if (!await unitOfWork.ReconcileDeliveryAsync(refTest, false, true, cancellationToken))
-                await unitOfWork.StageResultEmailAsync(
-                    ResultEmailPayloadFactory.For(refTest) with { Origin = DeliveryOrigin.Manual }, null, cancellationToken);
+            return unitOfWork.StageResultEmailAsync(ResultEmailPayloadFactory.For(refTest), executeAfter: null, cancellationToken);
         }, cancellationToken);
 
     private static async Task<SendRefTestEmailsOutcome> SendAsync(

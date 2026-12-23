@@ -42,26 +42,6 @@ describe('RefTestStore', () => {
     vi.useRealTimers();
   });
 
-  it('freezes selection and navigation at the monotonic deadline even between ticks', () => {
-    vi.useFakeTimers();
-    store.initQuestions(questions);
-    store.restoreProgress([], 1, questions);
-    const start = new Date();
-    store.setTimer(start, 30, +start, +start + 200);
-    vi.advanceTimersByTime(201);
-    store.selectAnswer('q2', 'q2a1');
-    store.previousQuestion();
-    expect(store.currentQuestionIndex()).toBe(1);
-    store.nextQuestion();
-    expect(store.currentQuestionIndex()).toBe(1);
-    store.goToQuestion(0);
-    expect(store.currentQuestionIndex()).toBe(1);
-    expect(store.getSelectedAnswerIds()).toEqual([]);
-    store.setTimer(start, 45);
-    store.selectAnswer('q2', 'q2a1');
-    expect(store.getSelectedAnswerIds()).toEqual(['q2a1']);
-  });
-
   describe('the countdown', () => {
     /**
      * The remaining time is derived from the start timestamp rather than decremented on each tick.
@@ -76,8 +56,8 @@ describe('RefTestStore', () => {
       store.setTimer(start, 30);
       expect(store.timeRemainingSeconds()).toBe(30 * 60);
 
-      // Advance the monotonic clock without updating the display.
-      vi.advanceTimersByTime(10 * 60000);
+      // Nothing ticks here. Only wall-clock time passes, as it would in a throttled tab.
+      vi.setSystemTime(new Date('2026-01-01T10:10:00Z'));
       store.updateRemainingTime();
 
       expect(store.timeRemainingSeconds()).toBe(20 * 60);
@@ -87,32 +67,13 @@ describe('RefTestStore', () => {
      * Auto-submit fires on exactly zero. If an overrun could produce a negative value the equality
      * check in the component's tick effect would never match and the assessment would run forever.
      */
-    it.each([-5, 5])('ignores a device clock offset of %i minutes and later changes', (offset) => {
-      vi.useFakeTimers();
-      const start = new Date('2026-01-01T10:00:00Z');
-      vi.setSystemTime(start.getTime() + offset * 60000);
-      store.setTimer(start, 30, start.getTime(), start.getTime() + 1800000);
-      expect(store.timeRemainingSeconds()).toBe(1800);
-      vi.setSystemTime(start.getTime() + 3600000);
-      vi.advanceTimersByTime(1000);
-      store.updateRemainingTime();
-      expect(store.timeRemainingSeconds()).toBe(1799);
-    });
-
-    it('bounds the time deducted for an unusually slow response', () => {
-      vi.useFakeTimers();
-      const start = new Date('2026-01-01T10:00:00Z');
-      store.setTimer(start, 30, +start, +start + 1800000, 100000);
-      expect(store.timeRemainingSeconds()).toBe(1799);
-    });
-
     it('clamps at zero so a late tick still triggers auto-submit', () => {
       vi.useFakeTimers();
       const start = new Date('2026-01-01T10:00:00Z');
       vi.setSystemTime(start);
       store.setTimer(start, 10);
 
-      vi.advanceTimersByTime(45 * 60000);
+      vi.setSystemTime(new Date('2026-01-01T10:45:00Z'));
       store.updateRemainingTime();
 
       expect(store.timeRemainingSeconds()).toBe(0);
@@ -133,8 +94,8 @@ describe('RefTestStore', () => {
       vi.setSystemTime(start);
       store.setTimer(start, 10);
 
-      vi.advanceTimersByTime(9 * 60000);
-      store.setTimer(start, 20, start.getTime() + 9 * 60000);
+      vi.setSystemTime(new Date('2026-01-01T10:09:00Z'));
+      store.extendTime(20);
 
       expect(store.timeRemainingSeconds()).toBe(11 * 60);
     });

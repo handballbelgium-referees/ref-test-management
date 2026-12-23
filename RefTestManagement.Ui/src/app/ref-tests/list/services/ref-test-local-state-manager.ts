@@ -3,7 +3,7 @@ import { RefTestNode } from './types';
 
 /**
  * Service responsible for managing local state updates for ref tests,
- * including deleted items and pagination. Delivery status comes from the server.
+ * including deleted items, updated invitations, and updated results.
  * This optimistically updates the UI before the server state is refreshed.
  */
 @Service()
@@ -16,6 +16,16 @@ export class RefTestLocalStateManager {
    * IDs of ref tests that have been deleted (optimistic UI update)
    */
   private readonly _deletedRefTestIds = signal<Set<string>>(new Set());
+
+  /**
+   * IDs of ref tests whose invitation status has been updated
+   */
+  private readonly _updatedInvitationIds = signal<Set<string>>(new Set());
+
+  /**
+   * IDs of ref tests whose results status has been updated
+   */
+  private readonly _updatedResultsIds = signal<Set<string>>(new Set());
 
   /**
    * Additional ref tests loaded via pagination
@@ -31,6 +41,28 @@ export class RefTestLocalStateManager {
    */
   markAsDeleted(refTestIds: string[]): void {
     this._deletedRefTestIds.update((ids) => {
+      const newIds = new Set(ids);
+      refTestIds.forEach((id) => newIds.add(id));
+      return newIds;
+    });
+  }
+
+  /**
+   * Mark ref tests as having sent invitations
+   */
+  markInvitationsSent(refTestIds: string[]): void {
+    this._updatedInvitationIds.update((ids) => {
+      const newIds = new Set(ids);
+      refTestIds.forEach((id) => newIds.add(id));
+      return newIds;
+    });
+  }
+
+  /**
+   * Mark ref tests as having sent results
+   */
+  markResultsSent(refTestIds: string[]): void {
+    this._updatedResultsIds.update((ids) => {
       const newIds = new Set(ids);
       refTestIds.forEach((id) => newIds.add(id));
       return newIds;
@@ -56,6 +88,8 @@ export class RefTestLocalStateManager {
    */
   resetAllState(): void {
     this._deletedRefTestIds.set(new Set());
+    this._updatedInvitationIds.set(new Set());
+    this._updatedResultsIds.set(new Set());
     this._additionalLoadedRefTests.set([]);
   }
 
@@ -84,7 +118,16 @@ export class RefTestLocalStateManager {
 
       // Apply local operation state
       const deletedIds = this._deletedRefTestIds();
-      return allTests.filter((test) => !deletedIds.has(test.id));
+      const invitationSentIds = this._updatedInvitationIds();
+      const resultsSentIds = this._updatedResultsIds();
+
+      return allTests
+        .filter((test) => !deletedIds.has(test.id))
+        .map((test) => ({
+          ...test,
+          invitationSent: invitationSentIds.has(test.id) ? true : test.invitationSent,
+          resultsSent: resultsSentIds.has(test.id) ? true : test.resultsSent,
+        }));
     });
   }
 }

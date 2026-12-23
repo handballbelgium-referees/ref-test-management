@@ -5,13 +5,11 @@ namespace Handball.Belgium.RefTestManagement.Application.Abstractions;
 public interface IEmailService
 {
     Task<bool> SendRefTestInvitationAsync(Guid refTestId, string name, string email, string token, int numberOfQuestions,
-        int maxTimeInMinutes, Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
-        CancellationToken cancellationToken);
+        int maxTimeInMinutes, CancellationToken cancellationToken);
 
     Task<bool> SendRefTestResultsAsync(Guid refTestId, string name, string email, int questionScore, int answerScore, int totalQuestions,
         int answerTotal, double percentage, List<string> selectedAnswerIds, List<string> wrongQuestionIds,
         List<string> wrongAnswerIds, List<Question> questionsWithCorrectAnswers, bool scheduleEmail,
-        Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
         CancellationToken cancellationToken);
 
     Task SendReportEmailAsync(string recipientEmail, byte[] excelReport, byte[] pdfReport, string timestamp,

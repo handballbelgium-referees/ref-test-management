@@ -1931,7 +1931,7 @@ public sealed class PersonalDataExportDeliveryTests
             email,
             numberOfQuestions: 12,
             maxTimeInMinutes: 30,
-            questionIds: Enumerable.Range(1, 12).Select(i => $"question-{i}"),
+            questionIds: ["question-1", "question-2"],
             sendInvitationAutomatically: false,
             sendResultsAutomatically: status == RefTestStatus.Completed,
             requiresApproval: requiresApproval,
@@ -1973,7 +1973,7 @@ public sealed class PersonalDataExportDeliveryTests
             firstName,
             lastName,
             email,
-            numberOfQuestions: 1,
+            numberOfQuestions: 10,
             maxTimeInMinutes: 30,
             questionIds: ["question-1"],
             sendInvitationAutomatically: false,
@@ -2074,7 +2074,6 @@ public sealed class PersonalDataExportDeliveryTests
             string token,
             int numberOfQuestions,
             int maxTimeInMinutes,
-            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<bool> SendRefTestResultsAsync(
@@ -2091,7 +2090,6 @@ public sealed class PersonalDataExportDeliveryTests
             List<string> wrongAnswerIds,
             List<Question> questionsWithCorrectAnswers,
             bool scheduleEmail,
-            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task SendReportEmailAsync(

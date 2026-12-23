@@ -150,7 +150,7 @@ public sealed class PersonalDataExportEmailTests
             token,
             numberOfQuestions: 10,
             maxTimeInMinutes: 30,
-            _ => Task.FromResult(true), TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken);
 
         Assert.True(wasAccepted);
         using var providerRequest = JsonDocument.Parse(handler.RequestBody!);
@@ -182,7 +182,7 @@ public sealed class PersonalDataExportEmailTests
             token,
             numberOfQuestions: 10,
             maxTimeInMinutes: 30,
-            _ => Task.FromResult(true), TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken);
 
         Assert.False(wasAccepted);
         var failedLog = Assert.Single(
@@ -223,7 +223,7 @@ public sealed class PersonalDataExportEmailTests
                 token,
                 numberOfQuestions: 10,
                 maxTimeInMinutes: 30,
-                _ => Task.FromResult(true), TestContext.Current.CancellationToken));
+                TestContext.Current.CancellationToken));
 
         Assert.DoesNotContain(token, exception.Message, StringComparison.Ordinal);
         var errorLog = Assert.Single(
@@ -568,7 +568,7 @@ public sealed class PersonalDataExportEmailTests
             using var client = new HttpClient(handler);
             await CreateService(client, NullLogger<EmailService>.Instance, jobExecution)
                 .SendRefTestInvitationAsync(Guid.NewGuid(), "Ada", recipient, new string('t', 32), 10, 30,
-                    _ => Task.FromResult(true), TestContext.Current.CancellationToken);
+                    TestContext.Current.CancellationToken);
             using var request = JsonDocument.Parse(handler.RequestBody!);
             return request.RootElement.GetProperty("headers").GetProperty("idempotencyKey").GetString();
         }
@@ -583,7 +583,7 @@ public sealed class PersonalDataExportEmailTests
         using var outsideClient = new HttpClient(outsideJob);
         await CreateService(outsideClient, NullLogger<EmailService>.Instance, jobExecution)
             .SendRefTestInvitationAsync(Guid.NewGuid(), "Ada", ParticipantEmail, new string('t', 32), 10, 30,
-                _ => Task.FromResult(true), TestContext.Current.CancellationToken);
+                TestContext.Current.CancellationToken);
         using var outsideRequest = JsonDocument.Parse(outsideJob.RequestBody!);
         Assert.Equal(JsonValueKind.Null, outsideRequest.RootElement.GetProperty("headers").ValueKind);
     }
@@ -598,9 +598,9 @@ public sealed class PersonalDataExportEmailTests
         var outsideJob = CreateService(client, NullLogger<EmailService>.Instance);
 
         Assert.True(await inJob.SendRefTestInvitationAsync(Guid.NewGuid(), "Ada", ParticipantEmail,
-            new string('t', 32), 10, 30, _ => Task.FromResult(true), TestContext.Current.CancellationToken));
+            new string('t', 32), 10, 30, TestContext.Current.CancellationToken));
         Assert.False(await outsideJob.SendRefTestInvitationAsync(Guid.NewGuid(), "Ada", ParticipantEmail,
-            new string('t', 32), 10, 30, _ => Task.FromResult(true), TestContext.Current.CancellationToken));
+            new string('t', 32), 10, 30, TestContext.Current.CancellationToken));
     }
 
     private static Task<bool> SendResultEmailAsync(IEmailService service) =>
@@ -618,7 +618,7 @@ public sealed class PersonalDataExportEmailTests
             wrongAnswerIds: [],
             questionsWithCorrectAnswers: [],
             scheduleEmail: false,
-            _ => Task.FromResult(true), TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken);
 
     private static Task SendJobBackedEmailAsync(IEmailService service, string emailType)
     {

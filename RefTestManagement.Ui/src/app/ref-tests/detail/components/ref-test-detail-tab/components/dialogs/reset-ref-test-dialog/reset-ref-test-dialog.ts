@@ -47,6 +47,14 @@ export class ResetRefTestDialog {
   protected readonly cancel = output<void>();
 
   constructor() {
+    effect(() => {
+      if (this.show()) {
+        document.body.style.overflow = 'hidden';
+      } else {
+        document.body.style.overflow = '';
+      }
+    });
+
     // Auto-check regenerateToken when Hard Reset is selected, uncheck when switching to Soft Reset
     effect(() => {
       const currentModel = this.resetOptionsModel();

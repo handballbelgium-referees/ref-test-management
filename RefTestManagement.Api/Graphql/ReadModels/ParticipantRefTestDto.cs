@@ -4,9 +4,6 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 
 public sealed class ParticipantRefTestDto
 {
-    // Request-local only. The participant GraphQL type binds its public fields explicitly.
-    internal IReadOnlyList<Application.Models.Question>? LoadedQuestions { get; init; }
-
     public Guid Id { get; init; }
 
     public required string Name { get; init; }
@@ -16,12 +13,6 @@ public sealed class ParticipantRefTestDto
     public int MaxTimeInMinutes { get; init; }
     public IReadOnlyList<string> QuestionIds { get; init; } = [];
 
-    public bool SubmissionPending { get; init; }
-    public bool SubmissionFailed { get; init; }
-    public string ProgressRevision { get; init; } = string.Empty;
-    public string? ProgressLanguage { get; init; }
-    public DateTime ServerUtc { get; init; }
-    public DateTime? DeadlineUtc { get; init; }
     public DateTime? StartedAt { get; init; }
     public RefTestStatus Status { get; init; }
     public int? CurrentQuestionIndex { get; init; }
