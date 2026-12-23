@@ -7,7 +7,7 @@
         [email]="test.email"
         [status]="test.status"
         [isAnonymized]="test.isAnonymized"
-        (edit)="operationManager.updateRefTestDetailsDialog.initiate(test)"
+        (edit)="_dataService.participantEditable() && operationManager.updateRefTestDetailsDialog.initiate(test)"
         (reset)="operationManager.resetDialog.initiate()"
         (revive)="operationManager.reviveDialog.initiate()"
       />

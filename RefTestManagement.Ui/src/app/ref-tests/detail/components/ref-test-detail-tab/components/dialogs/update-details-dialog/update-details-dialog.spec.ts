@@ -12,12 +12,13 @@ afterEach(() => {
 });
 
 it('offers a replacement only after changing a previously invited address', () => {
+  const ready = signal(true);
   const current = signal({
     id: 'test', firstName: 'Test', lastName: 'Fixture',
     status: 'PENDING', email: 'old@example.invalid', invitationSent: true,
   });
   TestBed.configureTestingModule({ providers: [provideTranslateService(), {
-    provide: RefTestDetailData, useValue: { refTestData: current, refreshing: () => false, refreshFailed: () => false },
+    provide: RefTestDetailData, useValue: { refTestData: current, participantReady: ready, refreshing: () => false, refreshFailed: () => false },
   }] });
   const fixture = TestBed.createComponent(UpdateDetailsDialog);
   const component = fixture.componentRef;
@@ -45,6 +46,10 @@ it('offers a replacement only after changing a previously invited address', () =
   fixture.detectChanges();
   expect(email.value).toBe('new@example.invalid');
   expect(root.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked).toBe(true);
+  ready.set(false);
+  fixture.componentInstance['onConfirm']();
+  expect(emit).not.toHaveBeenCalled();
+  ready.set(true);
   fixture.componentInstance['onConfirm']();
   expect(emit).toHaveBeenCalledWith(expect.objectContaining({
     email: 'new@example.invalid', resendInvitation: true,
@@ -70,7 +75,7 @@ it('hands focus to a stable field before retry and leaves deliberate movement al
     refreshFailed.set(false);
   });
   TestBed.configureTestingModule({ providers: [provideTranslateService(), {
-    provide: RefTestDetailData, useValue: { refTestData: current, refreshing, refreshFailed, refresh },
+    provide: RefTestDetailData, useValue: { refTestData: current, participantReady: () => !refreshFailed(), refreshing, refreshFailed, refresh },
   }] });
   const fixture = TestBed.createComponent(UpdateDetailsDialog);
   fixture.componentRef.setInput('initialData', current());

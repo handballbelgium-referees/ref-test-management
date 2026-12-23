@@ -89,7 +89,8 @@ export class RefTestDetailTab {
       onCleanup(() => renderer.removeAttribute(host, 'hidden'));
     });
     effect(() => {
-      this._dataService.editing.set(this.operationManager.updateRefTestConfigurationDialog.show() ||
+      this._dataService.editing.set(this.operationManager.updateRefTestDetailsDialog.show() ||
+        this.operationManager.updateRefTestConfigurationDialog.show() ||
         this.operationManager.updateRefTestNotificationSettingsDialog.show());
     });
   }
@@ -113,7 +114,7 @@ export class RefTestDetailTab {
   });
 
   protected confirmUpdateDetails(input: UpdateRefTestDetailsInput): void {
-    this.operationManager.updateRefTestDetailsDialog.confirm(input);
+    if (this._dataService.participantReady()) this.operationManager.updateRefTestDetailsDialog.confirm(input);
   }
 
   protected confirmUpdateConfiguration(input: UpdateRefTestConfigurationInput): void {

@@ -1888,3 +1888,42 @@ for (const audit of [false, true]) {
     assert.equal(state.writes, 0);
   });
 }
+
+for (const missing of ['isAnonymized', 'editRevision', 'email', 'firstName', 'lastName']) {
+  test('participant requires fresh detail before save without ' + missing, async t => {
+    const { page, state } = await open(t, '/ref-tests/' + id + '/details');
+    await page.locator('app-cookie-banner button').first().click();
+    await page.locator('app-details-card button').first().click();
+    const dialog = page.getByRole('dialog');
+    const field = dialog.locator('#participantFirstName');
+    const save = dialog.locator('button').last();
+    await field.fill('Draft');
+    await page.waitForFunction(() => !document.querySelector('#participantFirstName')?.disabled);
+    const gate = Promise.withResolvers();
+    t.after(() => gate.resolve());
+    await page.route('**/graphql', async route => {
+      if (route.request().postDataJSON().operationName === 'GetRefTests') await gate.promise;
+      return route.fallback();
+    });
+    state.omit = missing;
+    const read = page.waitForResponse(r => r.url().endsWith('/graphql') &&
+      r.request().postDataJSON().operationName === 'GetRefTestById');
+    await transition(page, 'pagehide');
+    await transition(page, 'pageshow');
+    assert.equal(missing in (await (await read).json()).data.refTest, false);
+    await dialog.getByRole('button', { name: 'Retry' }).waitFor();
+    for (const delay of [600, 900]) {
+      await page.clock.runFor(delay);
+      assert.ok(await save.isDisabled());
+      await field.press('Enter');
+      assert.equal(state.writes, 0);
+    }
+    gate.resolve();
+    assert.equal(await field.inputValue(), 'Draft');
+    state.omit = undefined;
+    await dialog.getByRole('button', { name: 'Retry' }).click();
+    await save.click();
+    await page.waitForTimeout(100);
+    assert.equal(state.writes, 1);
+  });
+}

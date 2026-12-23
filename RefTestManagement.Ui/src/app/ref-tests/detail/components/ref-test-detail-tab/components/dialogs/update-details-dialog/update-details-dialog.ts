@@ -74,7 +74,8 @@ export class UpdateDetailsDialog {
   private original?: IParticipantData;
   protected readonly conflict = signal(false);
   protected readonly canSave = computed(() => {
-    return this.participantForm().valid() && !this.loading() && !this.detail.refreshing() &&
+    return this.show() && this.detail.participantReady() &&
+      this.initialData()?.id === this.detail.refTestData()?.id && this.participantForm().valid() && !this.loading() && !this.detail.refreshing() &&
       !this.detail.refreshFailed() && !this.conflict();
   });
 

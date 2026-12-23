@@ -19,6 +19,16 @@ import {
 } from './ref-test-cache-planner';
 import { RefTestCacheWriter } from './ref-test-cache-writer';
 
+type ParticipantSnapshot = Extract<import('../../../../graphql/generated').GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
+
+export function completeParticipant(record: ParticipantSnapshot, id: string): boolean {
+  return !!id && record.id === id && record.isAnonymized === false &&
+    typeof record.editRevision === 'string' && !!record.editRevision.trim() &&
+    typeof record.firstName === 'string' && typeof record.lastName === 'string' &&
+    typeof record.email === 'string' && typeof record.name === 'string' &&
+    typeof record.invitationSent === 'boolean' && !!record.status;
+}
+
 type RefTestSubscriptionEvent = {
   readonly __typename: string;
   readonly id: string;
@@ -114,9 +124,10 @@ export class RetiredRecords {
           }
         } else {
           const { refTest } = result.data as import('../../../../graphql/generated').GetRefTestByIdQuery;
-          if (refTest?.__typename === 'RefTest' && refTest.id === operation.variables['id']) {
+          if (refTest?.__typename === 'RefTest') {
             // Reject incomplete transport projections before a cache hit can fill omissions.
-            if (refTest.isAnonymized && !this.completeRedaction(refTest)) {
+            const id = operation.variables['id'];
+            if (refTest.id !== id || (!this.completeRedaction(refTest) && !completeParticipant(refTest, id))) {
               throw new TypeError('Incomplete detail projection');
             }
             this.observe(refTest);

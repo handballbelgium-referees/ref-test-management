@@ -1,6 +1,7 @@
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { expect, it } from 'vitest';
 import type { GetRefTestByIdQuery } from '../../../../../graphql/generated';
+import { completeParticipant } from '../../services/ref-test-cache-updater';
 import { detailState, questionFailure } from './ref-test-detail-data';
 
 const empty = { refreshing: false, retry: false };
@@ -40,4 +41,18 @@ it('recovers only isolated question service errors, independently of message tex
   expect(questionFailure(wrap([legacy]))).toBe('verify');
   expect(questionFailure(wrap([classified, denied]))).toBeUndefined();
   expect(questionFailure(wrap([{ ...classified, path: ['refTest'] }]))).toBeUndefined();
+});
+
+it('requires an explicit, current participant snapshot without requiring optional fields', () => {
+  const active = { ...record, editRevision: '1', status: 'PENDING' as const, firstName: 'Test',
+    lastName: 'User', name: 'Test User', email: 'test@example.invalid', invitationSent: false,
+    isAnonymized: false, rejectionReason: null };
+  expect(completeParticipant(active, 'one')).toBe(true);
+  expect(completeParticipant(active, 'two')).toBe(false);
+  for (const key of ['editRevision', 'status', 'firstName', 'lastName', 'name', 'email', 'invitationSent', 'isAnonymized']) {
+    for (const value of [undefined, null]) {
+      expect(completeParticipant({ ...active, [key]: value }, 'one')).toBe(false);
+    }
+  }
+  expect(completeParticipant({ ...active, isAnonymized: true }, 'one')).toBe(false);
 });

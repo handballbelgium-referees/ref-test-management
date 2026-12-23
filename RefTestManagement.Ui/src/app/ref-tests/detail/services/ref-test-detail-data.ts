@@ -35,7 +35,7 @@ import { Banner } from '../../../services/banner';
 import { ErrorReporter } from '../../../services/error-reporter';
 import { MutationCallbacks, runMutation } from '../../../shared/utils/apollo-utils';
 import { QueueOutcome, deliveryOutstanding, queueOutcome } from '../../services/ref-test-data';
-import { RefTestCacheUpdater } from '../../services/ref-test-cache-updater';
+import { completeParticipant, RefTestCacheUpdater } from '../../services/ref-test-cache-updater';
 
 type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
 
@@ -135,6 +135,14 @@ export class RefTestDetailData {
     const pending = this.pendingEdit();
     return this.readReady() && !(pending?.id === this.refTestId() && pending.loading());
   });
+  readonly participantEditable = computed(() => {
+    const record = this.refTestData();
+    return !!record && completeParticipant(record, this.refTestId()) &&
+      record.status !== 'IN_PROGRESS' && record.status !== 'COMPLETED' &&
+      !this.refreshing() && !this.refreshFailed();
+  });
+  readonly participantReady = computed(() => this.participantEditable() && this.editing() && this.editorReady());
+
   private readonly afterWrite = new Subject<boolean>();
   private readonly editingChanges = merge(toObservable(this.editing), this.afterWrite);
   private readonly banner = inject(Banner);
@@ -165,9 +173,9 @@ export class RefTestDetailData {
               map(({ loading, data, dataState, error }) => {
                 if (dataState === 'partial') return { loading, error, incomplete: true, data: undefined };
                 const record = data?.refTest;
-                if (editing && record?.__typename === 'RefTest' && record.id === id &&
-                    (!completeEdit(record, skipQuestions) ||
-                     (record.isAnonymized && !this._cacheUpdater.retirement.completeRedaction(record)))) {
+                if (editing && record?.__typename === 'RefTest' &&
+                    (record.id !== id || (!this._cacheUpdater.retirement.completeRedaction(record) &&
+                     (!completeParticipant(record, id) || !completeEdit(record, skipQuestions))))) {
                   return { loading, error, incomplete: true, data: undefined };
                 }
                 if (!loading && !error && id === this._refTestId()) {
@@ -402,7 +410,10 @@ export class RefTestDetailData {
     input: UpdateRefTestDetailsInput,
     destroyRef: DestroyRef,
     callbacks: MutationCallbacks<void> = {},
-  ): { loading: Signal<boolean>; success: Signal<boolean> } {
+  ): { loading: Signal<boolean>; success: Signal<boolean> } | void {
+    if (!this.participantReady() || input.id !== this.refTestId()) {
+      return;
+    }
     return runMutation(
       this._updateRefTestDetailsGQL.mutate({
         // The confirmation lacks retirement state. Refresh the full record instead.
