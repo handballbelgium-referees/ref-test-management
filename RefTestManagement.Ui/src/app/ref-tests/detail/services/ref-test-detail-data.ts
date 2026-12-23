@@ -3,7 +3,7 @@ import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-i
 import { Router } from '@angular/router';
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { Apollo, QueryRef } from 'apollo-angular';
-import { catchError, EMPTY, finalize, map, Observable, of, scan, startWith, switchMap, tap, timeout } from 'rxjs';
+import { catchError, EMPTY, finalize, map, merge, Observable, of, scan, startWith, Subject, switchMap, tap, timeout } from 'rxjs';
 import {
   ExtendRefTestTimeGQL,
   ExtendRefTestTimeInput,
@@ -124,13 +124,16 @@ export class RefTestDetailData {
   /* ------------------------------------------------------------------------ */
 
   readonly editing = signal(false);
+  // The detail route outlives its Details and Questions tabs.
+  private readonly destroyRef = inject(DestroyRef);
   private readonly readReady = signal(false);
   private readonly pendingEdit = signal<{ id: string; loading: Signal<boolean> } | undefined>(undefined);
   readonly editorReady = computed(() => {
     const pending = this.pendingEdit();
     return this.readReady() && !(pending?.id === this.refTestId() && pending.loading());
   });
-  private readonly editingChanges = toObservable(this.editing);
+  private readonly afterWrite = new Subject<boolean>();
+  private readonly editingChanges = merge(toObservable(this.editing), this.afterWrite);
   private readonly banner = inject(Banner);
   private readonly translate = inject(TranslateService);
   private _queryRef?: QueryRef<GetRefTestByIdQuery, GetRefTestByIdQueryVariables>;
@@ -151,7 +154,7 @@ export class RefTestDetailData {
               // A list response must never pair its fields with another read's edit revision.
               fetchPolicy: editing ? 'no-cache' : 'network-only',
               variables: { id, skipQuestions },
-              context: { editingDetail: editing },
+              context: { editingDetail: editing, queryDeduplication: false },
             });
             this._queryRef = ref;
             this._cacheUpdater.setDetailQueryLoading(id, ref.getCurrentResult().loading);
@@ -274,6 +277,12 @@ export class RefTestDetailData {
       if (paused) this._queryRef?.stopPolling();
       else this.refresh();
     });
+  }
+
+  // A refetch can coalesce with an older read. Detach it and start a new watch
+  // so only a response requested after the mutation can advance the draft.
+  reconcileWrite(): void {
+    this.afterWrite.next(this.editing());
   }
 
   refresh(): void {
@@ -408,14 +417,13 @@ export class RefTestDetailData {
 
   updateRefTestConfiguration(
     input: UpdateRefTestConfigurationInput,
-    destroyRef: DestroyRef,
     callbacks: MutationCallbacks<void> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     const result = runMutation(
       this._updateRefTestConfigurationGQL.mutate({
         fetchPolicy: 'no-cache', refetchQueries: ['GetRefTests'], variables: { input },
       }),
-      destroyRef,
+      this.destroyRef,
       callbacks,
       (r) => {
         if (!r.data?.updateRefTestConfiguration?.refTest) throw new Error('updateRefTestConfiguration failed');
@@ -427,14 +435,13 @@ export class RefTestDetailData {
 
   updateRefTestNotificationSettings(
     input: UpdateRefTestNotificationSettingsInput,
-    destroyRef: DestroyRef,
     callbacks: MutationCallbacks<void> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     const result = runMutation(
       this._updateRefTestNotificationSettingsGQL.mutate({
         fetchPolicy: 'no-cache', refetchQueries: ['GetRefTests'], variables: { input },
       }),
-      destroyRef,
+      this.destroyRef,
       callbacks,
       (r) => {
         if (!r.data?.updateRefTestNotificationSettings?.refTest) throw new Error('Change rejected');

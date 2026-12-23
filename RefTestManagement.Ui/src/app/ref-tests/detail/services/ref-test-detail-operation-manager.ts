@@ -208,11 +208,11 @@ export class RefTestDetailOperationManager {
     UpdateRefTestConfigurationInput,
     RefTest
   >((_, updatedData, bannerManager, isCurrent) =>
-    this._detailDataService.updateRefTestConfiguration(updatedData, this._destroyRef, {
+    this._detailDataService.updateRefTestConfiguration(updatedData, {
       onSuccess: () => {
-        if (this._destroyRef.destroyed || updatedData.id !== this._detailDataService.refTestId()) return;
-        if (!isCurrent()) {
-          this._detailDataService.refresh();
+        if (String(updatedData.id) !== this._detailDataService.refTestId()) return;
+        if (this._destroyRef.destroyed || !isCurrent()) {
+          this._detailDataService.reconcileWrite();
           return;
         }
         this._bannerService.success(
@@ -220,9 +220,9 @@ export class RefTestDetailOperationManager {
         );
       },
       onError: error => {
-        if (this._destroyRef.destroyed || updatedData.id !== this._detailDataService.refTestId()) return;
-        this._detailDataService.refresh();
-        if (isCurrent()) bannerManager?.error(this.editError(error, 'ref_tests.detail.edit_configuration.error'));
+        if (String(updatedData.id) !== this._detailDataService.refTestId()) return;
+        this._detailDataService.reconcileWrite();
+        if (!this._destroyRef.destroyed && isCurrent()) bannerManager?.error(this.editError(error, 'ref_tests.detail.edit_configuration.error'));
       },
     }),
     this.activeIds,
@@ -232,11 +232,11 @@ export class RefTestDetailOperationManager {
     UpdateRefTestNotificationSettingsInput,
     RefTest
   >((_, updatedData, bannerManager, isCurrent) =>
-    this._detailDataService.updateRefTestNotificationSettings(updatedData, this._destroyRef, {
+    this._detailDataService.updateRefTestNotificationSettings(updatedData, {
       onSuccess: () => {
-        if (this._destroyRef.destroyed || updatedData.id !== this._detailDataService.refTestId()) return;
-        if (!isCurrent()) {
-          this._detailDataService.refresh();
+        if (String(updatedData.id) !== this._detailDataService.refTestId()) return;
+        if (this._destroyRef.destroyed || !isCurrent()) {
+          this._detailDataService.reconcileWrite();
           return;
         }
         this._bannerService.success(
@@ -244,9 +244,9 @@ export class RefTestDetailOperationManager {
         );
       },
       onError: error => {
-        if (this._destroyRef.destroyed || updatedData.id !== this._detailDataService.refTestId()) return;
-        this._detailDataService.refresh();
-        if (isCurrent()) bannerManager?.error(this.editError(error, 'ref_tests.detail.edit_notification_settings.error'));
+        if (String(updatedData.id) !== this._detailDataService.refTestId()) return;
+        this._detailDataService.reconcileWrite();
+        if (!this._destroyRef.destroyed && isCurrent()) bannerManager?.error(this.editError(error, 'ref_tests.detail.edit_notification_settings.error'));
       },
     }),
     this.activeIds,

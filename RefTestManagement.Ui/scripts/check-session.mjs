@@ -1660,6 +1660,24 @@ for (const config of [true, false]) {
       if (reject) await page.keyboard.press('Escape');
       else await page.mouse.click(5, 5);
       await dialog.waitFor({ state: 'detached' });
+      await page.waitForLoadState('networkidle');
+      if (reject) {
+        await page.locator('a[href$="/questions"]').first().click();
+        await page.waitForURL('**/questions');
+        await page.locator('a[href$="/details"]').first().click();
+        await page.waitForURL('**/details');
+      }
+      const earlier = Promise.withResolvers();
+      t.after(() => earlier.resolve());
+      if (!reject) {
+        let first = true;
+        await page.route('**/graphql', async route => {
+          if (!first || route.request().postDataJSON().operationName !== 'GetRefTestById') return route.fallback();
+          first = false;
+          await earlier.promise;
+          return route.fallback();
+        });
+      }
       await opener.click();
       await dialog.waitFor();
       await page.waitForTimeout(300);
@@ -1673,6 +1691,9 @@ for (const config of [true, false]) {
       if (!reject) state.changes = config ? { maxTimeInMinutes: 40 } : { sendResultsAutomatically: true };
       const before = state.details;
       hold.resolve();
+      await page.waitForTimeout(700);
+      if (!reject) assert.ok(state.details > before, 'a read started before acknowledgement cannot reconcile the write');
+      earlier.resolve();
       await page.waitForLoadState('networkidle');
       await page.waitForTimeout(600);
       assert.ok(await dialog.isVisible());
