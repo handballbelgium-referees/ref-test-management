@@ -1466,3 +1466,32 @@ test('incomplete redacted detail cannot discard a participant draft', async t =>
   assert.equal(await field.inputValue(), 'Draft');
   assert.equal(state.writes, 0);
 });
+
+test('late partial list data cannot overwrite healthy participant detail', async t => {
+  const { page, state } = await open(t, '/ref-tests/' + id + '/details');
+  await page.locator('app-cookie-banner button').first().click();
+  await page.locator('app-details-card button').first().click();
+  const field = page.locator('#participantFirstName');
+  await field.fill('Draft');
+  state.priorProjection = 'GetRefTestById';
+  state.partialList = true;
+  state.redacted = true;
+  const gate = Promise.withResolvers();
+  t.after(() => gate.resolve());
+  await page.route('**/graphql', async route => {
+    if (route.request().postDataJSON().operationName === 'GetRefTests') await gate.promise;
+    return route.fallback();
+  });
+  const detail = page.waitForResponse(r => r.url().endsWith('/graphql') &&
+    r.request().postDataJSON().operationName === 'GetRefTestById');
+  await transition(page, 'pagehide');
+  await transition(page, 'pageshow');
+  await (await detail).finished();
+  const list = page.waitForResponse(r => r.url().endsWith('/graphql') &&
+    r.request().postDataJSON().operationName === 'GetRefTests');
+  gate.resolve();
+  await (await list).finished();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await field.inputValue(), 'Draft');
+  assert.equal(state.writes, 0);
+});

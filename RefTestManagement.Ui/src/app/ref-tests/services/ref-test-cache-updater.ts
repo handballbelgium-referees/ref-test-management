@@ -95,9 +95,13 @@ export class RetiredRecords {
         if (!result.data || result.errors?.length) return;
         if (list) {
           const data = result.data as import('../../../../graphql/generated').GetRefTestsQuery;
+          let incomplete = false;
           for (const edge of data.refTests?.edges ?? []) {
-            if (edge?.node) this.observe(edge.node);
+            if (!edge?.node?.isAnonymized) continue;
+            if (this.completeRedaction(edge.node)) this.observe(edge.node);
+            else incomplete = true;
           }
+          if (incomplete) throw new TypeError('Incomplete list projection');
         } else {
           const { refTest } = result.data as import('../../../../graphql/generated').GetRefTestByIdQuery;
           if (refTest?.__typename === 'RefTest' && refTest.id === operation.variables['id']) {
