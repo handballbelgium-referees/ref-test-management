@@ -2012,7 +2012,7 @@ for (const creating of [true, false]) {
 }
 
 for (const config of [true, false]) {
-  for (const outcome of ['success', 'rejected', 'uncertain']) {
+  for (const outcome of ['success', 'rejected', 'uncertain', ...(config ? ['invalid selection'] : [])]) {
     test('route return holds pending edit ' + config + ' ' + outcome, { timeout: 30000 }, async t => {
       const { page, state, dialog, save, opener } = await openEditor(t, config);
       const change = async () => {
@@ -2027,6 +2027,9 @@ for (const config of [true, false]) {
         if (route.request().postDataJSON().query.startsWith('mutation')) {
           writes++;
           await hold.promise;
+          if (outcome === 'invalid selection') return route.fulfill({ json: {
+            errors: [{ message: 'Rejected', extensions: { code: 'INVALID_QUESTION_SELECTION' } }],
+          } });
           if (outcome === 'uncertain') return route.abort();
         }
         return route.fallback();
@@ -2039,6 +2042,14 @@ for (const config of [true, false]) {
       if (config) await page.locator('tr[app-ref-test-table-row]:visible').first().click();
       else await page.goBack();
       await page.waitForURL('**/details');
+      if (outcome === 'invalid selection') {
+        await page.locator('app-status-info-card button').first().click();
+        await dialog.locator('#sendResultsAutomatically').check();
+        assert.ok(await save.isDisabled());
+        await save.dispatchEvent('click');
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'detached' });
+      }
       await opener.click();
       await dialog.waitFor();
       await change();
@@ -2053,6 +2064,13 @@ for (const config of [true, false]) {
       if (outcome === 'uncertain') {
         await dialog.getByRole('button', { name: 'Retry' }).waitFor();
         assert.ok(await save.isDisabled());
+        await Promise.all([
+          page.waitForResponse(r => r.request().postData()?.includes('GetRefTestById')),
+          dialog.getByRole('button', { name: 'Retry' }).click(),
+        ]);
+        await page.waitForLoadState('networkidle');
+        assert.ok(await save.isDisabled());
+        assert.equal(writes, 1);
         state.revision = '2';
         await dialog.getByRole('button', { name: 'Retry' }).click();
       }
@@ -2526,3 +2544,122 @@ test('T75-07 permission loss leaves read-only details and isolates the next reco
   assert.doesNotMatch(await page.locator('body').ariaSnapshot(), /DraftMarker|Synthetic Record/);
   assert.equal(state.writes, 0);
 });
+
+for (const locale of ['en', 'fr', 'nl', 'de']) {
+  test('T84 invalid selection allows correction after a fresh read ' + locale, async t => {
+    const { page, state, dialog, save } = await openEditor(t, true, locale);
+    const count = dialog.locator('#numberOfQuestions');
+    const duration = dialog.locator('#maxTimeInMinutes');
+    await duration.fill('45');
+    await dialog.locator('[name=questionMode]').last().check();
+    await count.fill('5');
+    const reads = state.details;
+    const inputs = [];
+    await page.route('**/graphql', async route => {
+      const op = route.request().postDataJSON();
+      if (op.operationName === 'UpdateRefTestConfiguration') {
+        inputs.push(op.variables.input);
+        if (inputs.length === 1) return route.fulfill({ json: {
+          errors: [{ message: 'Rejected', path: ['updateRefTestConfiguration'],
+            extensions: { code: 'INVALID_QUESTION_SELECTION' } }],
+          data: { updateRefTestConfiguration: null },
+        } });
+      }
+      return route.fallback();
+    });
+    await Promise.all([
+      page.waitForResponse(r => r.request().postData()?.includes('GetRefTestById')),
+      save.click(),
+    ]);
+    await page.waitForLoadState('networkidle');
+    assert.equal(state.details, reads + 1);
+    assert.equal(await duration.inputValue(), '45');
+    assert.equal(await count.inputValue(), '5');
+    await count.fill('2');
+    assert.equal(inputs.length, 1);
+    await save.click({ timeout: 3000 });
+    await dialog.waitFor({ state: 'hidden' });
+    assert.deepEqual(inputs.map(i => [i.numberOfQuestions, i.expectedRevision]), [[5, '1'], [2, '1']]);
+    assert.equal(inputs[1].maxTimeInMinutes, 45);
+  });
+}
+
+for (const failure of ['network failure', 'unavailable questions']) {
+  test('T84 one explicit Retry and separate Save after ' + failure, async t => {
+    const { page, state, dialog, save } = await openEditor(t, true);
+    await dialog.locator('#maxTimeInMinutes').fill('40');
+    const held = Promise.withResolvers();
+    t.after(() => held.resolve());
+    let broken = true;
+    let reads = 0;
+    let writes = 0;
+    await page.route('**/graphql', async route => {
+      const op = route.request().postDataJSON();
+      if (op.operationName === 'UpdateRefTestConfiguration' && ++writes === 1) {
+        return route.fulfill({ json: { errors: [{ message: 'Rejected', path: ['updateRefTestConfiguration'],
+          extensions: { code: 'INVALID_QUESTION_SELECTION' } }] } });
+      }
+      if (op.operationName === 'GetRefTestById') {
+        reads++;
+        if (broken) {
+          // The global transport retries ordinary reads up to three times on a 503.
+          if (failure === 'network failure') return route.fulfill({ status: 503, json: {} });
+          return route.fulfill({ json: { errors: [{ message: 'Unavailable',
+            path: ['refTest', 'questions'], extensions: { code: 'QUESTIONS_UNAVAILABLE' } }] } });
+        }
+        await held.promise;
+      }
+      return route.fallback();
+    });
+    await save.click();
+    const retry = dialog.getByRole('button', { name: 'Retry' });
+    await retry.waitFor({ timeout: 12000 });
+    broken = false;
+    const attempts = reads;
+    assert.equal(attempts, failure === 'network failure' ? 4 : 1);
+    assert.ok(await save.isDisabled());
+    await Promise.all([
+      page.waitForRequest(r => r.postData()?.includes('GetRefTestById')),
+      retry.evaluate(button => { button.click(); button.click(); }),
+    ]);
+    assert.ok(await save.isDisabled());
+    held.resolve();
+    await save.click({ trial: true });
+    assert.equal(reads, attempts + 1);
+    assert.equal(writes, 1);
+    await save.click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(writes, 2);
+    assert.equal(state.lastInput.expectedRevision, '1');
+  });
+}
+
+for (const retire of [true, false]) {
+  test('T84 late rejection after ' + (retire ? 'retirement' : 'account change'), async t => {
+    const { page, state, dialog, save } = await openEditor(t, true);
+    await dialog.locator('#maxTimeInMinutes').fill('45');
+    const pending = Promise.withResolvers();
+    t.after(() => pending.resolve());
+    let writes = 0;
+    await page.route('**/graphql', async route => {
+      if (route.request().postDataJSON().operationName !== 'UpdateRefTestConfiguration') return route.fallback();
+      writes++;
+      await pending.promise;
+      return route.fulfill({ json: { errors: [{ message: 'Rejected',
+        extensions: { code: 'INVALID_QUESTION_SELECTION' } }] } });
+    });
+    await Promise.all([page.waitForRequest(r => r.postData()?.includes('mutation')), save.click()]);
+    if (retire) state.redacted = true;
+    else state.subject = 'BetaViewer';
+    await transition(page, 'pagehide');
+    await transition(page, 'pageshow');
+    await page.waitForURL(retire ? '**/ref-tests' : '**/');
+    await dialog.waitFor({ state: 'detached' });
+    const before = state.details;
+    pending.resolve();
+    await page.waitForLoadState('networkidle');
+    assert.equal(state.details, before);
+    assert.equal(writes, 1);
+    assert.doesNotMatch(await page.locator('body').innerText(), /Synthetic Record|Choose 1 to 200/);
+  });
+}

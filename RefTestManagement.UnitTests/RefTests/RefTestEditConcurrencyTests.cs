@@ -20,6 +20,35 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public sealed class RefTestEditConcurrencyTests
 {
     [Fact]
+    public async Task InvalidSelectionRejectsBeforeCommitAndAllowsCorrectionAtSameRevision()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        var id = await Seed(database, ct);
+        await using var editor = database.CreateContext(Audit());
+        var error = await Assert.ThrowsAsync<HotChocolate.GraphQLException>(() =>
+            RefTestUpdateMutations.UpdateRefTestConfigurationAsync(
+                new(id, new Title(null, "New title"), 5, 45, RandomQuestions: true, ExpectedRevision: "1"),
+                editor, DispatchProxy.Create<IIhfRulesQuestionsService, RefTestAtomicMutationTests.QuestionServiceProxy>(),
+                Jobs(editor), ct));
+        Assert.Equal("INVALID_QUESTION_SELECTION", Assert.Single(error.Errors).Code);
+        await using var verify = database.CreateContext();
+        Assert.Equal(1, (await verify.RefTests.AsNoTracking().SingleAsync(ct)).Version);
+        Assert.Single(await verify.RefTestTitles.ToListAsync(ct));
+        Assert.Empty(await verify.AuditEvents.ToListAsync(ct));
+        Assert.Empty(await verify.Jobs.ToListAsync(ct));
+        Assert.False(editor.ChangeTracker.HasChanges());
+
+        await Save(editor, id, false, "1", ct);
+        Assert.Equal(2, (await verify.RefTests.AsNoTracking().SingleAsync(ct)).Version);
+        // The corrected edit creates a title and updates the assessment once each.
+        var events = await verify.AuditEvents.ToListAsync(ct);
+        Assert.Equal(2, events.Count);
+        Assert.Equal(2, events.Select(e => e.StreamId).Distinct().Count());
+        Assert.Single(await verify.RefTestTitles.Where(t => t.Value == "New title").ToListAsync(ct));
+    }
+
+    [Fact]
     public async Task AmbiguousUpdateRejectsNameButAcceptsChosenId()
     {
         var ct = TestContext.Current.CancellationToken;

@@ -1,3 +1,4 @@
+import type { EditData } from '../../ref-tests/detail/services/edit-outcome';
 import { PendingDetailEdits } from '../../ref-tests/detail/services/pending-detail-edits';
 import { HttpClient } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
@@ -128,15 +129,15 @@ it('starts verification before re-entry even if the hidden route was destroyed',
 it('retains unresolved writes when leaving the shell but clears them on a changed session', () => {
   const { fixture } = mount();
   const edits = fixture.debugElement.injector.get(PendingDetailEdits);
-  const request = new Subject<{ data: { ok: boolean } }>();
+  const request = new Subject<{ data: EditData }>();
   const onSuccess = vi.fn();
-  edits.run('one', '1', () => request, () => true, { onSuccess });
+  edits.run('one', '1', () => request, 'updateRefTestConfiguration', { onSuccess });
   fixture.destroy();
   const replacement = TestBed.createComponent(OrganizerOperations);
   expect(replacement.debugElement.injector.get(PendingDetailEdits).current('one')?.phase).toBe('saving');
   TestBed.inject(OrganizerSession).update('next', ['ref-tests:*']);
   expect(edits.current('one')).toBeUndefined();
-  request.next({ data: { ok: true } });
+  request.next({ data: { updateRefTestConfiguration: { refTest: { id: 'one', editRevision: '2' }, errors: null } } });
   request.complete();
   expect(onSuccess).not.toHaveBeenCalled();
 });

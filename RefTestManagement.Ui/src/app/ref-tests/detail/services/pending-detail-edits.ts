@@ -1,8 +1,8 @@
 import { DestroyRef, inject, Service, signal } from '@angular/core';
-import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { Apollo } from 'apollo-angular';
 import { defer, Observable, Subject } from 'rxjs';
 import { MutationCallbacks, runMutation } from '../../../shared/utils/apollo-utils';
+import { EditData, EditField, EditOutcome, editFailure, editPayload } from './edit-outcome';
 
 type Hold = { phase: 'saving' | 'unknown' | 'refreshing'; revision: string };
 
@@ -40,33 +40,36 @@ export class PendingDetailEdits {
     this.set(id);
   }
 
-  run<T>(id: string, revision: string, request: () => Observable<Apollo.MutateResult<T>>,
-         accepted: (result: Apollo.MutateResult<T>) => boolean, callbacks: MutationCallbacks<void>) {
+  run(id: string, revision: string, request: () => Observable<Apollo.MutateResult<EditData>>,
+         field: EditField, callbacks: MutationCallbacks<void>) {
     if (this.lifetime.destroyed || !id || !revision || this.current(id)) return;
     const claim: Hold = { phase: 'saving', revision };
     this.set(id, claim);
-    let known = false;
-    return runMutation<T, void>(defer(request), this.lifetime, {
+    let outcome: EditOutcome = 'unknown';
+    return runMutation<EditData, void>(defer(request), this.lifetime, {
       ...callbacks,
       onSuccess: () => {
         if (this.current(id) !== claim) return;
-        known = true;
         callbacks.onSuccess?.();
       },
       onError: error => {
         if (this.current(id) !== claim) return;
-        known = CombinedGraphQLErrors.is(error) && error.errors.some(issue =>
-          ['CONCURRENT_MODIFICATION', 'INVALID_DURATION', 'AMBIGUOUS_TITLE'].includes(String(issue.extensions?.['code'])));
+        if (outcome !== 'rejected') outcome = editFailure(field, error).outcome;
         callbacks.onError?.(error);
       },
       onComplete: () => {
         if (this.lifetime.destroyed || this.current(id) !== claim) return;
-        this.set(id, { phase: known ? 'refreshing' : 'unknown', revision });
+        this.set(id, { phase: outcome === 'unknown' ? 'unknown' : 'refreshing', revision });
         this.outcomes.next(id);
         callbacks.onComplete?.();
       },
     }, result => {
-      if (!accepted(result)) throw new Error('Unconfirmed edit');
+      if (result.error) {
+        if (result.data) throw new Error('Contradictory edit result');
+        throw result.error;
+      }
+      outcome = editPayload(field, result.data, id);
+      if (outcome !== 'success') throw new Error('Unconfirmed edit');
     });
   }
 }

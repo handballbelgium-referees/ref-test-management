@@ -79,10 +79,11 @@ public static partial class RefTestUpdateMutations
 
         // Title resolution is shared with creation and may stage a new title in this context, so it
         // runs here, before the use case saves.
-        var titleId = input.Title.Id
-                      ?? (input.Title.Name is not null
-                          ? (await RefTestTitleResolution.ResolveOrCreateAsync(context, input.Title.Name, cancellationToken)).Id
-                          : throw new ArgumentException("Either Title.Id or Title.Name must be provided."));
+        var resolved = input.Title.Id is null && input.Title.Name is not null
+            ? await RefTestTitleResolution.ResolveOrCreateAsync(context, input.Title.Name, cancellationToken)
+            : null;
+        var titleId = input.Title.Id ?? resolved?.Id
+            ?? throw new ArgumentException("Either Title.Id or Title.Name must be provided.");
 
         RefTest refTest;
         try
@@ -95,6 +96,11 @@ public static partial class RefTestUpdateMutations
         }
         catch (RefTestValidationException ex)
         {
+            // Validation failed before the handler saved. Do not leave this edit's guard
+            // or newly resolved title staged for another operation in this request.
+            context.Entry(current).Property(test => test.Version).IsModified = false;
+            if (resolved is not null && context.Entry(resolved).State == EntityState.Added)
+                context.Entry(resolved).State = EntityState.Detached;
             throw new GraphQLException(ErrorBuilder.New().SetCode("INVALID_QUESTION_SELECTION")
                 .SetMessage(ex.Message).Build());
         }

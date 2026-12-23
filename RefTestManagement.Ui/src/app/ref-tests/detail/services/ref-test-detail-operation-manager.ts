@@ -15,6 +15,7 @@ import { Banner } from '../../../services/banner';
 import { createDialogOperation } from '../../../shared/utils/dialog-utils';
 import { IResetOptions } from '../../list/services/types';
 import { RefTestData } from '../../services/ref-test-data';
+import { editFailure } from './edit-outcome';
 import { RefTestDetailData } from './ref-test-detail-data';
 
 type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
@@ -225,7 +226,9 @@ export class RefTestDetailOperationManager {
       },
       onError: error => {
         if (String(updatedData.id) !== this._detailDataService.refTestId()) return;
-        if (!this._destroyRef.destroyed && isCurrent()) bannerManager?.error(this.editError(error, 'ref_tests.detail.edit_configuration.error'));
+        if (this._destroyRef.destroyed || !isCurrent()) return;
+        const reason = editFailure('updateRefTestConfiguration', error).message;
+        bannerManager?.error(this._translateService.instant(reason ?? 'ref_tests.detail.edit_configuration.error'));
       },
     }),
     this.activeIds,
@@ -245,7 +248,9 @@ export class RefTestDetailOperationManager {
       },
       onError: error => {
         if (String(updatedData.id) !== this._detailDataService.refTestId()) return;
-        if (!this._destroyRef.destroyed && isCurrent()) bannerManager?.error(this.editError(error, 'ref_tests.detail.edit_notification_settings.error'));
+        if (this._destroyRef.destroyed || !isCurrent()) return;
+        const reason = editFailure('updateRefTestNotificationSettings', error).message;
+        bannerManager?.error(this._translateService.instant(reason ?? 'ref_tests.detail.edit_notification_settings.error'));
       },
     }),
     this.activeIds,

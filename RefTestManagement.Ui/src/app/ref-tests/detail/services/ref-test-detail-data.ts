@@ -338,6 +338,19 @@ export class RefTestDetailData {
     this.afterWrite.next(this.editing());
   }
 
+  private retrying?: QueryRef<GetRefTestByIdQuery, GetRefTestByIdQueryVariables>;
+
+  retryEditRead(): void {
+    const ref = this._queryRef;
+    if (!ref || this.retrying === ref || this.refreshing() || (!this.refreshFailed() && !this.uncertain())) return;
+    this.retrying = ref;
+    this.readReady.set(false);
+    void ref.refetch().catch(error => this._errorReporter.report('ref-test-detail.retry', error))
+      .finally(() => {
+        if (this.retrying === ref) this.retrying = undefined;
+      });
+  }
+
   refresh(): void {
     this.readReady.set(false);
     void this._queryRef?.refetch().catch(error =>
@@ -488,7 +501,7 @@ export class RefTestDetailData {
       () => this._updateRefTestConfigurationGQL.mutate({
         fetchPolicy: 'no-cache', refetchQueries: ['GetRefTests'], variables: { input },
       }),
-      result => !!result.data?.updateRefTestConfiguration?.refTest,
+      'updateRefTestConfiguration',
       callbacks,
     );
   }
@@ -505,7 +518,7 @@ export class RefTestDetailData {
       () => this._updateRefTestNotificationSettingsGQL.mutate({
         fetchPolicy: 'no-cache', refetchQueries: ['GetRefTests'], variables: { input },
       }),
-      result => !!result.data?.updateRefTestNotificationSettings?.refTest,
+      'updateRefTestNotificationSettings',
       callbacks,
     );
   }
