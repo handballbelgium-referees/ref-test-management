@@ -1,8 +1,9 @@
 import { computed, DestroyRef, inject, Service, Signal, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
+import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { Apollo, QueryRef } from 'apollo-angular';
-import { catchError, EMPTY, finalize, map, Observable, of, scan, switchMap, tap } from 'rxjs';
+import { catchError, EMPTY, finalize, map, Observable, of, scan, startWith, switchMap, tap, timeout } from 'rxjs';
 import {
   ExtendRefTestTimeGQL,
   ExtendRefTestTimeInput,
@@ -49,6 +50,19 @@ function completeEdit(record: RefTest, skipQuestions: boolean): boolean {
     Number.isInteger(record.maxTimeInMinutes) && Number.isInteger(record.numberOfQuestions) &&
     (skipQuestions || record.questions === null || (Array.isArray(record.questions) &&
       record.questions.every(question => question === null || (question?.id && question.number))));
+}
+
+export function questionFailure(error: unknown): 'temporary' | 'verify' | undefined {
+  if (!CombinedGraphQLErrors.is(error) || !error.errors.length) return;
+  let verify = false;
+  for (const issue of error.errors) {
+    if (issue.path?.length !== 2 || issue.path[0] !== 'refTest' || issue.path[1] !== 'questions') return;
+    const code = issue.extensions?.['code'];
+    if (code === 'QUESTIONS_UNAVAILABLE') continue;
+    if (code !== undefined) return;
+    verify = true;
+  }
+  return verify ? 'verify' : 'temporary';
 }
 
 interface DetailState {
@@ -117,6 +131,7 @@ export class RefTestDetailData {
   private _queryRef?: QueryRef<GetRefTestByIdQuery, GetRefTestByIdQueryVariables>;
 
   private activeRecordId?: string;
+  readonly verifyingAccess = signal(false);
 
   private readonly _queryResult = toSignal(
     toObservable(this._refTestId).pipe(
@@ -155,6 +170,47 @@ export class RefTestDetailData {
                 const visible = record?.__typename !== 'RefTest' ||
                   (record.id === id && this._cacheUpdater.retirement.visible(record));
                 return { loading, error, incomplete: false, data: visible ? data : undefined };
+              }),
+              switchMap(result => {
+                const failure = questionFailure(result.error);
+                if (result.loading || !failure || !editing || skipQuestions ||
+                    this.activeRecordId !== id || this._refTestId() !== id) return of(result);
+
+                // Never promote partial results to an edit baseline. Older servers lack
+                // the service-specific code, so confirm access without the failing field.
+                const retry = { loading: false, incomplete: true, data: undefined, error: undefined };
+                const partial = CombinedGraphQLErrors.is(result.error)
+                  ? (result.error.data as GetRefTestByIdQuery | null)?.refTest : undefined;
+                if (partial?.__typename === 'RefTestNotFoundError') {
+                  this._cacheUpdater.confirmMissing(id);
+                  return of(result);
+                }
+                if (partial?.__typename === 'RefTest' && partial.id === id &&
+                    this._cacheUpdater.retirement.completeRedaction(partial)) {
+                  this._cacheUpdater.retirement.observe(partial);
+                  return of(result);
+                }
+                if (failure === 'temporary' && !partial) return of(retry);
+                this.editorReady.set(false);
+                this.verifyingAccess.set(true);
+                return this._getRefTestByIdGQL.fetch({
+                  variables: { id, skipQuestions: true },
+                  fetchPolicy: 'no-cache',
+                  context: { queryDeduplication: false },
+                }).pipe(
+                  timeout(10000),
+                  map(({ data, error }) => {
+                    const core = data?.refTest;
+                    if (error || id !== this._refTestId()) return result;
+                    if (core?.__typename === 'RefTestNotFoundError') this._cacheUpdater.confirmMissing(id);
+                    if (core?.__typename !== 'RefTest' || core.id !== id || !completeEdit(core, true)) return result;
+                    this._cacheUpdater.retirement.observe(core);
+                    return !core.isAnonymized && !this._cacheUpdater.retirement.has(id) ? retry : result;
+                  }),
+                  catchError(() => of(result)),
+                  startWith({ ...retry, loading: true }),
+                  finalize(() => this.verifyingAccess.set(false)),
+                );
               }),
               tap(({ loading, data, error }) => {
                 this.editorReady.set(editing && !loading && !error && data?.refTest?.__typename === 'RefTest');

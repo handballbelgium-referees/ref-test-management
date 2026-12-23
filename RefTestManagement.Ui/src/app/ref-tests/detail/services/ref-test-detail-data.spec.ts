@@ -1,6 +1,7 @@
+import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { expect, it } from 'vitest';
 import type { GetRefTestByIdQuery } from '../../../../../graphql/generated';
-import { detailState } from './ref-test-detail-data';
+import { detailState, questionFailure } from './ref-test-detail-data';
 
 const empty = { refreshing: false, retry: false };
 const record = { __typename: 'RefTest', id: 'one' } as Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
@@ -27,4 +28,16 @@ it('retains the last good record without enabling save after an incomplete read 
   for (const result of [{ incomplete: true }, { error: new TypeError() }]) {
     expect(detailState(ready, { loading: false, ...result })).toEqual({ ...ready, retry: true });
   }
+});
+
+it('recovers only isolated question service errors, independently of message text', () => {
+  const path = ['refTest', 'questions'];
+  const legacy = { message: 'Unavailable', path };
+  const classified = { message: 'Temporary', path, extensions: { code: 'QUESTIONS_UNAVAILABLE' } };
+  const denied = { ...legacy, extensions: { code: 'FORBIDDEN' } };
+  const wrap = (errors: (typeof legacy)[]) => new CombinedGraphQLErrors({ errors });
+  expect(questionFailure(wrap([classified]))).toBe('temporary');
+  expect(questionFailure(wrap([legacy]))).toBe('verify');
+  expect(questionFailure(wrap([classified, denied]))).toBeUndefined();
+  expect(questionFailure(wrap([{ ...classified, path: ['refTest'] }]))).toBeUndefined();
 });

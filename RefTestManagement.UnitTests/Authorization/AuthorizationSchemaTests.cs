@@ -1,4 +1,7 @@
 using System.Reflection;
+using Handball.Belgium.RefTestManagement.Api.Graphql;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using System.Security.Claims;
 using System.Text;
@@ -261,7 +264,7 @@ public class AuthorizationSchemaTests
         return services.BuildServiceProvider();
     }
 
-    private static async Task<WebApplication> BuildQuestionAuthorizationTestServer(
+    internal static async Task<WebApplication> BuildQuestionAuthorizationTestServer(
         IIhfRulesQuestionsService questionsService)
     {
         var builder = WebApplication.CreateBuilder();
@@ -272,6 +275,9 @@ public class AuthorizationSchemaTests
         builder.Services
             .AddGraphQLServer()
             .AddQueryType<QuestionAuthorizationSchemaQuery>()
+            .AddApplicationService<IHttpContextAccessor>()
+            .AddApplicationService<ILogger<UnhandledExceptionLoggingErrorFilter>>()
+            .AddErrorFilter<UnhandledExceptionLoggingErrorFilter>()
             .AddType<RefTestType>()
             .AddType<QuestionType>()
             .AddType<AnswerType>()
@@ -319,7 +325,7 @@ public class AuthorizationSchemaTests
         return services.BuildServiceProvider();
     }
 
-    private static async Task<JsonDocument> ExecuteGraphQlAsync(
+    internal static async Task<JsonDocument> ExecuteGraphQlAsync(
         HttpClient client,
         string query,
         CancellationToken cancellationToken,
@@ -341,7 +347,7 @@ public class AuthorizationSchemaTests
             cancellationToken: cancellationToken);
     }
 
-    private static JsonElement[] GraphQlErrors(JsonDocument result) =>
+    internal static JsonElement[] GraphQlErrors(JsonDocument result) =>
         result.RootElement.TryGetProperty("errors", out var errors)
             ? [.. errors.EnumerateArray()]
             : [];

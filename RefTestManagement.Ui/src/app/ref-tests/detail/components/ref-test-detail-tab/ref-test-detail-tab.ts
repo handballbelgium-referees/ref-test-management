@@ -1,5 +1,7 @@
 import {
   Component,
+  ElementRef,
+  Renderer2,
   computed,
   effect,
   inject,
@@ -75,6 +77,17 @@ export class RefTestDetailTab {
   );
 
   constructor() {
+    // The parent loading branch would destroy the routed draft. Hide its summary
+    // and the mounted editor together until the bounded access check finishes.
+    const element = inject(ElementRef<HTMLElement>).nativeElement;
+    const renderer = inject(Renderer2);
+    effect(onCleanup => {
+      if (!this._dataService.verifyingAccess()) return;
+      const host = element.closest('app-ref-test-detail');
+      if (!host) return;
+      renderer.setAttribute(host, 'hidden', '');
+      onCleanup(() => renderer.removeAttribute(host, 'hidden'));
+    });
     effect(() => {
       this._dataService.editing.set(this.operationManager.updateRefTestConfigurationDialog.show() ||
         this.operationManager.updateRefTestNotificationSettingsDialog.show());

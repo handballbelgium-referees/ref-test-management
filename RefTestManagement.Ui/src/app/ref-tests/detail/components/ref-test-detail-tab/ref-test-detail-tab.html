@@ -1,4 +1,4 @@
-<div class="p-6 sm:p-8">
+<div class="p-6 sm:p-8" [hidden]="_dataService.verifyingAccess()">
   @if (refTest(); as test) {
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <!-- Participant Info -->

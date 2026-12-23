@@ -1567,3 +1567,72 @@ for (const creating of [true, false]) {
     });
   }
 }
+
+for (const config of [true, false]) {
+  for (const mode of ['legacy', 'classified', 'denied', 'removed', 'retired']) {
+    test('question refresh recovery ' + mode + (config ? ' configuration' : ' notifications'), { timeout: 20000 }, async t => {
+      const { page, state, dialog, save } = await openEditor(t, config);
+      const field = dialog.locator(config ? '#maxTimeInMinutes' : '#sendResultsAutomatically');
+      if (config) await field.fill('40');
+      else await field.check();
+      let broken = true;
+      const checking = Promise.withResolvers();
+      const proceed = Promise.withResolvers();
+      t.after(() => proceed.resolve());
+      let confirmations = 0;
+      await page.route('**/graphql', async route => {
+        const op = route.request().postDataJSON();
+        if (op.operationName !== 'GetRefTestById' || !broken) return route.fallback();
+        if (op.variables.skipQuestions) {
+          confirmations++;
+          checking.resolve();
+          await proceed.promise;
+          if (mode === 'removed') return route.fulfill({ json: { data: {
+            refTest: { __typename: 'RefTestNotFoundError', message: 'Unavailable' },
+          } } });
+          return route.fallback();
+        }
+        const errors = [{ message: 'Unavailable', path: ['refTest', 'questions'],
+          extensions: mode === 'classified' || mode === 'retired' ? { code: 'QUESTIONS_UNAVAILABLE' } : {} }];
+        if (mode === 'denied') errors.push({ message: 'Denied', path: ['refTest'], extensions: { code: 'FORBIDDEN' } });
+        const data = mode === 'retired' ? { refTest: {
+          __typename: 'RefTest', id, firstName: '***', lastName: '***', email: '***', name: '*** ***',
+          isAnonymized: true, rejectionReason: null, editRevision: '3', questions: null,
+        } } : null;
+        return route.fulfill({ json: { data, errors } });
+      });
+      await transition(page, 'pagehide');
+      await transition(page, 'pageshow');
+      if (mode === 'legacy' || mode === 'removed') {
+        await checking.promise;
+        await page.waitForTimeout(500);
+        assert.doesNotMatch(await page.locator('body').innerText(), /Synthetic Record|fixture@example/);
+        proceed.resolve();
+      }
+      if (mode === 'denied' || mode === 'removed' || mode === 'retired') {
+        await page.waitForURL('**/ref-tests');
+        assert.equal(await dialog.count(), 0);
+        assert.equal(confirmations, mode === 'removed' ? 1 : 0);
+        assert.equal(state.writes, 0);
+        return;
+      }
+      const retry = dialog.getByRole('alert').getByRole('button');
+      await retry.waitFor();
+      assert.equal(confirmations, mode === 'legacy' ? 1 : 0);
+      assert.ok(await save.isDisabled());
+      assert.ok(config ? await field.inputValue() === '40' : await field.isChecked());
+      await field.press('Enter');
+      assert.equal(state.writes, 0);
+      broken = false;
+      state.revision = '2';
+      await retry.click();
+      await save.click({ trial: true });
+      assert.equal(state.writes, 0);
+      await save.click();
+      await dialog.waitFor({ state: 'detached' });
+      assert.equal(state.writes, 1);
+      assert.equal(state.lastInput.expectedRevision, '2');
+      assert.ok(config ? state.lastInput.maxTimeInMinutes === 40 : state.lastInput.sendResultsAutomatically);
+    });
+  }
+}
