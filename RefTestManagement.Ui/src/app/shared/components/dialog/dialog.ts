@@ -145,6 +145,7 @@ export class Dialog implements AfterViewInit, OnDestroy {
 
   @HostListener('keydown', ['$event'])
   protected onKeydown(event: KeyboardEvent): void {
+    if (event.defaultPrevented || !this.canFocus()) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       this.elementRef.nativeElement.parentElement?.click();
@@ -164,7 +165,7 @@ export class Dialog implements AfterViewInit, OnDestroy {
     const last = focusable[focusable.length - 1];
     const active = this.document.activeElement;
 
-    if (event.shiftKey && active === first) {
+    if (event.shiftKey && (active === first || active === this.elementRef.nativeElement)) {
       event.preventDefault();
       last.focus();
     } else if (!event.shiftKey && active === last) {

@@ -1,4 +1,5 @@
-import { computed, DestroyRef, inject, Service, Signal, signal } from '@angular/core';
+import { Dialog } from '../../../shared/components/dialog/dialog';
+import { afterNextRender, computed, DestroyRef, DOCUMENT, inject, Injector, Service, Signal, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
@@ -126,6 +127,8 @@ export class RefTestDetailData {
   readonly editing = signal(false);
   // The detail route outlives its Details and Questions tabs.
   private readonly destroyRef = inject(DestroyRef);
+  private readonly document = inject(DOCUMENT);
+  private readonly injector = inject(Injector);
   private readonly readReady = signal(false);
   private readonly pendingEdit = signal<{ id: string; loading: Signal<boolean> } | undefined>(undefined);
   readonly editorReady = computed(() => {
@@ -200,6 +203,8 @@ export class RefTestDetailData {
                 }
                 if (failure === 'temporary' && !partial) return of(retry);
                 this.readReady.set(false);
+                const host = this.document.activeElement?.closest<HTMLElement>('app-ref-test-detail');
+                const restore = host ? Dialog.captureFocus(host) : undefined;
                 this.verifyingAccess.set(true);
                 return this._getRefTestByIdGQL.fetch({
                   variables: { id, skipQuestions: true },
@@ -217,7 +222,14 @@ export class RefTestDetailData {
                   }),
                   catchError(() => of(result)),
                   startWith({ ...retry, loading: true }),
-                  finalize(() => this.verifyingAccess.set(false)),
+                  finalize(() => {
+                    this.verifyingAccess.set(false);
+                    if (restore && !this.destroyRef.destroyed) {
+                      afterNextRender(() => {
+                        if (this._refTestId() === id && this.document.activeElement === this.document.body) restore();
+                      }, { injector: this.injector });
+                    }
+                  }),
                 );
               }),
               tap(({ loading, data, error }) => {

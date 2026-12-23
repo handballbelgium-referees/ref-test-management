@@ -421,6 +421,7 @@
         "success": "Détails du participant mis à jour avec succès",
         "error": "Échec de la mise à jour des détails du participant"
       },
+      "edit_ready": "Les paramètres sont prêts à être vérifiés.",
       "review_edit": "Ces données ont changé. Vérifiez vos modifications avant d’enregistrer.",
       "discard_edits": "Abandonner les modifications et recharger",
       "edit_configuration": {

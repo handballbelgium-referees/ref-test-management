@@ -1710,3 +1710,70 @@ for (const config of [true, false]) {
     });
   }
 }
+
+for (const config of [true, false]) {
+  for (const mode of ['retry', 'discard', 'missing', 'legacy']) {
+    test('keyboard recovery ' + mode + (config ? ' configuration' : ' notifications'), async t => {
+      const { page, state, dialog, opener } = await openEditor(t, config, 'de');
+      await page.setViewportSize({ width: 320, height: 580 });
+      if (config) await dialog.locator('#maxTimeInMinutes').fill('40');
+      else await dialog.locator('#sendResultsAutomatically').check();
+      const hold = Promise.withResolvers();
+      t.after(() => hold.resolve());
+      let waiting = false;
+      let recovered = false;
+      if (mode === 'discard') {
+        state.changes = config ? { maxTimeInMinutes: 45 } : { resultsSent: true };
+        state.revision = '2';
+      } else {
+        await page.route('**/graphql', async route => {
+          if (route.request().postDataJSON().operationName !== 'GetRefTestById') return route.fallback();
+          if (!waiting) return route.fulfill({ json: { data: null, errors: [{
+            message: 'Unavailable', path: ['refTest', 'questions'], extensions: { code: 'QUESTIONS_UNAVAILABLE' },
+          }] } });
+          await hold.promise;
+          if (mode === 'legacy' && !recovered) {
+            if (!route.request().postDataJSON().variables.skipQuestions) {
+              return route.fulfill({ json: { data: null, errors: [{ message: 'Unavailable', path: ['refTest', 'questions'] }] } });
+            }
+            await page.waitForTimeout(300);
+          }
+          if (mode === 'missing') return route.fulfill({ json: { data: {
+            refTest: { __typename: 'RefTestNotFoundError', message: 'Unavailable' },
+          } } });
+          return route.fallback();
+        });
+      }
+      await transition(page, 'pagehide');
+      await transition(page, 'pageshow');
+      const action = dialog.getByRole('alert').getByRole('button');
+      await action.waitFor();
+      assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      waiting = true;
+      await action.press(mode === 'discard' ? 'Space' : 'Enter');
+      await action.waitFor({ state: 'detached' });
+      const inside = () => dialog.evaluate(el => el.contains(document.activeElement));
+      assert.ok(await inside());
+      await page.waitForTimeout(550);
+      assert.ok(await inside());
+      if (mode === 'missing') {
+        hold.resolve();
+        await page.waitForURL('**/ref-tests');
+        await page.waitForFunction(() => document.activeElement?.matches('h1'));
+      } else {
+        await page.keyboard.press('Shift+Tab');
+        assert.ok(await inside());
+        const focused = await page.evaluateHandle(() => document.activeElement);
+        hold.resolve();
+        if (mode === 'legacy') await action.waitFor();
+        await page.waitForTimeout(650);
+        assert.ok(await focused.evaluate(el => el === document.activeElement));
+        recovered = true;
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'detached' });
+        assert.ok(await opener.evaluate(el => el === document.activeElement));
+      }
+      assert.equal(state.writes, 0);
+    });
+  }
+}

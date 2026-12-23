@@ -421,6 +421,7 @@
         "success": "Deelnemersgegevens succesvol bijgewerkt",
         "error": "Kan deelnemergegevens niet bijwerken"
       },
+      "edit_ready": "De instellingen kunnen worden gecontroleerd.",
       "review_edit": "De gegevens zijn gewijzigd. Controleer je wijzigingen voor je opslaat.",
       "discard_edits": "Wijzigingen verwerpen en opnieuw laden",
       "edit_configuration": {

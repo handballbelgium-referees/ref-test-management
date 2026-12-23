@@ -14,7 +14,7 @@
     >
       <!-- Header -->
       <div class="px-6 py-4 border-b border-neutral-200">
-        <h2 id="dialog-title" class="text-xl font-bold text-neutral-900">
+        <h2 id="dialog-title" class="[overflow-wrap:anywhere] text-xl font-bold text-neutral-900">
           {{ 'ref_tests.detail.edit_configuration.title' | translate }}
         </h2>
         <p class="text-sm text-neutral-600 mt-1">
@@ -27,16 +27,23 @@
 
       <!-- Form Content -->
       <div class="px-6 py-6 overflow-y-auto flex-1 scrollbar-hide">
+        <span class="sr-only" role="status" aria-atomic="true">
+          @if (!failed() && refreshing()) {
+            {{ 'common.refreshing' | translate }}
+          } @else if (ready()) {
+            {{ 'ref_tests.detail.edit_ready' | translate }}
+          }
+        </span>
         @if (failed()) {
           <p role="alert" class="mb-4">
             {{ 'ref_tests.detail.edit_participant.refresh_failed' | translate }}
-            <button type="button" class="underline" (click)="retry.emit()">{{ 'common.retry' | translate }}</button>
+            <button type="button" class="underline" (click)="dismiss.focus(); retry.emit()">{{ 'common.retry' | translate }}</button>
           </p>
         } @else if (edit.conflict() || !allowed()) {
           <p role="alert" class="mb-4">
             {{ 'ref_tests.detail.review_edit' | translate }}
             @if (allowed()) {
-              <button type="button" class="underline" [disabled]="refreshing()" (click)="edit.reload()">
+              <button type="button" class="underline" [disabled]="refreshing()" (click)="dismiss.focus(); edit.reload()">
                 {{ 'ref_tests.detail.discard_edits' | translate }}
               </button>
             }
@@ -158,6 +165,7 @@
       <div class="px-6 py-4 border-t border-neutral-200 flex gap-3 justify-end">
         <button
           type="button"
+          #dismiss
           (click)="cancel.emit()"
           class="px-4 py-2 text-sm font-medium text-neutral-700 bg-white border border-neutral-300 rounded-lg hover:bg-neutral-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-neutral-500"
           [disabled]="loading()"

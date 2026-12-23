@@ -421,6 +421,7 @@
         "success": "Participant details updated successfully",
         "error": "Failed to update participant details"
       },
+      "edit_ready": "Settings ready for review.",
       "review_edit": "This record changed. Review your edits before saving.",
       "discard_edits": "Discard edits and reload",
       "edit_configuration": {

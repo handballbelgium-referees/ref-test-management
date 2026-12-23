@@ -421,6 +421,7 @@
         "success": "Teilnehmerdaten erfolgreich aktualisiert",
         "error": "Teilnehmerdaten konnten nicht aktualisiert werden"
       },
+      "edit_ready": "Die Einstellungen können überprüft werden.",
       "review_edit": "Die Daten haben sich geändert. Prüfen Sie Ihre Änderungen vor dem Speichern.",
       "discard_edits": "Änderungen verwerfen und neu laden",
       "edit_configuration": {
