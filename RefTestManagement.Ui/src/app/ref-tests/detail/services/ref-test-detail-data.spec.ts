@@ -48,6 +48,7 @@ it('requires an explicit, current participant snapshot without requiring optiona
     lastName: 'User', name: 'Test User', email: 'test@example.invalid', invitationSent: false,
     isAnonymized: false, rejectionReason: null };
   expect(completeParticipant(active, 'one')).toBe(true);
+  expect(completeParticipant({ ...active, status: 'UNKNOWN' } as unknown as typeof record, 'one')).toBe(false);
   expect(completeParticipant(active, 'two')).toBe(false);
   for (const key of ['editRevision', 'status', 'firstName', 'lastName', 'name', 'email', 'invitationSent', 'isAnonymized']) {
     for (const value of [undefined, null]) {

@@ -174,8 +174,8 @@ export class RefTestDetailData {
                 if (dataState === 'partial') return { loading, error, incomplete: true, data: undefined };
                 const record = data?.refTest;
                 if (editing && record?.__typename === 'RefTest' &&
-                    (record.id !== id || (!this._cacheUpdater.retirement.completeRedaction(record) &&
-                     (!completeParticipant(record, id) || !completeEdit(record, skipQuestions))))) {
+                    (record.id !== id || !completeEdit(record, skipQuestions) ||
+                     (!this._cacheUpdater.retirement.completeRedaction(record) && !completeParticipant(record, id)))) {
                   return { loading, error, incomplete: true, data: undefined };
                 }
                 if (!loading && !error && id === this._refTestId()) {

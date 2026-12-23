@@ -14,7 +14,7 @@ afterEach(() => {
 it('offers a replacement only after changing a previously invited address', () => {
   const ready = signal(true);
   const current = signal({
-    id: 'test', firstName: 'Test', lastName: 'Fixture',
+    id: 'test', editRevision: '1', firstName: 'Test', lastName: 'Fixture',
     status: 'PENDING', email: 'old@example.invalid', invitationSent: true,
   });
   TestBed.configureTestingModule({ providers: [provideTranslateService(), {
@@ -58,7 +58,12 @@ it('offers a replacement only after changing a previously invited address', () =
   fixture.detectChanges();
   expect(root.querySelector('input[type=checkbox]')).toBeNull();
   expect(email.value).toBe('new@example.invalid');
-  current.set({ ...current(), firstName: 'Changed' });
+  current.set({ ...current(), editRevision: '2' });
+  fixture.componentInstance['onConfirm']();
+  fixture.detectChanges();
+  expect(root.textContent).toContain('edit_participant.conflict');
+  expect(emit).toHaveBeenCalledTimes(1);
+  current.set({ ...current(), editRevision: '1', firstName: 'Changed' });
   fixture.detectChanges();
   fixture.componentInstance['onConfirm']();
   expect(emit).toHaveBeenCalledTimes(1);

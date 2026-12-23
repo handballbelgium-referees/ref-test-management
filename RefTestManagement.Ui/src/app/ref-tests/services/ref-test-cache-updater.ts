@@ -26,7 +26,8 @@ export function completeParticipant(record: ParticipantSnapshot, id: string): bo
     typeof record.editRevision === 'string' && !!record.editRevision.trim() &&
     typeof record.firstName === 'string' && typeof record.lastName === 'string' &&
     typeof record.email === 'string' && typeof record.name === 'string' &&
-    typeof record.invitationSent === 'boolean' && !!record.status;
+    typeof record.invitationSent === 'boolean' &&
+    ['PENDING', 'PENDING_APPROVAL', 'REJECTED', 'EXPIRED', 'IN_PROGRESS', 'COMPLETED'].includes(record.status);
 }
 
 type RefTestSubscriptionEvent = {

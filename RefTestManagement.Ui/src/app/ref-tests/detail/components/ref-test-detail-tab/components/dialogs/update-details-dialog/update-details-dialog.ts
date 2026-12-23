@@ -72,9 +72,11 @@ export class UpdateDetailsDialog {
   });
   protected readonly detail = inject(RefTestDetailData);
   private original?: IParticipantData;
+  private readonly originalRevision = signal<string | undefined>(undefined);
   protected readonly conflict = signal(false);
   protected readonly canSave = computed(() => {
     return this.show() && this.detail.participantReady() &&
+      this.originalRevision() === this.detail.refTestData()?.editRevision &&
       this.initialData()?.id === this.detail.refTestData()?.id && this.participantForm().valid() && !this.loading() && !this.detail.refreshing() &&
       !this.detail.refreshFailed() && !this.conflict();
   });
@@ -83,6 +85,7 @@ export class UpdateDetailsDialog {
     effect(() => {
       if (!this.show()) {
         this.original = undefined;
+        this.originalRevision.set(undefined);
         return;
       }
       const record = this.detail.refTestData();
@@ -95,9 +98,11 @@ export class UpdateDetailsDialog {
       // The dialog operation holds its opening snapshot. Compare live values with
       // the edit baseline, and never replace dirty controls on background reads.
       if (before && untracked(() => this.participantForm().dirty())) {
-        this.conflict.set(firstName !== before.firstName || lastName !== before.lastName || email !== before.email);
+        this.conflict.set(this.originalRevision() !== record.editRevision ||
+          firstName !== before.firstName || lastName !== before.lastName || email !== before.email);
         return;
       }
+      this.originalRevision.set(record.editRevision);
       this.original = { id, firstName, lastName, email };
       this.conflict.set(false);
       this.resend.set(false);
