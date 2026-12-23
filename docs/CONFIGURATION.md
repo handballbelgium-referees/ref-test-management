@@ -395,6 +395,12 @@ Cancelling recovery, signing out, changing accounts or being denied access clear
 The destination identifies a page only. The current account still needs permission to open it.
 Recovery never submits a draft.
 
+Deploy the UI and API together. Copy unsaved work before reloading an older tab.
+A temporary question lookup failure can leave an authorized settings draft open with Save
+disabled. Retry loads the current record so the organizer can review changes before saving.
+Confirmed removal or anonymization closes the editor. If a rollback is needed, restore the
+matching UI and API and verify the deployed versions before resuming edits.
+
 ### EmailConfiguration
 
 | Key                     | Description                                  | Required | Default |
