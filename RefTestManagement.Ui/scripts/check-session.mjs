@@ -1471,13 +1471,28 @@ test('a warm list cannot supply missing retirement evidence', async t => {
   await duration.fill('40');
   state.redacted = true;
   state.partialList = true;
-  state.omit = 'editRevision';
+  // A missing edit revision is not missing retirement evidence. Omit a mask field.
+  state.omit = 'rejectionReason';
   await transition(page, 'pagehide');
   await transition(page, 'pageshow');
   await dialog.getByRole('alert').getByRole('button').waitFor();
   await page.waitForLoadState('networkidle');
   assert.equal(await duration.inputValue(), '40');
   assert.ok(await save.isDisabled());
+  assert.equal(state.writes, 0);
+});
+
+test('T83 a complete mask beats an incomplete list during configuration', async t => {
+  const { page, state, dialog } = await openEditor(t, true);
+  await dialog.locator('#maxTimeInMinutes').fill('40');
+  state.redacted = true;
+  state.partialList = true;
+  state.omit = 'editRevision';
+  await transition(page, 'pagehide');
+  await transition(page, 'pageshow');
+  await page.waitForURL('**/ref-tests');
+  assert.equal(await dialog.count(), 0);
+  assert.doesNotMatch(await page.locator('body').ariaSnapshot(), /Synthetic Record/);
   assert.equal(state.writes, 0);
 });
 
@@ -2438,3 +2453,76 @@ for (const outcome of ['new revision', 'other organizer', 'lost grant']) {
     assert.equal(state.writes, 0);
   });
 }
+
+for (const listFirst of [true, false]) {
+  test('T75-01/03/04 incomplete participant read, list first: ' + listFirst, async t => {
+    const { page, state } = await open(t, '/ref-tests/' + id + '/details');
+    await page.locator('app-cookie-banner button').first().click();
+    await page.locator('app-details-card button').first().click();
+    const dialog = page.getByRole('dialog');
+    const field = dialog.locator('#participantFirstName');
+    const save = dialog.locator('button').last();
+    await field.fill('DraftMarker');
+    await save.click({ trial: true });
+    const gate = Promise.withResolvers();
+    t.after(() => gate.resolve());
+    const held = listFirst ? 'GetRefTestById' : 'GetRefTests';
+    const first = listFirst ? 'GetRefTests' : 'GetRefTestById';
+    await page.route('**/graphql', async route => {
+      if (route.request().postDataJSON().operationName === held) await gate.promise;
+      return route.fallback();
+    });
+    state.omit = 'isAnonymized';
+    const settled = op => page.waitForResponse(r => r.url().endsWith('/graphql') &&
+      r.request().postDataJSON().operationName === op);
+    const early = settled(first);
+    const late = settled(held);
+    await transition(page, 'pagehide');
+    await transition(page, 'pageshow');
+    await (await early).finished();
+    if (listFirst) gate.resolve();
+    const retry = dialog.getByRole('button', { name: 'Retry' });
+    await retry.waitFor();
+    for (const delay of [600, 900]) {
+      await page.clock.runFor(delay);
+      assert.ok(await save.isDisabled());
+      await field.press('Enter');
+      await save.evaluate(button => {
+        button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        button.form?.requestSubmit();
+      });
+      assert.equal(state.writes, 0);
+    }
+    gate.resolve();
+    await (await late).finished();
+    await page.waitForLoadState('networkidle');
+    assert.equal(await dialog.getByRole('alert').count(), 1);
+    assert.equal(await field.inputValue(), 'DraftMarker');
+    assert.ok(await save.isDisabled());
+    assert.equal(state.writes, 0);
+  });
+}
+
+test('T75-07 permission loss leaves read-only details and isolates the next record', async t => {
+  const { page, state } = await open(t, '/ref-tests/' + id + '/details');
+  await page.locator('app-cookie-banner button').first().click();
+  await page.locator('app-details-card button').first().click();
+  await page.locator('#participantFirstName').fill('DraftMarker');
+  await transition(page, 'pagehide');
+  state.grants = [list, detail];
+  await transition(page, 'pageshow');
+  await page.locator('#participantFirstName').waitFor({ state: 'detached' });
+  await page.locator('app-details-card').getByText(/Synthetic Record/).waitFor();
+  assert.equal(await page.locator('app-details-card button').count(), 0);
+  const nextId = Buffer.concat([Buffer.from('RefTest:'), Buffer.alloc(16, 125)]).toString('base64url');
+  state.changes = { id: nextId, firstName: 'Second', name: 'Second Record' };
+  const nextRead = page.waitForRequest(r => r.url().endsWith('/graphql') &&
+    r.postDataJSON().operationName === 'GetRefTestById' && r.postDataJSON().variables.id === nextId);
+  await page.goto('https://fixture.invalid/ref-tests/' + nextId + '/details');
+  await nextRead;
+  await page.locator('app-details-card').getByText(/Second Record/).waitFor();
+  assert.equal(await page.locator('app-details-card button').count(), 0);
+  assert.doesNotMatch(await page.locator('body').ariaSnapshot(), /DraftMarker|Synthetic Record/);
+  assert.equal(state.writes, 0);
+});
