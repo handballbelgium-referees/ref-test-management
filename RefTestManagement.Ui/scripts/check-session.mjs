@@ -1636,3 +1636,55 @@ for (const config of [true, false]) {
     });
   }
 }
+
+for (const config of [true, false]) {
+  for (const reject of [false, true]) {
+    test('late save preserves reopened ' + (config ? 'configuration' : 'notifications') +
+      (reject ? ' after error' : ' after success'), async t => {
+      const { page, state, dialog, save, opener } = await openEditor(t, config);
+      const duration = dialog.locator('#maxTimeInMinutes');
+      if (config) await duration.fill('40');
+      else await dialog.locator('#sendResultsAutomatically').check();
+      const hold = Promise.withResolvers();
+      t.after(() => hold.resolve());
+      let writes = 0;
+      await page.route('**/graphql', async route => {
+        if (route.request().postDataJSON().query.startsWith('mutation')) {
+          writes++;
+          await hold.promise;
+        }
+        return route.fallback();
+      });
+      await Promise.all([page.waitForRequest(r => r.postData()?.includes('mutation')), save.click()]);
+      if (reject) await page.keyboard.press('Escape');
+      else await page.mouse.click(5, 5);
+      await dialog.waitFor({ state: 'detached' });
+      await opener.click();
+      await dialog.waitFor();
+      await page.waitForTimeout(300);
+      const invitations = dialog.locator('#sendInvitationsAutomatically');
+      if (config) await duration.fill('46');
+      else await invitations.check();
+      assert.ok(await save.isDisabled());
+      await save.dispatchEvent('click');
+      assert.equal(writes, 1);
+      state.reject = reject;
+      if (!reject) state.changes = config ? { maxTimeInMinutes: 40 } : { sendResultsAutomatically: true };
+      const before = state.details;
+      hold.resolve();
+      await page.waitForLoadState('networkidle');
+      await page.waitForTimeout(600);
+      assert.ok(await dialog.isVisible());
+      assert.ok(state.details > before);
+      assert.ok(config ? await duration.inputValue() === '46' : await invitations.isChecked());
+      assert.equal(writes, 1);
+      if (config && !reject) {
+        assert.ok(await save.isDisabled());
+        await dialog.getByRole('alert').waitFor();
+      } else {
+        await save.click({ trial: true });
+        if (!reject) assert.ok(await dialog.locator('#sendResultsAutomatically').isChecked());
+      }
+    });
+  }
+}

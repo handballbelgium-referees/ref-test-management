@@ -124,7 +124,12 @@ export class RefTestDetailData {
   /* ------------------------------------------------------------------------ */
 
   readonly editing = signal(false);
-  readonly editorReady = signal(false);
+  private readonly readReady = signal(false);
+  private readonly pendingEdit = signal<{ id: string; loading: Signal<boolean> } | undefined>(undefined);
+  readonly editorReady = computed(() => {
+    const pending = this.pendingEdit();
+    return this.readReady() && !(pending?.id === this.refTestId() && pending.loading());
+  });
   private readonly editingChanges = toObservable(this.editing);
   private readonly banner = inject(Banner);
   private readonly translate = inject(TranslateService);
@@ -140,7 +145,7 @@ export class RefTestDetailData {
 
         return this.editingChanges.pipe(
           switchMap(editing => {
-            this.editorReady.set(false);
+            this.readReady.set(false);
             const skipQuestions = !this._permissions.hasPermission(Permissions.RefTests.ViewDetailQuestions);
             const ref = this._getRefTestByIdGQL.watch({
               // A list response must never pair its fields with another read's edit revision.
@@ -191,7 +196,7 @@ export class RefTestDetailData {
                   return of(result);
                 }
                 if (failure === 'temporary' && !partial) return of(retry);
-                this.editorReady.set(false);
+                this.readReady.set(false);
                 this.verifyingAccess.set(true);
                 return this._getRefTestByIdGQL.fetch({
                   variables: { id, skipQuestions: true },
@@ -213,7 +218,7 @@ export class RefTestDetailData {
                 );
               }),
               tap(({ loading, data, error }) => {
-                this.editorReady.set(editing && !loading && !error && data?.refTest?.__typename === 'RefTest');
+                this.readReady.set(editing && !loading && !error && data?.refTest?.__typename === 'RefTest');
                 if (loading) return;
                 if (error && !data) this.banner.error(this.translate.instant('ref_tests.list.query_error'));
                 if (data?.refTest?.__typename === 'RefTest' && deliveryOutstanding(data.refTest.delivery)) {
@@ -272,6 +277,7 @@ export class RefTestDetailData {
   }
 
   refresh(): void {
+    this.readReady.set(false);
     void this._queryRef?.refetch().catch(error =>
       this._errorReporter.report('ref-test-detail.resume', error));
   }
@@ -405,7 +411,7 @@ export class RefTestDetailData {
     destroyRef: DestroyRef,
     callbacks: MutationCallbacks<void> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
-    return runMutation(
+    const result = runMutation(
       this._updateRefTestConfigurationGQL.mutate({
         fetchPolicy: 'no-cache', refetchQueries: ['GetRefTests'], variables: { input },
       }),
@@ -415,6 +421,8 @@ export class RefTestDetailData {
         if (!r.data?.updateRefTestConfiguration?.refTest) throw new Error('updateRefTestConfiguration failed');
       },
     );
+    this.pendingEdit.set({ id: String(input.id), loading: result.loading });
+    return result;
   }
 
   updateRefTestNotificationSettings(
@@ -422,7 +430,7 @@ export class RefTestDetailData {
     destroyRef: DestroyRef,
     callbacks: MutationCallbacks<void> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
-    return runMutation(
+    const result = runMutation(
       this._updateRefTestNotificationSettingsGQL.mutate({
         fetchPolicy: 'no-cache', refetchQueries: ['GetRefTests'], variables: { input },
       }),
@@ -432,6 +440,8 @@ export class RefTestDetailData {
         if (!r.data?.updateRefTestNotificationSettings?.refTest) throw new Error('Change rejected');
       },
     );
+    this.pendingEdit.set({ id: String(input.id), loading: result.loading });
+    return result;
   }
 
   extendRefTestTime(

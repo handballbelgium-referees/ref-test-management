@@ -207,16 +207,22 @@ export class RefTestDetailOperationManager {
   readonly updateRefTestConfigurationDialog = createDialogOperation<
     UpdateRefTestConfigurationInput,
     RefTest
-  >((_, updatedData, bannerManager) =>
+  >((_, updatedData, bannerManager, isCurrent) =>
     this._detailDataService.updateRefTestConfiguration(updatedData, this._destroyRef, {
       onSuccess: () => {
+        if (this._destroyRef.destroyed || updatedData.id !== this._detailDataService.refTestId()) return;
+        if (!isCurrent()) {
+          this._detailDataService.refresh();
+          return;
+        }
         this._bannerService.success(
           this._translateService.instant('ref_tests.detail.edit_configuration.success'),
         );
       },
       onError: error => {
+        if (this._destroyRef.destroyed || updatedData.id !== this._detailDataService.refTestId()) return;
         this._detailDataService.refresh();
-        bannerManager?.error(this.editError(error, 'ref_tests.detail.edit_configuration.error'));
+        if (isCurrent()) bannerManager?.error(this.editError(error, 'ref_tests.detail.edit_configuration.error'));
       },
     }),
     this.activeIds,
@@ -225,16 +231,22 @@ export class RefTestDetailOperationManager {
   readonly updateRefTestNotificationSettingsDialog = createDialogOperation<
     UpdateRefTestNotificationSettingsInput,
     RefTest
-  >((_, updatedData, bannerManager) =>
+  >((_, updatedData, bannerManager, isCurrent) =>
     this._detailDataService.updateRefTestNotificationSettings(updatedData, this._destroyRef, {
       onSuccess: () => {
+        if (this._destroyRef.destroyed || updatedData.id !== this._detailDataService.refTestId()) return;
+        if (!isCurrent()) {
+          this._detailDataService.refresh();
+          return;
+        }
         this._bannerService.success(
           this._translateService.instant('ref_tests.detail.edit_notification_settings.success'),
         );
       },
       onError: error => {
+        if (this._destroyRef.destroyed || updatedData.id !== this._detailDataService.refTestId()) return;
         this._detailDataService.refresh();
-        bannerManager?.error(this.editError(error, 'ref_tests.detail.edit_notification_settings.error'));
+        if (isCurrent()) bannerManager?.error(this.editError(error, 'ref_tests.detail.edit_notification_settings.error'));
       },
     }),
     this.activeIds,
