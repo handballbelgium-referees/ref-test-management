@@ -1279,9 +1279,12 @@ test('returning to the same spelling cannot reuse an obsolete title check', asyn
   assert.deepEqual(state.lastInput.title, { id: 'current' });
 });
 
-for (const late of ['success', 'failure']) {
-  test('refocus during interrupted title page two ignores late ' + late, { timeout: 22000 }, async t => {
-    const { page, state } = await open(t, '/ref-tests/create');
+const interruptedSearches = ['success', 'failure'].flatMap(late =>
+  ['refocus', 'creation', 'configuration'].map(variant => ({ late, variant })));
+for (const { late, variant } of interruptedSearches) {
+  test('refocus during interrupted title page two ignores late ' + late + ' ' + variant, { timeout: 22000 }, async t => {
+    const { page, state } = variant === 'configuration' ? await openEditor(t, true)
+      : await open(t, '/ref-tests/create');
     const field = page.locator('#title-autocomplete-input');
     const cursors = [];
     let exact = 0;
@@ -1329,7 +1332,9 @@ for (const late of ['success', 'failure']) {
     await transition(page, 'pagehide');
     await transition(page, 'pageshow');
     await field.focus();
+    if (variant !== 'refocus') await field.fill('Training ');
     await refreshing.promise;
+    if (variant !== 'refocus') await field.fill(' Training ');
     assert.equal(await options.count(), 0);
     await field.blur();
     await field.focus();
@@ -1560,8 +1565,10 @@ for (const creating of [true, false]) {
         await field.press('Enter');
         await page.waitForTimeout(400);
         assert.equal(state.writes, 0);
-        await save.click();
-        await page.waitForLoadState('networkidle');
+        await Promise.all([
+          page.waitForResponse(response => response.request().postData()?.includes('mutation')),
+          save.click(),
+        ]);
         assert.deepEqual(state.lastInput.title, { id: 'Test B' });
         assert.equal(state.writes, 1);
       }

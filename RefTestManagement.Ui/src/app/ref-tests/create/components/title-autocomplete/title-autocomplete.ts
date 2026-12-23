@@ -312,6 +312,15 @@ export class TitleAutocomplete {
   protected onSearchInput(event: Event): void {
     clearTimeout(this.blurTimer);
     const value = (event.target as HTMLInputElement).value;
+    const term = value.trim();
+    // Equivalent spelling must not restart the debounce, downgrade a fresh
+    // request to cache-first or clear the explicit Retry after a failure.
+    if (term && term === this.searchTerm().trim() &&
+        (this.freshTerm === term || (this.paused && this.pendingSearch))) {
+      this.searchTerm.set(value);
+      this._pendingBlur.set(false);
+      return;
+    }
     this.searchTerm.set(value);
     const selection = this.selectedTitle();
     if (selection && selection.name !== value) {

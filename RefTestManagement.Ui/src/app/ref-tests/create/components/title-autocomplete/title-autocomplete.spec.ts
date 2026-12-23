@@ -231,7 +231,8 @@ describe('TitleAutocomplete', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it.each([0, 299, 'before timer', 300, 301])('keeps one fresh first page on focus at %s', async timing => {
+  it.each([0, 299, 'before timer', 300, 301].flatMap(timing => [false, true].map(edit => ({ timing, edit }))))(
+    'keeps one fresh first page on focus at $timing with equivalent edit $edit', async ({ timing, edit }) => {
     vi.useFakeTimers();
     try {
       const fixture = TestBed.createComponent(TitleAutocomplete);
@@ -249,10 +250,14 @@ describe('TitleAutocomplete', () => {
       expect(fetchMore).toHaveBeenCalledOnce();
       suspension.next(true);
       const elapsed = typeof timing === 'number' ? timing : 300;
-      if (timing === 'before timer') setTimeout(() => component['onFocus'](), 300);
+      const refocus = () => {
+        component['onFocus']();
+        if (edit) component['onSearchInput']({ target: { value: ' Training ' } } as unknown as Event);
+      };
+      if (timing === 'before timer') setTimeout(refocus, 300);
       suspension.next(false);
       await vi.advanceTimersByTimeAsync(elapsed);
-      if (timing !== 'before timer') component['onFocus']();
+      if (timing !== 'before timer') refocus();
       await vi.advanceTimersByTimeAsync(Math.max(0, 300 - elapsed));
       expect(watch).toHaveBeenCalledTimes(2);
       expect(watch).toHaveBeenLastCalledWith(expect.objectContaining({ fetchPolicy: 'network-only' }));
