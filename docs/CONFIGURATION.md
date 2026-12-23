@@ -395,6 +395,15 @@ Cancelling recovery, signing out, changing accounts or being denied access clear
 The destination identifies a page only. The current account still needs permission to open it.
 Recovery never submits a draft.
 
+All instances must share the data protection keys and operation receipt database. Keep the
+existing receipt cleanup buffer beyond the ten-minute return lifetime. Mixed application
+versions leave interrupted sign-ins at Home. Ordinary navigation remains available.
+For an isolated provider replay, supply `R81_DB_SECRET` and the loopback ports
+`R81_PG_PORT`, `R81_MYSQL_PORT` and `R81_MSSQL_PORT` of disposable servers to
+`OrganizerReturnCompletionTests`. The test creates a unique database on each configured
+server. Use a temporary password containing only ASCII letters, digits and underscores.
+SQLite always runs. Remove the disposable servers after testing.
+
 Deploy the UI and API together. Copy unsaved work before reloading an older tab.
 A temporary question lookup failure can leave an authorized settings draft open with Save
 disabled. Retry loads the current record so the organizer can review changes before saving.

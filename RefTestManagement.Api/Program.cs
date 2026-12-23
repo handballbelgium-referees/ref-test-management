@@ -31,6 +31,7 @@ var hostingProvider = HostingProviderConfiguration.Create(
 
 services.AddSecurityConfiguration(configuration);
 services.AddTaskBasedAuthorization();
+services.AddScoped<Handball.Belgium.RefTestManagement.Api.Identity.OrganizerReturnCompletion>();
 services.AddControllersWithViews();
 services.Configure<HstsOptions>(options => options.MaxAge = TimeSpan.FromDays(365));
 

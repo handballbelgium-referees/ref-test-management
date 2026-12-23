@@ -321,3 +321,34 @@ describe('Auth', () => {
     expect(get).toHaveBeenCalledTimes(1);
   });
 });
+
+it.each(['accepted', 'superseded', 'manual', 'lost', 'old server', 'denied'])(
+  'keeps sign-in independent of a %s return completion', mode => {
+    const result = new Subject<{ accepted: boolean }>();
+    const post = vi.fn(() => result);
+    const get = vi.fn((url: string) => url.endsWith('/IsAuthenticated') ? of(true) : of({
+      user: { sub: 'one', name: 'Organizer' },
+      permissions: mode === 'denied' ? [] : ['ref-tests:view-list'],
+      returnReference: mode === 'old server' ? undefined : 'next',
+      sameOrganizer: true,
+    }));
+    TestBed.configureTestingModule({ providers: [Auth, { provide: HttpClient, useValue: { get, post } }] });
+    const recovery = TestBed.inject(RecoveryDestination);
+    const original = window.location.href;
+    try {
+      const landing = recovery.prepareReturn(window, '/ref-tests', 'issued');
+      window.history.replaceState(null, '', landing);
+      const auth = TestBed.inject(Auth);
+      if (mode === 'superseded') recovery.prepareReturn(window, '/audit-logs', 'newer');
+      if (mode === 'manual') window.history.replaceState(null, '', '/');
+      if (mode === 'lost') result.error(new TypeError());
+      else result.next({ accepted: true });
+      expect(auth.isAuthenticated()).toBe(true);
+      expect(post).toHaveBeenCalledTimes(['denied', 'old server'].includes(mode) ? 0 : 1);
+      expect(recovery.destination()?.toString()).toBe(mode === 'accepted' ? '/ref-tests' : undefined);
+    } finally {
+      recovery.cancelReturn(window);
+      window.history.replaceState(null, '', original);
+      TestBed.resetTestingModule();
+    }
+  });

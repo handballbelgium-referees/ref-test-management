@@ -33,7 +33,7 @@ public static class SecurityStartup
     {
         var action = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
         if (action?.ControllerTypeInfo.AsType() != typeof(AccountController) ||
-            action.MethodInfo.Name != nameof(AccountController.GetSession))
+            action.MethodInfo.Name is not (nameof(AccountController.GetSession) or nameof(AccountController.CompleteReturn)))
             return fallback(context);
 
         context.Response.StatusCode = status;

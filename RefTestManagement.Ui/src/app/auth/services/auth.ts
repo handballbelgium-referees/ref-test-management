@@ -5,7 +5,8 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import {
   catchError, EMPTY, exhaustMap, fromEvent, map, merge, of, shareReplay, startWith, Subject, switchMap, take, tap, timeout, timer,
 } from 'rxjs';
-import { OrganizerSession } from './organizer-session';
+import { Permissions } from '../models/permissions';
+import { grantsAccess, OrganizerSession } from './organizer-session';
 import { User } from '../models/user';
 import { RecoveryDestination } from './recovery-destination';
 
@@ -60,13 +61,10 @@ export class Auth {
   }
 
   private snapshot() {
-    const returning = this.returning;
-    this.returning = undefined;
-    const options = returning ? { headers: { 'X-Organizer-Return': returning.evidence } } : {};
-    return this.http.get<{ user: User; permissions: string[]; continuity?: string; sameOrganizer?: boolean }>(
-      '/Account/Session', options,
+    return this.http.get<{ user: User; permissions: string[]; returnReference?: string }>(
+      '/Account/Session',
     ).pipe(
-      map(({ user, permissions, continuity, sameOrganizer }): AuthenticationState => {
+      map(({ user, permissions, returnReference }): AuthenticationState => {
         if (typeof user?.sub !== 'string' || !user.sub.trim() || typeof user.name !== 'string' ||
             !Array.isArray(permissions) || !permissions.every(value => typeof value === 'string')) {
           throw new Error('Invalid account response');
@@ -75,15 +73,41 @@ export class Auth {
           this.changedOwner = true;
           this.recovery.clear();
         }
-        this.continuity = typeof continuity === 'string' ? continuity : undefined;
-        if (returning && sameOrganizer === true && this.document.location.pathname === '/') {
-          // Home resumes through the normal route guards using this fresh snapshot.
-          this.recovery.remember(returning.path);
-        }
+        this.continuity = typeof returnReference === 'string' ? returnReference : undefined;
         this.session.update(user.sub, permissions);
         this.subject = user.sub;
         return { status: 'authenticated', user, permissions };
       }),
+    );
+  }
+
+  private completeReturn(state: AuthenticationState) {
+    const returning = this.returning;
+    this.returning = undefined;
+    if (state.status !== 'authenticated' || !returning || !this.continuity ||
+        !returning.current()) return of(state);
+    const required = {
+      audit: [Permissions.AuditLogs.View],
+      list: [Permissions.RefTests.ViewList],
+      create: [Permissions.RefTests.Create],
+      details: [Permissions.RefTests.ViewDetail],
+      questions: [Permissions.RefTests.ViewDetail, Permissions.RefTests.ViewDetailQuestions],
+    }[returning.target];
+    if (!required.every(permission => grantsAccess(state.permissions, permission))) return of(state);
+    const reference = this.continuity;
+    // A lost completion ends on Home, without failing ordinary sign-in.
+    return this.http.post<{ accepted: boolean }>('/Account/CompleteReturn', null, {
+      headers: { 'X-Organizer-Return': returning.evidence, 'X-Organizer-Target': returning.target },
+    }).pipe(
+      timeout(3000),
+      map(result => {
+        if (result?.accepted === true && returning.current() &&
+            this.subject === state.user.sub && this.continuity === reference && !this.suspended) {
+          this.recovery.remember(returning.path);
+        }
+        return state;
+      }),
+      catchError(() => of(state)),
     );
   }
 
@@ -122,6 +146,7 @@ export class Auth {
           return value ? this.snapshot() : of<AuthenticationState>({ status: 'unauthenticated' });
         }),
         timeout(checkBudget),
+        switchMap(state => this.completeReturn(state)),
       )),
       take(1),
       switchMap(initial => initial.status !== 'authenticated' ? of(initial) :

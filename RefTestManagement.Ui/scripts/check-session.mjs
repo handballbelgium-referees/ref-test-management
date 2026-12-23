@@ -61,12 +61,22 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
     if (url.origin !== 'https://fixture.invalid') return route.abort();
     if (req.isNavigationRequest()) return route.fulfill({ path: join(root, 'index.html') });
     if (url.pathname === '/Account/IsAuthenticated') return route.fulfill({ json: true });
+    if (url.pathname === '/Account/CompleteReturn') {
+      assert.equal(req.method(), 'POST');
+      const reference = req.headers()['x-organizer-return'];
+      const target = req.headers()['x-organizer-target'];
+      const claims = state.claims ??= new Set();
+      const allowed = state.grants.includes(detail) && (target !== 'questions' || state.grants.includes(questions));
+      const accepted = reference === state.subject + '-fixture' && allowed && !claims.has(reference);
+      if (accepted) claims.add(reference);
+      if (state.loseClaim) return route.abort();
+      return route.fulfill({ json: { accepted } });
+    }
     if (url.pathname === '/Account/Session') {
       state.checks++;
       const user = { name: state.subject, sub: state.subject };
-      const continuity = state.subject === 'AlphaOrganizer' ? 'first-fixture' : 'second-fixture';
       const response = { status: state.status, json: state.malformed ? { user } : {
-        user, permissions: [...state.grants], continuity, sameOrganizer: req.headers()['x-organizer-return'] === continuity,
+        user, permissions: [...state.grants], returnReference: state.legacy ? undefined : state.subject + '-fixture',
       } };
       const held = state.hold;
       if (held) {
@@ -2081,30 +2091,38 @@ for (const config of [true, false]) {
   }
 }
 
-for (const mode of ['same', 'changed', 'reduced', 'missing', 'cancel', 'replay']) {
+async function pendingReturn(t, path) {
+  const { page, state } = await open(t, path, 'en', { publish: true });
+  const signIn = Promise.withResolvers();
+  await page.route('**/Account/Login*', async route => {
+    signIn.resolve(new URL(route.request().url()).searchParams.get('returnUrl'));
+    await route.fulfill({ contentType: 'text/html', body: '<main>Sign in</main>' });
+  });
+  await interrupt(page, state, 503);
+  state.status = 401;
+  await page.locator('main [role=alert] button').first().click();
+  const landing = await signIn.promise;
+  await page.waitForURL('**/Account/Login*');
+  assert.equal(new URL(landing, page.url()).pathname, '/');
+  state.status = 200;
+  return { page, state, landing };
+}
+
+for (const mode of ['same', 'changed', 'reduced', 'missing', 'cancel', 'replay', 'lost claim', 'old server']) {
   test('full sign-in recovery returns once for the original organizer ' + mode, { timeout: 24000 }, async t => {
     const path = '/ref-tests/' + id + '/details';
-    const { page, state } = await open(t, path, 'en', { publish: true });
-    const signIn = Promise.withResolvers();
-    await page.route('**/Account/Login*', async route => {
-      signIn.resolve(new URL(route.request().url()).searchParams.get('returnUrl'));
-      await route.fulfill({ contentType: 'text/html', body: '<main>Sign in</main>' });
-    });
-    await interrupt(page, state, 503);
-    state.status = 401;
-    await page.locator('main [role=alert] button').first().click();
-    const landing = await signIn.promise;
-    await page.waitForURL('**/Account/Login*');
-    assert.equal(new URL(landing, page.url()).pathname, '/');
-    state.status = 200;
+    const { page, state, landing } = await pendingReturn(t, path);
     if (mode === 'changed') state.subject = 'BetaViewer';
     if (mode === 'reduced') state.grants = [list];
+    if (mode === 'lost claim') state.loseClaim = true;
+    if (mode === 'old server') state.legacy = true;
     if (mode === 'missing') await page.evaluate(() => sessionStorage.clear());
     const before = state.details;
     const target = new URL(landing, page.url()).href;
     await page.goto(mode === 'cancel' ? new URL('/', page.url()).href : target);
     if (mode === 'same' || mode === 'replay') {
       await page.waitForURL('**' + path);
+      await page.locator('app-ref-test-detail').getByText('Synthetic Record', { exact: false }).first().waitFor();
       await page.waitForLoadState('networkidle');
       assert.equal(state.details, before + 1);
     }
@@ -2661,5 +2679,43 @@ for (const retire of [true, false]) {
     assert.equal(state.details, before);
     assert.equal(writes, 1);
     assert.doesNotMatch(await page.locator('body').innerText(), /Synthetic Record|Choose 1 to 200/);
+  });
+}
+
+for (const order of ['original', 'copy', 'simultaneous']) {
+  test('T85 one return across windows ' + order, { timeout: 45000 }, async t => {
+    const path = '/ref-tests/' + id + '/questions';
+    const original = await pendingReturn(t, path);
+    const copy = await open(t);
+    const stored = await original.page.evaluate(() => sessionStorage.getItem('organizer-return'));
+    assert.ok(stored);
+    await copy.page.evaluate(value => sessionStorage.setItem('organizer-return', value), stored);
+    const claims = new Set();
+    original.state.claims = copy.state.claims = claims;
+    const before = original.state.details + copy.state.details;
+    const target = new URL(original.landing, original.page.url()).href;
+    const settle = async ({ page }) => {
+      // Home mounts while the claim is still pending. Wait for the settled winner
+      // or the authenticated Home controls before counting destinations and reads.
+      const [response] = await Promise.all([
+        page.waitForResponse('**/Account/CompleteReturn'),
+        page.goto(target),
+      ]);
+      if ((await response.json()).accepted) {
+        await page.waitForURL('**' + path);
+        await page.locator('app-ref-test-detail').getByText('Synthetic Record', { exact: false }).first().waitFor();
+      } else {
+        await page.locator('app-home a[href="/ref-tests/create"]').waitFor();
+      }
+      await page.waitForLoadState('networkidle');
+    };
+    const tabs = order === 'copy' ? [copy, original] : [original, copy];
+    if (order === 'simultaneous') await Promise.all(tabs.map(settle));
+    else for (const tab of tabs) await settle(tab);
+    const paths = tabs.map(tab => new URL(tab.page.url()).pathname);
+    assert.deepEqual(order === 'simultaneous' ? paths.sort().reverse() : paths, [path, '/']);
+    assert.equal(original.state.details + copy.state.details, before + 1);
+    assert.equal(original.state.writes + copy.state.writes, 0);
+    assert.equal(claims.size, 1);
   });
 }

@@ -362,10 +362,12 @@ periodic checks. No mutation is replayed.
 
 When a retry requires a full sign-in, the browser returns to Home first. The initiating tab
 keeps one short-lived organizer path and opaque continuity reference in session storage.
-The next document consumes it before requesting a fresh session. The account must match
-and route guards must allow the destination. Missing evidence, unavailable storage or a
-different attempt leaves the user at Home. The reference expires after ten minutes and
-cannot authenticate a request or grant permissions. No participant link or draft is stored.
+The next document removes the matching local copy and requests a fresh session. An authenticated
+POST to `/Account/CompleteReturn` checks the issuing account and live permissions before inserting
+one receipt for the server-issued attempt. Only the first committed claim can resume through the
+route guards. A duplicate, failed or uncertain claim leaves the user at Home. Receipts contain
+neither identity nor destination. The reference expires after ten minutes and cannot authenticate
+a request or grant permissions. No participant link or draft is stored.
 
 PermissionsService exposes a reactive `permissions` signal (`undefined` while loading) and a `hasPermission(permission)` helper.
 

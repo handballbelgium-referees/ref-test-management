@@ -24,6 +24,7 @@ export class RecoveryDestination {
   }
 
   private readonly storageKey = 'organizer-return';
+  private generation = 0;
 
   /** No account data or draft is persisted. Only the matching sign-in may return once. */
   prepareReturn(win: Window, url: string, evidence?: string): string {
@@ -33,7 +34,7 @@ export class RecoveryDestination {
     try {
       const attempt = win.crypto.randomUUID();
       win.sessionStorage.setItem(this.storageKey, JSON.stringify({
-        attempt, path, evidence, expires: Date.now() + 600_000,
+        version: 2, attempt, path, evidence, expires: Date.now() + 600_000,
       }));
       return '/?organizerReturn=' + attempt;
     } catch {
@@ -41,7 +42,7 @@ export class RecoveryDestination {
     }
   }
 
-  takeReturn(win: Window | null): { path: string; evidence: string } | undefined {
+  takeReturn(win: Window | null) {
     if (!win) return;
     try {
       const raw = win.sessionStorage.getItem(this.storageKey);
@@ -53,10 +54,19 @@ export class RecoveryDestination {
       // An older callback can arrive while a newer sign-in is still in progress.
       if (landing && current && item.attempt !== attempt) return;
       win.sessionStorage.removeItem(this.storageKey);
-      if (!landing || !current || typeof item.evidence !== 'string' ||
+      if (!landing || !current || item.version !== 2 || typeof item.evidence !== 'string' ||
           !item.evidence || typeof item.path !== 'string') return;
       const path = this.parse(item.path)?.toString();
-      if (path) return { path, evidence: item.evidence };
+      if (!path || path !== item.path || win.location.hash ||
+          win.location.search !== '?organizerReturn=' + attempt) return;
+      const target: 'list' | 'audit' | 'create' | 'questions' | 'details' = path === '/audit-logs' ? 'audit' : path === '/ref-tests' ? 'list' :
+        path === '/ref-tests/create' ? 'create' : path.endsWith('/questions') ? 'questions' : 'details';
+      const generation = ++this.generation;
+      const callbackUrl = win.location.href;
+      return {
+        path, target, evidence: item.evidence as string,
+        current: () => this.generation === generation && win.location.href === callbackUrl && item.expires > Date.now(),
+      };
     } catch {
       this.cancelReturn(win);
     }
@@ -64,6 +74,7 @@ export class RecoveryDestination {
   }
 
   cancelReturn(win: Window): void {
+    this.generation++;
     try { win.sessionStorage.removeItem(this.storageKey); } catch { /* No storage. */ }
   }
 

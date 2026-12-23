@@ -80,13 +80,26 @@ public class AccountController(
         return Ok(new
         {
             User = CurrentUser(),
-            Continuity = returnIntent?.Issue(Subject),
-            SameOrganizer = returnIntent?.Matches(Request.Headers["X-Organizer-Return"].ToString(), Subject) == true,
+            ReturnReference = returnIntent?.Issue(Subject, SubjectClaim!.Issuer),
             Permissions = permissions.OrderBy(permission => permission, StringComparer.OrdinalIgnoreCase).ToArray()
         });
     }
 
-    private string? Subject => User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+    /// <summary>Only the authenticated caller that committed the receipt may resume navigation.</summary>
+    [Authorize]
+    [HttpPost("CompleteReturn")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> CompleteReturn([FromServices] OrganizerReturnCompletion completion,
+        CancellationToken cancellationToken)
+    {
+        // Require custom headers so a cross-origin simple request cannot consume a return.
+        var accepted = await completion.ClaimAsync(User, Request.Headers["X-Organizer-Return"].ToString(),
+            Request.Headers["X-Organizer-Target"].ToString(), cancellationToken);
+        return Ok(new { Accepted = accepted });
+    }
+
+    private Claim? SubjectClaim => User.FindFirst(ClaimTypes.NameIdentifier) ?? User.FindFirst("sub");
+    private string? Subject => SubjectClaim?.Value;
 
     private object CurrentUser() =>
         new
