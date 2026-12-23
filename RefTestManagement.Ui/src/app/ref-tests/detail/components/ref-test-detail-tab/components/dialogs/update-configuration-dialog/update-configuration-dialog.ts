@@ -217,7 +217,7 @@ export class UpdateConfigurationDialog {
   }
 
   protected onTitleSelect(title: { id?: string; name: string }): void {
-    this.proposal = title.name && !title.id && this.titleControl()?.matches(title) ? title : undefined;
+    this.proposal = title.name && !title.id && this.titleControl()?.isVerifiedProposal(title) ? title : undefined;
     const current = this.configurationModel();
     this.configurationModel.set({
       ...current,

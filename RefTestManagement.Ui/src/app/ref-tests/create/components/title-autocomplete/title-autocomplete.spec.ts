@@ -90,6 +90,34 @@ describe('TitleAutocomplete', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
+  it.each(['current', 'retyped', 'copied'])('confirms only the original verified proposal (%s)', async mode => {
+    vi.useFakeTimers();
+    try {
+      const fixture = TestBed.createComponent(TitleAutocomplete);
+      const component = fixture.componentInstance;
+      fixture.detectChanges();
+      const type = (value: string) => component['onSearchInput']({ target: { value } } as unknown as Event);
+      type('Training');
+      await vi.advanceTimersByTimeAsync(300);
+      const empty = { loading: false, data: { refTestTitles: {
+        edges: [], totalCount: 0, pageInfo: { hasNextPage: false },
+      } } };
+      results[0].next(empty);
+      fixture.detectChanges();
+      component['onManualEntry']();
+      exactResults[0].next(empty);
+      const choice = component['selectedTitle']()!;
+      expect(fetch).toHaveBeenLastCalledWith(expect.objectContaining({ variables: { value: 'Training' } }));
+      if (mode === 'retyped') {
+        type('Different');
+        type('Training');
+      }
+      expect(component.isVerifiedProposal(mode === 'copied' ? { ...choice } : choice)).toBe(mode === 'current');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(['change', 'clear', 'select', 'destroy', 'complete', 'retry', 'page', 'exact', 'blur'])(
     'handles suspended title work on %s', async mode => {
       vi.useFakeTimers();

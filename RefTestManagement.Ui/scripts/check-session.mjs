@@ -1834,12 +1834,15 @@ for (const mode of ['equal', 'ascii', 'accent', 'accentUnique', 'missing', 'inco
         pageInfo: { __typename: 'PageInfo', hasNextPage: false, endCursor: null },
       } } } });
     });
+    const requested = mode === 'duration' ? undefined : page.waitForRequest(request =>
+      request.url().endsWith('/graphql') && request.postDataJSON()?.operationName === 'ResolveTitleMatch');
     state.title = assigned;
     state.revision = '2';
     if (mode === 'duration') state.changes = { maxTimeInMinutes: 45 };
     await transition(page, 'pagehide');
     await transition(page, 'pageshow');
     await page.locator('app-test-info-card').getByText(assigned, { exact: true }).waitFor();
+    await requested;
     assert.ok(await save.isDisabled());
     if (mode === 'stale') await title.fill('Replacement');
     hold.resolve();

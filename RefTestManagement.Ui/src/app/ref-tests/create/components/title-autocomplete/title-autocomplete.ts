@@ -65,28 +65,10 @@ export class TitleAutocomplete {
 
   private proposal?: { name: string };
 
-  confirmAssignment(choice: { id?: string; name: string }, assigned: ITitle): Observable<boolean> {
-    // Only the precise choice created by the verified no-match flow is eligible.
-    const current = () => choice === this.proposal && this.selectedTitle() === choice && this.matches(choice);
-    // Only fold ASCII case. Database providers disagree on non-ASCII case pairs.
-    const fold = (text: string) => text.replace(/[A-Z]/g, letter => letter.toLowerCase());
-    if (!current() || choice.id || !assigned.id || fold(choice.name) !== fold(assigned.value)) {
-      return of(false);
-    }
-
-    return this._getRefTestTitlesGQL.fetch({
-      variables: { first: 2, where: { value: { eq: assigned.value } }, order: { value: 'ASC' } },
-      fetchPolicy: 'no-cache',
-      context: { queryDeduplication: false },
-    }).pipe(
-      timeout(10000),
-      map(({ data, error }) => {
-        const match = data?.refTestTitles;
-        const row = match?.edges?.[0]?.node;
-        return current() && !error && match?.totalCount === 1 && match.pageInfo?.hasNextPage === false &&
-          match.edges?.length === 1 && row?.id === assigned.id && row.value === assigned.value;
-      }),
-    );
+  // The dialog owns the proposal across refreshes. Only an explicit, verified
+  // new-name selection can originate it, never a restored value or copied text.
+  isVerifiedProposal(choice: { id?: string; name: string }): boolean {
+    return !choice.id && choice === this.proposal && this.selectedTitle() === choice && this.matches(choice);
   }
 
   protected readonly currentDate = new Date();
