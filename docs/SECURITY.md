@@ -166,6 +166,37 @@ oversized batch.
 | `audit-logs:view` | `auditLogs` query (paginated, with filters) | Query    |
 | `audit-logs:*`    | Wildcard — grants all `audit-logs:*` perms  | Wildcard |
 
+## GraphQL Request Limits
+
+The endpoint is reachable anonymously for the participant flow, so it enforces limits independent of
+authorization (see `GraphQlLimitsConfiguration` in [CONFIGURATION.md](CONFIGURATION.md)): analysed
+field and type cost limits, a maximum selection depth (`MaxExecutionDepth`, default 15, introspection
+fields excluded), and a per-address rate limit. Schema introspection is disabled outside Development
+unless `AllowIntrospection` is set, so anonymous clients cannot enumerate the administrator schema.
+
+## Public Operations
+
+These GraphQL operations intentionally have no `[Authorize]` policy or permission constant. Each is
+listed with the control that replaces authorization. Any new public operation must be added here.
+
+| Operation                    | Type         | Control                                                                                                 |
+| ---------------------------- | ------------ | ------------------------------------------------------------------------------------------------------- |
+| `refTestByToken`             | Query        | Participant invitation or session credential; returns the `ParticipantRefTest` contract only            |
+| `createRefTestSession`       | Mutation     | Participant credential (see [The Participant Invitation Token](#the-participant-invitation-token))      |
+| `acceptPrivacyNotice`        | Mutation     | Participant credential                                                                                  |
+| `startRefTest`               | Mutation     | Participant credential; status and deadline re-checked                                                  |
+| `saveRefTestProgress`        | Mutation     | Participant credential; status and deadline re-checked                                                  |
+| `completeRefTest`            | Mutation     | Participant credential; status and deadline re-checked                                                  |
+| `withdrawConsent`            | Mutation     | Participant credential                                                                                  |
+| `refTestTimeExtended`        | Subscription | Participant credential                                                                                  |
+| `refTestSessionLock`         | Subscription | Participant session credential, revalidated every 30 seconds                                            |
+| `requestPersonalDataExport`, `confirmPersonalDataExport` | Mutation | Email challenge and rate limits (see below)                                         |
+| `requestPrivacyWithdrawal`, `confirmPrivacyWithdrawal`   | Mutation | Email challenge and rate limits (see below)                                         |
+| `privacyNotice`              | Query        | None — returns the published privacy notice                                                             |
+| `enabledLanguages`, `scoreConfiguration`, `resultsEmailDelayMinutes`, `identityProvider` | Query | None — non-sensitive UI configuration |
+
+All public operations are subject to the [GraphQL request limits](#graphql-request-limits).
+
 ## Public Personal-Data Export Verification
 
 The `requestPersonalDataExport` and `confirmPersonalDataExport` mutations are intentionally public,

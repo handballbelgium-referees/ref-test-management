@@ -125,6 +125,8 @@ graphQlBuilder
         o.MaxFieldCost = graphQlLimitsConfig.MaxFieldCost;
         o.MaxTypeCost = graphQlLimitsConfig.MaxTypeCost;
     })
+    .AddMaxExecutionDepthRule(graphQlLimitsConfig.MaxExecutionDepth, skipIntrospectionFields: true)
+    .DisableIntrospection(!graphQlLimitsConfig.AllowIntrospection && !builder.Environment.IsDevelopment())
     .RegisterDbContextFactory<RefTestManagementContext>()
     .AddProjections()
     .AddFiltering()

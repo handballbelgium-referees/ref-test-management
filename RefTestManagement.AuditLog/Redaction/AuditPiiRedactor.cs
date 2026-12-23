@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Handball.Belgium.RefTestManagement.Domain.RefTests.Events;
 
@@ -12,6 +13,9 @@ public static class AuditPiiRedactor
 {
     /// <summary>Placeholder written in place of a personal-data value.</summary>
     public const string RedactedValue = "***";
+
+    /// <summary>Valid JSON written in place of a payload that could not be parsed.</summary>
+    public const string MalformedPayloadReplacement = """{"redacted":"***"}""";
 
     /// <summary>
     /// Property keys whose values are considered personal data in audit event JSON payloads.
@@ -57,6 +61,7 @@ public static class AuditPiiRedactor
     /// </param>
     /// <returns>
     /// The redacted JSON, or the input unchanged when it is null, empty, or not a JSON object.
+    /// Unparsable input is replaced with <see cref="MalformedPayloadReplacement"/>.
     /// Reference-equal to the input when nothing needed redacting.
     /// </returns>
     /// <remarks>
@@ -71,7 +76,19 @@ public static class AuditPiiRedactor
         if (string.IsNullOrEmpty(data))
             return data;
 
-        if (JsonNode.Parse(data) is not JsonObject node)
+        JsonNode? parsed;
+        try
+        {
+            parsed = JsonNode.Parse(data);
+        }
+        catch (JsonException)
+        {
+            // An unparsable payload cannot be proven free of personal data, and throwing would
+            // stop every later row in the retention sweep from being redacted.
+            return MalformedPayloadReplacement;
+        }
+
+        if (parsed is not JsonObject node)
             return data;
 
         var changed = RedactObject(node);

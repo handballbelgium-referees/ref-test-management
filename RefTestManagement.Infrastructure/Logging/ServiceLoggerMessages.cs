@@ -122,6 +122,21 @@ public static partial class ServiceLoggerMessages
     [LoggerMessage(LogLevel.Error, "Error occurred in service {serviceName}")]
     public static partial void LogServiceError(ILogger logger, Exception ex, string serviceName);
 
+    [LoggerMessage(LogLevel.Error, "Terminal export-request cleanup failed for background job {jobId}")]
+    public static partial void LogTerminalExportCleanupFailed(ILogger logger, Guid jobId);
+
+    [LoggerMessage(LogLevel.Error, "Privacy retention cleanup failed")]
+    public static partial void LogPrivacyRetentionFailed(ILogger logger, Exception ex);
+
+    [LoggerMessage(LogLevel.Error, "Privacy retention processing failed for one RefTest candidate")]
+    public static partial void LogPrivacyRetentionCandidateFailed(ILogger logger);
+
+    [LoggerMessage(LogLevel.Information, "Erased {count} RefTest records that exceeded privacy retention")]
+    public static partial void LogPrivacyRetentionErased(ILogger logger, int count);
+
+    [LoggerMessage(LogLevel.Information, "Repaired residual rejection data on {count} already-anonymized RefTests")]
+    public static partial void LogPrivacyRetentionRepaired(ILogger logger, int count);
+
     // ========================================
     // Email Service Operations
     // ========================================

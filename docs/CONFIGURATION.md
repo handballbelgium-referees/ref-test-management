@@ -180,7 +180,7 @@ apply:
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `BackgroundJobConfiguration`     | `PollingIntervalSeconds`, `LockDurationMinutes`, `MaxAttempts`, `BatchSize`, `CleanupIntervalHours` ≥ 1; `StartupDelaySeconds` and the `Retain*Days` values ≥ 0 |
 | `EmailConfiguration`             | `ScheduledDelayMinutes` ≥ 0                                                                                                                |
-| `GraphQlLimitsConfiguration`     | `MaxFieldCost`, `MaxTypeCost`, `RateLimitPermitLimit`, `RateLimitWindowSeconds` ≥ 1; `RateLimitQueueLimit` ≥ 0                            |
+| `GraphQlLimitsConfiguration`     | `MaxFieldCost`, `MaxTypeCost`, `MaxExecutionDepth`, `RateLimitPermitLimit`, `RateLimitWindowSeconds` ≥ 1; `RateLimitQueueLimit` ≥ 0                            |
 | `ScoreConfiguration`             | `PassingPercentage` from `0` through `100`                                                                                                 |
 | `RefTestExpirationConfiguration` | `ExpirationCheckIntervalMinutes` ≥ 1; `StartupDelaySeconds` ≥ 0; `ExpirationIfNotStarted` at least one second                              |
 | `ForwardedHeadersConfiguration`  | `ForwardLimit` ≥ 1                                                                                                                         |
@@ -450,6 +450,8 @@ in, so the endpoint cannot rely on authorization alone.
 | `EnforceCostLimits`      | Reject queries whose analysed cost exceeds the limits below    | `true`  |
 | `MaxFieldCost`           | Maximum analysed field cost per operation                      | `20000` |
 | `MaxTypeCost`            | Maximum analysed type cost per operation                       | `5000`  |
+| `MaxExecutionDepth`      | Maximum selection depth per operation (introspection excluded) | `15`    |
+| `AllowIntrospection`     | Serve schema introspection outside Development                 | `false` |
 | `EnableRateLimiting`     | Apply the per-address rate limiter to `/graphql`               | `true`  |
 | `RateLimitPermitLimit`   | Requests allowed per address within the window                 | `300`   |
 | `RateLimitWindowSeconds` | Length of the rate limit window, in seconds                    | `60`    |

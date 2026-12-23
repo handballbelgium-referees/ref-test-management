@@ -153,4 +153,36 @@ public sealed class RefTestQueriesTests
                 NewJobEnqueueService(context),
                 ct));
     }
+
+    [Fact]
+    public async Task GetRefTestByToken_EnqueuesOneExpirationJobForRepeatedExpiredLookups()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        var titleId = await SeedTitleAsync(database);
+        var refTest = NewRefTest(titleId);
+        var token = refTest.GetIssuedToken();
+        await using (var seedContext = database.CreateContext())
+        {
+            seedContext.RefTests.Add(refTest);
+            await seedContext.SaveChangesAsync(ct);
+        }
+
+        var expired = new RefTestExpirationConfiguration { ExpirationIfNotStarted = TimeSpan.FromDays(-1) };
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            await using var context = database.CreateContext();
+            await Assert.ThrowsAsync<RefTestExpiredException>(() =>
+                RefTestQueries.GetRefTestByTokenAsync(
+                    token,
+                    context,
+                    expired,
+                    NewSessionTokenService(),
+                    NewJobEnqueueService(context),
+                    ct));
+        }
+
+        await using var verification = database.CreateContext();
+        Assert.Equal(1, await verification.Jobs.CountAsync(job => job.RefTestId == refTest.Id, ct));
+    }
 }

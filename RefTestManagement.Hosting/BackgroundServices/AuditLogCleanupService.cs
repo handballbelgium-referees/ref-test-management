@@ -83,11 +83,15 @@ public class AuditLogCleanupService(
         //
         // RedactedAt is the normal cursor, not IsArchived. The residual JSON predicate also
         // catches rejection reasons that survived an earlier RedactedAt stamp; replacing the
-        // value with the marker makes that predicate advance without a durable cursor.
+        // value with the marker makes that predicate advance without a durable cursor. The
+        // per-run SeqId cursor stops a row the redactor leaves unchanged (for example a nested
+        // "reason") from being selected again and consuming the whole run's budget.
+        var lastSeqId = long.MinValue;
         while (!cancellationToken.IsCancellationRequested)
         {
             var batch = await context.AuditEvents
-                .Where(a => a.Timestamp < cutoff
+                .Where(a => a.SeqId > lastSeqId
+                            && a.Timestamp < cutoff
                             && (a.RedactedAt == null
                                 || (a.Type == RefTestRejectedEvent.EventType
                                     && a.Data != null
@@ -99,6 +103,8 @@ public class AuditLogCleanupService(
 
             if (batch.Count == 0)
                 break;
+
+            lastSeqId = batch[^1].SeqId;
 
             foreach (var auditEvent in batch)
             {

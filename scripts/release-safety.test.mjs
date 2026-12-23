@@ -120,7 +120,7 @@ test('workflow YAML preserves triggers, read-only fork README sync, and stable d
   assert.match(readmeSync.if, /head\.repo\s*!=\s*null/);
   assert.deepEqual(readmeSync.permissions, { contents: 'read' });
   assert.equal(readmeSync.steps[0].with.repository, '${{ github.event.pull_request.head.repo.full_name }}');
-  assert.equal(readmeSync.steps[0].with.ref, '${{ github.event.pull_request.head.ref }}');
+  assert.equal(readmeSync.steps[0].with.ref, '${{ github.event.pull_request.head.sha }}');
   assert.equal(readmeSync.steps[0].with['persist-credentials'], false);
 });
 

@@ -280,6 +280,45 @@ public class AuditRetentionTests
         Assert.Contains("cancelled@example.com", row.Data, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task RetentionContinuesPastMalformedAndUnchangedRows()
+    {
+        using var database = SqliteTestDatabase.Create();
+        var now = new DateTime(2026, 1, 31, 12, 0, 0, DateTimeKind.Utc);
+
+        await using (var context = database.CreateContext())
+        {
+            context.AuditEvents.Add(AuditEvent("malformed", now.AddDays(-31), """{"email":"bad@example.com" """));
+            context.AuditEvents.Add(AuditEvent(
+                "nested",
+                now.AddDays(-31),
+                """{"detail":{"reason":"kept"}}""",
+                type: RefTestRejectedEvent.EventType,
+                redactedAt: now.AddDays(-10)));
+            context.AuditEvents.Add(AuditEvent("valid", now.AddDays(-31), """{"email":"ok@example.com"}"""));
+            await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await using (var context = database.CreateContext())
+        {
+            var count = await AuditLogCleanupService.RedactOldAuditLogsAsync(
+                context,
+                new AuditLogOptions { RetentionDays = 30 },
+                now,
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal(3, count);
+        }
+
+        await using var verification = database.CreateContext();
+        var rows = await verification.AuditEvents.ToDictionaryAsync(
+            e => e.StreamId,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(AuditPiiRedactor.MalformedPayloadReplacement, rows["malformed"].Data);
+        Assert.Equal(now, rows["malformed"].RedactedAt);
+        Assert.DoesNotContain("ok@example.com", rows["valid"].Data, StringComparison.Ordinal);
+    }
+
     private static AuditEvent AuditEvent(
         string streamId,
         DateTime timestamp,
