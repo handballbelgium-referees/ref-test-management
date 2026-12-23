@@ -1,4 +1,5 @@
 import { editBaseline, reconcile, type EditSnapshot as RefTest } from '../../../../../services/edit-baseline';
+import { map, Observable } from 'rxjs';
 import { durationError } from '../../../../../../shared/ref-test-duration';
 import { Component, computed, inject, input, output, signal, viewChild } from '@angular/core';
 import { disabled, form, FormField, min, required, validate } from '@angular/forms/signals';
@@ -111,11 +112,11 @@ export class UpdateConfigurationDialog {
 
   protected readonly currentLanguage = this._translate.currentLang;
 
-  private merge(latest: RefTest, previous?: RefTest): boolean {
+  private merge(latest: RefTest, previous?: RefTest, assigned = false): boolean | Observable<boolean> {
     const titleOf = (record: RefTest) => record.title ? { id: record.title.id, name: record.title.value } : null;
     const draft = this.configurationModel();
     const base = previous ?? latest;
-    const title = reconcile(titleOf(base), previous ? draft.title : titleOf(latest), titleOf(latest),
+    const title = reconcile(titleOf(base), previous && !assigned ? draft.title : titleOf(latest), titleOf(latest),
       (a, b) => a?.id === b?.id && a?.name === b?.name);
     const duration = reconcile(base.maxTimeInMinutes,
       previous ? draft.maxTimeInMinutes : latest.maxTimeInMinutes, latest.maxTimeInMinutes);
@@ -130,7 +131,16 @@ export class UpdateConfigurationDialog {
         (previous.questions?.length !== previous.numberOfQuestions ||
           latest.questions?.length !== latest.numberOfQuestions)) return false;
     const selection = reconcile(group(base), local, group(latest));
-    if (title.conflict || duration.conflict || selection.conflict) return false;
+    if (duration.conflict || selection.conflict) return false;
+    if (title.conflict) {
+      const control = this.titleControl();
+      const proposal = draft.title;
+      if (!previous || !control || !proposal || proposal.id || !latest.title?.id) return false;
+      return control.confirmAssignment(proposal, latest.title).pipe(map(matches =>
+        matches && this.show() && this.allowed() && this.initialData() === latest &&
+        this.configurationModel().title === proposal && this.merge(latest, previous, true) === true,
+      ));
+    }
 
     const keep = selection.value === group(latest) && (!previous || this.mode() === 'keep' ||
       group(base) !== group(latest));

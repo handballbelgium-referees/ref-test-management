@@ -1777,3 +1777,61 @@ for (const config of [true, false]) {
     });
   }
 }
+
+for (const mode of ['equal', 'ascii', 'accent', 'ambiguous', 'different', 'stale', 'duration', 'failure']) {
+  test('verified proposal reconciliation ' + mode, async t => {
+    const { page, state, dialog, save } = await openEditor(t, true);
+    const title = dialog.locator('#title-autocomplete-input');
+    const duration = dialog.locator('#maxTimeInMinutes');
+    await duration.fill('42');
+    const proposed = mode === 'accent' ? 'école' : mode === 'ascii' ? 'proposal' : 'Proposal';
+    const assigned = mode === 'accent' ? 'École' : 'Proposal';
+    await title.fill(proposed);
+    await dialog.locator('#title-autocomplete-empty-results').waitFor();
+    await title.press('Enter');
+    await save.click({ trial: true });
+    const hold = Promise.withResolvers();
+    t.after(() => hold.resolve());
+    let checks = 0;
+    await page.route('**/graphql', async route => {
+      const op = route.request().postDataJSON();
+      if (op.operationName !== 'GetRefTestTitles' || !op.variables.where?.value?.eq) return route.fallback();
+      assert.equal(op.variables.where.value.eq, assigned);
+      checks++;
+      await hold.promise;
+      if (mode === 'failure') return route.fulfill({ json: { errors: [{ message: 'Unavailable' }] } });
+      const ids = mode === 'ambiguous' ? [assigned, 'Other'] : [mode === 'different' ? 'Other' : assigned];
+      return route.fulfill({ json: { data: { refTestTitles: {
+        __typename: 'RefTestTitlesConnection', totalCount: ids.length,
+        edges: ids.map(id => ({ __typename: 'RefTestTitlesEdge', cursor: id,
+          node: { __typename: 'RefTestTitle', id, value: assigned } })),
+        pageInfo: { __typename: 'PageInfo', hasNextPage: false, endCursor: null },
+      } } } });
+    });
+    state.title = assigned;
+    state.revision = '2';
+    if (mode === 'duration') state.changes = { maxTimeInMinutes: 45 };
+    await transition(page, 'pagehide');
+    await transition(page, 'pageshow');
+    await page.locator('app-test-info-card').getByText(assigned, { exact: true }).waitFor();
+    assert.ok(await save.isDisabled());
+    if (mode === 'stale') await title.fill('Replacement');
+    hold.resolve();
+    await page.waitForLoadState('networkidle');
+    assert.equal(state.writes, 0);
+    assert.equal(await duration.inputValue(), '42');
+    if (mode === 'equal' || mode === 'ascii') {
+      assert.equal(checks, 1);
+      await save.click();
+      await dialog.waitFor({ state: 'detached' });
+      assert.equal(state.writes, 1);
+      assert.equal(state.lastInput.maxTimeInMinutes, 42);
+      assert.deepEqual(state.lastInput.title, { id: 'Proposal' });
+      assert.equal(state.lastInput.expectedRevision, '2');
+    } else {
+      await dialog.getByRole('alert').waitFor();
+      assert.ok(await save.isDisabled());
+      assert.equal(await title.inputValue(), mode === 'stale' ? 'Replacement' : proposed);
+    }
+  });
+}

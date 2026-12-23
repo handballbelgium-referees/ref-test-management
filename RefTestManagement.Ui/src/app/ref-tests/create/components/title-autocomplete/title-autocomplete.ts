@@ -11,7 +11,7 @@ import {
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { TranslatePipe } from '@ngx-translate/core';
 import { QueryRef } from 'apollo-angular';
-import { catchError, map, Observable, of, Subject, switchMap, tap, timer } from 'rxjs';
+import { catchError, map, Observable, of, Subject, switchMap, tap, timeout, timer } from 'rxjs';
 import {
   GetRefTestTitlesGQL,
   GetRefTestTitlesQuery,
@@ -53,6 +53,32 @@ export class TitleAutocomplete {
     const selected = this.selectedTitle();
     return !!selected && selected.id === choice.id && selected.name === choice.name &&
       this.searchTerm().trim() === choice.name.trim();
+  }
+
+  private proposal?: { name: string };
+
+  confirmAssignment(choice: { id?: string; name: string }, assigned: ITitle): Observable<boolean> {
+    // Only the precise choice created by the verified no-match flow is eligible.
+    const current = () => choice === this.proposal && this.selectedTitle() === choice && this.matches(choice);
+    // Only fold ASCII case. Database providers disagree on non-ASCII case pairs.
+    const fold = (text: string) => text.replace(/[A-Z]/g, letter => letter.toLowerCase());
+    if (!current() || choice.id || !assigned.id || fold(choice.name) !== fold(assigned.value)) {
+      return of(false);
+    }
+
+    return this._getRefTestTitlesGQL.fetch({
+      variables: { first: 2, where: { value: { eq: assigned.value } }, order: { value: 'ASC' } },
+      fetchPolicy: 'no-cache',
+      context: { queryDeduplication: false },
+    }).pipe(
+      timeout(10000),
+      map(({ data, error }) => {
+        const match = data?.refTestTitles;
+        const row = match?.edges?.[0]?.node;
+        return current() && !error && match?.totalCount === 1 && match.pageInfo?.hasNextPage === false &&
+          match.edges?.length === 1 && row?.id === assigned.id && row.value === assigned.value;
+      }),
+    );
   }
 
   protected readonly currentDate = new Date();
@@ -450,6 +476,7 @@ export class TitleAutocomplete {
     this._pendingBlur.set(false);
     this._verifiedNoExactMatch.set(null);
     const selected = { name: term };
+    this.proposal = selected;
     this.cancelSearch();
     this.suggestions.set([]);
     this.selectedTitle.set(selected);

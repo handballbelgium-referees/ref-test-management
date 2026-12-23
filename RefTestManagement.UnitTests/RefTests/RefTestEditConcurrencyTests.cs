@@ -19,6 +19,30 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public sealed class RefTestEditConcurrencyTests
 {
+    [Fact]
+    public async Task ReconciledEditorUsesAssignedTitleExactlyOnceWithCurrentRevision()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        var id = await Seed(database, ct);
+        await using (var first = database.CreateContext())
+            await Save(first, id, false, "1", ct);
+
+        await using var second = database.CreateContext();
+        var assigned = await second.RefTestTitles.SingleAsync(t => t.Value == "New title", ct);
+        await RefTestUpdateMutations.UpdateRefTestConfigurationAsync(
+            new(id, new Title(assigned.Id, null), 2, 42, ExpectedRevision: "2"), second,
+            DispatchProxy.Create<IIhfRulesQuestionsService, RefTestAtomicMutationTests.QuestionServiceProxy>(),
+            Jobs(second), ct);
+
+        await using var verify = database.CreateContext();
+        var saved = await verify.RefTests.SingleAsync(ct);
+        Assert.Equal(42, saved.MaxTimeInMinutes);
+        Assert.Equal(assigned.Id, saved.TitleId);
+        Assert.Single(await verify.RefTestTitles.Where(t => t.Value == "New title").ToListAsync(ct));
+        Assert.Empty(await verify.Jobs.ToListAsync(ct));
+    }
+
     private static async Task<Guid> Seed(SqliteTestDatabase database, CancellationToken ct)
     {
         await using var context = database.CreateContext();

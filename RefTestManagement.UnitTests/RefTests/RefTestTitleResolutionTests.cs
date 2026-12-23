@@ -27,6 +27,20 @@ public sealed class RefTestTitleResolutionTests
     }
 
     [Fact]
+    public async Task AccentCaseAloneCannotProveAgreementAcrossProviders()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var context = database.CreateContext();
+        var existing = RefTestTitle.Create("École");
+        context.RefTestTitles.Add(existing);
+        await context.SaveChangesAsync(ct);
+
+        var proposed = await RefTestTitleResolution.ResolveOrCreateAsync(context, "école", ct);
+        Assert.NotEqual(existing.Id, proposed.Id);
+    }
+
+    [Fact]
     public async Task ResolveOrCreateAsync_StagesTitleUntilTheAssessmentIsSaved()
     {
         var cancellationToken = TestContext.Current.CancellationToken;

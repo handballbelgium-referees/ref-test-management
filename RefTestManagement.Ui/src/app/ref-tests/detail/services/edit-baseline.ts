@@ -1,4 +1,5 @@
 import { effect, signal, untracked } from '@angular/core';
+import { Observable, take } from 'rxjs';
 import type { GetRefTestByIdQuery } from '../../../../../graphql/generated';
 
 export type EditSnapshot = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
@@ -14,11 +15,11 @@ export function reconcile<T>(base: T, draft: T, latest: T, equal: (a: T, b: T) =
 /** Advance a draft only after every group has reconciled. Closing the editor discards its baseline. */
 export function editBaseline(
   source: () => EditSnapshot | undefined,
-  merge: (current: EditSnapshot, previous?: EditSnapshot) => boolean,
+  merge: (current: EditSnapshot, previous?: EditSnapshot) => boolean | Observable<boolean>,
 ) {
   const baseline = signal<EditSnapshot | undefined>(undefined);
   const conflict = signal(false);
-  effect(() => {
+  effect(onCleanup => {
     const current = source();
     untracked(() => {
       if (!current) {
@@ -27,16 +28,27 @@ export function editBaseline(
         return;
       }
       const previous = baseline();
-      if (conflict() || (previous && previous.id !== current.id) || !merge(current, previous)) {
+      if (conflict() || (previous && previous.id !== current.id)) {
         conflict.set(true);
         return;
       }
-      baseline.set(current);
+      const result = merge(current, previous);
+      const finish = (accepted: boolean) => {
+        if (source() !== current) return;
+        if (accepted) baseline.set(current);
+        else conflict.set(true);
+      };
+      if (typeof result === 'boolean') finish(result);
+      else {
+        // Keep the old baseline until a single decision for this snapshot arrives.
+        const check = result.pipe(take(1)).subscribe({ next: finish, error: () => finish(false) });
+        onCleanup(() => check.unsubscribe());
+      }
     });
   });
   function reload() {
     const current = source();
-    if (current && current.id === baseline()?.id && merge(current)) {
+    if (current && current.id === baseline()?.id && merge(current) === true) {
       baseline.set(current);
       conflict.set(false);
     }
