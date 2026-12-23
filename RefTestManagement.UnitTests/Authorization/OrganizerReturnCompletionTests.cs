@@ -60,7 +60,12 @@ public sealed class OrganizerReturnCompletionTests
             var app = builder.Build();
             app.Use(async (context, next) =>
             {
-                context.User = organizer;
+                context.User = context.Request.Headers["X-Fixture-Identity"].ToString() switch
+                {
+                    "signed-out" => new ClaimsPrincipal(new ClaimsIdentity()),
+                    "other" => new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "other")], "test")),
+                    _ => organizer
+                };
                 await next();
             });
             app.UseAuthorization();
@@ -74,17 +79,33 @@ public sealed class OrganizerReturnCompletionTests
         using var a = new HttpClient { BaseAddress = new Uri(first.Urls.Single()) };
         using var b = new HttpClient { BaseAddress = new Uri(second.Urls.Single()) };
 
-        async Task<string> Issue() =>
-            (await a.GetFromJsonAsync<Session>("/Account/Session", ct))!.ReturnReference;
+        async Task<Session> Issue() =>
+            (await a.GetFromJsonAsync<Session>("/Account/Session", ct))!;
 
-        async Task<bool> Claim(HttpClient client, string reference)
+        async Task<bool> Claim(HttpClient client, string reference, string? who = null, bool protocol = true)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/Account/CompleteReturn");
+            request.Headers.Add("Origin", client.BaseAddress!.GetLeftPart(UriPartial.Authority));
+            if (who is not null) request.Headers.Add("X-Fixture-Identity", who);
+            if (protocol) request.Headers.Add("X-Organizer-Return-Protocol", "3");
             request.Headers.Add("X-Organizer-Return", reference);
             request.Headers.Add("X-Organizer-Target", "questions");
             using var response = await client.SendAsync(request, ct);
             response.EnsureSuccessStatusCode();
             return (await response.Content.ReadFromJsonAsync<Decision>(ct))!.Accepted;
+        }
+
+        async Task<bool> Cancel(HttpClient client, string evidence, string? origin = null)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/Account/CancelReturn");
+            request.Headers.Add("Origin", origin ?? client.BaseAddress!.GetLeftPart(UriPartial.Authority));
+            request.Headers.Add("X-Fixture-Identity", "signed-out");
+            request.Headers.Add("X-Organizer-Return-Protocol", "3");
+            request.Headers.Add("X-Organizer-Cancellation", evidence);
+            using var response = await client.SendAsync(request, ct);
+            response.EnsureSuccessStatusCode();
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            return (await response.Content.ReadFromJsonAsync<Cancellation>(ct))!.Canceled;
         }
 
         using var get = await a.GetAsync("/Account/CompleteReturn", ct);
@@ -94,7 +115,7 @@ public sealed class OrganizerReturnCompletionTests
         business.Stage("existing");
         await verify.SaveChangesAsync(ct);
 
-        var reference = await Issue();
+        var reference = (await Issue()).ReturnReference;
         grants.AllowQuestions = false;
         Assert.False(await Claim(a, reference));
         grants.AllowQuestions = true;
@@ -106,7 +127,7 @@ public sealed class OrganizerReturnCompletionTests
 
         for (var repeat = 0; repeat < 3; repeat++)
         {
-            var current = repeat == 0 ? reference : await Issue();
+            var current = repeat == 0 ? reference : (await Issue()).ReturnReference;
             barrier.SynchronizePair();
             var results = await Task.WhenAll(Claim(a, current), Claim(b, current));
             Assert.Single(results, won => won);
@@ -114,21 +135,58 @@ public sealed class OrganizerReturnCompletionTests
             Assert.False(await Claim(b, current));
             Assert.Equal(repeat + 2, await verify.OperationReceipts.CountAsync(ct));
         }
+        using var cancelGet = await a.GetAsync("/Account/CancelReturn", ct);
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, cancelGet.StatusCode);
+        var canceled = await Issue();
+        Assert.False(await Cancel(a, canceled.ReturnReference));
+        Assert.False(await Claim(a, canceled.ReturnCancellation));
+        Assert.False(await Cancel(a, canceled.ReturnCancellation, "https://unrelated.invalid"));
+        Assert.False(await Claim(a, canceled.ReturnReference, "other"));
+        Assert.False(await Claim(a, canceled.ReturnReference, protocol: false));
+        barrier.Unavailable = true;
+        Assert.False(await Cancel(a, canceled.ReturnCancellation));
+        barrier.Unavailable = false;
+        Assert.Equal(4, await verify.OperationReceipts.CountAsync(ct));
+
+        for (var repeat = 0; repeat < 3; repeat++)
+        {
+            var cancellationFirst = repeat == 0 ? canceled : await Issue();
+            Assert.True(await Cancel(a, cancellationFirst.ReturnCancellation));
+            Assert.True(await Cancel(b, cancellationFirst.ReturnCancellation));
+            Assert.False(await Claim(b, cancellationFirst.ReturnReference));
+
+            var completionFirst = await Issue();
+            Assert.True(await Claim(b, completionFirst.ReturnReference));
+            Assert.False(await Cancel(a, completionFirst.ReturnCancellation));
+            Assert.False(await Claim(a, completionFirst.ReturnReference));
+
+            var race = await Issue();
+            barrier.SynchronizePair();
+            var results = await Task.WhenAll(Cancel(a, race.ReturnCancellation), Claim(b, race.ReturnReference));
+            Assert.Single(results, won => won);
+            Assert.Equal(results[0], await Cancel(b, race.ReturnCancellation));
+            Assert.False(await Claim(a, race.ReturnReference));
+        }
+
+        Assert.Equal(13, await verify.OperationReceipts.CountAsync(ct));
         var expired = await Issue();
         clock.Advance(TimeSpan.FromMinutes(11));
-        Assert.False(await Claim(a, expired));
+        Assert.False(await Claim(a, expired.ReturnReference));
+        Assert.False(await Cancel(b, expired.ReturnCancellation));
         await OperationReceiptCleanupService.RemoveExpiredAsync(verify, clock, ct);
-        Assert.Equal(4, await verify.OperationReceipts.CountAsync(ct));
+        Assert.Equal(13, await verify.OperationReceipts.CountAsync(ct));
         clock.Advance(TimeSpan.FromHours(2));
         await OperationReceiptCleanupService.RemoveExpiredAsync(verify, clock, ct);
         Assert.Equal("business", (await verify.OperationReceipts.AsNoTracking().SingleAsync(ct)).Id);
         Assert.False(await Claim(b, reference));
-        Assert.True(await Claim(a, await Issue()));
+        Assert.False(await Cancel(a, canceled.ReturnCancellation));
+        Assert.True(await Claim(a, (await Issue()).ReturnReference));
         Assert.Empty(await verify.Jobs.ToListAsync(ct));
     }
 
-    private sealed record Session(string ReturnReference);
+    private sealed record Session(string ReturnReference, string ReturnCancellation);
     private sealed record Decision(bool Accepted);
+    private sealed record Cancellation(bool Canceled);
 
     private sealed class BeforeInsert : SaveChangesInterceptor
     {

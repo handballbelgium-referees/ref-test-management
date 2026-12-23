@@ -6,16 +6,33 @@ import { EditData, EditField, EditOutcome, editFailure, editPayload } from './ed
 
 type Hold = { phase: 'saving' | 'unknown' | 'refreshing'; revision: string };
 
-/** Reset by OrganizerSession when the account or its access changes. A detail route owns its dialog, never the lifetime of a write. */
+/** The organizer session owns write protection across editor mounts and temporary authentication failures. */
 @Service()
 export class PendingDetailEdits {
   private readonly lifetime = inject(DestroyRef);
   private readonly holds = signal(new Map<string, Hold>());
+  private suspended = false;
   private readonly outcomes = new Subject<string>();
   readonly settled = this.outcomes.asObservable();
 
-  reset() {
+  reset(): void {
+    this.suspended = false;
     this.holds.set(new Map());
+  }
+
+  suspend(): void {
+    if (this.suspended) return;
+    this.suspended = true;
+    const retained = new Map<string, Hold>();
+    // Replace every claim so a callback or read from the retired view cannot reconcile it.
+    for (const [id, hold] of this.holds()) {
+      retained.set(id, { revision: hold.revision, phase: hold.phase === 'saving' ? 'unknown' : hold.phase });
+    }
+    this.holds.set(retained);
+  }
+
+  resume(): void {
+    this.suspended = false;
   }
 
   current(id: string) {
@@ -33,7 +50,7 @@ export class PendingDetailEdits {
 
   /** Only a watch started after this exact outcome may clear the hold. */
   reconcile(id: string, snapshot: Hold | undefined, revision: string) {
-    if (!snapshot || snapshot.phase === 'saving' || this.current(id) !== snapshot || !revision) return;
+    if (this.suspended || !snapshot || snapshot.phase === 'saving' || this.current(id) !== snapshot || !revision) return;
     // A changed revision supersedes the old conditional write, even if its response was lost.
     // It does not imply success. The editor must still reconcile the user's changes.
     if (snapshot.phase === 'unknown' && snapshot.revision === revision) return;
@@ -42,7 +59,7 @@ export class PendingDetailEdits {
 
   run(id: string, revision: string, request: () => Observable<Apollo.MutateResult<EditData>>,
          field: EditField, callbacks: MutationCallbacks<void>) {
-    if (this.lifetime.destroyed || !id || !revision || this.current(id)) return;
+    if (this.lifetime.destroyed || this.suspended || !id || !revision || this.current(id)) return;
     const claim: Hold = { phase: 'saving', revision };
     this.set(id, claim);
     let outcome: EditOutcome = 'unknown';

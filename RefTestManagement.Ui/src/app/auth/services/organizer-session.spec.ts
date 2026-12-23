@@ -1,8 +1,9 @@
 import { TestBed } from '@angular/core/testing';
 import { ApolloClient, ApolloLink, InMemoryCache } from '@apollo/client';
 import { parse } from 'graphql';
-import { Subject } from 'rxjs';
+import { NEVER, Subject } from 'rxjs';
 import { afterEach, expect, it, vi } from 'vitest';
+import { PendingDetailEdits } from '../../ref-tests/detail/services/pending-detail-edits';
 import { Banner } from '../../services/banner';
 import { grantsAccess, OrganizerSession } from './organizer-session';
 
@@ -90,3 +91,25 @@ it('stops reads, writes and streams but resumes only the stream once for the ver
   expect(sends).toBe(4);
   expect(incoming[3].observed).toBe(false);
 });
+
+it.each(['same owner', 'other owner', 'lost access', 'signed out'])(
+  'T90-07 recovers write protection only for the verified eligible owner after %s', scenario => {
+    const session = TestBed.inject(OrganizerSession);
+    const edits = TestBed.inject(PendingDetailEdits);
+    const grants = ['ref-tests:view-detail', 'ref-tests:update-configuration'];
+    session.update('first', grants);
+    edits.run('one', '1', () => NEVER, 'updateRefTestConfiguration', {});
+    session.update(undefined, [], true);
+    session.update(undefined, [], true);
+    expect(edits.current('one')?.phase).toBe('unknown');
+    if (scenario === 'signed out') session.update();
+    session.update(scenario === 'other owner' ? 'second' : 'first',
+      scenario === 'lost access' ? ['ref-tests:view-detail'] : grants);
+    if (scenario === 'same owner') {
+      expect(edits.current('one')).toEqual({ phase: 'unknown', revision: '1' });
+      expect(edits.run('two', '1', () => NEVER, 'updateRefTestConfiguration', {})).toBeDefined();
+    } else {
+      expect(edits.current('one')).toBeUndefined();
+    }
+  },
+);

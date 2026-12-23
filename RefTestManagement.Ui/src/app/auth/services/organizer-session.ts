@@ -35,6 +35,9 @@ export class OrganizerSession {
   readonly suspensionChanges = this.suspension.pipe(takeUntil(this.retired));
   private paused = false;
   private identity?: string;
+  // Session subjects come from the API's configured identity provider. This value never
+  // crosses a page reload or provider change and carries no profile or draft fields.
+  private interruptedOwner?: string;
   private grants: string[] = [];
   private cache?: InMemoryCache;
   private close?: () => void;
@@ -106,8 +109,20 @@ export class OrganizerSession {
       const permission = route.data['permission'];
       return (!permission || grantsAccess(grants, permission)) && route.children.every(allowedChild);
     });
-    if (changed || reduced || (this.close && !allowed)) {
-      this.edits.reset();
+    const retire = changed || reduced || (this.close && !allowed);
+    if (transient && !subject) {
+      this.interruptedOwner ??= this.identity;
+      if (this.interruptedOwner) this.edits.suspend();
+    } else {
+      const returning = this.interruptedOwner !== undefined;
+      const canEdit = grantsAccess(grants, Permissions.RefTests.ViewDetail) &&
+        (grantsAccess(grants, Permissions.RefTests.UpdateConfiguration) ||
+          grantsAccess(grants, Permissions.RefTests.UpdateNotifications));
+      if (returning && subject === this.interruptedOwner && canEdit) this.edits.resume();
+      else if (returning || retire || !subject) this.edits.reset();
+      this.interruptedOwner = undefined;
+    }
+    if (retire) {
       this.identity = undefined;
       this.close?.();
       this.discardView();

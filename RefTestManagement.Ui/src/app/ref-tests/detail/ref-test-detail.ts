@@ -1,4 +1,4 @@
-import { Component, computed, DestroyRef, inject } from '@angular/core';
+import { afterRenderEffect, Component, computed, DestroyRef, DOCUMENT, ElementRef, inject, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   ActivatedRoute,
@@ -48,6 +48,15 @@ export class RefTestDetail {
   protected readonly operationManager = inject(RefTestDetailOperationManager);
 
   protected readonly refTestData = this._dataService.refTestData;
+  protected readonly participantConcealed = this._dataService.participantConcealed;
+  protected readonly checkingParticipant = this._dataService.refreshing;
+  private readonly retryParticipantButton = viewChild<ElementRef<HTMLButtonElement>>('retryParticipant');
+  private readonly document = inject(DOCUMENT);
+
+  protected retryParticipantRead(): void {
+    this._dataService.retryParticipantRead();
+  }
+
   protected readonly loading = this._dataService.loading;
   protected readonly refreshFailed = computed(() =>
     !this._dataService.editing() && this._dataService.refreshFailed());
@@ -57,6 +66,12 @@ export class RefTestDetail {
   protected readonly Permissions = Permissions;
 
   constructor() {
+    afterRenderEffect({
+      write: () => {
+        const button = this.retryParticipantButton()?.nativeElement;
+        if (button && this.document.activeElement === this.document.body) button.focus();
+      },
+    });
     // Subscribe to ref test updates for the current ref test
     this._route.paramMap
       .pipe(

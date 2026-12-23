@@ -392,13 +392,16 @@ The UI removes query parameters and fragments and applies the same path rules to
 Participant links and privacy pages stay outside this flow.
 
 Retry checks the session again. A successful return consumes the destination once.
-Cancelling recovery, signing out, changing accounts or being denied access clears the pending return.
+Cancelling recovery, signing out, changing accounts or losing authorization clears the pending
+return in the current tab. An acknowledged cancellation also invalidates copied attempts
+through the shared receipt. If cancellation cannot be confirmed, the current tab stays on Home.
 The destination identifies a page only. The current account still needs permission to open it.
 Recovery never submits a draft.
 
 All instances must share the data protection keys and operation receipt database. Keep the
-existing receipt cleanup buffer beyond the ten-minute return lifetime. Mixed application
-versions leave interrupted sign-ins at Home. Ordinary navigation remains available.
+existing receipt cleanup buffer beyond the ten-minute return lifetime. Preserve the effective public
+scheme and Host at trusted ingress and forward the browser's Origin header for return POSTs.
+Mixed application versions leave interrupted sign-ins at Home. Ordinary navigation remains available.
 For an isolated provider replay, supply `R81_DB_SECRET` and the loopback ports
 `R81_PG_PORT`, `R81_MYSQL_PORT` and `R81_MSSQL_PORT` of disposable servers to
 `OrganizerReturnCompletionTests`. The test creates a unique database on each configured

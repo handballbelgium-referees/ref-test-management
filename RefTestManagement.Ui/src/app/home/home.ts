@@ -89,6 +89,10 @@ export class Home {
     this._auth.retryAuthenticationCheck();
   }
 
+  protected cancelRecovery(): void {
+    this._auth.cancelRecovery();
+  }
+
   protected login(): void {
     this._auth.login();
   }

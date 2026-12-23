@@ -74,7 +74,7 @@ export class UpdateDetailsDialog {
   private readonly originalRevision = signal<string | undefined>(undefined);
   protected readonly conflict = signal(false);
   protected readonly canSave = computed(() => {
-    return this.show() && !!this.originalRevision() && this.detail.participantReady() &&
+    return this.show() && !this.detail.participantConcealed() && !!this.originalRevision() && this.detail.participantReady() &&
       this.originalRevision() === this.detail.refTestData()?.editRevision &&
       this.initialData()?.id === this.detail.refTestData()?.id && this.participantForm().valid() && !this.loading() && !this.detail.refreshing() &&
       !this.detail.refreshFailed() && !this.conflict();
@@ -92,8 +92,13 @@ export class UpdateDetailsDialog {
         this.originalRevision.set(undefined);
         return;
       }
+      if (this.detail.participantConcealed()) {
+        this.bannerManager().clear();
+        return;
+      }
+      if (this.detail.participantGrantChecking()) return;
       const record = this.detail.refTestData();
-      if (!record || record.id !== this.initialData()?.id || record.isAnonymized) {
+      if (!record || record.id !== this.initialData()?.id || !this.detail.participantAllowed()) {
         this.cancel.emit();
         return;
       }

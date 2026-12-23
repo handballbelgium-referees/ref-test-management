@@ -1,3 +1,4 @@
+@if (!_dataService.participantConcealed()) {
 <div class="p-6 sm:p-8" [hidden]="_dataService.verifyingAccess()">
   @if (refTest(); as test) {
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -61,16 +62,6 @@
       </div>
     }
   }
-
-  <!-- Update Details Dialog -->
-  <app-update-details-dialog
-    [loading]="operationManager.updateRefTestDetailsDialog.loading()"
-    [show]="operationManager.updateRefTestDetailsDialog.show()"
-    [initialData]="operationManager.updateRefTestDetailsDialog.initialData()"
-    [bannerManager]="operationManager.updateRefTestDetailsDialog.bannerManager()"
-    (confirm)="confirmUpdateDetails($event)"
-    (cancel)="operationManager.updateRefTestDetailsDialog.cancel()"
-  />
 
   <!-- Update Configuration Dialog -->
   <app-update-configuration-dialog
@@ -142,3 +133,13 @@
     (cancel)="operationManager.reviveDialog.cancel()"
   />
 </div>
+}
+  <!-- Update Details Dialog -->
+  <app-update-details-dialog
+    [loading]="operationManager.updateRefTestDetailsDialog.loading()"
+    [show]="operationManager.updateRefTestDetailsDialog.show()"
+    [initialData]="operationManager.updateRefTestDetailsDialog.initialData()"
+    [bannerManager]="operationManager.updateRefTestDetailsDialog.bannerManager()"
+    (confirm)="confirmUpdateDetails($event)"
+    (cancel)="operationManager.updateRefTestDetailsDialog.cancel()"
+  />

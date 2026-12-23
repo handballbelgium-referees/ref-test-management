@@ -77,10 +77,12 @@ public class AccountController(
         if (permissions is null)
             return StatusCode(StatusCodes.Status503ServiceUnavailable);
 
+        var proofs = returnIntent?.Issue(Subject, SubjectClaim!.Issuer);
         return Ok(new
         {
             User = CurrentUser(),
-            ReturnReference = returnIntent?.Issue(Subject, SubjectClaim!.Issuer),
+            ReturnReference = proofs?.Reference,
+            ReturnCancellation = proofs?.Cancellation,
             Permissions = permissions.OrderBy(permission => permission, StringComparer.OrdinalIgnoreCase).ToArray()
         });
     }
@@ -92,10 +94,40 @@ public class AccountController(
     public async Task<IActionResult> CompleteReturn([FromServices] OrganizerReturnCompletion completion,
         CancellationToken cancellationToken)
     {
-        // Require custom headers so a cross-origin simple request cannot consume a return.
+        if (!IsOrganizerReturnRequest()) return Ok(new { Accepted = false });
         var accepted = await completion.ClaimAsync(User, Request.Headers["X-Organizer-Return"].ToString(),
             Request.Headers["X-Organizer-Target"].ToString(), cancellationToken);
         return Ok(new { Accepted = accepted });
+    }
+
+    /// <summary>Cancel a pending navigation without granting access to the organizer session.</summary>
+    [AllowAnonymous]
+    [HttpPost("CancelReturn")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> CancelReturn([FromServices] OrganizerReturnCompletion completion,
+        CancellationToken cancellationToken)
+    {
+        var canceled = IsOrganizerReturnRequest() && await completion.CancelAsync(
+            Request.Headers["X-Organizer-Cancellation"].ToString(), cancellationToken);
+        return Ok(new { Canceled = canceled });
+    }
+
+    private bool IsOrganizerReturnRequest()
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (Request.Headers["X-Organizer-Return-Protocol"].ToString() != "3") return false;
+        var origin = Request.Headers.Origin.ToString();
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var caller) ||
+            !string.Equals(origin, caller.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (Uri.TryCreate($"{Request.Scheme}://{Request.Host}", UriKind.Absolute, out var server) &&
+            caller.Scheme == server.Scheme && caller.Port == server.Port &&
+            caller.Host.Equals(server.Host, StringComparison.OrdinalIgnoreCase)) return true;
+
+        // Match the existing development CORS allowlist without accepting it in other environments.
+        return hostEnvironment.IsDevelopment() && caller.Scheme is "http" or "https" &&
+            caller.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) && caller.Port == 4200;
     }
 
     private Claim? SubjectClaim => User.FindFirst(ClaimTypes.NameIdentifier) ?? User.FindFirst("sub");

@@ -10,10 +10,15 @@ public sealed class OrganizerReturnIntentTests
     {
         var provider = new EphemeralDataProtectionProvider();
         var service = new OrganizerReturnIntent(provider);
-        var evidence = service.Issue("one");
+        var proofs = service.Issue("one");
+        var evidence = proofs.Reference;
         var ticket = service.Read(evidence, "one", "");
         Assert.NotNull(ticket);
-        Assert.NotEqual(ticket, service.Read(service.Issue("one"), "one", ""));
+        Assert.Equal(ticket, service.ReadCancellation(proofs.Cancellation));
+        Assert.Null(service.ReadCancellation(proofs.Reference));
+        Assert.Null(service.Read(proofs.Cancellation, "one", ""));
+        Assert.Null(service.ReadCancellation(new string('x', 4097)));
+        Assert.NotEqual(ticket, service.Read(service.Issue("one").Reference, "one", ""));
         Assert.Null(service.Read(evidence, "one", "other issuer"));
         Assert.Null(service.Read(evidence, "two", ""));
         Assert.Null(service.Read(evidence, "ONE", ""));

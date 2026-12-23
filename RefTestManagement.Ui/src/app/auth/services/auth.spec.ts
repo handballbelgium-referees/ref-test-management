@@ -325,30 +325,41 @@ describe('Auth', () => {
 it.each(['accepted', 'superseded', 'manual', 'lost', 'old server', 'denied'])(
   'keeps sign-in independent of a %s return completion', mode => {
     const result = new Subject<{ accepted: boolean }>();
-    const post = vi.fn(() => result);
+    const post = vi.fn((url: string) => result);
+    const cancel = vi.fn((_url: string, _options: RequestInit) => Promise.resolve({ ok: true }));
+    vi.stubGlobal('fetch', cancel);
     const get = vi.fn((url: string) => url.endsWith('/IsAuthenticated') ? of(true) : of({
       user: { sub: 'one', name: 'Organizer' },
       permissions: mode === 'denied' ? [] : ['ref-tests:view-list'],
-      returnReference: mode === 'old server' ? undefined : 'next',
+      returnReference: 'next',
+      returnCancellation: mode === 'old server' ? undefined : 'next-cancellation',
       sameOrganizer: true,
     }));
     TestBed.configureTestingModule({ providers: [Auth, { provide: HttpClient, useValue: { get, post } }] });
     const recovery = TestBed.inject(RecoveryDestination);
     const original = window.location.href;
     try {
-      const landing = recovery.prepareReturn(window, '/ref-tests', 'issued');
+      const landing = recovery.prepareReturn(window, '/ref-tests', { reference: 'issued', cancellation: 'cancel-issued' });
       window.history.replaceState(null, '', landing);
       const auth = TestBed.inject(Auth);
-      if (mode === 'superseded') recovery.prepareReturn(window, '/audit-logs', 'newer');
+      if (mode === 'superseded') recovery.prepareReturn(window, '/audit-logs', { reference: 'newer', cancellation: 'cancel-newer' });
       if (mode === 'manual') window.history.replaceState(null, '', '/');
       if (mode === 'lost') result.error(new TypeError());
       else result.next({ accepted: true });
       expect(auth.isAuthenticated()).toBe(true);
-      expect(post).toHaveBeenCalledTimes(['denied', 'old server'].includes(mode) ? 0 : 1);
+      const claims = post.mock.calls.filter(([url]) => url.endsWith('/CompleteReturn'));
+      const cancellations = cancel.mock.calls.filter(([url]) => url.endsWith('/CancelReturn'));
+      expect(claims).toHaveLength(['denied', 'old server'].includes(mode) ? 0 : 1);
+      expect(cancellations).toHaveLength(mode === 'accepted' ? 0 : 1);
+      if (mode === 'superseded') {
+        expect(cancellations[0][1]).toMatchObject({ headers: { 'X-Organizer-Cancellation': 'cancel-issued' } });
+        expect(window.sessionStorage.getItem('organizer-return')).toContain('cancel-newer');
+      }
       expect(recovery.destination()?.toString()).toBe(mode === 'accepted' ? '/ref-tests' : undefined);
     } finally {
       recovery.cancelReturn(window);
       window.history.replaceState(null, '', original);
       TestBed.resetTestingModule();
+      vi.unstubAllGlobals();
     }
   });

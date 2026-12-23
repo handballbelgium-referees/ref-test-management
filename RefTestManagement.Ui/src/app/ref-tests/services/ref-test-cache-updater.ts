@@ -19,16 +19,9 @@ import {
 } from './ref-test-cache-planner';
 import { RefTestCacheWriter } from './ref-test-cache-writer';
 
-type ParticipantSnapshot = Extract<import('../../../../graphql/generated').GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
+import { completeEdit, completeParticipant, participantVisibility } from '../detail/services/participant-visibility';
 
-export function completeParticipant(record: ParticipantSnapshot, id: string): boolean {
-  return !!id && record.id === id && record.isAnonymized === false &&
-    typeof record.editRevision === 'string' && !!record.editRevision.trim() &&
-    typeof record.firstName === 'string' && typeof record.lastName === 'string' &&
-    typeof record.email === 'string' && typeof record.name === 'string' &&
-    typeof record.invitationSent === 'boolean' &&
-    ['PENDING', 'PENDING_APPROVAL', 'REJECTED', 'EXPIRED', 'IN_PROGRESS', 'COMPLETED'].includes(record.status);
-}
+export { completeParticipant } from '../detail/services/participant-visibility';
 
 type RefTestSubscriptionEvent = {
   readonly __typename: string;
@@ -92,6 +85,7 @@ export class RetiredRecords {
   private readonly cache = inject(Apollo).client.cache;
   private readonly outcomes = signal(new Map<string, 'deleted' | 'anonymized'>());
   private readonly changes = new Subject<string>();
+  private readonly concealed = signal(new Map<string, symbol>());
   readonly retired = this.changes.asObservable();
 
   constructor() {
@@ -100,40 +94,50 @@ export class RetiredRecords {
     const client = inject(Apollo).client;
     const projection = new ApolloLink((operation, forward) => {
       const list = operation.operationName === 'GetRefTests';
-      if (!list && (operation.operationName !== 'GetRefTestById' || operation.getContext()['editingDetail'])) {
-        return forward(operation);
-      }
+      if (!list && operation.operationName !== 'GetRefTestById') return forward(operation);
+      const id: string | undefined = operation.variables['id'];
+      const recovery = id ? this.concealed().get(id) : undefined;
+
       return forward(operation).pipe(map(result => {
-        if (!result.data || result.errors?.length) return result;
+        if (!result.data) return result;
         if (list) {
           const data = result.data as import('../../../../graphql/generated').GetRefTestsQuery;
-          let incomplete = false;
-          for (const edge of data.refTests?.edges ?? []) {
-            if (!edge?.node?.isAnonymized) continue;
-            if (this.completeRedaction(edge.node)) this.observe(edge.node);
-            else incomplete = true;
-          }
-          if (incomplete) throw new TypeError('Incomplete list projection');
-          // A delayed list can still contain unrelated valid rows. Drop only
-          // superseded copies before Apollo writes normalized entities.
           const edges = data.refTests?.edges;
-          if (edges) {
-            const current = edges.filter(edge => !edge?.node?.id || this.visible(edge.node));
-            if (current.length !== edges.length) {
-              return { ...result, data: { ...data, refTests: { ...data.refTests, edges: current } } };
-            }
+          if (!edges) return result;
+          for (const { node } of edges) {
+            if (!node?.id) continue;
+            const visibility = participantVisibility(node);
+            if (visibility === 'masked' && !result.errors?.length) this.observe(node);
+            else if (visibility !== 'ordinary') this.conceal(node.id);
           }
-        } else {
-          const { refTest } = result.data as import('../../../../graphql/generated').GetRefTestByIdQuery;
-          if (refTest?.__typename === 'RefTest') {
-            // Reject incomplete transport projections before a cache hit can fill omissions.
-            const id = operation.variables['id'];
-            if (refTest.id !== id || (!this.completeRedaction(refTest) && !completeParticipant(refTest, id))) {
-              throw new TypeError('Incomplete detail projection');
-            }
-            this.observe(refTest);
-            if (!this.visible(refTest)) throw new Error('Superseded detail projection');
-          }
+          // Delayed list data cannot settle an uncertainty or repopulate its remembered row.
+          const current = edges.filter(edge => !edge?.node?.id || this.visible(edge.node));
+          return current.length === edges.length ? result :
+            { ...result, data: { ...data, refTests: { ...data.refTests, edges: current } } };
+        }
+        const { refTest } = result.data as import('../../../../graphql/generated').GetRefTestByIdQuery;
+        if (refTest?.__typename !== 'RefTest' || !id) return result;
+        const editing = operation.getContext()['editingDetail'];
+        const visibility = participantVisibility(refTest);
+        const maskMayBeIncomplete = visibility === 'masked' && result.errors?.some(issue =>
+          issue.path?.length !== 2 || issue.path[0] !== 'refTest' || issue.path[1] !== 'questions');
+        if (refTest.id !== id || visibility === 'uncertain' || maskMayBeIncomplete) {
+          this.conceal(id);
+          if (!editing) throw new TypeError('Unverified detail projection');
+          return result;
+        }
+        if (visibility === 'masked') {
+          this.observe(refTest);
+          return result;
+        }
+        if (recovery && !result.errors?.length && !operation.getContext()['participantCoreRead'] &&
+            refTest.rejectionReason !== undefined && completeParticipant(refTest, id) && completeEdit(refTest, operation.variables['skipQuestions'] === true) &&
+            this.concealed().get(id) === recovery) {
+          this.clearConcealment(id);
+        }
+        if (!editing && !operation.getContext()['participantCoreRead']) {
+          if (!completeParticipant(refTest, id)) throw new TypeError('Incomplete detail projection');
+          if (!this.visible(refTest)) throw new TypeError('Superseded detail projection');
         }
         return result;
       }));
@@ -150,8 +154,28 @@ export class RetiredRecords {
   }
 
   completeRedaction(record: Parameters<RetiredRecords['visible']>[0]): boolean {
-    return record.isAnonymized === true && record.firstName === '***' && record.lastName === '***' &&
-      record.name === '*** ***' && record.email === '***' && record.rejectionReason === null;
+    return participantVisibility(record) === 'masked';
+  }
+
+  isConcealed(id: string): boolean {
+    return this.concealed().has(id);
+  }
+
+  private conceal(id: string): void {
+    if (this.has(id)) return;
+    this.concealed.update(previous => new Map(previous).set(id, Symbol()));
+    const entity = this.cache.identify({ __typename: 'RefTest', id });
+    this.cache.evict({ id: 'ROOT_QUERY', fieldName: 'refTest', args: { id }, broadcast: false });
+    if (entity) this.cache.evict({ id: entity, broadcast: false });
+  }
+
+  private clearConcealment(id: string): void {
+    if (!this.isConcealed(id)) return;
+    this.concealed.update(previous => {
+      const current = new Map(previous);
+      current.delete(id);
+      return current;
+    });
   }
 
   /** A complete projection can confirm retirement even if the stream was disconnected. */
@@ -165,10 +189,10 @@ export class RetiredRecords {
     id?: string; isAnonymized?: boolean | null; firstName?: string; lastName?: string;
     name?: string; email?: string; rejectionReason?: string | null;
   }): boolean {
-    if (!record.id) return false;
+    if (!record.id || this.isConcealed(record.id)) return false;
     const outcome = this.outcomes().get(record.id);
     if (outcome === 'deleted') return false;
-    if (!outcome && !record.isAnonymized) return true;
+    if (!outcome && participantVisibility(record) === 'ordinary') return true;
     // A partial Apollo write can mix old fields with a newer flag. Only the
     // complete redacted projection from RefTest.Anonymize may be displayed.
     return this.completeRedaction(record);
@@ -188,6 +212,7 @@ export class RetiredRecords {
     const current = this.outcomes().get(id);
     if (current === 'deleted' || current === outcome) return;
     this.outcomes.update(previous => new Map(previous).set(id, outcome));
+    this.clearConcealment(id);
     this.changes.next(id);
   }
 }

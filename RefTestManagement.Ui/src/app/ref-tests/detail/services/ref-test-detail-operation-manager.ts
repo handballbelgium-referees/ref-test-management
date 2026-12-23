@@ -1,4 +1,4 @@
-import { DestroyRef, inject, Service } from '@angular/core';
+import { DestroyRef, effect, inject, Service } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RetiredRecords } from '../../services/ref-test-cache-updater';
 import { Router } from '@angular/router';
@@ -42,6 +42,19 @@ export class RefTestDetailOperationManager {
   };
 
   constructor() {
+    effect(() => {
+      if (!this._detailDataService.participantConcealed()) return;
+      this._bannerService.clear();
+      for (const dialog of [
+        this.deleteDialog, this.sendResultDialog, this.sendInvitationDialog, this.resetDialog,
+        this.reviveDialog, this.approveDialog, this.rejectDialog, this.updateRefTestConfigurationDialog,
+        this.updateRefTestNotificationSettingsDialog, this.extendRefTestTimeDialog,
+        this.regenerateRefTestTokenDialog,
+      ]) {
+        if (dialog.show()) dialog.bannerManager().clear();
+        dialog.cancel();
+      }
+    });
     inject(RetiredRecords).retired.pipe(takeUntilDestroyed()).subscribe(id => {
       if (this._detailDataService.refTestId() && this._detailDataService.refTestId() !== id) return;
       for (const dialog of [

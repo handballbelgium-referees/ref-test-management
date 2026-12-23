@@ -1,7 +1,8 @@
-import { DestroyRef, inject, Service, signal, WritableSignal } from '@angular/core';
+import { DestroyRef, effect, inject, Service, signal, WritableSignal } from '@angular/core';
 import { TranslateService } from '@ngx-translate/core';
 import { Banner } from '../../../services/banner';
 import { createDialogOperation } from '../../../shared/utils/dialog-utils';
+import { RetiredRecords } from '../../services/ref-test-cache-updater';
 import { RefTestData, QueueOutcome } from '../../services/ref-test-data';
 import { RefTestLocalStateManager } from './ref-test-local-state-manager';
 import { RefTestSelectionManager } from './ref-test-selection-manager';
@@ -23,6 +24,24 @@ export class RefTestOperationManager {
   private readonly _selectionManager = inject(RefTestSelectionManager);
   private readonly _localStateManager = inject(RefTestLocalStateManager);
   private readonly _destroyRef = inject(DestroyRef);
+  private readonly retirement = inject(RetiredRecords);
+
+  constructor() {
+    effect(() => {
+      const selected = this._selectionManager.selectedIds();
+      const concealed = [...selected].filter(id => this.retirement.isConcealed(id));
+      if (!concealed.length) return;
+      for (const dialog of [
+        this.deleteDialog, this.sendInvitationsDialog, this.sendResultsDialog,
+        this.generateReportDialog, this.resetDialog, this.reviveDialog,
+        this.approveDialog, this.rejectDialog,
+      ]) {
+        if (dialog.show()) dialog.bannerManager().clear();
+        dialog.cancel();
+      }
+      this._selectionManager.selectedIds.set(remainingSelection(selected, new Set(concealed)));
+    });
+  }
 
   // ========================================================================
   // OPERATION STATE
@@ -52,7 +71,11 @@ export class RefTestOperationManager {
     this.updateIds(target, ids, false);
   }
 
-  private getSelectedIds = () => Array.from(this._selectionManager.selectedIds());
+  private getSelectedIds = () => {
+    const ids = [...this._selectionManager.selectedIds()];
+    // An open confirmation refers to the selection as a whole.
+    return ids.some(id => this.retirement.isConcealed(id)) ? [] : ids;
+  };
 
   // ========================================================================
   // DIALOG OPERATIONS

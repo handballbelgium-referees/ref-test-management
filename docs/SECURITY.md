@@ -361,13 +361,21 @@ denial or leaving Home discards it. A successful retry runs the guards again and
 periodic checks. No mutation is replayed.
 
 When a retry requires a full sign-in, the browser returns to Home first. The initiating tab
-keeps one short-lived organizer path and opaque continuity reference in session storage.
-The next document removes the matching local copy and requests a fresh session. An authenticated
-POST to `/Account/CompleteReturn` checks the issuing account and live permissions before inserting
-one receipt for the server-issued attempt. Only the first committed claim can resume through the
-route guards. A duplicate, failed or uncertain claim leaves the user at Home. Receipts contain
-neither identity nor destination. The reference expires after ten minutes and cannot authenticate
-a request or grant permissions. No participant link or draft is stored.
+keeps one short-lived organizer path, an opaque continuity reference and its separate cancellation
+proof in session storage. The next document removes the matching local copy and requests a fresh
+session. An authenticated POST to `/Account/CompleteReturn` checks the issuing account and live
+permissions before inserting one receipt for the server-issued attempt.
+
+An abandoned attempt can send its purpose-bound proof to `/Account/CancelReturn` even while signed
+out. Both POSTs require the current protocol header and an allowed origin. The completion and
+cancellation proofs cannot be substituted for each other. Both operations compete for the same
+receipt key. A committed cancellation blocks every later completion of that attempt. If completion
+commits first, only that caller may restore. On an uncertain response the local tab stays on Home
+without claiming that cancellation took effect in the other copies. An acknowledged duplicate
+cancellation requires reading a committed cancellation receipt.
+
+Receipts contain neither identity nor destination. The proofs expire after ten minutes and confer
+no authentication or authorization. No participant link or draft is stored.
 
 PermissionsService exposes a reactive `permissions` signal (`undefined` while loading) and a `hasPermission(permission)` helper.
 
@@ -567,8 +575,8 @@ operator action with a version check and is unavailable to participant clients.
 
 Only organizers with detail access can read the edit revision. Treat it as an opaque string scoped to the current record. Participant, configuration and notification updates require the revision from the complete detail read. The input remains optional in the schema so older documents still validate. Missing, malformed and stale values produce a conflict before changes are staged. The database checks the version again at commit, including for unchanged submissions. A conflict requires a new read and explicit user confirmation. Never automatically replay the original change with a replacement revision.
 
-Configuration and notification edits keep their submission guard across navigation. A single recognized validation rejection allows correction after a complete fresh read of the same revision. Mixed errors, missing confirmations and lost responses leave the guard in place until a newer revision supersedes that write. Retry only reads the record. Saving always requires a separate action.
+Configuration and notification edits keep their submission guard across navigation. A single recognized validation rejection allows correction after a complete fresh read of the same revision. Mixed errors, missing confirmations and lost responses leave the guard in place until a newer revision supersedes that write. Retry only reads the record. Saving always requires a separate action. A temporary authentication error removes the protected view and cached contents. A memory-only operation hold survives for the same verified organizer and record if the organizer still has detail and relevant edit access. An interrupted dispatch without a conclusive outcome becomes unknown. A different organizer, definitive sign-out or loss of edit access clears the suspended guard.
 
 ### Participant retirement during editing
 
-A settled read for the current organizer and record can confirm removal or complete masking even if edit-only fields are missing. Discard the prior draft and cached details on confirmation. A flag alone, a mismatched record or an interrupted read cannot establish retirement. Keep submission disabled until a complete current read and require review if the edit revision changes.
+A settled read for the current organizer and record can confirm removal or complete masking even if edit-only fields are missing. Discard the prior draft and cached details on confirmation. When a current response suggests retirement but lacks proof, hide the affected list and detail content and block writes. Treat a mismatched detail ID as uncertain for the requested record. Preserve a permitted participant draft in memory while the view waits. A complete detail read started after concealment may restore it for the same organizer. A changed revision requires explicit conflict review. A failed read without retirement evidence follows ordinary temporary recovery.

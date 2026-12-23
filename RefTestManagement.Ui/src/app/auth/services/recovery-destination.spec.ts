@@ -38,32 +38,58 @@ it('consumes only a fresh matching tab return and clears canceled or superseded 
   TestBed.configureTestingModule({ providers: [provideRouter([])] });
   const recovery = TestBed.inject(RecoveryDestination);
   const win = window;
+  vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true })));
+  const proofs = { reference: 'fixture', cancellation: 'cancel-fixture' };
   try {
     expect(recovery.prepareReturn(win, '/ref-tests')).toBe('/');
-    expect(recovery.prepareReturn(win, '/privacy', 'fixture')).toBe('/');
-    const path = recovery.prepareReturn(win, '/ref-tests?private#fragment', 'fixture');
+    expect(recovery.prepareReturn(win, '/privacy', proofs)).toBe('/');
+    const path = recovery.prepareReturn(win, '/ref-tests?private#fragment', proofs);
     win.history.replaceState(null, '', path);
     const first = recovery.takeReturn(win);
     expect(first).toMatchObject({ path: '/ref-tests', target: 'list', evidence: 'fixture' });
     expect(first?.current()).toBe(true);
     expect(recovery.takeReturn(win)).toBeUndefined();
-    const newer = recovery.prepareReturn(win, '/audit-logs', 'fixture');
+    const newer = recovery.prepareReturn(win, '/audit-logs', proofs);
     expect(first?.current()).toBe(false);
     expect(recovery.takeReturn(win)).toBeUndefined();
     win.history.replaceState(null, '', newer);
     expect(recovery.takeReturn(win)).toMatchObject({ path: '/audit-logs', target: 'audit', evidence: 'fixture' });
     expect(recovery.takeReturn(win)).toBeUndefined();
-    const existing = recovery.prepareReturn(win, '/ref-tests', 'fixture');
+    const existing = recovery.prepareReturn(win, '/ref-tests', proofs);
     const stored = JSON.parse(win.sessionStorage.getItem('organizer-return')!);
     stored.path = '/ref-tests/00112233-4455-6677-8899-aabbccddeeff/questions';
     win.sessionStorage.setItem('organizer-return', JSON.stringify(stored));
     win.history.replaceState(null, '', existing);
     expect(recovery.takeReturn(win)).toBeUndefined();
-    const canceled = recovery.prepareReturn(win, '/ref-tests', 'fixture');
+    const canceled = recovery.prepareReturn(win, '/ref-tests', proofs);
     win.history.replaceState(null, '', canceled);
     recovery.cancelReturn(win);
     expect(recovery.takeReturn(win)).toBeUndefined();
   } finally {
     win.history.replaceState(null, '', '/');
+    vi.unstubAllGlobals();
+  }
+});
+
+it('T91-01 captures proof and cancels an attempt when its copy returns to neutral Home', () => {
+  const cancel = vi.fn(() => Promise.resolve({ ok: true }));
+  vi.stubGlobal('fetch', cancel);
+  TestBed.configureTestingModule({ providers: [provideRouter([])] });
+  const recovery = TestBed.inject(RecoveryDestination);
+  try {
+    recovery.prepareReturn(window, '/ref-tests', { reference: 'one', cancellation: 'cancel-one' });
+    window.history.replaceState(null, '', '/');
+    expect(recovery.takeReturn(window)).toBeUndefined();
+    expect(recovery.takeReturn(window)).toBeUndefined();
+    expect(cancel).toHaveBeenCalledExactlyOnceWith('/Account/CancelReturn', expect.objectContaining({
+      headers: { 'X-Organizer-Return-Protocol': '3', 'X-Organizer-Cancellation': 'cancel-one' },
+      keepalive: true,
+      mode: 'same-origin',
+      redirect: 'error',
+    }));
+  } finally {
+    recovery.cancelReturn(window);
+    TestBed.resetTestingModule();
+    vi.unstubAllGlobals();
   }
 });

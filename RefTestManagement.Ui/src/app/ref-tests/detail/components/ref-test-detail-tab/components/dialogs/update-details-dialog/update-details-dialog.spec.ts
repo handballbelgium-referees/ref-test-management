@@ -18,7 +18,7 @@ it('offers a replacement only after changing a previously invited address', () =
     status: 'PENDING', email: 'old@example.invalid', invitationSent: true,
   });
   TestBed.configureTestingModule({ providers: [provideTranslateService(), {
-    provide: RefTestDetailData, useValue: { refTestData: current, participantReady: ready, refreshing: () => false, refreshFailed: () => false },
+    provide: RefTestDetailData, useValue: { participantConcealed: () => false, participantAllowed: () => true, participantGrantChecking: () => false, refTestData: current, participantReady: ready, refreshing: () => false, refreshFailed: () => false },
   }] });
   const fixture = TestBed.createComponent(UpdateDetailsDialog);
   const component = fixture.componentRef;
@@ -80,7 +80,7 @@ it('hands focus to a stable field before retry and leaves deliberate movement al
     refreshFailed.set(false);
   });
   TestBed.configureTestingModule({ providers: [provideTranslateService(), {
-    provide: RefTestDetailData, useValue: { refTestData: current, participantReady: () => !refreshFailed(), refreshing, refreshFailed, refresh },
+    provide: RefTestDetailData, useValue: { participantConcealed: () => false, participantAllowed: () => true, participantGrantChecking: () => false, refTestData: current, participantReady: () => !refreshFailed(), refreshing, refreshFailed, refresh },
   }] });
   const fixture = TestBed.createComponent(UpdateDetailsDialog);
   fixture.componentRef.setInput('initialData', current());

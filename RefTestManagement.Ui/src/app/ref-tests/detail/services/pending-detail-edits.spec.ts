@@ -96,3 +96,38 @@ it('keeps the same record guarded for the other editor after a contradictory res
   expect(edits.run('one', '1', request, 'updateRefTestNotificationSettings', {})).toBeUndefined();
   expect(request).toHaveBeenCalledOnce();
 });
+
+it.each(['confirmation', 'error', 'cancellation'])(
+  'T90-03 invalidates the old claim on an interrupted %s', outcome => {
+    const edits = TestBed.inject(PendingDetailEdits);
+    const held = new Subject<{ data: EditData }>();
+    const onSuccess = vi.fn();
+    const onError = vi.fn();
+    const onComplete = vi.fn();
+    const request = vi.fn(() => held);
+    edits.run('one', '1', request, 'updateRefTestConfiguration', { onSuccess, onError, onComplete });
+    const running = edits.current('one');
+    edits.suspend();
+    const interrupted = edits.current('one');
+    expect(interrupted).toEqual({ phase: 'unknown', revision: '1' });
+    expect(edits.run('two', '1', request, 'updateRefTestConfiguration', {})).toBeUndefined();
+    edits.reconcile('one', interrupted, '2');
+    expect(edits.current('one')).toBe(interrupted);
+    edits.resume();
+
+    if (outcome === 'confirmation') held.next(confirmation('one', '2'));
+    if (outcome === 'error') held.error(new Error('Fixture delivery failure'));
+    else held.complete();
+
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+    edits.reconcile('one', running, '2');
+    edits.reconcile('one', interrupted, '1');
+    expect(edits.current('one')).toBe(interrupted);
+    expect(edits.run('one', '1', request, 'updateRefTestNotificationSettings', {})).toBeUndefined();
+    expect(request).toHaveBeenCalledOnce();
+    edits.reconcile('one', interrupted, '2');
+    expect(edits.current('one')).toBeUndefined();
+  },
+);

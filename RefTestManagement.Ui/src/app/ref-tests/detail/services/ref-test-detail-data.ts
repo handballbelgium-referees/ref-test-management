@@ -37,23 +37,10 @@ import { Banner } from '../../../services/banner';
 import { ErrorReporter } from '../../../services/error-reporter';
 import { MutationCallbacks, runMutation } from '../../../shared/utils/apollo-utils';
 import { QueueOutcome, deliveryOutstanding, queueOutcome } from '../../services/ref-test-data';
-import { completeParticipant, RefTestCacheUpdater } from '../../services/ref-test-cache-updater';
+import { RefTestCacheUpdater } from '../../services/ref-test-cache-updater';
+import { completeEdit, completeParticipant } from './participant-visibility';
 
 type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
-
-// Uncached network responses can be labelled complete even if the server omitted fields.
-function completeEdit(record: RefTest, skipQuestions: boolean): boolean {
-  return typeof record.editRevision === 'string' && record.editRevision.length > 0 &&
-    typeof record.isAnonymized === 'boolean' && !!record.status &&
-    typeof record.invitationSent === 'boolean' && typeof record.resultsSent === 'boolean' &&
-    typeof record.sendInvitationsAutomatically === 'boolean' &&
-    typeof record.sendResultsAutomatically === 'boolean' &&
-    (record.delivery === null || (record.delivery?.invitation !== undefined && record.delivery?.result !== undefined)) &&
-    (record.title === null || (!!record.title?.id && typeof record.title.value === 'string')) &&
-    Number.isInteger(record.maxTimeInMinutes) && Number.isInteger(record.numberOfQuestions) &&
-    (skipQuestions || record.questions === null || (Array.isArray(record.questions) &&
-      record.questions.every(question => question === null || (question?.id && question.number))));
-}
 
 export function questionFailure(error: unknown): 'temporary' | 'verify' | undefined {
   if (!CombinedGraphQLErrors.is(error) || !error.errors.length) return;
@@ -66,6 +53,13 @@ export function questionFailure(error: unknown): 'temporary' | 'verify' | undefi
     verify = true;
   }
   return verify ? 'verify' : 'temporary';
+}
+
+function accessDenied(error: unknown): boolean {
+  const failure = error as { status?: number; statusCode?: number } | undefined;
+  const status = failure?.status ?? failure?.statusCode;
+  return status === 401 || status === 403 || (CombinedGraphQLErrors.is(error) && error.errors.some(issue =>
+    ['UNAUTHENTICATED', 'FORBIDDEN', 'AUTH_NOT_AUTHORIZED'].some(code => code === issue.extensions?.['code'])));
 }
 
 interface DetailState {
@@ -134,13 +128,17 @@ export class RefTestDetailData {
   private readonly readReady = signal(false);
   private readonly edits = inject(PendingDetailEdits);
   readonly uncertain = computed(() => this.edits.current(this.refTestId())?.phase === 'unknown');
-  readonly editorReady = computed(() => this.readReady() && !this.edits.current(this.refTestId()));
-  readonly participantEditable = computed(() => {
+  readonly participantConcealed = computed(() => this._cacheUpdater.retirement.isConcealed(this.refTestId()));
+  readonly editorReady = computed(() => this.readReady() && !this.participantConcealed() && !this.edits.current(this.refTestId()));
+  readonly participantGrantChecking = computed(() => this._permissions.permissions() === undefined);
+  readonly participantAllowed = computed(() => {
     const record = this.refTestData();
-    return !!record && completeParticipant(record, this.refTestId()) &&
-      record.status !== 'IN_PROGRESS' && record.status !== 'COMPLETED' &&
-      !this.refreshing() && !this.refreshFailed();
+    return !!record && this._permissions.hasPermission(Permissions.RefTests.UpdateDetails) &&
+      completeParticipant(record, this.refTestId()) &&
+      record.status !== 'IN_PROGRESS' && record.status !== 'COMPLETED';
   });
+  readonly participantEditable = computed(() =>
+    this.participantAllowed() && !this.refreshing() && !this.refreshFailed());
   readonly participantReady = computed(() => this.participantEditable() && this.editing() && this.editorReady());
 
   private readonly afterWrite = new Subject<boolean>();
@@ -209,6 +207,14 @@ export class RefTestDetailData {
                 return { loading, error, incomplete: false, data: visible ? data : undefined };
               }),
               switchMap(result => {
+                if (!result.loading && this.participantConcealed()) {
+                  if (accessDenied(result.error)) {
+                    this.readReady.set(false);
+                    void this._router.navigate(['/ref-tests']);
+                    return of({ loading: false, incomplete: false, data: undefined, error: undefined });
+                  }
+                  return of({ loading: false, incomplete: true, data: undefined, error: undefined });
+                }
                 const failure = questionFailure(result.error);
                 // Dismissing an unavailable editor starts a normal detail read.
                 // Keep verifying access if its question field is still unavailable.
@@ -240,7 +246,7 @@ export class RefTestDetailData {
                 return this._getRefTestByIdGQL.fetch({
                   variables: { id, skipQuestions: true },
                   fetchPolicy: 'no-cache',
-                  context: { queryDeduplication: false },
+                  context: { queryDeduplication: false, participantCoreRead: true },
                 }).pipe(
                   timeout(10000),
                   map(({ data, error }) => {
@@ -290,7 +296,7 @@ export class RefTestDetailData {
       }),
       tap((state) => {
         this._cacheUpdater.replayPendingEvents();
-        if (this._refTestId() && !state.refreshing && !state.record) void this._router.navigate(['/ref-tests']);
+        if (this._refTestId() && !this.participantConcealed() && !state.refreshing && !state.record) void this._router.navigate(['/ref-tests']);
       }),
       catchError(() => {
         void this._router.navigate(['/ref-tests']);
@@ -343,6 +349,17 @@ export class RefTestDetailData {
   retryEditRead(): void {
     const ref = this._queryRef;
     if (!ref || this.retrying === ref || this.refreshing() || (!this.refreshFailed() && !this.uncertain())) return;
+    this.retrying = ref;
+    this.readReady.set(false);
+    void ref.refetch().catch(error => this._errorReporter.report('ref-test-detail.retry', error))
+      .finally(() => {
+        if (this.retrying === ref) this.retrying = undefined;
+      });
+  }
+
+  retryParticipantRead(): void {
+    if (!this.participantConcealed() || this.refreshing() || !this._queryRef || this.retrying === this._queryRef) return;
+    const ref = this._queryRef;
     this.retrying = ref;
     this.readReady.set(false);
     void ref.refetch().catch(error => this._errorReporter.report('ref-test-detail.retry', error))

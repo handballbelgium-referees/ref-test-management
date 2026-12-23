@@ -97,7 +97,7 @@ export class RefTestDetailTab {
     // and the mounted editor together until the bounded access check finishes.
     const renderer = inject(Renderer2);
     effect(onCleanup => {
-      if (!this._dataService.verifyingAccess()) return;
+      if (!this._dataService.verifyingAccess() || this._dataService.participantConcealed()) return;
       const host = this.host.closest('app-ref-test-detail');
       if (!host) return;
       renderer.setAttribute(host, 'hidden', '');

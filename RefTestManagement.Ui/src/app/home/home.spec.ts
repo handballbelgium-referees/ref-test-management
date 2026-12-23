@@ -31,7 +31,7 @@ describe('Home', () => {
         provideTranslateService({ fallbackLang: 'en' }),
         {
           provide: Auth,
-          useValue: { authenticationState, retryAuthenticationCheck, login },
+          useValue: { authenticationState, retryAuthenticationCheck, login, cancelRecovery: vi.fn() },
         },
         {
           provide: PermissionsService,

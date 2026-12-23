@@ -17,7 +17,7 @@ const id = Buffer.concat([Buffer.from('RefTest:'), Buffer.alloc(16, 251)]).toStr
 
 async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasTouch = false, completed = false, holdFirst = false, publish = false, editing = false, organizer = 'AlphaOrganizer' } = {}) {
   const page = await browser.newPage({ locale, hasTouch, serviceWorkers: 'block' });
-  page.setDefaultTimeout(6000);
+  page.setDefaultTimeout(Number(process.env.REF_TEST_FIXTURE_TIMEOUT_MS) || 6000);
   t.after(() => page.close());
   await page.clock.install();
   const state = {
@@ -60,9 +60,26 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
     const url = new URL(req.url());
     if (url.origin !== 'https://fixture.invalid') return route.abort();
     if (req.isNavigationRequest()) return route.fulfill({ path: join(root, 'index.html') });
-    if (url.pathname === '/Account/IsAuthenticated') return route.fulfill({ json: true });
+    if (url.pathname === '/Account/IsAuthenticated') return route.fulfill({ json: !state.signedOut });
+    if (url.pathname === '/Account/CancelReturn') {
+      assert.equal(req.method(), 'POST');
+      assert.equal(req.headers()['x-organizer-return-protocol'], '3');
+      const reference = req.headers()['x-organizer-cancellation'];
+      const claims = state.claims ??= new Set();
+      const canceled = state.canceled ??= new Set();
+      const attempt = reference?.startsWith('cancel-') ? reference.slice(7) : undefined;
+      const accepted = !!attempt && (canceled.has(attempt) || !claims.has(attempt));
+      if (accepted) {
+        claims.add(attempt);
+        canceled.add(attempt);
+      }
+      state.cancelObserved?.resolve(accepted);
+      if (state.loseCancellation) return route.abort();
+      return route.fulfill({ json: { canceled: accepted } });
+    }
     if (url.pathname === '/Account/CompleteReturn') {
       assert.equal(req.method(), 'POST');
+      assert.equal(req.headers()['x-organizer-return-protocol'], '3');
       const reference = req.headers()['x-organizer-return'];
       const target = req.headers()['x-organizer-target'];
       const claims = state.claims ??= new Set();
@@ -76,7 +93,8 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
       state.checks++;
       const user = { name: state.subject, sub: state.subject };
       const response = { status: state.status, json: state.malformed ? { user } : {
-        user, permissions: [...state.grants], returnReference: state.legacy ? undefined : state.subject + '-fixture',
+        user, permissions: [...state.grants], returnReference: state.subject + '-fixture',
+        returnCancellation: state.legacy ? undefined : 'cancel-' + state.subject + '-fixture',
       } };
       const held = state.hold;
       if (held) {
@@ -158,7 +176,10 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
         return route.fulfill({ json: { data: { updateRefTestDetails: { refTest, errors: [] } } } });
       }
       const empty = { __typename: 'RefTestsConnection', edges: [], totalCount: 0, pageInfo: { __typename: 'PageInfo', hasNextPage: false, endCursor: null } };
-      return route.fulfill({ json: { data: {
+      const errors = op.operationName === 'GetRefTests' && state.partialError ? [{
+        message: 'Fixture field unavailable', path: ['refTests', 'edges', 0, 'node', 'rejectionReason'],
+      }] : undefined;
+      return route.fulfill({ json: { errors, data: {
         enabledLanguages: ['en', 'fr', 'nl', 'de'], scoreConfiguration: { passingPercentage: 70 },
         resultsEmailDelayMinutes: 30, refTestTitles: empty, refTest: node,
         auditLogs: state.audit ? { ...empty, __typename: 'AuditLogsConnection', totalCount: 1, edges: [{
@@ -1479,20 +1500,18 @@ for (const editor of ['participant', 'configuration', 'notifications']) {
   });
 }
 
-test('a warm list cannot supply missing retirement evidence', async t => {
-  const { page, state, dialog, save } = await openEditor(t, true);
-  const duration = dialog.locator('#maxTimeInMinutes');
-  await duration.fill('40');
+test('T89-04 a warm list cannot supply missing retirement evidence', async t => {
+  const { page, state, dialog } = await openEditor(t, true);
+  await dialog.locator('#maxTimeInMinutes').fill('40');
   state.redacted = true;
   state.partialList = true;
-  // A missing edit revision is not missing retirement evidence. Omit a mask field.
   state.omit = 'rejectionReason';
   await transition(page, 'pagehide');
   await transition(page, 'pageshow');
-  await dialog.getByRole('alert').getByRole('button').waitFor();
+  await page.getByRole('button', { name: 'Retry' }).waitFor();
   await page.waitForLoadState('networkidle');
-  assert.equal(await duration.inputValue(), '40');
-  assert.ok(await save.isDisabled());
+  assert.equal(await dialog.count(), 0);
+  assert.doesNotMatch(await page.locator('body').ariaSnapshot(), /Synthetic Record|fixture@example/);
   assert.equal(state.writes, 0);
 });
 
@@ -1510,23 +1529,31 @@ test('T83 a complete mask beats an incomplete list during configuration', async 
   assert.equal(state.writes, 0);
 });
 
-test('incomplete redacted detail cannot discard a participant draft', async t => {
+test('T89-01 contradictory detail hides the participant draft until a fresh read', async t => {
   const { page, state } = await open(t, '/ref-tests/' + id + '/details');
   await page.locator('app-cookie-banner button').first().click();
   await page.locator('app-details-card button').first().click();
   const field = page.locator('#participantFirstName');
-  await field.fill('Draft');
+  await field.fill('DraftMarker');
   state.priorProjection = 'GetRefTests';
   state.omit = 'rejectionReason';
   state.redacted = true;
   await transition(page, 'pagehide');
   await transition(page, 'pageshow');
-  await page.getByRole('dialog').getByRole('button', { name: 'Retry' }).waitFor();
-  assert.equal(await field.inputValue(), 'Draft');
+  const retry = page.getByRole('button', { name: 'Retry' });
+  await retry.waitFor();
+  assert.equal(await field.count(), 0);
+  assert.doesNotMatch(await page.locator('body').ariaSnapshot(), /Synthetic Record|DraftMarker|example\.invalid/);
+  assert.equal(state.writes, 0);
+  state.redacted = false;
+  state.omit = undefined;
+  await retry.click();
+  await field.waitFor();
+  assert.equal(await field.inputValue(), 'DraftMarker');
   assert.equal(state.writes, 0);
 });
 
-test('late partial list data cannot overwrite healthy participant detail', async t => {
+test('T89-04 late contradictory list data hides a retained participant draft', async t => {
   const { page, state } = await open(t, '/ref-tests/' + id + '/details');
   await page.locator('app-cookie-banner button').first().click();
   await page.locator('app-details-card button').first().click();
@@ -1551,9 +1578,94 @@ test('late partial list data cannot overwrite healthy participant detail', async
   gate.resolve();
   await (await list).finished();
   await page.waitForLoadState('networkidle');
+  const retry = page.getByRole('button', { name: 'Retry' });
+  await retry.waitFor();
+  assert.equal(await field.count(), 0);
+  assert.doesNotMatch(await page.locator('body').ariaSnapshot(), /Synthetic Record|fixture@example/);
+  state.redacted = false;
+  state.partialList = false;
+  await retry.click();
+  await field.waitFor();
   assert.equal(await field.inputValue(), 'Draft');
   assert.equal(state.writes, 0);
 });
+
+test('T89-04 partial list field error conceals affected participant', async t => {
+  const { page, state } = await open(t, '/ref-tests/' + id + '/details');
+  await page.locator('app-cookie-banner button').first().click();
+  await page.locator('app-details-card button').first().click();
+  const field = page.locator('#participantFirstName');
+  await field.fill('DraftMarker');
+  // Return an ordinary matching detail read and independently vary the list projection.
+  state.priorProjection = 'GetRefTestById';
+  state.partialList = true;
+  state.redacted = true;
+  state.partialError = true;
+  const listRead = page.waitForResponse(r => r.url().endsWith('/graphql') &&
+    r.request().postDataJSON().operationName === 'GetRefTests');
+  await transition(page, 'pagehide');
+  await transition(page, 'pageshow');
+  await (await listRead).finished();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await field.count(), 0, 'Protected draft field should be removed after uncertain list evidence');
+  assert.equal(state.writes, 0);
+});
+
+
+for (const [locale, outcome] of [
+  ['en', 'new revision'], ['nl', 'other organizer'], ['fr', 'lost grant'], ['de', 'same revision'],
+  ['en', 'ineligible status'],
+]) {
+  const name = outcome === 'new revision' || outcome === 'ineligible status' ? 'T89-06' : outcome === 'same revision' ? 'T89-08' : 'T89-07';
+  test(name + ' protected participant recovery with ' + outcome, async t => {
+    const { page, state } = await open(t, '/ref-tests/' + id + '/details', locale);
+    await page.locator('app-cookie-banner button').first().click();
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.locator('app-details-card button').first().click();
+    const field = page.locator('#participantFirstName');
+    await field.fill('DraftMarker');
+    state.priorProjection = 'GetRefTests';
+    state.omit = 'rejectionReason';
+    state.redacted = true;
+    await transition(page, 'pagehide');
+    await transition(page, 'pageshow');
+    const retry = page.locator('app-ref-test-detail button[aria-disabled]').first();
+    await retry.waitFor();
+    assert.equal(await field.count(), 0);
+    assert.doesNotMatch(await page.locator('body').ariaSnapshot(), /Synthetic Record|DraftMarker|fixture@example/);
+    await page.keyboard.press('Enter');
+    assert.equal(state.writes, 0);
+    // Let the first retry return another inconclusive result, then recover.
+    await page.waitForFunction(() => document.querySelector('app-ref-test-detail button[aria-disabled="false"]'));
+    state.redacted = false;
+    state.omit = undefined;
+    if (outcome === 'new revision') state.revision = '2';
+    if (outcome === 'other organizer') state.subject = 'BetaViewer';
+    if (outcome === 'lost grant') state.grants = [list];
+    if (outcome === 'ineligible status') {
+      state.changes = { status: 'IN_PROGRESS' };
+      await retry.click();
+      await page.getByText('Synthetic Record', { exact: true }).first().waitFor();
+      assert.equal(await field.count(), 0);
+      assert.equal(await page.getByRole('dialog').count(), 0);
+    } else if (outcome === 'new revision' || outcome === 'same revision') {
+      await retry.click();
+      await field.waitFor();
+      assert.equal(await field.inputValue(), 'DraftMarker');
+      if (outcome === 'new revision') {
+        await page.getByRole('button', { name: 'Discard edits and reload' }).waitFor();
+        assert.ok(await page.getByRole('dialog').getByRole('button', { name: 'Save' }).isDisabled());
+      }
+    } else {
+      await transition(page, 'pagehide');
+      await transition(page, 'pageshow');
+      await page.waitForURL(url => !url.pathname.includes(id));
+      assert.equal(await field.count(), 0);
+      assert.doesNotMatch(await page.locator('body').ariaSnapshot(), /DraftMarker/);
+    }
+    assert.equal(state.writes, 0);
+  });
+}
 
 for (const creating of [true, false]) {
   for (const action of ['refocus', 'erase', 'save', 'partial']) {
@@ -2094,6 +2206,61 @@ for (const config of [true, false]) {
     });
   }
 }
+
+for (const config of [true, false]) {
+  const name = config ? 'T90-01 configuration' : 'T90-02 notifications';
+  test(name + ' holds an unknown save across a temporary session failure', { timeout: 90000 }, async t => {
+    const { page, state, dialog, save, opener } = await openEditor(t, config);
+    let writes = 0;
+    await page.route('**/graphql', route => {
+      if (!route.request().postDataJSON().query.startsWith('mutation')) return route.fallback();
+      writes++;
+      return route.abort();
+    });
+    const field = dialog.locator(config ? '#maxTimeInMinutes' : '#sendResultsAutomatically');
+    const change = () => config ? field.fill('40') : field.check();
+    await change();
+    await save.click();
+    await dialog.getByRole('button', { name: 'Retry' }).waitFor();
+    assert.equal(writes, 1);
+    state.status = 503;
+    await transition(page, 'pagehide');
+    await transition(page, 'pageshow');
+    const retrySession = page.locator('app-home [role=alert]').getByRole('button', { name: 'Retry', exact: true });
+    await retrySession.waitFor();
+    assert.equal(await dialog.count(), 0);
+    state.status = 200;
+    await retrySession.click();
+    await page.waitForURL('**/details');
+    await opener.click();
+    await dialog.waitFor();
+    await change();
+    await page.waitForLoadState('networkidle');
+    assert.ok(await save.isDisabled(), 'The same owner still has an unresolved write on this record');
+    await save.dispatchEvent('click');
+    await page.keyboard.press('Enter');
+    assert.equal(writes, 1);
+    const retry = dialog.getByRole('button', { name: 'Retry' });
+    await retry.click();
+    await page.waitForLoadState('networkidle');
+    assert.ok(await save.isDisabled());
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    const otherOpener = page.locator(config ? 'app-status-info-card button' : 'app-test-info-card button').first();
+    await otherOpener.click();
+    await dialog.waitFor();
+    if (config) await dialog.locator('#sendResultsAutomatically').check();
+    else await dialog.locator('#maxTimeInMinutes').fill('40');
+    assert.ok(await save.isDisabled());
+    await save.dispatchEvent('click');
+    assert.equal(writes, 1);
+    state.revision = '2';
+    await retry.click();
+    await save.click({ trial: true });
+    assert.equal(writes, 1, 'Reconciliation never submits another edit');
+  });
+}
+
 
 async function pendingReturn(t, path) {
   const { page, state } = await open(t, path, 'en', { publish: true });
@@ -2743,6 +2910,76 @@ for (const retire of [true, false]) {
     assert.doesNotMatch(await page.locator('body').innerText(), /Synthetic Record|Choose 1 to 200/);
   });
 }
+
+for (const mode of ['original', 'copy', 'lost cancellation response']) {
+    test('T91-01/06 neutral return cancels a copied sign-in attempt: ' + mode, { timeout: 90000 }, async t => {
+    const path = '/ref-tests/' + id + '/questions';
+    const original = await pendingReturn(t, path);
+    const copy = await open(t);
+    const stored = await original.page.evaluate(() => sessionStorage.getItem('organizer-return'));
+    assert.ok(stored);
+    await copy.page.evaluate(value => sessionStorage.setItem('organizer-return', value), stored);
+    const claims = new Set();
+    original.state.claims = copy.state.claims = claims;
+    const receipts = new Set();
+    original.state.canceled = copy.state.canceled = receipts;
+    const canceling = mode === 'copy' ? copy : original;
+    const returning = mode === 'copy' ? original : copy;
+    canceling.state.signedOut = true;
+    canceling.state.loseCancellation = mode === 'lost cancellation response';
+    const before = original.state.details + copy.state.details;
+    const target = new URL(original.landing, original.page.url()).href;
+    await canceling.page.goto(new URL('/', canceling.page.url()).href);
+    await canceling.page.waitForLoadState('networkidle');
+    assert.equal(new URL(canceling.page.url()).pathname, '/');
+    const [completion] = await Promise.all([
+      returning.page.waitForResponse('**/Account/CompleteReturn'),
+      returning.page.goto(target),
+    ]);
+    assert.equal((await completion.json()).accepted, false, 'The same attempt cannot complete after cancellation');
+    await returning.page.waitForLoadState('networkidle');
+    assert.equal(new URL(returning.page.url()).pathname, '/');
+    assert.equal(receipts.size, 1);
+    assert.equal(original.state.details + copy.state.details, before);
+    assert.equal(original.state.writes + copy.state.writes, 0);
+  });
+}
+
+test('T91-06 leaving the callback before its session settles cancels the shared return', { timeout: 90000 }, async t => {
+  const original = await pendingReturn(t, '/ref-tests/' + id + '/questions');
+  const copy = await open(t);
+  const stored = await original.page.evaluate(() => sessionStorage.getItem('organizer-return'));
+  assert.ok(stored);
+  await copy.page.evaluate(value => sessionStorage.setItem('organizer-return', value), stored);
+  original.state.claims = copy.state.claims = new Set();
+  original.state.canceled = copy.state.canceled = new Set();
+  const canceled = Promise.withResolvers();
+  original.state.cancelObserved = canceled;
+  const session = holdSession(t, original.state);
+  const callback = new URL(original.landing, original.page.url()).href;
+  await original.page.goto(callback, { waitUntil: 'domcontentloaded' });
+  await session.started.promise;
+  original.state.signedOut = true;
+  // Observe the departure handler while the intercepted session request is still held.
+  await Promise.all([
+    original.page.waitForRequest('**/Account/CancelReturn'),
+    transition(original.page, 'pagehide'),
+  ]);
+  assert.equal(await canceled.promise, true);
+  await original.page.goto(new URL('/', original.page.url()).href);
+  session.release.resolve();
+
+  const [completion] = await Promise.all([
+    copy.page.waitForResponse('**/Account/CompleteReturn'),
+    copy.page.goto(callback),
+  ]);
+  assert.equal((await completion.json()).accepted, false);
+  await copy.page.waitForLoadState('networkidle');
+  assert.equal(new URL(copy.page.url()).pathname, '/');
+  assert.equal(copy.state.details, 0);
+  assert.equal(original.state.writes + copy.state.writes, 0);
+});
+
 
 const legacyId = 'fbfbfbfb-fbfb-fbfb-fbfb-fbfbfbfbfbfb';
 for (const order of ['original', 'copy', 'simultaneous']) {
