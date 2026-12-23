@@ -48,6 +48,7 @@ it('consumes only a fresh matching tab return and clears canceled or superseded 
     const newer = recovery.prepareReturn(win, '/audit-logs', 'fixture');
     expect(recovery.takeReturn(win)).toBeUndefined();
     win.history.replaceState(null, '', newer);
+    expect(recovery.takeReturn(win)).toEqual({ path: '/audit-logs', evidence: 'fixture' });
     expect(recovery.takeReturn(win)).toBeUndefined();
     const canceled = recovery.prepareReturn(win, '/ref-tests', 'fixture');
     win.history.replaceState(null, '', canceled);

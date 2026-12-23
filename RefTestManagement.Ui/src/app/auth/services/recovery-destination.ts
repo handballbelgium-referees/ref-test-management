@@ -45,16 +45,20 @@ export class RecoveryDestination {
     if (!win) return;
     try {
       const raw = win.sessionStorage.getItem(this.storageKey);
-      win.sessionStorage.removeItem(this.storageKey);
+      if (!raw) return;
       const attempt = new URLSearchParams(win.location.search).get('organizerReturn');
-      if (win.location.pathname !== '/' || !attempt || !raw) return;
       const item = JSON.parse(raw);
-      if (item?.attempt !== attempt || !Number.isFinite(item.expires) || item.expires <= Date.now() ||
-          typeof item.evidence !== 'string' || !item.evidence || typeof item.path !== 'string') return;
+      const current = Number.isFinite(item?.expires) && item.expires > Date.now();
+      const landing = win.location.pathname === '/' && !!attempt;
+      // An older callback can arrive while a newer sign-in is still in progress.
+      if (landing && current && item.attempt !== attempt) return;
+      win.sessionStorage.removeItem(this.storageKey);
+      if (!landing || !current || typeof item.evidence !== 'string' ||
+          !item.evidence || typeof item.path !== 'string') return;
       const path = this.parse(item.path)?.toString();
       if (path) return { path, evidence: item.evidence };
     } catch {
-      // Storage can be unavailable in private browsing. Stay on Home.
+      this.cancelReturn(win);
     }
     return;
   }
