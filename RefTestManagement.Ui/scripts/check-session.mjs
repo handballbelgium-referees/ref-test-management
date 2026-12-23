@@ -2188,3 +2188,74 @@ for (const config of [true, false]) {
     assert.equal(state.writes, 0);
   });
 }
+
+for (const creating of [true, false]) {
+  for (const match of ['absent', 'unique', 'passive']) {
+    test('resume interrupted title intent ' + match + ' creation=' + creating, { timeout: 24000 }, async t => {
+      const { page, state } = creating ? await open(t, '/ref-tests/create', 'en', { editing: true })
+        : await openEditor(t, true);
+      if (creating) {
+        await page.locator('app-cookie-banner button').first().click();
+        const fields = page.locator('app-ref-test-user-list-item input');
+        for (const [i, value] of ['Test', 'User', 'test@example.invalid'].entries()) await fields.nth(i).fill(value);
+      } else await page.locator('#maxTimeInMinutes').fill('42');
+      const field = page.locator('#title-autocomplete-input');
+      const save = creating ? page.locator('app-create-ref-tests button[type=submit]')
+        : page.getByRole('dialog').locator('button').last();
+      const cursors = [];
+      let exact = 0;
+      const paging = Promise.withResolvers();
+      const checking = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      t.after(() => release.resolve());
+      await page.route('**/graphql', async route => {
+        const op = route.request().postDataJSON();
+        const proof = op.operationName === 'ResolveTitleMatch';
+        if (!proof && op.operationName !== 'GetRefTestTitles') return route.fallback();
+        const after = op.variables.after ?? null;
+        const attempt = proof ? ++exact : cursors.push(after);
+        const obsolete = proof ? attempt === 1 : after === 'old';
+        if (obsolete) {
+          (proof ? checking : paging).resolve();
+          await release.promise;
+          if (!creating) return route.fulfill({ json: { errors: [{ message: 'Unavailable' }] } });
+        }
+        const key = obsolete ? 'obsolete' : attempt === 1 ? 'old' : 'fresh';
+        const edges = proof && !obsolete && match !== 'unique' ? [] : [{
+          __typename: 'RefTestTitlesEdge', cursor: key,
+          node: { __typename: 'RefTestTitle', id: key, value: proof ? 'Training' : 'Training ' + key },
+        }];
+        return route.fulfill({ json: { data: { refTestTitles: {
+          __typename: 'RefTestTitlesConnection', edges, totalCount: proof ? edges.length : 2,
+          pageInfo: { __typename: 'PageInfo', hasNextPage: !proof && !after, endCursor: key },
+        } } } });
+      });
+      await field.fill('Training');
+      const option = page.locator('#title-autocomplete-options [role=option]').first();
+      await option.evaluate(el => el.parentElement.parentElement.dispatchEvent(new Event('scroll')));
+      await paging.promise;
+      await field.press(match === 'passive' ? 'Tab' : 'Enter');
+      await checking.promise;
+      await transition(page, 'pagehide');
+      if (!creating) release.resolve();
+      const freshProof = page.waitForResponse(response => response.url().endsWith('/graphql') &&
+        response.request().postDataJSON()?.operationName === 'ResolveTitleMatch' && exact === 2);
+      await transition(page, 'pageshow');
+      await freshProof;
+      if (match !== 'passive') await save.click({ trial: true });
+      release.resolve();
+      await page.waitForLoadState('networkidle');
+      assert.deepEqual(cursors, [null, 'old', null]);
+      assert.equal(exact, 2);
+      assert.equal(state.writes, 0);
+      if (match === 'passive') {
+        assert.ok(await save.isDisabled());
+        return;
+      }
+      await Promise.all([page.waitForResponse(r => r.request().postData()?.includes('mutation')), save.click()]);
+      assert.deepEqual(state.lastInput.title, match === 'unique' ? { id: 'fresh' } : { name: 'Training' });
+      if (!creating) assert.equal(state.lastInput.maxTimeInMinutes, 42);
+      assert.equal(state.writes, 1);
+    });
+  }
+}

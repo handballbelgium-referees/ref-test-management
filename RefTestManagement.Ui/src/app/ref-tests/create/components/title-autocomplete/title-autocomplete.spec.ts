@@ -311,6 +311,87 @@ describe('TitleAutocomplete', () => {
     }
   });
 
+  it.each(['enter', 'blur', 'changed', 'clear', 'failed', 'ambiguous', 'escape', 'destroy'])(
+    'separates interrupted explicit entry from passive lookup on %s', async mode => {
+      vi.useFakeTimers();
+      try {
+        const fixture = TestBed.createComponent(TitleAutocomplete);
+        const component = fixture.componentInstance;
+        const select = vi.fn();
+        component.selectTitle.subscribe(select);
+        fixture.detectChanges();
+        const type = (value: string) => component['onSearchInput']({ target: { value } } as unknown as Event);
+        const page = (key: string) => ({ loading: false, data: { refTestTitles: {
+          edges: [{ node: { id: key, value: 'Training ' + key } }],
+          pageInfo: { hasNextPage: true, endCursor: key },
+        } } });
+        const absent = { loading: false, data: { refTestTitles: {
+          edges: [], totalCount: 0, pageInfo: { hasNextPage: false },
+        } } };
+        type('Training');
+        await vi.advanceTimersByTimeAsync(300);
+        results[0].next(page('old'));
+        fixture.detectChanges();
+        component['onRetryLoadMore']();
+        if (mode === 'blur') {
+          component['onBlur']();
+          await vi.advanceTimersByTimeAsync(400);
+        } else {
+          component['onManualEntry']();
+          component['onManualEntry']();
+        }
+        expect(fetch).toHaveBeenCalledOnce();
+        suspension.next(true);
+        if (mode === 'changed') {
+          type('Different');
+          type('Training');
+        }
+        if (mode === 'clear') type('');
+        if (mode === 'destroy') fixture.destroy();
+        suspension.next(false);
+        exactResults[0].next(absent);
+        expect(select).not.toHaveBeenCalled();
+        if (mode === 'clear' || mode === 'destroy') return;
+        await vi.advanceTimersByTimeAsync(299);
+        if (mode === 'enter') {
+          type(' Training ');
+          component['onFocus']();
+        }
+        if (mode === 'escape') component['onKeyDown'](new KeyboardEvent('keydown', { key: 'Escape' }));
+        expect(watch).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(watch).toHaveBeenCalledTimes(2);
+        if (mode === 'failed') {
+          results[1].next({ loading: false, error: new Error('offline') });
+          fixture.detectChanges();
+          expect(component['searchError']()).toBe(true);
+          expect(fetch).toHaveBeenCalledOnce();
+          component['onRetrySearch']();
+          await vi.advanceTimersByTimeAsync(300);
+        }
+        results.at(-1)!.next(page('fresh'));
+        fixture.detectChanges();
+        if (mode === 'changed' || mode === 'escape') {
+          expect(fetch).toHaveBeenCalledOnce();
+          return;
+        }
+        expect(fetch).toHaveBeenCalledTimes(2);
+        if (mode === 'enter') type('Training ');
+        exactResults[1].next(mode === 'ambiguous' ? { loading: false, data: { refTestTitles: {
+          edges: ['one', 'two'].map(id => ({ node: { id, value: 'Training' } })),
+          totalCount: 2, pageInfo: { hasNextPage: false },
+        } } } : absent);
+        fixture.detectChanges();
+        if (mode === 'enter' || mode === 'failed') {
+          expect(select).toHaveBeenCalledExactlyOnceWith({ name: 'Training' });
+        } else expect(select).not.toHaveBeenCalled();
+        expect(component['ambiguous']()).toBe(mode === 'ambiguous');
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it.each(['before', 'after', 'blurred'])('restarts paging with an unsettled blur check and focus %s resume', async mode => {
     vi.useFakeTimers();
     try {

@@ -102,6 +102,9 @@ export class TitleAutocomplete {
   private freshTerm: string | null = null;
   private resumeExact = false;
   private commitAfterLookup = false;
+  // Only an explicit Enter can authorize a new name after an interrupted page.
+  // This belongs to this input generation and is consumed before checking the name.
+  private pendingEntry: string | null = null;
 
   private readonly _searchResult = toSignal(
     this._searchSubject.pipe(
@@ -169,14 +172,15 @@ export class TitleAutocomplete {
   );
 
   private search(fresh = false): void {
-    this.cancelSearch();
+    this.cancelSearch(fresh);
     const term = this.searchTerm().trim();
     if (fresh) this.freshTerm = term;
     this.pendingSearch = true;
     if (!this.paused) this._searchSubject.next({ term, fresh });
   }
 
-  private cancelSearch(): void {
+  private cancelSearch(preserveEntry = false): void {
+    if (!preserveEntry) this.pendingEntry = null;
     this.freshTerm = null;
     this.pendingSearch = false;
     this.resumeExact = false;
@@ -199,9 +203,11 @@ export class TitleAutocomplete {
       this.pendingSearch ||= this.loadingMore();
       if (this.resumeExact || this.pendingSearch) this.detachWatch();
       if (this.pendingSearch) {
-        // Paging and an exact check can overlap after blur. Rebuild the page first.
-        // Resolve against its options only if the user has not refocused or changed the term.
-        if (this.resumeExact) this._pendingBlur.set(true);
+        // An interrupted cursor must be discarded before restarting either lookup.
+        if (this.resumeExact) {
+          if (this.commitAfterLookup) this.pendingEntry = this.searchTerm().trim();
+          this._pendingBlur.set(!this.commitAfterLookup);
+        }
         this.resumeExact = false;
         this.suggestions.set([]);
         this.highlightedIndex.set(-1);
@@ -294,7 +300,11 @@ export class TitleAutocomplete {
         this.highlightedIndex.set(-1);
       }
 
-      if (this._pendingBlur() && !result.isSearching) {
+      if (this.pendingEntry === currentTerm && !result.isSearching) {
+        this.pendingEntry = null;
+        this._pendingBlur.set(false);
+        this.verifyExactTitleDoesNotExist(currentTerm);
+      } else if (this._pendingBlur() && !result.isSearching) {
         untracked(() => this.resolveBlur());
       }
     });
@@ -312,7 +322,8 @@ export class TitleAutocomplete {
     // Equivalent spelling must not restart the debounce, downgrade a fresh
     // request to cache-first or clear the explicit Retry after a failure.
     if (term && term === this.searchTerm().trim() &&
-        (this.freshTerm === term || (this.paused && this.pendingSearch))) {
+        (this.freshTerm === term || (this.paused && this.pendingSearch) ||
+          this._exactTitleLookupInProgress || this.resumeExact)) {
       this.searchTerm.set(value);
       this._pendingBlur.set(false);
       return;
@@ -340,11 +351,11 @@ export class TitleAutocomplete {
     clearTimeout(this.blurTimer);
     if (this._pendingBlur()) {
       this._pendingBlur.set(false);
-      if (this.resumeExact) {
+      if (this.resumeExact && !this.commitAfterLookup) {
         this.resumeExact = false;
         this.pendingSearch = true;
       }
-      if (this._exactTitleLookupInProgress) {
+      if (this._exactTitleLookupInProgress && !this.commitAfterLookup) {
         this.cancelExactTitleLookup();
         this.searching.set(false);
         this.searchSucceeded.set(true);
@@ -371,6 +382,17 @@ export class TitleAutocomplete {
 
   protected onKeyDown(event: KeyboardEvent): void {
     const suggestions = this.suggestions();
+
+    if (event.key === 'Escape') {
+      this.pendingEntry = null;
+      this.resumeExact = false;
+      this._pendingBlur.set(false);
+      if (this._exactTitleLookupInProgress) {
+        this.cancelExactTitleLookup();
+        this.searching.set(false);
+        this.searchSucceeded.set(true);
+      }
+    }
 
     if (event.key === 'Tab') {
       if (this.searching() || this.searchError() || this.pendingSearch) return;
