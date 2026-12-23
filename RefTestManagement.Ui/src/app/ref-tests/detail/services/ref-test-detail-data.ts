@@ -1,4 +1,4 @@
-import { configurationAvailable, notificationFields } from './edit-eligibility';
+import { configurationAvailable, notificationChanges, notificationFields } from './edit-eligibility';
 import { PendingDetailEdits } from './pending-detail-edits';
 import { Dialog } from '../../../shared/components/dialog/dialog';
 import { afterNextRender, computed, DestroyRef, DOCUMENT, inject, Injector, Service, Signal, signal } from '@angular/core';
@@ -512,11 +512,17 @@ export class RefTestDetailData {
   ) {
     const id = this.refTestId();
     const revision = input.expectedRevision;
-    if (!this.editorReady() || input.id !== id || !revision || revision !== this.refTestData()?.editRevision) return;
-    if (!notificationFields(this.eligibility()).available) return;
+    const current = this.refTestData();
+    if (!current || current.id !== id || input.id !== id || !revision || revision !== current.editRevision ||
+        !this.editing() || !this.editorReady() || this.eligibility() !== current ||
+        !this._permissions.hasPermission(Permissions.RefTests.UpdateNotifications) ||
+        current.delivery?.invitation === 'processing' || current.delivery?.result === 'processing') return;
+    const changes = notificationChanges(current, input, notificationFields(current));
+    if (!changes) return;
     return this.edits.run(id, revision,
       () => this._updateRefTestNotificationSettingsGQL.mutate({
-        fetchPolicy: 'no-cache', refetchQueries: ['GetRefTests'], variables: { input },
+        fetchPolicy: 'no-cache', refetchQueries: ['GetRefTests'],
+        variables: { input: { id, expectedRevision: revision, ...changes } },
       }),
       'updateRefTestNotificationSettings',
       callbacks,

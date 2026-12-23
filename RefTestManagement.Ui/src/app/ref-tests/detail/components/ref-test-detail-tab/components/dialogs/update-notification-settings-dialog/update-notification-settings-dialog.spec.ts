@@ -37,7 +37,7 @@ it('merges two successive settings reads and blocks writes while ineligible or a
   expect(emit).not.toHaveBeenCalled();
   dialog['onSave']();
   expect(emit).toHaveBeenCalledWith({
-    id: 'one', expectedRevision: '3', sendResultsAutomatically: true, sendInvitationsAutomatically: true,
+    id: 'one', expectedRevision: '3', sendResultsAutomatically: true,
   });
   set('initialData', { ...updated, editRevision: '4', resultsSent: true });
   dialog['onSave']();

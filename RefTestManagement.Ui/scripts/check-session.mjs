@@ -1081,7 +1081,8 @@ for (const field of ['duration', 'results', 'invitations']) {
       assert.equal(state.lastInput.title.id, 'Beta');
       assert.equal(state.lastInput.maxTimeInMinutes, 40);
     } else {
-      assert.ok(state.lastInput.sendInvitationsAutomatically && state.lastInput.sendResultsAutomatically);
+      const changed = field === 'results' ? 'sendResultsAutomatically' : 'sendInvitationsAutomatically';
+      assert.deepEqual(state.lastInput, { id, expectedRevision: '2', [changed]: true });
     }
   });
 }
@@ -2818,3 +2819,94 @@ test('T86 reopening the application link preserves pending and retired state', a
   assert.ok(state.detailIds.every(value => value === id));
   assert.equal(writes, 1);
 });
+
+for (const locale of ['en', 'fr', 'nl', 'de']) {
+  test('T87 keyboard recovery and one allowed change in ' + locale, async t => {
+    const { page, state, dialog, save } = await openEditor(t, false, locale);
+    assert.ok(await save.isDisabled());
+    await save.dispatchEvent('click');
+    const invitations = locale === 'en' || locale === 'de';
+    const allowed = invitations ? 'sendInvitationsAutomatically' : 'sendResultsAutomatically';
+    const restricted = invitations ? 'sendResultsAutomatically' : 'sendInvitationsAutomatically';
+    await dialog.locator('#' + allowed).press('Space');
+    state.omit = 'editRevision';
+    await transition(page, 'pagehide');
+    await transition(page, 'pageshow');
+    const retry = dialog.getByRole('alert').getByRole('button');
+    await retry.waitFor();
+    assert.ok(await save.isDisabled());
+    assert.doesNotMatch(await dialog.innerText(), /ref_tests\./);
+    state.omit = undefined;
+    state.changes = invitations ? { resultsSent: true } : { invitationSent: true };
+    state.revision = '2';
+    await retry.press('Enter');
+    await retry.waitFor({ state: 'hidden' });
+    await save.click({ trial: true });
+    assert.ok(await dialog.locator('#' + restricted).isDisabled());
+    for (const [width, height] of [[320, 215], [1280, 640]]) {
+      await page.setViewportSize({ width, height });
+      const field = dialog.locator('#' + allowed);
+      for (const control of [field, save]) {
+        await control.focus();
+        await control.scrollIntoViewIfNeeded();
+        assert.ok(await control.evaluate(el => {
+          const rect = el.getBoundingClientRect();
+          return document.activeElement === el && el.scrollWidth <= el.clientWidth + 1 &&
+            el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+        }));
+      }
+      assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    }
+    assert.equal(state.writes, 0);
+    await save.press('Enter');
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(state.writes, 1);
+    assert.deepEqual(state.lastInput, { id, expectedRevision: '2', [allowed]: true });
+  });
+}
+
+for (const restricted of ['resultsSent', 'invitationSent']) {
+  test('T87 dirty restriction requires review for ' + restricted, async t => {
+    const { page, state, dialog, save } = await openEditor(t, false);
+    await dialog.locator('#sendInvitationsAutomatically').check();
+    await dialog.locator('#sendResultsAutomatically').check();
+    await refreshEditor(page, state, { [restricted]: true });
+    await dialog.getByRole('alert').getByRole('button').waitFor();
+    assert.ok(await save.isDisabled());
+    await save.dispatchEvent('click');
+    assert.equal(state.writes, 0);
+  });
+}
+
+for (const config of [false, true]) {
+  test('T80 repeated question failures keep one read per Retry config=' + config, async t => {
+    const { page, state, dialog, save } = await openEditor(t, config);
+    const field = dialog.locator(config ? '#maxTimeInMinutes' : '#sendResultsAutomatically');
+    if (config) await field.fill('40');
+    else await field.check();
+    let reads = 0;
+    await page.route('**/graphql', route => {
+      if (route.request().postDataJSON().operationName !== 'GetRefTestById') return route.fallback();
+      if (++reads > 2) return route.fallback();
+      return route.fulfill({ json: { data: null, errors: [{
+        message: 'Temporary', path: ['refTest', 'questions'], extensions: { code: 'QUESTIONS_UNAVAILABLE' },
+      }] } });
+    });
+    await transition(page, 'pagehide');
+    await transition(page, 'pageshow');
+    const retry = dialog.getByRole('alert').getByRole('button');
+    for (const count of [1, 2]) {
+      await retry.waitFor();
+      assert.equal(reads, count);
+      assert.ok(await save.isDisabled());
+      await Promise.all([
+        page.waitForResponse(r => r.request().postData()?.includes('GetRefTestById')),
+        retry.evaluate(button => { button.click(); button.click(); }),
+      ]);
+    }
+    await save.click({ trial: true });
+    assert.equal(reads, 3);
+    assert.ok(config ? await field.inputValue() === '40' : await field.isChecked());
+    assert.equal(state.writes, 0);
+  });
+}

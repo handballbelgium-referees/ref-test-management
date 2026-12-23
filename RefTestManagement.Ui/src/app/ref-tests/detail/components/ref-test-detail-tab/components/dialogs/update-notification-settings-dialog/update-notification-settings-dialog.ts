@@ -1,4 +1,4 @@
-import { notificationFields } from '../../../../../services/edit-eligibility';
+import { notificationChanges, notificationFields } from '../../../../../services/edit-eligibility';
 import { editBaseline, reconcile, type EditSnapshot as RefTest } from '../../../../../services/edit-baseline';
 import {
   afterRenderEffect,
@@ -109,24 +109,21 @@ export class UpdateNotificationSettingsDialog {
       (this.canEditResults() || results.value === latest.sendResultsAutomatically);
   }
 
-  protected readonly canSave = computed(() => this.ready() &&
-    this.settingsForm().valid() &&
-    (this.canEditInvitations() || this.canEditResults()));
+  private readonly changes = computed(() => {
+    const current = this.edit.baseline();
+    if (!current || !this.ready() || !this.settingsForm().valid()) return;
+    return notificationChanges(current, this.settingsModel(), this.fields());
+  });
+  protected readonly canSave = computed(() => !!this.changes());
 
   protected onSave(): void {
-    if (!this.canSave()) {
+    const changes = this.changes();
+    const current = this.edit.baseline();
+    if (!current || !changes) {
       this.settingsForm().markAsTouched();
       return;
     }
-
-    const data = this.settingsModel();
-
-    this.confirm.emit({
-      expectedRevision: this.edit.baseline()?.editRevision,
-      id: data.id,
-      sendInvitationsAutomatically: this.canEditInvitations() ? data.sendInvitationsAutomatically : undefined,
-      sendResultsAutomatically: this.canEditResults() ? data.sendResultsAutomatically : undefined,
-    });
+    this.confirm.emit({ id: current.id, expectedRevision: current.editRevision, ...changes });
   }
 
   protected onBackdropClick(event: MouseEvent): void {

@@ -95,6 +95,33 @@ public sealed class RefTestEditConcurrencyTests
         Assert.Empty(await verify.Jobs.ToListAsync(ct));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SentInvitationDoesNotChangeWhenOnlyResultsAreEligible(bool includeRestricted)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        var id = await Seed(database, ct);
+        await using var setup = database.CreateContext();
+        var record = await setup.RefTests.SingleAsync(ct);
+        record.SendInvitation();
+        await setup.SaveChangesAsync(ct);
+
+        await using var editor = database.CreateContext(Audit());
+        await RefTestUpdateMutations.UpdateRefTestNotificationSettingsAsync(
+            new(id, includeRestricted ? true : null, true, record.Version.ToString()), editor, Jobs(editor), ct);
+
+        await using var verify = database.CreateContext();
+        var saved = await verify.RefTests.SingleAsync(ct);
+        Assert.Equal(record.Version + 1, saved.Version);
+        Assert.False(saved.SendInvitationsAutomatically);
+        Assert.True(saved.SendResultsAutomatically);
+        Assert.NotNull(saved.InvitationSentAt);
+        Assert.Single(await verify.AuditEvents.ToListAsync(ct));
+        Assert.Empty(await verify.Jobs.ToListAsync(ct));
+    }
+
     private static async Task<Guid> Seed(SqliteTestDatabase database, CancellationToken ct)
     {
         await using var context = database.CreateContext();

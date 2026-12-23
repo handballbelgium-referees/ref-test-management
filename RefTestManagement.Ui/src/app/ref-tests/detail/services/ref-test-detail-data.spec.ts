@@ -1,8 +1,11 @@
+import { TestBed } from '@angular/core/testing';
+import { NEVER } from 'rxjs';
+import { PendingDetailEdits } from './pending-detail-edits';
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
-import { expect, it } from 'vitest';
-import type { GetRefTestByIdQuery } from '../../../../../graphql/generated';
+import { afterEach, expect, it } from 'vitest';
+import type { GetRefTestByIdQuery, UpdateRefTestNotificationSettingsInput } from '../../../../../graphql/generated';
 import { completeParticipant } from '../../services/ref-test-cache-updater';
-import { detailState, questionFailure } from './ref-test-detail-data';
+import { detailState, questionFailure, RefTestDetailData } from './ref-test-detail-data';
 
 const empty = { refreshing: false, retry: false };
 const record = { __typename: 'RefTest', id: 'one' } as Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
@@ -56,4 +59,77 @@ it('requires an explicit, current participant snapshot without requiring optiona
     }
   }
   expect(completeParticipant({ ...active, isAnonymized: true }, 'one')).toBe(false);
+});
+afterEach(() => TestBed.resetTestingModule());
+
+function notificationDispatch() {
+  const edits = TestBed.inject(PendingDetailEdits);
+  const sent: unknown[] = [];
+  const current = {
+    id: 'one', editRevision: '1', status: 'PENDING', invitationSent: false, resultsSent: false,
+    sendInvitationsAutomatically: false, sendResultsAutomatically: false,
+  };
+  const state = { allowed: true, ready: true };
+  const service = {
+    refTestId: () => 'one', refTestData: () => current, eligibility: () => current,
+    editorReady: () => state.ready && !edits.current('one'), editing: () => true,
+    _permissions: { hasPermission: () => state.allowed },
+    edits,
+    _updateRefTestNotificationSettingsGQL: {
+      mutate: ({ variables }: { variables: unknown }) => {
+        sent.push(JSON.parse(JSON.stringify(variables)));
+        return NEVER;
+      },
+    },
+  } as unknown as RefTestDetailData;
+  const save = (changes: Partial<UpdateRefTestNotificationSettingsInput>) =>
+    RefTestDetailData.prototype.updateRefTestNotificationSettings.call(service,
+      { id: 'one', expectedRevision: '1', ...changes });
+  return { current, save, sent, edits, state };
+}
+
+it.each([true, false])('T87 filters mixed inputs before dispatch, invitation sent = %s', sentInvitation => {
+  const { current, save, sent } = notificationDispatch();
+  const invitations = 'sendInvitationsAutomatically';
+  const results = 'sendResultsAutomatically';
+  current.status = sentInvitation ? 'IN_PROGRESS' : 'PENDING';
+  current.invitationSent = sentInvitation;
+  current.resultsSent = !sentInvitation;
+  const input = sentInvitation ? { [invitations]: true, [results]: true } : { [results]: true, [invitations]: true };
+  save(input);
+  save(input);
+  expect(sent).toEqual([{ input: { id: 'one', expectedRevision: '1', [sentInvitation ? results : invitations]: true } }]);
+});
+
+it('T87 ignores empty, unchanged, null and restricted inputs without claiming and preserves false', () => {
+  const { current, save, sent, edits } = notificationDispatch();
+  current.invitationSent = current.sendResultsAutomatically = true;
+  save({});
+  save({ sendResultsAutomatically: null });
+  save({ sendResultsAutomatically: true });
+  save({ sendInvitationsAutomatically: true });
+  expect(edits.current('one')).toBeUndefined();
+  expect(sent).toEqual([]);
+  save({ sendResultsAutomatically: false });
+  expect(sent).toEqual([{ input: { id: 'one', expectedRevision: '1', sendResultsAutomatically: false } }]);
+});
+
+it('T87 checks access, readiness, identity, terminal status and revision at dispatch', () => {
+  const { current, state, save, sent, edits } = notificationDispatch();
+  const input = { sendResultsAutomatically: true };
+  save({ ...input, id: 'two' });
+  save({ ...input, expectedRevision: '0' });
+  current.status = 'EXPIRED';
+  save(input);
+  current.status = 'PENDING';
+  state.ready = false;
+  save(input);
+  state.ready = true;
+  state.allowed = false;
+  save(input);
+  expect(edits.current('one')).toBeUndefined();
+  expect(sent).toEqual([]);
+  state.allowed = true;
+  save(input);
+  expect(sent).toHaveLength(1);
 });
