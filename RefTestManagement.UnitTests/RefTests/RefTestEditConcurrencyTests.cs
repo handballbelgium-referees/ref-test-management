@@ -19,6 +19,47 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public sealed class RefTestEditConcurrencyTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LaterSaveDoesNotPersistRejectedConfiguration(bool started)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        var id = await Seed(database, ct);
+        await using var setup = database.CreateContext();
+        var original = await setup.RefTests.SingleAsync(ct);
+        if (started)
+        {
+            original.AcceptPrivacyNotice("v1");
+            original.Start("v1");
+            await setup.SaveChangesAsync(ct);
+        }
+
+        await using var editor = database.CreateContext(Audit());
+        var questions = DispatchProxy.Create<IIhfRulesQuestionsService, RefTestAtomicMutationTests.QuestionServiceProxy>();
+        Task Submit() => RefTestUpdateMutations.UpdateRefTestConfigurationAsync(
+            new(id, new Title(null, "Rejected"), 2, 45, SpecificQuestionNumbers: started ? null : ["1", "2"],
+                ExpectedRevision: original.Version.ToString()), editor, questions, Jobs(editor), ct);
+        if (started)
+            await Assert.ThrowsAsync<InvalidRefTestStatusException>(Submit);
+        else
+            await Assert.ThrowsAsync<NotSupportedException>(Submit);
+
+        // A subsequent mutation in the same scope should commit only its own work.
+        editor.RefTestTitles.Add(RefTestTitle.Create("Unrelated"));
+        await editor.SaveChangesAsync(ct);
+        await using var verify = database.CreateContext();
+        var saved = await verify.RefTests.SingleAsync(ct);
+        Assert.Equal(original.Version, saved.Version);
+        Assert.Equal(original.TitleId, saved.TitleId);
+        Assert.Equal(30, saved.MaxTimeInMinutes);
+        var titles = await verify.RefTestTitles.OrderBy(t => t.Value).Select(t => t.Value).ToListAsync(ct);
+        Assert.Equal(["Initial", "Unrelated"], titles);
+        Assert.Single(await verify.AuditEvents.ToListAsync(ct));
+        Assert.Empty(await verify.Jobs.ToListAsync(ct));
+    }
+
     [Fact]
     public async Task InvalidSelectionRejectsBeforeCommitAndAllowsCorrectionAtSameRevision()
     {

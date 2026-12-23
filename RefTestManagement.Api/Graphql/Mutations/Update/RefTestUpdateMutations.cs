@@ -86,6 +86,11 @@ public static partial class RefTestUpdateMutations
             ?? throw new ArgumentException("Either Title.Id or Title.Name must be provided.");
 
         RefTest refTest;
+        // The handler validates status and obtains questions before calling SaveChanges.
+        // Once a save starts, a failure is no longer a proven precommit rejection.
+        var saving = false;
+        void OnSaving(object? sender, SavingChangesEventArgs args) => saving = true;
+        context.SavingChanges += OnSaving;
         try
         {
             refTest = await CommitEditAsync(context, current, cancellationToken, () =>
@@ -94,15 +99,19 @@ public static partial class RefTestUpdateMutations
                     input.SpecificQuestionNumbers, input.RandomQuestions, ihfRulesQuestionsService,
                     new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken));
         }
-        catch (RefTestValidationException ex)
+        catch (Exception ex) when (!saving)
         {
-            // Validation failed before the handler saved. Do not leave this edit's guard
-            // or newly resolved title staged for another operation in this request.
+            // A later field in this request must not save this edit's guard or title.
             context.Entry(current).Property(test => test.Version).IsModified = false;
             if (resolved is not null && context.Entry(resolved).State == EntityState.Added)
                 context.Entry(resolved).State = EntityState.Detached;
+            if (ex is not RefTestValidationException) throw;
             throw new GraphQLException(ErrorBuilder.New().SetCode("INVALID_QUESTION_SELECTION")
                 .SetMessage(ex.Message).Build());
+        }
+        finally
+        {
+            context.SavingChanges -= OnSaving;
         }
 
         await context.Entry(refTest).Reference(r => r.Title).LoadAsync(cancellationToken);
