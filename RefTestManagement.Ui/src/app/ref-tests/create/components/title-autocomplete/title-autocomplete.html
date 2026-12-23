@@ -87,6 +87,9 @@
     }
   </div>
 
+  @if (ambiguous()) {
+    <p role="status" class="mt-1 text-sm text-neutral-700">{{ 'ref_tests.create.form.title.ambiguous' | translate }}</p>
+  }
   <!-- Dropdown -->
   @if (showDropdown()) {
   <div
@@ -111,7 +114,11 @@
       "
       (mousedown)="$event.preventDefault(); onSelectTitle(title)"
     >
-      <div class="font-medium text-neutral-900">{{ title.value }}</div>
+      <div class="font-medium text-neutral-900">{{ title.value }}
+        @if (duplicateLabel(title.value)) {
+          <span class="text-sm text-neutral-600">({{ 'ref_tests.create.form.title.option' | translate : { number: i + 1 } }})</span>
+        }
+      </div>
     </div>
     }
   </div>

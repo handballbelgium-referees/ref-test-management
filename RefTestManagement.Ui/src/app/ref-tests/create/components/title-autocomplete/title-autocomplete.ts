@@ -13,6 +13,7 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { QueryRef } from 'apollo-angular';
 import { catchError, map, Observable, of, Subject, switchMap, tap, timeout, timer } from 'rxjs';
 import {
+  ResolveTitleMatchGQL,
   GetRefTestTitlesGQL,
   GetRefTestTitlesQuery,
   GetRefTestTitlesQueryVariables,
@@ -45,6 +46,13 @@ interface ISearchResult {
 export class TitleAutocomplete {
   private readonly _destroyRef = inject(DestroyRef);
   private readonly _getRefTestTitlesGQL = inject(GetRefTestTitlesGQL);
+
+  private readonly matchQuery = inject(ResolveTitleMatchGQL);
+  protected readonly ambiguous = signal(false);
+
+  protected duplicateLabel(value: string): boolean {
+    return this.suggestions().filter(row => row.value === value).length > 1;
+  }
 
   readonly initialTitle = input<{ id?: string; name: string } | null>(null);
   readonly selectTitle = output<{ id?: string; name: string }>();
@@ -248,6 +256,7 @@ export class TitleAutocomplete {
       // A null model is also the acknowledgement of uncommitted typing. Keep the text.
       if (initial) untracked(() => {
         if (this.matches(initial)) return;
+        this.ambiguous.set(false);
         clearTimeout(this.blurTimer);
         this.cancelExactTitleLookup();
         this.cancelSearch();
@@ -313,6 +322,11 @@ export class TitleAutocomplete {
     clearTimeout(this.blurTimer);
     const value = (event.target as HTMLInputElement).value;
     const term = value.trim();
+    if (term && term === this.selectedTitle()?.name.trim()) {
+      this.searchTerm.set(value);
+      return;
+    }
+    this.ambiguous.set(false);
     // Equivalent spelling must not restart the debounce, downgrade a fresh
     // request to cache-first or clear the explicit Retry after a failure.
     if (term && term === this.searchTerm().trim() &&
@@ -386,14 +400,10 @@ export class TitleAutocomplete {
         return;
       }
 
-      // Never replace an existing choice or select the first row for blank text.
-      const term = this.searchTerm().trim();
-      if (term.length > 0 && !this.selectedTitle()) {
-        const match = suggestions.find((s) => s.value.toLowerCase() === term.toLowerCase());
-        if (match) {
-          this.onSelectTitle(match);
-          return;
-        }
+      // Tab may move focus, but the suggestion page cannot prove uniqueness.
+      if (this.searchTerm().trim() && !this.selectedTitle()) {
+        this._pendingBlur.set(true);
+        this.resolveBlur();
       }
       return;
     }
@@ -444,6 +454,7 @@ export class TitleAutocomplete {
 
   protected onSelectTitle(title: ITitle): void {
     if (!title.id || !title.value) return;
+    this.ambiguous.set(false);
     clearTimeout(this.blurTimer);
     const selected = { id: title.id, name: title.value };
     this._pendingBlur.set(false);
@@ -458,22 +469,14 @@ export class TitleAutocomplete {
   }
 
   protected onManualEntry(): void {
-    if (this.selectedTitle()) return;
+    if (this.selectedTitle() || this.paused || this.ambiguous()) return;
     const term = this.searchTerm().trim();
-    const matchingSuggestion = this.suggestions().find(
-      (suggestion) => suggestion.value.toLowerCase() === term.toLowerCase(),
-    );
     if (
       term.length === 0 ||
       this.searching() ||
       !this.searchSucceeded() ||
       this.searchError()
     ) {
-      return;
-    }
-
-    if (matchingSuggestion) {
-      this.onSelectTitle(matchingSuggestion);
       return;
     }
 
@@ -523,6 +526,7 @@ export class TitleAutocomplete {
   }
 
   protected onClear(): void {
+    this.ambiguous.set(false);
     clearTimeout(this.blurTimer);
     this.cancelSearch();
     this._pendingBlur.set(false);
@@ -581,12 +585,7 @@ export class TitleAutocomplete {
       return;
     }
 
-    const matchingSuggestion = this.suggestions().find(
-      (suggestion) => suggestion.value.toLowerCase() === term.toLowerCase(),
-    );
-    if (matchingSuggestion) {
-      this.onSelectTitle(matchingSuggestion);
-    } else if (this._verifiedNoExactMatch() === term) {
+    if (this._verifiedNoExactMatch() === term || this.ambiguous()) {
       this._pendingBlur.set(false);
       this.closeDropdown();
     } else {
@@ -604,19 +603,14 @@ export class TitleAutocomplete {
     this.searchError.set(false);
     this.showDropdown.set(true);
 
-    // An equality lookup checks beyond the first page of contains suggestions.
-    this._getRefTestTitlesGQL
+    this.matchQuery
       .fetch({
-        variables: {
-          first: 1,
-          where: { value: { eq: term } },
-          order: { value: 'ASC' },
-        },
+        variables: { value: term },
         // A later edit can return to the same spelling before the old check settles.
         fetchPolicy: 'no-cache',
         context: { queryDeduplication: false },
       })
-      .pipe(takeUntilDestroyed(this._destroyRef))
+      .pipe(timeout(10000), takeUntilDestroyed(this._destroyRef))
       .subscribe({
         next: (result) => {
           if (lookupId !== this._exactTitleLookupId || this.searchTerm().trim() !== term) {
@@ -624,21 +618,24 @@ export class TitleAutocomplete {
           }
           const connection = result.data?.refTestTitles;
           if (result.error || !Array.isArray(connection?.edges) ||
-              connection.edges.some(edge => !edge?.node?.id || !edge.node.value) ||
-              (connection.edges.length === 0 &&
-                (connection.pageInfo?.hasNextPage !== false || connection.totalCount !== 0))) {
+              connection.pageInfo?.hasNextPage !== false ||
+              connection.totalCount !== connection.edges.length ||
+              connection.edges.some(edge => !edge?.node?.id || !edge.node.value)) {
             this.showExactTitleLookupError();
             return;
           }
-
-          const exactTitle = connection.edges?.find(
-            (edge) => edge?.node.value.toLowerCase() === term.toLowerCase(),
-          )?.node;
-
+          const exactTitle = connection.edges[0]?.node;
           this._exactTitleLookupInProgress = false;
           this.searching.set(false);
           this.searchError.set(false);
           this.searchSucceeded.set(true);
+          if (connection.totalCount > 1) {
+            this.ambiguous.set(true);
+            this._pendingBlur.set(false);
+            this._verifiedNoExactMatch.set(null);
+            this.showDropdown.set(this.isFocused());
+            return;
+          }
           if (exactTitle) {
             this._verifiedNoExactMatch.set(null);
             this.onSelectTitle(exactTitle);

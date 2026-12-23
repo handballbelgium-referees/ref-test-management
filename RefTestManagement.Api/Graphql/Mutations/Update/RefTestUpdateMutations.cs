@@ -73,7 +73,7 @@ public static partial class RefTestUpdateMutations
             throw new GraphQLException(ErrorBuilder.New().SetCode("INVALID_DURATION").SetMessage(ex.Message).Build());
         }
 
-        var version = await CheckEditRevisionAsync(context, input.Id, input.ExpectedRevision, cancellationToken);
+        var current = await CheckEditRevisionAsync(context, input.Id, input.ExpectedRevision, cancellationToken);
 
         // Title resolution is shared with creation and may stage a new title in this context, so it
         // runs here, before the use case saves.
@@ -85,7 +85,7 @@ public static partial class RefTestUpdateMutations
         RefTest refTest;
         try
         {
-            refTest = await CommitEditAsync(context, input.Id, version, cancellationToken, () =>
+            refTest = await CommitEditAsync(context, current, cancellationToken, () =>
                 RefTestUpdateHandler.UpdateConfigurationAsync(
                     input.Id, titleId, input.NumberOfQuestions, input.MaxTimeInMinutes,
                     input.SpecificQuestionNumbers, input.RandomQuestions, ihfRulesQuestionsService,
@@ -170,9 +170,9 @@ public static partial class RefTestUpdateMutations
         [Service] RefTestExpirationConfiguration? expiration = null,
         [Service] TimeProvider? timeProvider = null)
     {
-        var version = await CheckEditRevisionAsync(context, input.Id, input.ExpectedRevision, cancellationToken);
+        var current = await CheckEditRevisionAsync(context, input.Id, input.ExpectedRevision, cancellationToken);
 
-        var refTest = await CommitEditAsync(context, input.Id, version, cancellationToken, () =>
+        var refTest = await CommitEditAsync(context, current, cancellationToken, () =>
             RefTestUpdateHandler.UpdateNotificationSettingsAsync(
                 input.Id, input.SendInvitationsAutomatically, input.SendResultsAutomatically,
                 new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken, email?.ScheduledDelayMinutes ?? 0,
@@ -204,7 +204,7 @@ public static partial class RefTestUpdateMutations
         return refTest.ToDto();
     }
 
-    private static async Task<long> CheckEditRevisionAsync(
+    private static async Task<RefTest> CheckEditRevisionAsync(
         RefTestManagementContext context, Guid id, string? expectedRevision, CancellationToken cancellationToken)
     {
         // The unit of work uses the same tracked instance. EF checks its original version again at commit.
@@ -213,14 +213,17 @@ public static partial class RefTestUpdateMutations
         if (expectedRevision != current.Version.ToString(System.Globalization.CultureInfo.InvariantCulture))
             throw new DbUpdateConcurrencyException();
 
-        // Even a matching draft must execute a guarded UPDATE when the only other write is an audit.
-        context.Entry(current).Property(test => test.Version).IsModified = true;
-        return current.Version;
+        return current;
     }
 
-    private static async Task<RefTest> CommitEditAsync(RefTestManagementContext context, Guid id, long version,
+    private static async Task<RefTest> CommitEditAsync(RefTestManagementContext context, RefTest current,
         CancellationToken cancellationToken, Func<Task<RefTest>> save)
     {
+        var id = current.Id;
+        var version = current.Version;
+        // Only stage the guarded UPDATE after title resolution has succeeded.
+        // Even a matching draft needs the guard when the only other write is an audit.
+        context.Entry(current).Property(test => test.Version).IsModified = true;
         try
         {
             return await save();

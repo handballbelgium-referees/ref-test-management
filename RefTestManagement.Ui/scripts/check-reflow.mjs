@@ -26,7 +26,7 @@ async function render(t, locale, path, { status = 'COMPLETED', permissions = [] 
   page.setDefaultTimeout(5000);
   const organizer = path.startsWith('/ref-tests');
   const node = {
-    __typename: 'RefTest', id: 'one', title: null, firstName: 'Test', lastName: 'Fixture',
+    __typename: 'RefTest', id: 'one', editRevision: '1', title: null, firstName: 'Test', lastName: 'Fixture',
     name: 'Test Fixture', email: 'test@example.invalid', status, isAnonymized: false,
     invitationSent: true, resultsSent: true, sendInvitationsAutomatically: true, sendResultsAutomatically: true,
     delivery: { __typename: 'DeliveryState', invitation: 'accepted', result: 'queued' },

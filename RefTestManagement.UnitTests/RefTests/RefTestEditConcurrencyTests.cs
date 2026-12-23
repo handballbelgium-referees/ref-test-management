@@ -20,6 +20,29 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public sealed class RefTestEditConcurrencyTests
 {
     [Fact]
+    public async Task AmbiguousUpdateRejectsNameButAcceptsChosenId()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        var id = await Seed(database, ct);
+        await using var context = database.CreateContext();
+        var chosen = RefTestTitle.Create("New title");
+        context.RefTestTitles.AddRange(RefTestTitle.Create("New title"), chosen);
+        await context.SaveChangesAsync(ct);
+        await Assert.ThrowsAsync<HotChocolate.GraphQLException>(() => Save(context, id, false, "1", ct));
+        Assert.False(context.ChangeTracker.HasChanges());
+        await RefTestUpdateMutations.UpdateRefTestConfigurationAsync(
+            new(id, new Title(chosen.Id, null), 2, 42, ExpectedRevision: "1"), context,
+            DispatchProxy.Create<IIhfRulesQuestionsService, RefTestAtomicMutationTests.QuestionServiceProxy>(),
+            Jobs(context), ct);
+        await using var verify = database.CreateContext();
+        var saved = await verify.RefTests.SingleAsync(ct);
+        Assert.Equal(chosen.Id, saved.TitleId);
+        Assert.Equal(2, saved.Version);
+        Assert.Empty(await verify.Jobs.ToListAsync(ct));
+    }
+
+    [Fact]
     public async Task ReconciledEditorUsesAssignedTitleExactlyOnceWithCurrentRevision()
     {
         var ct = TestContext.Current.CancellationToken;

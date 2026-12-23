@@ -841,8 +841,8 @@ for (const mode of ['resume', 'different account', 'leave']) {
     t.after(() => held.resolve());
     await page.route('**/graphql', async route => {
       const op = route.request().postDataJSON();
-      if (op.operationName === 'GetRefTestTitles') {
-        requests.push(op.variables.where?.value?.eq ? 'exact' : 'search');
+      if (['GetRefTestTitles', 'ResolveTitleMatch'].includes(op.operationName)) {
+        requests.push(op.operationName === 'ResolveTitleMatch' ? 'exact' : 'search');
         if (requests.length === 1) {
           started.resolve();
           await held.promise;
@@ -1163,8 +1163,8 @@ for (const form of ['configuration', 'creation']) {
     t.after(() => held.resolve());
     await page.route('**/graphql', async route => {
       const op = route.request().postDataJSON();
-      if (op.operationName !== 'GetRefTestTitles') return route.fallback();
-      const term = op.variables.where?.value?.contains;
+      if (!['GetRefTestTitles', 'ResolveTitleMatch'].includes(op.operationName)) return route.fallback();
+      const term = op.variables.value ?? op.variables.where?.value?.contains;
       if (term === 'Pending') {
         started.resolve();
         await held.promise;
@@ -1223,7 +1223,7 @@ test('a proposed title needs a successful exact check and a separate save', asyn
   let checks = 0;
   await page.route('**/graphql', route => {
     const op = route.request().postDataJSON();
-    if (op.operationName === 'GetRefTestTitles' && op.variables.where?.value?.eq && ++checks === 1) {
+    if (op.operationName === 'ResolveTitleMatch' && ++checks === 1) {
       return route.fulfill({ json: { errors: [{ message: 'Unavailable' }] } });
     }
     return route.fallback();
@@ -1254,7 +1254,7 @@ test('returning to the same spelling cannot reuse an obsolete title check', asyn
   let exact = 0;
   await page.route('**/graphql', async route => {
     const op = route.request().postDataJSON();
-    if (op.operationName !== 'GetRefTestTitles' || !op.variables.where?.value?.eq) return route.fallback();
+    if (op.operationName !== 'ResolveTitleMatch') return route.fallback();
     if (++exact === 1) {
       first.resolve();
       await held.promise;
@@ -1302,11 +1302,11 @@ for (const { late, variant } of interruptedSearches) {
     t.after(() => { releaseFirst.resolve(); releaseSecond.resolve(); });
     await page.route('**/graphql', async route => {
       const op = route.request().postDataJSON();
-      if (op.operationName !== 'GetRefTestTitles') return route.fallback();
-      if (op.variables.where?.value?.eq) {
+      if (op.operationName === 'ResolveTitleMatch') {
         exact++;
         return route.fallback();
       }
+      if (op.operationName !== 'GetRefTestTitles') return route.fallback();
       const after = op.variables.after ?? null;
       const attempt = cursors.push(after);
       if (after === 'old') {
@@ -1924,6 +1924,41 @@ for (const missing of ['isAnonymized', 'editRevision', 'email', 'firstName', 'la
     await dialog.getByRole('button', { name: 'Retry' }).click();
     await save.click();
     await page.waitForTimeout(100);
+    assert.equal(state.writes, 1);
+  });
+}
+
+for (const creating of [true, false]) {
+  test('duplicate title keeps explicit second ID after equivalent input ' + creating, async t => {
+    const { page, state } = creating ? await open(t, '/ref-tests/create', 'en', { editing: true })
+      : await openEditor(t, true);
+    if (creating) {
+      await page.locator('app-cookie-banner button').first().click();
+      const fields = page.locator('app-ref-test-user-list-item input');
+      for (const [i, value] of ['Test', 'User', 'test@example.invalid'].entries()) await fields.nth(i).fill(value);
+    } else await page.locator('#maxTimeInMinutes').fill('42');
+    const field = page.locator('#title-autocomplete-input');
+    const save = creating ? page.locator('app-create-ref-tests button[type=submit]')
+      : page.getByRole('dialog').locator('button').last();
+    await page.route('**/graphql', route => {
+      const op = route.request().postDataJSON();
+      if (!['GetRefTestTitles', 'ResolveTitleMatch'].includes(op.operationName)) return route.fallback();
+      const edges = ['first', 'second'].map(id => ({
+        __typename: 'RefTestTitlesEdge', cursor: id, node: { __typename: 'RefTestTitle', id, value: 'League' },
+      }));
+      return route.fulfill({ json: { data: { refTestTitles: {
+        __typename: 'RefTestTitlesConnection', edges, totalCount: 2,
+        pageInfo: { __typename: 'PageInfo', hasNextPage: false, endCursor: null },
+      } } } });
+    });
+    await field.fill('Leag');
+    await page.locator('#title-autocomplete-options [role=option]').nth(1).click();
+    await field.fill('League ');
+    await page.waitForTimeout(500);
+    await field.press('Tab');
+    await page.waitForTimeout(350);
+    await Promise.all([page.waitForResponse(r => r.request().postData()?.includes('mutation')), save.click()]);
+    assert.deepEqual(state.lastInput.title, { id: 'second' });
     assert.equal(state.writes, 1);
   });
 }

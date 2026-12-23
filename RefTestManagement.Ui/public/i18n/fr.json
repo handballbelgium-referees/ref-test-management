@@ -567,6 +567,8 @@
           "create_new": "Appuyez sur Entrée pour créer un nouveau titre avec ce nom",
           "search_error": "Impossible de rechercher les titres. Veuillez réessayer.",
           "existing_title": "Utilisation du titre existant",
+          "ambiguous": "Plusieurs titres correspondent. Choisissez-en un dans la liste.",
+          "option": "Option {{number}}",
           "new_title": "Créera un nouveau titre",
           "clear": "Effacer le titre"
         },

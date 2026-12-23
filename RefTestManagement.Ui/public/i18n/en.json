@@ -566,6 +566,8 @@
           "create_new": "Press Enter to create a new title with this name",
           "search_error": "Could not search titles. Please try again.",
           "existing_title": "Using existing title",
+          "ambiguous": "Several titles match. Choose one from the list.",
+          "option": "Option {{number}}",
           "new_title": "Will create new title",
           "clear": "Clear title"
         },

@@ -1,3 +1,4 @@
+using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Types;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
@@ -100,6 +101,19 @@ public static partial class RefTestQueries
             cancellationToken: cancellationToken);
 
         throw new RefTestExpiredException();
+    }
+
+    /// <summary>
+    /// Check the save-time comparison independently of suggestion filters and pagination.
+    /// The bounded list and count come from the same materialized read.
+    /// </summary>
+    [Authorize(Policy = Permissions.RefTests.ViewTitles)]
+    [UsePaging(IncludeTotalCount = true)]
+    public static async Task<List<RefTestTitleDto>> ResolveTitleMatchAsync(
+        string value, RefTestManagementContext context, CancellationToken cancellationToken)
+    {
+        var rows = await RefTestTitleResolution.MatchesAsync(context, value, cancellationToken);
+        return rows.Select(row => new RefTestTitleDto { Id = row.Id, Value = row.Value }).ToList();
     }
 
     /// <summary>

@@ -29,6 +29,15 @@ public class AuthorizationSchemaTests
     private const string SelectedAnswerId = "selected-answer-id";
 
     [Theory]
+    [InlineData(nameof(RefTestQueries.GetRefTestTitles))]
+    [InlineData(nameof(RefTestQueries.ResolveTitleMatchAsync))]
+    public void TitleReadsRequireTheSamePermission(string name)
+    {
+        var field = typeof(RefTestQueries).GetMethod(name)!;
+        Assert.Equal(Permissions.RefTests.ViewTitles, field.GetCustomAttribute<AuthorizeAttribute>()?.Policy);
+    }
+
+    [Theory]
     [InlineData(nameof(OperationStatusQueries.GetCreateOperationStatusAsync), Permissions.RefTests.Create)]
     [InlineData(nameof(OperationStatusQueries.GetExtensionOperationStatusAsync), Permissions.RefTests.ExtendTime)]
     [InlineData(nameof(OperationStatusQueries.GetInvitationsOperationStatusAsync), Permissions.RefTests.SendInvitations)]

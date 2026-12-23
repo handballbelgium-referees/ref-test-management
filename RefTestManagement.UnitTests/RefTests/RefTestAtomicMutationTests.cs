@@ -73,6 +73,30 @@ public sealed class RefTestAtomicMutationTests
             SendAutomatedResults: true);
 
     [Fact]
+    public async Task AmbiguousCreateRequiresAnExplicitTitleBeforeAnyEffects()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        var first = await SeedTitleAsync(database, ct);
+        var second = await SeedTitleAsync(database, ct);
+        await using var context = database.CreateContext();
+        var jobs = new JobEnqueueService(context, TokenProtection(), NullLogger<JobEnqueueService>.Instance);
+        var input = CreateInput(second, [new User("Test", "User", "test@example.invalid")]);
+        await Assert.ThrowsAsync<HotChocolate.GraphQLException>(() =>
+            RefTestCreationMutations.CreateRefTestsAsync(input with { Title = new Title(null, "Season 2026") },
+                context, QuestionService(), jobs, SubscriptionService(), HttpContextAccessor(true),
+                NullLoggerFactory.Instance, ct));
+        Assert.False(context.ChangeTracker.HasChanges());
+        await using var verify = database.CreateContext();
+        Assert.Empty(await verify.RefTests.ToListAsync(ct));
+        Assert.Empty(await verify.Jobs.ToListAsync(ct));
+        Assert.NotEqual(first, second);
+        await RefTestCreationMutations.CreateRefTestsAsync(input, context, QuestionService(), jobs,
+            SubscriptionService(), HttpContextAccessor(true), NullLoggerFactory.Instance, ct);
+        Assert.Equal(second, (await verify.RefTests.SingleAsync(ct)).TitleId);
+    }
+
+    [Fact]
     public async Task CreateRefTestsAsync_DropsOnlyItemsWhoseInvitationCouldNotBeEnqueued()
     {
         var cancellationToken = TestContext.Current.CancellationToken;

@@ -566,6 +566,8 @@
           "create_new": "Druk op Enter om een nieuwe titel aan te maken met deze naam",
           "search_error": "Titels zoeken is mislukt. Probeer het opnieuw.",
           "existing_title": "Gebruik bestaande titel",
+          "ambiguous": "Meerdere titels komen overeen. Kies er één uit de lijst.",
+          "option": "Optie {{number}}",
           "new_title": "Zal nieuwe titel aanmaken",
           "clear": "Wis titel"
         },

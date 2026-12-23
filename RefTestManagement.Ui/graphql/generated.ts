@@ -730,6 +730,13 @@ export type GetRefTestTitlesQueryVariables = Exact<{
 
 export type GetRefTestTitlesQuery = { refTestTitles: { totalCount: number, edges: Array<{ cursor: string, node: { id: string, value: string } }> | null, pageInfo: { hasNextPage: boolean, endCursor: string | null } } | null };
 
+export type ResolveTitleMatchQueryVariables = Exact<{
+  value: string;
+}>;
+
+
+export type ResolveTitleMatchQuery = { refTestTitles: { totalCount: number, edges: Array<{ node: { id: string, value: string } }> | null, pageInfo: { hasNextPage: boolean } } | null };
+
 export type SearchQuestionsByNumberQueryVariables = Exact<{
   number?: string | null | undefined;
 }>;
@@ -1908,6 +1915,33 @@ export const GetRefTestTitlesDocument = gql`
   })
   export class GetRefTestTitlesGQL extends Apollo.Query<GetRefTestTitlesQuery, GetRefTestTitlesQueryVariables> {
     override document = GetRefTestTitlesDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const ResolveTitleMatchDocument = gql`
+    query ResolveTitleMatch($value: String!) {
+  refTestTitles: resolveTitleMatch(value: $value, first: 2) {
+    edges {
+      node {
+        id
+        value
+      }
+    }
+    totalCount
+    pageInfo {
+      hasNextPage
+    }
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class ResolveTitleMatchGQL extends Apollo.Query<ResolveTitleMatchQuery, ResolveTitleMatchQueryVariables> {
+    override document = ResolveTitleMatchDocument;
     
     constructor(apollo: Apollo.Apollo) {
       super(apollo);

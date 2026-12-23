@@ -1,3 +1,4 @@
+using HotChocolate;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Microsoft.EntityFrameworkCore;
@@ -56,5 +57,37 @@ public sealed class RefTestTitleResolutionTests
         Assert.Empty(await context.RefTestTitles.ToListAsync(cancellationToken));
         await context.SaveChangesAsync(cancellationToken);
         Assert.Equal(1, await context.RefTestTitles.CountAsync(cancellationToken));
+    }
+
+    [Fact]
+    public async Task AmbiguousNameCannotSelectOrStageATitle()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var context = database.CreateContext();
+        context.RefTestTitles.AddRange(RefTestTitle.Create("League"), RefTestTitle.Create("LEAGUE"));
+        await context.SaveChangesAsync(ct);
+        await Assert.ThrowsAsync<GraphQLException>(() =>
+            RefTestTitleResolution.ResolveOrCreateAsync(context, "League", ct));
+        Assert.False(context.ChangeTracker.HasChanges());
+        Assert.Equal(2, await context.RefTestTitles.CountAsync(ct));
+    }
+
+    [Fact]
+    public async Task LookupChecksTheWholeSetAndStopsAtTwoDistinctIds()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var context = database.CreateContext();
+        async Task<List<Api.Graphql.ReadModels.RefTestTitleDto>> Read() =>
+            await Api.Graphql.Queries.RefTestQueries.ResolveTitleMatchAsync(" League ", context, ct);
+        Assert.Empty(await Read());
+        var chosen = RefTestTitle.Create("League");
+        context.RefTestTitles.Add(chosen);
+        await context.SaveChangesAsync(ct);
+        Assert.Equal(chosen.Id, Assert.Single(await Read()).Id);
+        context.RefTestTitles.AddRange(RefTestTitle.Create("League"), RefTestTitle.Create("LEAGUE"));
+        await context.SaveChangesAsync(ct);
+        Assert.Equal(2, (await Read()).Select(row => row.Id).Distinct().Count());
     }
 }

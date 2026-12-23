@@ -3,7 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { Subject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GetRefTestTitlesGQL } from '../../../../../../graphql/generated';
+import { GetRefTestTitlesGQL, ResolveTitleMatchGQL } from '../../../../../../graphql/generated';
 import { OrganizerSession } from '../../../../auth/services/organizer-session';
 import { TitleAutocomplete } from './title-autocomplete';
 
@@ -57,6 +57,7 @@ describe('TitleAutocomplete', () => {
       providers: [
         provideTranslateService({ fallbackLang: 'en' }),
         { provide: OrganizerSession, useValue: { suspensionChanges: suspension } },
+        { provide: ResolveTitleMatchGQL, useValue: { fetch } },
         { provide: GetRefTestTitlesGQL, useValue: { watch, fetch } },
       ],
     });
@@ -170,7 +171,7 @@ describe('TitleAutocomplete', () => {
     },
   );
 
-  it.each(['', 'Other', ' Training '])('invalidates synchronously on replacement %j', value => {
+  it.each(['', 'Other', 'training'])('invalidates synchronously on replacement %j', value => {
     const fixture = TestBed.createComponent(TitleAutocomplete);
     const component = fixture.componentInstance;
     const original = { id: 'one', name: 'Training' };
@@ -487,6 +488,10 @@ describe('TitleAutocomplete', () => {
     fixture.detectChanges();
 
     expect(tab.defaultPrevented).toBe(false);
+    expect(selected).toEqual([]);
+    exactResults[0].next({ loading: false, data: { refTestTitles: {
+      totalCount: 1, edges: [{ node: { id: 'title-1', value: 'Training' } }], pageInfo: { hasNextPage: false },
+    } } });
     expect(selected).toEqual([{ id: 'title-1', name: 'Training' }]);
   });
 
@@ -619,6 +624,10 @@ describe('TitleAutocomplete', () => {
     fixture.detectChanges();
 
     component.onBlur();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    exactResults[1].next({ loading: false, data: { refTestTitles: {
+      totalCount: 1, edges: [{ node: { id: 'existing-title', value: 'Existing title' } }], pageInfo: { hasNextPage: false },
+    } } });
     await vi.waitFor(() =>
       expect(selected).toEqual([
         { name: 'New title' },
@@ -658,11 +667,7 @@ describe('TitleAutocomplete', () => {
     expect(selected).toEqual([]);
     expect(fetch).toHaveBeenCalledWith(
       expect.objectContaining({
-        variables: {
-          first: 1,
-          where: { value: { eq: 'New title' } },
-          order: { value: 'ASC' },
-        },
+        variables: { value: 'New title' },
         fetchPolicy: 'no-cache',
         context: { queryDeduplication: false },
       }),
@@ -672,7 +677,7 @@ describe('TitleAutocomplete', () => {
       loading: false,
       data: {
         refTestTitles: {
-          edges: [{ node: { id: 'later-exact-title', value: 'New title' } }],
+          totalCount: 1, edges: [{ node: { id: 'later-exact-title', value: 'New title' } }],
           pageInfo: { hasNextPage: false, endCursor: null },
         },
       },
@@ -804,5 +809,36 @@ describe('TitleAutocomplete', () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(fixture.nativeElement.textContent).toContain('Could not search titles.');
     expect(fixture.nativeElement.textContent).not.toContain('No existing titles found');
+  });
+
+  it.each(['Tab', 'Shift+Tab', 'Enter', 'blur'])('requires deliberate selection across pages on %s', async key => {
+    const fixture = TestBed.createComponent(TitleAutocomplete);
+    const component = fixture.componentInstance;
+    const emit = vi.fn();
+    component.selectTitle.subscribe(emit);
+    fixture.detectChanges();
+    component['onFocus']();
+    component['onSearchInput']({ target: { value: 'League' } } as unknown as Event);
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledOnce());
+    const rows = ['one', 'two'].map(id => ({ node: { id, value: 'League' } }));
+    results[0].next({ loading: false, data: { refTestTitles: {
+      totalCount: 2, edges: rows.slice(0, 1), pageInfo: { hasNextPage: true },
+    } } });
+    fixture.detectChanges();
+    if (key === 'blur') component['onBlur']();
+    else component['onKeyDown'](new KeyboardEvent('keydown', {
+      key: key.endsWith('Tab') ? 'Tab' : key, shiftKey: key === 'Shift+Tab',
+    }));
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    expect(component['selectedTitle']()).toBeNull();
+    exactResults[0].next({ loading: false, data: { refTestTitles: {
+      totalCount: 2, edges: rows, pageInfo: { hasNextPage: false },
+    } } });
+    expect(emit).not.toHaveBeenCalled();
+    expect(component['ambiguous']()).toBe(true);
+    component['onSelectTitle'](rows[1].node);
+    component['onSearchInput']({ target: { value: ' League ' } } as unknown as Event);
+    expect(component.matches({ id: 'two', name: 'League' })).toBe(true);
+    expect(emit).toHaveBeenCalledExactlyOnceWith({ id: 'two', name: 'League' });
   });
 });

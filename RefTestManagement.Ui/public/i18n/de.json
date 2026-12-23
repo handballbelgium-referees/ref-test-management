@@ -566,6 +566,8 @@
           "create_new": "Dr\u00fccken Sie Enter, um einen neuen Titel mit diesem Namen zu erstellen",
           "search_error": "Titel konnten nicht gesucht werden. Bitte versuchen Sie es erneut.",
           "existing_title": "Vorhandenen Titel verwenden",
+          "ambiguous": "Mehrere Titel stimmen \u00fcberein. W\u00e4hlen Sie einen aus der Liste.",
+          "option": "Option {{number}}",
           "new_title": "Wird neuen Titel erstellen",
           "clear": "Titel l\u00f6schen"
         },

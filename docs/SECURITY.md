@@ -130,7 +130,7 @@ unauthorized.
 | `ref-tests:view-list`             | `refTests` query + `refTestsUpdated` subscription | Query    |
 | `ref-tests:view-detail`           | `refTest` query + `refTestUpdated` subscription   | Query    |
 | `ref-tests:view-detail-questions` | `questions` field on `RefTest` (detail page)      | Query    |
-| `ref-tests:view-titles`           | `refTestTitles` query                             | Query    |
+| `ref-tests:view-titles`           | `refTestTitles`, `resolveTitleMatch` queries                             | Query    |
 | `ref-tests:*`                     | Wildcard — grants all `ref-tests:*` permissions   | Wildcard |
 
 The `RefTest.questions` field requires `ref-tests:view-detail-questions`; `ref-tests:view-detail`
