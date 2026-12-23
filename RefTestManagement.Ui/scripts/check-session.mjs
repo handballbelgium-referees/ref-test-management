@@ -1497,7 +1497,7 @@ test('late partial list data cannot overwrite healthy participant detail', async
 });
 
 for (const creating of [true, false]) {
-  for (const action of ['refocus', 'erase', 'save']) {
+  for (const action of ['refocus', 'erase', 'save', 'partial']) {
     test('preserve chosen title on Tab: ' + action + (creating ? ' creation' : ' configuration'), async t => {
       const { page, state } = creating ? await open(t, '/ref-tests/create', 'en', { editing: true })
         : await openEditor(t, true);
@@ -1524,6 +1524,14 @@ for (const creating of [true, false]) {
       });
       const options = page.locator('#title-autocomplete-options [role=option]');
       await field.fill('Test');
+      if (action === 'partial') {
+        await options.nth(1).waitFor();
+        await field.press('Enter');
+        await page.waitForTimeout(500);
+        assert.equal(await field.inputValue(), 'Test');
+        assert.equal(state.writes, 0);
+        return;
+      }
       await options.nth(1).click();
       await page.waitForFunction(() => document.getElementById('title-autocomplete-input')?.value === 'Test B');
       await page.waitForTimeout(600);

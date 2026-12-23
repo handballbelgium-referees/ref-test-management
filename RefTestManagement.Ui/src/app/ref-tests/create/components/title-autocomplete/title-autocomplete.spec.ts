@@ -399,6 +399,8 @@ describe('TitleAutocomplete', () => {
     expect(input.getAttribute('aria-expanded')).toBe('true');
     expect(input.getAttribute('aria-controls')).toBe(listbox.id);
     expect(listbox.querySelectorAll('[role="option"]')).toHaveLength(2);
+    expect(input.hasAttribute('aria-activedescendant')).toBe(false);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
 
     input.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),

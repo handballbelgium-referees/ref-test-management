@@ -70,7 +70,6 @@ export class TitleAutocomplete {
   protected readonly searchSucceeded = signal(false);
   protected readonly showDropdown = signal(false);
   protected readonly highlightedIndex = signal(-1);
-  // A default visual highlight is not a keyboard selection.
   private navigated = false;
   protected readonly selectedTitle = signal<{ id?: string; name: string } | null>(null);
   private readonly isFocused = signal(false);
@@ -273,10 +272,9 @@ export class TitleAutocomplete {
           (result.titles.length > 0 || result.isSearching || currentTerm.length > 0),
       );
 
-      if (!paging) this.navigated = false;
-      // Preserve the Enter default. Tab only accepts an intentional choice or exact text.
-      if (result.titles.length > 0 && !paging) {
-        this.highlightedIndex.set(0);
+      if (!paging) {
+        this.navigated = false;
+        this.highlightedIndex.set(-1);
       }
 
       if (this._pendingBlur() && !result.isSearching) {
