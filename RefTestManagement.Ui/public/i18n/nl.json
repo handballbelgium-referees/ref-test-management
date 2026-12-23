@@ -399,7 +399,7 @@
       "name": "Naam",
       "email": "E-mail",
       "edit_participant": {
-        "conflict": "De gegevens zijn gewijzigd tijdens het bewerken. Annuleer en open het formulier opnieuw om de nieuwste gegevens te bekijken.",
+        "conflict": "De gegevens zijn gewijzigd. Kopieer je wijzigingen voordat je opnieuw laadt en pas ze daarna opnieuw toe.",
         "refresh_failed": "De gegevens konden niet worden vernieuwd. Probeer het opnieuw voordat je opslaat.",
         "legacy_review": "De oude link vervalt. Uitnodigingen van onbekende herkomst wachten op controle. Controleer de verzendgeschiedenis voordat je opnieuw verzendt.",
         "new_acceptance": "Na wijziging van het e-mailadres moet de ontvanger de privacyverklaring opnieuw aanvaarden.",

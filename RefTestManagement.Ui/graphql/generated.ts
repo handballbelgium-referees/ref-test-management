@@ -383,6 +383,7 @@ export type UpdateRefTestConfigurationInput = {
 
 export type UpdateRefTestDetailsInput = {
   email: string;
+  expectedRevision?: string | null | undefined;
   firstName: string;
   id: string | number;
   lastName: string;

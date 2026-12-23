@@ -23,7 +23,7 @@ it('offers a replacement only after changing a previously invited address', () =
   const fixture = TestBed.createComponent(UpdateDetailsDialog);
   const component = fixture.componentRef;
   component.setInput('initialData', {
-    id: 'test', firstName: 'Test', lastName: 'Fixture',
+    id: 'test', editRevision: '1', firstName: 'Test', lastName: 'Fixture',
     status: 'PENDING', email: 'old@example.invalid', invitationSent: true,
   });
   component.setInput('bannerManager', new IsolatedBannerManager());
@@ -52,7 +52,7 @@ it('offers a replacement only after changing a previously invited address', () =
   ready.set(true);
   fixture.componentInstance['onConfirm']();
   expect(emit).toHaveBeenCalledWith(expect.objectContaining({
-    email: 'new@example.invalid', resendInvitation: true,
+    email: 'new@example.invalid', resendInvitation: true, expectedRevision: '1',
   }));
   current.set({ ...current(), invitationSent: false });
   fixture.detectChanges();

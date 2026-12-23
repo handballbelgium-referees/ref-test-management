@@ -15,13 +15,13 @@ const detail = 'ref-tests:view-detail';
 const questions = 'ref-tests:view-detail-questions';
 const id = Buffer.concat([Buffer.from('RefTest:'), Buffer.alloc(16, 251)]).toString('base64url');
 
-async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasTouch = false, completed = false, holdFirst = false, publish = false, editing = false } = {}) {
+async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasTouch = false, completed = false, holdFirst = false, publish = false, editing = false, organizer = 'AlphaOrganizer' } = {}) {
   const page = await browser.newPage({ locale, hasTouch, serviceWorkers: 'block' });
   page.setDefaultTimeout(6000);
   t.after(() => page.close());
   await page.clock.install();
   const state = {
-    subject: 'AlphaOrganizer', grants: [list, detail, questions, 'ref-tests:send-invitations',
+    subject: organizer, grants: [list, detail, questions, 'ref-tests:send-invitations',
       'ref-tests:send-results', 'ref-tests:update-details', 'ref-tests:create', 'audit-logs:view'],
     checks: 0, lists: 0, details: 0, writes: 0, status: 200, delivery,
   };
@@ -90,10 +90,10 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
         if (!state.grants.includes(list)) return route.fulfill({ status: 403 });
       }
       // A partial result silently turns a cache hit on Back into a network request.
-      const owner = state.subject === 'AlphaOrganizer';
+      const owner = state.subject === organizer;
       const node = {
         __typename: 'RefTest', id, editRevision: state.revision ?? '1',
-        title: editing ? { __typename: 'RefTestTitle', id: state.title ?? 'Alpha', value: state.title ?? 'Alpha' } : null, name: owner ? 'Synthetic Record' : 'Other Record',
+        title: editing ? { __typename: 'RefTestTitle', id: state.title ?? 'Alpha', value: state.title ?? 'Alpha' } : null, name: owner ? (state.firstName ?? 'Synthetic') + ' Record' : 'Other Record',
         firstName: owner ? (state.firstName ?? 'Synthetic') : 'Other', invitationSent: false, resultsSent: false,
         sendInvitationsAutomatically: false, sendResultsAutomatically: false, language: 'EN',
         scheduledAt: null, startedAt: null, completedAt: null, rejectionReason: null,
@@ -126,7 +126,21 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
         name: '*** ***', firstName: '***', lastName: '***', email: '***', isAnonymized: true,
       });
       if (op.operationName === 'UpdateRefTestDetails') {
+        state.lastInput = op.variables.input;
+        if (state.rejectParticipant) {
+          state.revision = '2';
+          state.changes = { lastName: 'Winner' };
+          return route.fulfill({ json: { errors: [
+            { message: 'Conflict', extensions: { code: 'CONCURRENT_MODIFICATION' } },
+          ] } });
+        }
+        state.revision = String(Number(node.editRevision) + 1);
         state.firstName = op.variables.input.firstName;
+        state.changes = { ...state.changes, lastName: op.variables.input.lastName };
+        if (state.holdParticipant) {
+          state.holdParticipant.started.resolve();
+          await state.holdParticipant.release.promise;
+        }
         const refTest = { ...node, firstName: state.firstName, name: state.firstName + ' Record' };
         return route.fulfill({ json: { data: { updateRefTestDetails: { refTest, errors: [] } } } });
       }
@@ -2258,4 +2272,75 @@ for (const creating of [true, false]) {
       assert.equal(state.writes, 1);
     });
   }
+}
+
+test('T82-01 participant double Save uses the opening revision once', async t => {
+  const { page, state } = await open(t, '/ref-tests/' + id + '/details');
+  await page.locator('app-cookie-banner button').first().click();
+  await page.locator('app-details-card button').first().click();
+  await page.locator('#participantFirstName').fill('Edited');
+  const save = page.getByRole('dialog').locator('button').last();
+  const write = page.waitForRequest(r => r.url().endsWith('/graphql') &&
+    r.postDataJSON().operationName === 'UpdateRefTestDetails');
+  await save.evaluate(button => { button.click(); button.click(); });
+  const input = (await write).postDataJSON().variables.input;
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  assert.equal(state.writes, 1);
+  assert.equal(input.expectedRevision, '1');
+  assert.equal(state.revision, '2');
+  await page.reload();
+  await page.locator('app-details-card').getByText(/Edited/).first().waitFor();
+  assert.equal(state.writes, 1);
+});
+
+for (const winnerFirst of [true, false]) {
+  test('T82-06 participant conflict requires deliberate reapplication, winner first: ' + winnerFirst, async t => {
+    const path = '/ref-tests/' + id + '/details';
+    const { page, state } = await open(t, path);
+    const winner = await open(t, path, 'en', { organizer: 'SecondOrganizer' });
+    for (const editor of [page, winner.page]) {
+      await editor.locator('app-cookie-banner button').first().click();
+      await editor.locator('app-details-card button').first().click();
+    }
+    const first = winner.page.getByRole('dialog');
+    await first.locator('#participantLastName').fill('Winner');
+    const hold = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+    t.after(() => hold.release.resolve());
+    winner.state.holdParticipant = hold;
+    const dialog = page.getByRole('dialog');
+    const field = dialog.locator('#participantFirstName');
+    const save = dialog.locator('button').last();
+    await field.fill('Draft');
+    await first.locator('button').last().click();
+    await hold.started.promise;
+    assert.equal(winner.state.lastInput.expectedRevision, '1');
+    assert.equal(winner.state.lastInput.lastName, 'Winner');
+    if (winnerFirst) {
+      hold.release.resolve();
+      await first.waitFor({ state: 'hidden' });
+    }
+    state.rejectParticipant = true;
+    await save.click();
+    const reload = dialog.getByRole('button', { name: 'Discard edits and reload' });
+    await reload.waitFor();
+    hold.release.resolve();
+    await first.waitFor({ state: 'hidden' });
+    assert.equal(winner.state.writes, 1);
+    assert.equal(await field.inputValue(), 'Draft');
+    assert.equal(state.lastInput.expectedRevision, '1');
+    assert.ok(await save.isDisabled());
+    await field.press('Enter');
+    await reload.click();
+    assert.equal(await field.inputValue(), 'Synthetic');
+    assert.equal(await dialog.locator('#participantLastName').inputValue(), 'Winner');
+    assert.equal(state.writes, 1);
+    state.rejectParticipant = false;
+    await field.fill('Reapplied');
+    await save.click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(state.lastInput.expectedRevision, '2');
+    assert.equal(state.lastInput.lastName, 'Winner');
+    assert.equal(state.lastInput.firstName, 'Reapplied');
+    assert.equal(state.writes, 2);
+  });
 }

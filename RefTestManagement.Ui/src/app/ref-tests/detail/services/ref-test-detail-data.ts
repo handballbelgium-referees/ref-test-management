@@ -437,7 +437,8 @@ export class RefTestDetailData {
     destroyRef: DestroyRef,
     callbacks: MutationCallbacks<void> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } | void {
-    if (!this.participantReady() || input.id !== this.refTestId()) {
+    if (!this.participantReady() || input.id !== this.refTestId() ||
+        !input.expectedRevision || input.expectedRevision !== this.refTestData()?.editRevision) {
       return;
     }
     return runMutation(
@@ -446,7 +447,8 @@ export class RefTestDetailData {
         fetchPolicy: 'no-cache',
         variables: {
           input: {
-            id: this._refTestId(),
+            id: input.id,
+            expectedRevision: input.expectedRevision,
             firstName: input.firstName,
             lastName: input.lastName,
             email: input.email,

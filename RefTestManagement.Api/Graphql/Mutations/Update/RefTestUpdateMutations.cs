@@ -38,9 +38,11 @@ public static partial class RefTestUpdateMutations
         [Service] IJobEnqueueService jobEnqueueService,
         CancellationToken cancellationToken)
     {
-        var refTest = await RefTestUpdateHandler.UpdateDetailsAsync(
-            input.Id, input.FirstName, input.LastName, input.Email, input.ResendInvitation,
-            new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
+        var current = await CheckEditRevisionAsync(context, input.Id, input.ExpectedRevision, cancellationToken);
+        var refTest = await CommitEditAsync(context, current, cancellationToken, () =>
+            RefTestUpdateHandler.UpdateDetailsAsync(
+                input.Id, input.FirstName, input.LastName, input.Email, input.ResendInvitation,
+                new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken));
         return refTest.ToDto();
     }
 

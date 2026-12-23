@@ -4,7 +4,6 @@ import {
   effect,
   inject,
   input,
-  untracked,
   output,
   signal,
 } from '@angular/core';
@@ -75,7 +74,7 @@ export class UpdateDetailsDialog {
   private readonly originalRevision = signal<string | undefined>(undefined);
   protected readonly conflict = signal(false);
   protected readonly canSave = computed(() => {
-    return this.show() && this.detail.participantReady() &&
+    return this.show() && !!this.originalRevision() && this.detail.participantReady() &&
       this.originalRevision() === this.detail.refTestData()?.editRevision &&
       this.initialData()?.id === this.detail.refTestData()?.id && this.participantForm().valid() && !this.loading() && !this.detail.refreshing() &&
       !this.detail.refreshFailed() && !this.conflict();
@@ -93,21 +92,32 @@ export class UpdateDetailsDialog {
         this.cancel.emit();
         return;
       }
-      const { id, firstName, lastName, email } = record;
-      const before = this.original;
-      // The dialog operation holds its opening snapshot. Compare live values with
-      // the edit baseline, and never replace dirty controls on background reads.
-      if (before && untracked(() => this.participantForm().dirty())) {
-        this.conflict.set(this.originalRevision() !== record.editRevision ||
-          firstName !== before.firstName || lastName !== before.lastName || email !== before.email);
-        return;
+      // Never pair an open form with a newer revision from a background read.
+      if (!this.original) this.load(this.initialData()!);
+      const before = this.original!;
+      if (this.originalRevision() !== record.editRevision || record.firstName !== before.firstName ||
+          record.lastName !== before.lastName || record.email !== before.email) {
+        this.conflict.set(true);
       }
-      this.originalRevision.set(record.editRevision);
-      this.original = { id, firstName, lastName, email };
-      this.conflict.set(false);
-      this.resend.set(false);
-      this.participantForm().reset(this.original);
     });
+  }
+
+  private load(record: RefTest): void {
+    const { id, firstName, lastName, email } = record;
+    this.originalRevision.set(record.editRevision);
+    this.original = { id, firstName, lastName, email };
+    this.conflict.set(false);
+    this.resend.set(false);
+    this.participantForm().reset(this.original);
+  }
+
+  protected reload(firstName: HTMLInputElement): void {
+    const latest = this.detail.refTestData();
+    if (!this.conflict() || !this.detail.participantReady() || this.loading() ||
+        !latest || latest.id !== this.original?.id) return;
+    this.load(latest);
+    this.bannerManager().clear();
+    firstName.focus();
   }
 
   protected retry(firstName: HTMLInputElement): void {
@@ -124,6 +134,7 @@ export class UpdateDetailsDialog {
 
     this.confirm.emit({
       id: data.id,
+      expectedRevision: this.originalRevision(),
       firstName: data.firstName,
       lastName: data.lastName,
       email: data.email,

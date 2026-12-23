@@ -182,26 +182,30 @@ export class RefTestDetailOperationManager {
   );
 
   readonly updateRefTestDetailsDialog = createDialogOperation<UpdateRefTestDetailsInput, RefTest>(
-    (_, updatedData, bannerManager) =>
+    (_, updatedData, bannerManager, isCurrent) =>
       this._detailDataService.editParticipantDetails(updatedData, this._destroyRef, {
         onSuccess: () => {
           this._bannerService.success(
             this._translateService.instant('ref_tests.detail.edit_participant.success'),
           );
         },
-        onError: () => {
-          bannerManager?.error(
-            this._translateService.instant('ref_tests.detail.edit_participant.error'),
-          );
+        onError: error => {
+          if (!isCurrent() || this._destroyRef.destroyed ||
+              updatedData.id !== this._detailDataService.refTestId()) return;
+          bannerManager.error(this.editError(error, 'ref_tests.detail.edit_participant.error'));
+          if (this.isConflict(error)) this._detailDataService.reconcileWrite();
         },
       }),
     this.activeIds,
   );
 
-  private editError(error: unknown, fallback: string): string {
+  private isConflict(error: unknown): boolean {
     const failure = error as { errors?: Array<{ extensions?: { code?: string } }> };
-    const conflict = failure?.errors?.some(item => item.extensions?.code === 'CONCURRENT_MODIFICATION');
-    return this._translateService.instant(conflict ? 'ref_tests.detail.review_edit' : fallback);
+    return !!failure?.errors?.some(item => item.extensions?.code === 'CONCURRENT_MODIFICATION');
+  }
+
+  private editError(error: unknown, fallback: string): string {
+    return this._translateService.instant(this.isConflict(error) ? 'ref_tests.detail.review_edit' : fallback);
   }
 
   readonly updateRefTestConfigurationDialog = createDialogOperation<
