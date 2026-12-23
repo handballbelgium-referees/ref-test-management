@@ -8,6 +8,13 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public sealed class RefTestTitleResolutionTests
 {
     [Fact]
+    public async Task ConfirmationAndSavingUseTheSameRelationalComparison()
+    {
+        using var database = SqliteTestDatabase.Create();
+        await TitleMatchDatabaseFixture.VerifyAsync(() => database.CreateContext(), TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
     public async Task ResolveOrCreateAsync_ReusesExistingTitleWhenNameDiffersOnlyByCase()
     {
         var cancellationToken = TestContext.Current.CancellationToken;

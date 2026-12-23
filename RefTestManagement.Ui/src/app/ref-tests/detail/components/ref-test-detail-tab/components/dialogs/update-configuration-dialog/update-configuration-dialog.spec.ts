@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideTranslateService } from '@ngx-translate/core';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ResolveTitleMatchGQL } from '../../../../../../../../../graphql/generated';
 import { UpdateConfigurationDialog } from './update-configuration-dialog';
 
 afterEach(() => {
@@ -9,7 +10,7 @@ afterEach(() => {
 });
 
 it('requires a choice after the last removal and locks the count in keep mode', () => {
-  TestBed.configureTestingModule({ providers: [provideTranslateService()] })
+  TestBed.configureTestingModule({ providers: [provideTranslateService(), { provide: ResolveTitleMatchGQL, useValue: { fetch: vi.fn() } }] })
     .overrideComponent(UpdateConfigurationDialog, { set: { imports: [], template: '' } });
   const fixture = TestBed.createComponent(UpdateConfigurationDialog);
   fixture.componentRef.setInput('initialData', {
@@ -43,7 +44,7 @@ it('requires a choice after the last removal and locks the count in keep mode', 
 });
 
 it('keeps question changes together and requires review of conflicts before a deliberate save', () => {
-  TestBed.configureTestingModule({ providers: [provideTranslateService()] })
+  TestBed.configureTestingModule({ providers: [provideTranslateService(), { provide: ResolveTitleMatchGQL, useValue: { fetch: vi.fn() } }] })
     .overrideComponent(UpdateConfigurationDialog, { set: { imports: [], template: '' } });
   const fixture = TestBed.createComponent(UpdateConfigurationDialog);
   const initial = {

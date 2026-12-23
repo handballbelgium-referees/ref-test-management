@@ -1,11 +1,12 @@
 import { editBaseline, reconcile, type EditSnapshot as RefTest } from '../../../../../services/edit-baseline';
-import { map, Observable } from 'rxjs';
+import { map, Observable, timeout } from 'rxjs';
 import { durationError } from '../../../../../../shared/ref-test-duration';
 import { Component, computed, inject, input, output, signal, viewChild } from '@angular/core';
 import { disabled, form, FormField, min, required, validate } from '@angular/forms/signals';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import {
   UpdateRefTestConfigurationInput,
+  ResolveTitleMatchGQL,
 } from '../../../../../../../../../graphql/generated';
 import { IsolatedBannerManager } from '../../../../../../../services/banner';
 import { Banner } from '../../../../../../../shared/components/banner/banner';
@@ -87,6 +88,10 @@ export class UpdateConfigurationDialog {
       !this.refreshing() && !this.failed();
   });
 
+  private readonly titleMatch = inject(ResolveTitleMatchGQL);
+  // Only a deliberate, verified new-name event can be adopted after a concurrent save.
+  // Never infer that intent from the text of an initialized or reloaded form.
+  private proposal?: { name: string };
   private readonly titleControl = viewChild(TitleAutocomplete);
   protected readonly titleResolved = computed(() => {
     const title = this.configurationModel().title;
@@ -136,11 +141,23 @@ export class UpdateConfigurationDialog {
     if (title.conflict) {
       const control = this.titleControl();
       const proposal = draft.title;
-      if (!previous || !control || !proposal || proposal.id || !latest.title?.id) return false;
-      return control.confirmAssignment(proposal, latest.title).pipe(map(matches =>
-        matches && this.show() && this.allowed() && this.initialData() === latest &&
-        this.configurationModel().title === proposal && this.merge(latest, previous, true) === true,
-      ));
+      const assigned = latest.title;
+      if (!previous || !control || !proposal || proposal !== this.proposal || proposal.id ||
+          !control.matches(proposal) || !assigned?.id || !latest.editRevision) return false;
+      const revision = latest.editRevision;
+      return this.titleMatch.fetch({
+        variables: { value: proposal.name },
+        fetchPolicy: 'no-cache',
+        context: { queryDeduplication: false },
+      }).pipe(timeout(10000), map(({ data, error }) => {
+        const match = data?.refTestTitles;
+        const row = match?.edges?.[0]?.node;
+        return !error && match?.totalCount === 1 && match.pageInfo?.hasNextPage === false &&
+          match.edges?.length === 1 && row?.id === assigned.id && row.value === assigned.value &&
+          this.show() && this.allowed() && this.initialData() === latest && latest.editRevision === revision &&
+          this.titleControl() === control && this.proposal === proposal && control.matches(proposal) &&
+          this.configurationModel().title === proposal && this.merge(latest, previous, true) === true;
+      }));
     }
 
     const keep = selection.value === group(latest) && (!previous || this.mode() === 'keep' ||
@@ -190,6 +207,7 @@ export class UpdateConfigurationDialog {
   }
 
   protected onTitleSelect(title: { id?: string; name: string }): void {
+    this.proposal = title.name && !title.id && this.titleControl()?.matches(title) ? title : undefined;
     const current = this.configurationModel();
     this.configurationModel.set({
       ...current,

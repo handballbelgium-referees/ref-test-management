@@ -1795,14 +1795,14 @@ for (const config of [true, false]) {
   }
 }
 
-for (const mode of ['equal', 'ascii', 'accent', 'ambiguous', 'different', 'stale', 'duration', 'failure']) {
+for (const mode of ['equal', 'ascii', 'accent', 'accentUnique', 'missing', 'incomplete', 'ambiguous', 'casePair', 'different', 'stale', 'duration', 'failure']) {
   test('verified proposal reconciliation ' + mode, async t => {
     const { page, state, dialog, save } = await openEditor(t, true);
     const title = dialog.locator('#title-autocomplete-input');
     const duration = dialog.locator('#maxTimeInMinutes');
     await duration.fill('42');
-    const proposed = mode === 'accent' ? 'école' : mode === 'ascii' ? 'proposal' : 'Proposal';
-    const assigned = mode === 'accent' ? 'École' : 'Proposal';
+    const proposed = mode.startsWith('accent') ? 'école' : mode === 'ascii' ? 'proposal' : 'Proposal';
+    const assigned = mode.startsWith('accent') ? 'École' : 'Proposal';
     await title.fill(proposed);
     await dialog.locator('#title-autocomplete-empty-results').waitFor();
     await title.press('Enter');
@@ -1812,16 +1812,25 @@ for (const mode of ['equal', 'ascii', 'accent', 'ambiguous', 'different', 'stale
     let checks = 0;
     await page.route('**/graphql', async route => {
       const op = route.request().postDataJSON();
-      if (op.operationName !== 'GetRefTestTitles' || !op.variables.where?.value?.eq) return route.fallback();
-      assert.equal(op.variables.where.value.eq, assigned);
+      if (op.operationName === 'GetRefTestTitles' && op.variables.where?.value?.eq) {
+        return route.fulfill({ json: { data: { refTestTitles: {
+          __typename: 'RefTestTitlesConnection', totalCount: 1,
+          edges: [{ __typename: 'RefTestTitlesEdge', cursor: assigned,
+            node: { __typename: 'RefTestTitle', id: assigned, value: assigned } }],
+          pageInfo: { __typename: 'PageInfo', hasNextPage: false, endCursor: null },
+        } } } });
+      }
+      if (op.operationName !== 'ResolveTitleMatch') return route.fallback();
+      assert.equal(op.variables.value, proposed);
       checks++;
       await hold.promise;
       if (mode === 'failure') return route.fulfill({ json: { errors: [{ message: 'Unavailable' }] } });
-      const ids = mode === 'ambiguous' ? [assigned, 'Other'] : [mode === 'different' ? 'Other' : assigned];
+      const ids = ['ambiguous', 'casePair'].includes(mode) ? [assigned, 'Other']
+        : ['accent', 'missing'].includes(mode) ? [] : [mode === 'different' ? 'Other' : assigned];
       return route.fulfill({ json: { data: { refTestTitles: {
-        __typename: 'RefTestTitlesConnection', totalCount: ids.length,
+        __typename: 'RefTestTitlesConnection', totalCount: mode === 'incomplete' ? 2 : ids.length,
         edges: ids.map(id => ({ __typename: 'RefTestTitlesEdge', cursor: id,
-          node: { __typename: 'RefTestTitle', id, value: assigned } })),
+          node: { __typename: 'RefTestTitle', id, value: mode === 'casePair' && id === 'Other' ? assigned.toLowerCase() : assigned } })),
         pageInfo: { __typename: 'PageInfo', hasNextPage: false, endCursor: null },
       } } } });
     });
@@ -1837,13 +1846,13 @@ for (const mode of ['equal', 'ascii', 'accent', 'ambiguous', 'different', 'stale
     await page.waitForLoadState('networkidle');
     assert.equal(state.writes, 0);
     assert.equal(await duration.inputValue(), '42');
-    if (mode === 'equal' || mode === 'ascii') {
-      assert.equal(checks, 1);
+    if (mode !== 'duration') assert.equal(checks, 1);
+    if (['equal', 'ascii', 'accentUnique'].includes(mode)) {
       await save.click();
       await dialog.waitFor({ state: 'detached' });
       assert.equal(state.writes, 1);
       assert.equal(state.lastInput.maxTimeInMinutes, 42);
-      assert.deepEqual(state.lastInput.title, { id: 'Proposal' });
+      assert.deepEqual(state.lastInput.title, { id: assigned });
       assert.equal(state.lastInput.expectedRevision, '2');
     } else {
       await dialog.getByRole('alert').waitFor();
