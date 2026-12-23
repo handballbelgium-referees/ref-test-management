@@ -2,6 +2,7 @@ using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Types;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
@@ -78,9 +79,18 @@ public static partial class RefTestQueries
             ? RefTestExpirationAction.AutoComplete
             : RefTestExpirationAction.MarkAsExpired;
 
-        await jobEnqueueService.EnqueueRefTestExpirationAsync(
-            new RefTestExpirationPayload(refTest.Id, action),
-            cancellationToken: cancellationToken);
+        // Anyone holding an expired token can repeat this query, so enqueue at most one live job.
+        var alreadyQueued = await context.Jobs.AnyAsync(
+            job => job.RefTestId == refTest.Id
+                   && job.JobType == JobType.RefTestExpiration
+                   && (job.Status == JobStatus.Pending || job.Status == JobStatus.Processing),
+            cancellationToken);
+        if (!alreadyQueued)
+        {
+            await jobEnqueueService.EnqueueRefTestExpirationAsync(
+                new RefTestExpirationPayload(refTest.Id, action),
+                cancellationToken: cancellationToken);
+        }
 
         throw new RefTestExpiredException();
     }
