@@ -141,6 +141,36 @@ public class BackgroundJobProcessingTests
         Assert.Equal("SMTP timed out", job.ErrorMessage);
     }
 
+    [Fact]
+    public async Task HostShutdownLeavesTheJobProcessingWithoutUsingAnAttempt()
+    {
+        using var database = SqliteTestDatabase.Create();
+        var jobId = await SeedClaimedJobAsync(database);
+        using var shutdown = new CancellationTokenSource();
+        var handler = new StubHandler(async _ =>
+        {
+            await shutdown.CancelAsync();
+            shutdown.Token.ThrowIfCancellationRequested();
+        });
+
+        await using (var context = database.CreateContext())
+        {
+            var job = await context.Jobs.FindAsync([jobId], TestContext.Current.CancellationToken);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => BackgroundJobService.ProcessJobAsync(
+                job!,
+                ProviderFor(JobType.InvitationEmail, handler),
+                new EfJobQueueStore(context, NullLogger<EfJobQueueStore>.Instance),
+                NullLogger.Instance,
+                MaxAttempts,
+                shutdown.Token));
+        }
+
+        await using var verification = database.CreateContext();
+        var stored = await verification.Jobs.FindAsync([jobId], TestContext.Current.CancellationToken);
+        Assert.Equal(JobStatus.Processing, stored!.Status);
+        Assert.Equal(0, stored.Attempts);
+    }
+
     /// <summary>
     /// A handler exception must never escape. If it did, the polling loop would abandon the rest of
     /// the batch and the job would be stranded at Processing until its lease ran out.

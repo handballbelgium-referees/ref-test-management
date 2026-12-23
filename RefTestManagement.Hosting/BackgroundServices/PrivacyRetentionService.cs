@@ -9,7 +9,8 @@ namespace Handball.Belgium.RefTestManagement.Hosting.BackgroundServices;
 public sealed class PrivacyRetentionService(
     IServiceScopeFactory scopeFactory,
     ILogger<PrivacyRetentionService> logger,
-    PrivacyConfiguration privacyConfiguration) : PollingBackgroundService
+    PrivacyConfiguration privacyConfiguration,
+    TimeProvider timeProvider) : PollingBackgroundService
 {
     private const int AnonymizedRejectionRepairBatchSize = 500;
 
@@ -23,14 +24,14 @@ public sealed class PrivacyRetentionService(
     // This pass reads and rewrites participant names and addresses, so an exception raised inside
     // it can quote them back.
     protected override void LogFailure(Exception exception) =>
-        logger.LogError(LogRedaction.MaskEmails(exception), "Privacy retention cleanup failed");
+        ServiceLoggerMessages.LogPrivacyRetentionFailed(logger, LogRedaction.MaskEmails(exception));
 
     private async Task EraseExpiredDataAsync(CancellationToken cancellationToken)
     {
         using var scope = scopeFactory.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<RefTestManagementContext>();
         var erasureService = scope.ServiceProvider.GetRequiredService<IRefTestPrivacyErasureService>();
-        var cutoff = DateTime.UtcNow.AddYears(-privacyConfiguration.RetentionYears);
+        var cutoff = timeProvider.GetUtcNow().UtcDateTime.AddYears(-privacyConfiguration.RetentionYears);
 
         var candidateIds = await context.RefTests
             .Where(PrivacyRetentionQueries.IsDueForErasure(cutoff))
@@ -46,7 +47,7 @@ public sealed class PrivacyRetentionService(
             cancellationToken);
 
         if (erasedCount > 0)
-            logger.LogInformation("Erased {Count} RefTest records that exceeded privacy retention", erasedCount);
+            ServiceLoggerMessages.LogPrivacyRetentionErased(logger, erasedCount);
 
         var repaired = await RepairAnonymizedRejectionReasonsAsync(
             context,
@@ -54,7 +55,7 @@ public sealed class PrivacyRetentionService(
             cancellationToken,
             logger);
         if (repaired > 0)
-            logger.LogInformation("Repaired residual rejection data on {Count} already-anonymized RefTests", repaired);
+            ServiceLoggerMessages.LogPrivacyRetentionRepaired(logger, repaired);
     }
 
     internal static async Task<int> ProcessCandidatesAsync(
@@ -81,7 +82,8 @@ public sealed class PrivacyRetentionService(
                 // Discard failed tracked writes before the next candidate and never log exception
                 // contents: database errors can include participant values.
                 context.ChangeTracker.Clear();
-                logger?.LogError("Privacy retention processing failed for one RefTest candidate");
+                if (logger is not null)
+                    ServiceLoggerMessages.LogPrivacyRetentionCandidateFailed(logger);
             }
         }
 

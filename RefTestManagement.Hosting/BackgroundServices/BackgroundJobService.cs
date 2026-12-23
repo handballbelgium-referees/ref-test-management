@@ -12,6 +12,7 @@ public class BackgroundJobService : PollingBackgroundService
 {
     private readonly IServiceProvider _serviceProvider;
     private readonly ILogger<BackgroundJobService> _logger;
+    private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _pollingInterval;
     private readonly TimeSpan _lockDuration;
     private readonly TimeSpan _startupDelay;
@@ -32,6 +33,7 @@ public class BackgroundJobService : PollingBackgroundService
     {
         _serviceProvider = serviceProvider;
         _logger = logger;
+        _timeProvider = serviceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
 
         configuration ??= new BackgroundJobConfiguration();
         _pollingInterval = TimeSpan.FromSeconds(configuration.PollingIntervalSeconds);
@@ -64,7 +66,7 @@ public class BackgroundJobService : PollingBackgroundService
         if (_enableCleanup && ShouldRunCleanup())
         {
             await CleanupOldJobsAsync(cancellationToken);
-            _lastCleanupTime = DateTime.UtcNow;
+            _lastCleanupTime = _timeProvider.GetUtcNow().UtcDateTime;
         }
     }
 
@@ -86,7 +88,8 @@ public class BackgroundJobService : PollingBackgroundService
             _logger,
             _maxAttempts,
             _batchSize,
-            cancellationToken);
+            cancellationToken,
+            _timeProvider);
 
         // Find jobs that are ready to be processed
         // Note: This query mirrors the logic in Job.IsReadyToProcess() for database-level filtering
@@ -97,7 +100,7 @@ public class BackgroundJobService : PollingBackgroundService
         //
         // Only the ids are read. The row itself is loaded after the claim succeeds, because
         // claiming is what decides whether this worker may touch it at all.
-        var now = DateTime.UtcNow;
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
         var candidateIds = await jobQueueStore.GetReadyJobIdsAsync(
             now,
             _maxAttempts,
@@ -140,10 +143,12 @@ public class BackgroundJobService : PollingBackgroundService
         ILogger logger,
         int maxAttempts,
         int batchSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeProvider? clock = null)
     {
+        var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         var failedJobs = await jobQueueStore.FailExpiredFinalAttemptJobsAsync(
-            DateTime.UtcNow,
+            now,
             maxAttempts,
             batchSize,
             cancellationToken);
@@ -161,7 +166,7 @@ public class BackgroundJobService : PollingBackgroundService
             try
             {
                 await exportRequestCleanup.ClearExpiredChallengesAsync(
-                    DateTime.UtcNow,
+                    now,
                     cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -172,9 +177,7 @@ public class BackgroundJobService : PollingBackgroundService
             {
                 // The failed job is already durable. The duplicate-aware cleanup service retries
                 // clearing a verified request after active delivery work ends.
-                logger.LogError(
-                    "Terminal export-request cleanup failed for background job {JobId}",
-                    failedJob.JobId);
+                ServiceLoggerMessages.LogTerminalExportCleanupFailed(logger, failedJob.JobId);
             }
         }
 
@@ -230,6 +233,12 @@ public class BackgroundJobService : PollingBackgroundService
 
             ServiceLoggerMessages.LogJobCompleted(logger, job.Id, job.JobType);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Host shutdown is not a job failure. Leave the row Processing so its lock expires and
+            // another worker reclaims it without losing an attempt.
+            throw;
+        }
         catch (Exception ex)
         {
             // Mark as failed. The message is persisted to Job.ErrorMessage and that column is not
@@ -284,7 +293,7 @@ public class BackgroundJobService : PollingBackgroundService
     private bool ShouldRunCleanup()
     {
         return _lastCleanupTime == DateTime.MinValue ||
-               DateTime.UtcNow - _lastCleanupTime >= _cleanupInterval;
+               _timeProvider.GetUtcNow().UtcDateTime - _lastCleanupTime >= _cleanupInterval;
     }
 
     private async Task CleanupOldJobsAsync(CancellationToken cancellationToken)
@@ -294,7 +303,7 @@ public class BackgroundJobService : PollingBackgroundService
             using var scope = _serviceProvider.CreateScope();
             var jobQueueStore = scope.ServiceProvider.GetRequiredService<IJobQueueStore>();
 
-            var now = DateTime.UtcNow;
+            var now = _timeProvider.GetUtcNow().UtcDateTime;
             var completedCutoff = now - _retainCompletedJobs;
             var failedCutoff = now - _retainFailedJobs;
 
