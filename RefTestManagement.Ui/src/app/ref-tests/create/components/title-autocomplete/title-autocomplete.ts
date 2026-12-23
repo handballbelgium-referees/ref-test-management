@@ -11,7 +11,7 @@ import {
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { TranslatePipe } from '@ngx-translate/core';
 import { QueryRef } from 'apollo-angular';
-import { catchError, map, Observable, of, Subject, switchMap, tap, timeout, timer } from 'rxjs';
+import { catchError, map, Observable, of, Subject, switchMap, take, tap, timeout, timer } from 'rxjs';
 import {
   ResolveTitleMatchGQL,
   GetRefTestTitlesGQL,
@@ -102,8 +102,8 @@ export class TitleAutocomplete {
   private freshTerm: string | null = null;
   private resumeExact = false;
   private commitAfterLookup = false;
-  // Only an explicit Enter can authorize a new name after an interrupted page.
-  // This belongs to this input generation and is consumed before checking the name.
+  // Only explicit Enter survives a failed check or an interrupted page. Editing,
+  // dismissal and selection cancel it even if the same spelling returns.
   private pendingEntry: string | null = null;
 
   private readonly _searchResult = toSignal(
@@ -322,7 +322,7 @@ export class TitleAutocomplete {
     // Equivalent spelling must not restart the debounce, downgrade a fresh
     // request to cache-first or clear the explicit Retry after a failure.
     if (term && term === this.searchTerm().trim() &&
-        (this.freshTerm === term || (this.paused && this.pendingSearch) ||
+        (this.freshTerm === term || this.pendingEntry === term || (this.paused && this.pendingSearch) ||
           this._exactTitleLookupInProgress || this.resumeExact)) {
       this.searchTerm.set(value);
       this._pendingBlur.set(false);
@@ -512,6 +512,15 @@ export class TitleAutocomplete {
   }
 
   protected onRetrySearch(): void {
+    if (this.paused || !this.searchError() || this._exactTitleLookupInProgress || this.selectedTitle()) return;
+    const term = this.searchTerm().trim();
+    if (term && this.pendingEntry === term && this._exactTitleLookupErrorTerm === term) {
+      this.pendingEntry = null;
+      this._pendingBlur.set(false);
+      this._exactTitleLookupErrorTerm = null;
+      this.verifyExactTitleDoesNotExist(term);
+      return;
+    }
     this.cancelExactTitleLookup();
     this._verifiedNoExactMatch.set(null);
     this._exactTitleLookupErrorTerm = null;
@@ -614,7 +623,7 @@ export class TitleAutocomplete {
         fetchPolicy: 'no-cache',
         context: { queryDeduplication: false },
       })
-      .pipe(timeout(10000), takeUntilDestroyed(this._destroyRef))
+      .pipe(timeout(10000), take(1), takeUntilDestroyed(this._destroyRef))
       .subscribe({
         next: (result) => {
           if (lookupId !== this._exactTitleLookupId || this.searchTerm().trim() !== term) {
@@ -634,6 +643,13 @@ export class TitleAutocomplete {
           this.searchError.set(false);
           this.searchSucceeded.set(true);
           if (connection.totalCount > 1) {
+            // A failed proof cleared the menu. Keep explicit choices available on Retry.
+            if (!this.suggestions().length) {
+              this.detachWatch();
+              this.hasNextPage.set(false);
+              this.highlightedIndex.set(-1);
+              this.suggestions.set(connection.edges.map(({ node }) => ({ id: node.id, value: node.value })));
+            }
             this.ambiguous.set(true);
             this._pendingBlur.set(false);
             this._verifiedNoExactMatch.set(null);
@@ -667,6 +683,7 @@ export class TitleAutocomplete {
 
   private showExactTitleLookupError(): void {
     this._exactTitleLookupErrorTerm = this.searchTerm().trim();
+    this.pendingEntry = this.commitAfterLookup ? this._exactTitleLookupErrorTerm : null;
     this._exactTitleLookupInProgress = false;
     this.searching.set(false);
     this.searchError.set(true);

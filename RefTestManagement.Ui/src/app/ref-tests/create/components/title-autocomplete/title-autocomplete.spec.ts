@@ -311,6 +311,86 @@ describe('TitleAutocomplete', () => {
     }
   });
 
+  it.each(['absent', 'unique', 'ambiguous', 'incomplete', 'failure', 'escape', 'edit', 'clear', 'select', 'destroy', 'passive'])(
+    'T88 retries the failed proof only for a current explicit choice (%s)', async mode => {
+      vi.useFakeTimers();
+      try {
+        const fixture = TestBed.createComponent(TitleAutocomplete);
+        const component = fixture.componentInstance;
+        const select = vi.fn();
+        component.selectTitle.subscribe(select);
+        fixture.detectChanges();
+        const type = (value: string) => component['onSearchInput']({ target: { value } } as unknown as Event);
+        const proof = (...ids: string[]) => ({ loading: false, data: { refTestTitles: {
+          edges: ids.map(id => ({ node: { id, value: 'New' } })),
+          totalCount: ids.length, pageInfo: { hasNextPage: false },
+        } } });
+        type('New');
+        await vi.advanceTimersByTimeAsync(300);
+        results[0].next(proof());
+        fixture.detectChanges();
+        if (mode === 'passive') {
+          component['onBlur']();
+          await vi.advanceTimersByTimeAsync(400);
+        } else component['onManualEntry']();
+        suspension.next(true);
+        suspension.next(false);
+        exactResults[1].error(new Error('offline'));
+        fixture.detectChanges();
+        expect(component['searchError']()).toBe(true);
+        expect(select).not.toHaveBeenCalled();
+        if (mode === 'escape' || mode === 'passive') {
+          if (mode === 'escape') component['onKeyDown'](new KeyboardEvent('keydown', { key: 'Escape' }));
+          component['onRetrySearch']();
+          await vi.advanceTimersByTimeAsync(300);
+          results.at(-1)!.next(proof());
+          fixture.detectChanges();
+          exactResults.at(-1)!.next(proof());
+          expect(select).not.toHaveBeenCalled();
+          return;
+        }
+        type(' New ');
+        component['onRetrySearch']();
+        for (const delay of [0, 299, 1, 1]) {
+          await vi.advanceTimersByTimeAsync(delay);
+          component['onRetrySearch']();
+          component['onManualEntry']();
+          type('New ');
+        }
+        expect(fetch).toHaveBeenCalledTimes(3);
+        expect(watch).toHaveBeenCalledOnce();
+        if (mode === 'edit') {
+          type('Other');
+          type('New');
+        }
+        if (mode === 'clear') component['onClear']();
+        if (mode === 'select') component['onSelectTitle']({ id: 'two', value: 'New' });
+        if (mode === 'destroy') fixture.destroy();
+        exactResults[0].next(proof('obsolete'));
+        if (mode === 'incomplete' || mode === 'failure') {
+          if (mode === 'failure') exactResults[2].error(new Error('offline'));
+          else exactResults[2].next({ loading: false, data: {} });
+          expect(component['searchError']()).toBe(true);
+          expect(select).not.toHaveBeenCalled();
+          component['onRetrySearch']();
+          expect(fetch).toHaveBeenCalledTimes(4);
+        }
+        exactResults.at(-1)!.next(mode === 'unique' ? proof('one') :
+          mode === 'ambiguous' ? proof('one', 'two') : proof());
+        if (mode === 'unique' || mode === 'select') {
+          expect(select).toHaveBeenCalledExactlyOnceWith({ id: mode === 'unique' ? 'one' : 'two', name: 'New' });
+        } else if (mode === 'clear') {
+          expect(select).toHaveBeenCalledExactlyOnceWith({ name: '' });
+        } else if (['edit', 'destroy', 'ambiguous'].includes(mode)) {
+          expect(select).not.toHaveBeenCalled();
+        } else expect(select).toHaveBeenCalledExactlyOnceWith({ name: 'New' });
+        expect(component['ambiguous']()).toBe(mode === 'ambiguous');
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it.each(['enter', 'blur', 'changed', 'clear', 'failed', 'ambiguous', 'escape', 'destroy'])(
     'separates interrupted explicit entry from passive lookup on %s', async mode => {
       vi.useFakeTimers();
