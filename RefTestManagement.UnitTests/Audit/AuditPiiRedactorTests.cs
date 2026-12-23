@@ -29,6 +29,14 @@ public class AuditPiiRedactorTests
     }
 
     [Fact]
+    public void RedactData_ReplacesUnparsablePayloads()
+    {
+        Assert.Equal(
+            AuditPiiRedactor.MalformedPayloadReplacement,
+            AuditPiiRedactor.RedactData("""{"email":"jane@example.com" """));
+    }
+
+    [Fact]
     public void RedactData_RedactsTheFlatPayloadShape()
     {
         var redacted = AuditPiiRedactor.RedactData(
