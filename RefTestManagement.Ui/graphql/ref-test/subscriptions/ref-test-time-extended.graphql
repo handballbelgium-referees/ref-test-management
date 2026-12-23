@@ -1,5 +1,5 @@
-subscription RefTestTimeExtended($id: ID!) {
-  refTestTimeExtended(id: $id) {
+subscription RefTestTimeExtended($token: String!) {
+  refTestTimeExtended(token: $token) {
     id
     newMaxTimeInMinutes
   }

@@ -84,6 +84,43 @@ public class RefTestExpirationQueriesTests
     }
 
     [Fact]
+    public async Task TheSweepSkipsActiveJobsAndLoadsAtMostTheLimit()
+    {
+        var (database, titleId) = await SeedTitleAsync();
+        using var _ = database;
+
+        var ids = new List<Guid>();
+        for (var i = 0; i < 3; i++)
+        {
+            await using var context = database.CreateContext();
+            var refTest = NewRefTest(titleId);
+            context.RefTests.Add(refTest);
+            await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+            ids.Add(refTest.Id);
+        }
+
+        await using (var context = database.CreateContext())
+        {
+            context.Jobs.Add(Domain.Jobs.Job.Create(
+                Domain.Jobs.JobType.RefTestExpiration, "{}", null, now: DateTime.UtcNow, refTestId: ids[0]));
+            await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await using (var context = database.CreateContext())
+        {
+            var batch = await Hosting.BackgroundServices.RefTestExpirationService.LoadDueTestsAsync(
+                context,
+                DateTime.UtcNow + UnstartedWindow + TimeSpan.FromMinutes(1),
+                UnstartedWindow,
+                limit: 2,
+                TestContext.Current.CancellationToken);
+
+            // The test with a pending expiration job is skipped; the limit still applies.
+            Assert.Equal(ids.Skip(1).Order(), batch.Select(rt => rt.Id).Order());
+        }
+    }
+
+    [Fact]
     public async Task AnUnstartedTestPastItsWindowIsDue()
     {
         var (database, titleId) = await SeedTitleAsync();

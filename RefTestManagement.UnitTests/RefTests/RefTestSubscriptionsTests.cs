@@ -23,12 +23,8 @@ public sealed class RefTestSubscriptionsTests
         var firstAt = new DateTime(2026, 10, 5, 10, 0, 0, DateTimeKind.Utc);
         var secondAt = firstAt.AddMinutes(1);
 
-        var first = RefTestSubscriptions.RefTestTimeExtended(
-            refTestId,
-            new RefTestTimeExtendedEvent(refTestId, 31, 1, firstAt));
-        var second = RefTestSubscriptions.RefTestTimeExtended(
-            refTestId,
-            new RefTestTimeExtendedEvent(refTestId, 32, 2, secondAt));
+        var first = RefTestSubscriptions.RefTestTimeExtended(new RefTestTimeExtendedEvent(refTestId, 31, 1, firstAt));
+        var second = RefTestSubscriptions.RefTestTimeExtended(new RefTestTimeExtendedEvent(refTestId, 32, 2, secondAt));
 
         Assert.Equal(new RefTestTimeExtended(refTestId, 31, 1, firstAt), first);
         Assert.Equal(new RefTestTimeExtended(refTestId, 32, 2, secondAt), second);

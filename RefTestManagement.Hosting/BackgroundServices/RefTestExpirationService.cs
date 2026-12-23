@@ -1,4 +1,5 @@
 ﻿using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
@@ -58,15 +59,8 @@ public class RefTestExpirationService : PollingBackgroundService
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var jobEnqueueService = scope.ServiceProvider.GetRequiredService<IJobEnqueueService>();
 
-        var now = DateTime.UtcNow;
-
-        // The predicate runs in the database, so only rows that are genuinely due come back. Two
-        // columns are projected because the action depends on the status — nothing else about the
-        // row is needed to enqueue the job.
-        var expiredTests = await context.RefTests
-            .Where(RefTestExpirationQueries.IsDueForExpiration(now, _expirationIfNotStarted))
-            .Select(rt => new { rt.Id, rt.Status })
-            .ToListAsync(cancellationToken);
+        var expiredTests = await LoadDueTestsAsync(
+            context, DateTime.UtcNow, _expirationIfNotStarted, MaxTestsPerSweep, cancellationToken);
 
         if (expiredTests.Count == 0)
         {
@@ -92,5 +86,38 @@ public class RefTestExpirationService : PollingBackgroundService
         }
 
         ServiceLoggerMessages.LogEnqueuedExpirationJobs(_logger, expiredTests.Count);
+    }
+
+    /// <summary>
+    /// Upper bound on tests handled per sweep. A backlog (for example after downtime) drains over
+    /// subsequent sweeps, oldest first, instead of loading every due row into memory at once.
+    /// </summary>
+    internal const int MaxTestsPerSweep = 500;
+
+    /// <summary>
+    /// Loads at most <paramref name="limit"/> due tests, oldest first. The predicate runs in the
+    /// database; only the ID and status are projected because the action depends on the status.
+    /// </summary>
+    internal static async Task<List<(Guid Id, RefTestStatus Status)>> LoadDueTestsAsync(
+        RefTestManagementContext context,
+        DateTime now,
+        TimeSpan expirationIfNotStarted,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        var rows = await context.RefTests
+            .Where(RefTestExpirationQueries.IsDueForExpiration(now, expirationIfNotStarted))
+            // Skip tests whose expiration job is still queued or running, so stuck rows cannot hold
+            // the batch and are not enqueued twice.
+            .Where(rt => !context.Jobs.Any(job =>
+                job.RefTestId == rt.Id
+                && job.JobType == JobType.RefTestExpiration
+                && (job.Status == JobStatus.Pending || job.Status == JobStatus.Processing)))
+            .OrderBy(rt => rt.CreatedAt)
+            .ThenBy(rt => rt.Id)
+            .Take(limit)
+            .Select(rt => new { rt.Id, rt.Status })
+            .ToListAsync(cancellationToken);
+        return rows.ConvertAll(rt => (rt.Id, rt.Status));
     }
 }

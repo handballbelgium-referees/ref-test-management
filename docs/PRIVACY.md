@@ -189,10 +189,11 @@ The application does not itself determine the controller's legal basis, execute 
 
 ## Operational compliance records
 
-For controller-owned operational evidence that sits outside application source code, see:
+Controller-owned operational evidence sits outside application source code and is not kept in
+this repository. The controller maintains these records in its own document system:
 
-- [GDPR Processor & DPA Register](./GDPR-PROCESSOR-REGISTER.md)
-- [GDPR Operations Evidence (Backups, Logging, DSAR)](./GDPR-OPERATIONS-EVIDENCE.md)
-- [GDPR Record of Processing Activities (RoPA)](./GDPR-ROPA.md)
-- [GDPR Legal Basis Record](./GDPR-LEGAL-BASIS-RECORD.md)
-- [GDPR DSAR Operating Procedure](./GDPR-DSAR-PROCEDURE.md)
+- GDPR processor and DPA register
+- GDPR operations evidence (backups, logging, DSAR)
+- GDPR record of processing activities (RoPA)
+- GDPR legal-basis record
+- GDPR DSAR operating procedure

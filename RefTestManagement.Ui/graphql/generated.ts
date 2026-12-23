@@ -543,7 +543,7 @@ export type RefTestSessionLockSubscriptionVariables = Exact<{
 export type RefTestSessionLockSubscription = { refTestSessionLock: { status: RefTestSessionStatus } };
 
 export type RefTestTimeExtendedSubscriptionVariables = Exact<{
-  id: string | number;
+  token: string;
 }>;
 
 
@@ -1189,8 +1189,8 @@ export const RefTestSessionLockDocument = gql`
     }
   }
 export const RefTestTimeExtendedDocument = gql`
-    subscription RefTestTimeExtended($id: ID!) {
-  refTestTimeExtended(id: $id) {
+    subscription RefTestTimeExtended($token: String!) {
+  refTestTimeExtended(token: $token) {
     id
     newMaxTimeInMinutes
   }

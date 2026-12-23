@@ -141,10 +141,10 @@ to `ref-tests:view-detail` users as limited result metadata. Completion subscrip
 `selectedAnswerIds` only on the per-RefTest `ViewDetail` subscription; the global `ViewList` event
 omits them.
 
-The `refTestTimeExtended` subscription is intentionally public for participants who need to see
-time extensions in real time. It accepts a RefTest GraphQL ID without participant authentication;
-anyone who knows that ID can observe time-extension metadata for that test. Treat the ID as the
-subscription capability and do not expose it to unauthorized parties.
+The `refTestTimeExtended` subscription is public for participants who need to see time
+extensions in real time. It requires the participant credential (`token`: the invitation or
+session token) and resolves the RefTest from it; a RefTest ID alone grants no access. A
+malformed, stale, unknown, or anonymized credential yields an empty stream.
 
 `createRefTests` accepts at most 200 users and 200 questions per request. Larger requests fail
 with the GraphQL error code `REFTEST_BATCH_TOO_LARGE` before any database or question-bank work,

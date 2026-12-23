@@ -200,7 +200,7 @@ export class RefTestFacade {
     const startTime = refTest.startedAt ? new Date(refTest.startedAt) : new Date();
     this._store.setTimer(startTime, maxTime);
 
-    this.subscribeToTimeExtension(refTest.id);
+    this.subscribeToTimeExtension(token);
   }
 
   submit(): void {
@@ -371,9 +371,9 @@ export class RefTestFacade {
     this._saveProgressTrigger.next({ immediate: true });
   }
 
-  private subscribeToTimeExtension(refTestId: string): void {
+  private subscribeToTimeExtension(token: string): void {
     this._refTestTimeExtendedGQL
-      .subscribe({ variables: { id: refTestId } })
+      .subscribe({ variables: { token } })
       .pipe(
         map((r) => r.data?.refTestTimeExtended?.newMaxTimeInMinutes),
         tap((minutes) => minutes && this._store.extendTime(minutes)),
