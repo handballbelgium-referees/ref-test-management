@@ -2163,3 +2163,28 @@ test('a core read can restrict one notification field without losing the other e
   assert.equal(state.lastInput.sendResultsAutomatically, true);
   assert.equal(state.lastInput.expectedRevision, '2');
 });
+
+for (const config of [true, false]) {
+  test('pending eligibility retains the mounted editor ' + config, async t => {
+    const { page, state, dialog, save } = await openEditor(t, config);
+    const field = dialog.locator(config ? '#title-autocomplete-input' : '#sendResultsAutomatically');
+    if (config) await field.fill('Unconfirmed');
+    else await field.check();
+    const original = await field.elementHandle();
+    const held = holdSession(t, state);
+    await transition(page, 'pagehide');
+    await transition(page, 'pageshow');
+    await held.started.promise;
+    assert.ok(await original.evaluate(el => el.isConnected));
+    assert.equal(await dialog.locator('[data-edit-unavailable]').count(), 0);
+    held.release.resolve();
+    await field.waitFor();
+    await page.waitForLoadState('networkidle');
+    assert.ok(await original.evaluate(el => el.isConnected));
+    if (config) {
+      assert.equal(await field.inputValue(), 'Unconfirmed');
+      assert.ok(await save.isDisabled());
+    } else assert.ok(await field.isChecked());
+    assert.equal(state.writes, 0);
+  });
+}

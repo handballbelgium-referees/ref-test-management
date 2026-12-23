@@ -53,6 +53,8 @@ export class UpdateNotificationSettingsDialog {
   readonly refreshing = input(false);
   readonly failed = input(false);
   readonly uncertain = input(false);
+  // Pending permission checks suspend the editor without destroying its draft.
+  readonly checking = input(false);
   readonly allowed = input.required<boolean>();
   readonly fields = input.required<ReturnType<typeof notificationFields>>();
   protected readonly retry = output<void>();
