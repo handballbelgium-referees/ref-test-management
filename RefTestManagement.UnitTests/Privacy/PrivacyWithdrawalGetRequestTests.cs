@@ -82,6 +82,33 @@ public sealed class PrivacyWithdrawalGetRequestTests
             await directIndexResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task ProductionApiRejectsIntrospection()
+    {
+        using var testEnvironment = new TestApiEnvironment();
+        using var factory = new ProductionApiFactory(testEnvironment.WebRootPath);
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://security-test.example")
+        });
+
+        using var response = await client.PostAsync(
+            "/graphql",
+            new StringContent(
+                """{"query":"{ __schema { queryType { name } } }"}""",
+                System.Text.Encoding.UTF8,
+                "application/json"),
+            TestContext.Current.CancellationToken);
+
+        using var document = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.True(document.RootElement.TryGetProperty("errors", out var errors));
+        Assert.NotEmpty(errors.EnumerateArray());
+        Assert.False(document.RootElement.TryGetProperty("data", out var data)
+                     && data.ValueKind == JsonValueKind.Object
+                     && data.TryGetProperty("__schema", out _));
+    }
+
     private sealed class ProductionApiFactory(string webRootPath) : WebApplicationFactory<global::Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)

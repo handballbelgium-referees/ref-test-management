@@ -166,6 +166,14 @@ oversized batch.
 | `audit-logs:view` | `auditLogs` query (paginated, with filters) | Query    |
 | `audit-logs:*`    | Wildcard — grants all `audit-logs:*` perms  | Wildcard |
 
+## GraphQL Request Limits
+
+The endpoint is reachable anonymously for the participant flow, so it enforces limits independent of
+authorization (see `GraphQlLimitsConfiguration` in [CONFIGURATION.md](CONFIGURATION.md)): analysed
+field and type cost limits, a maximum selection depth (`MaxExecutionDepth`, default 15, introspection
+fields excluded), and a per-address rate limit. Schema introspection is disabled outside Development
+unless `AllowIntrospection` is set, so anonymous clients cannot enumerate the administrator schema.
+
 ## Public Personal-Data Export Verification
 
 The `requestPersonalDataExport` and `confirmPersonalDataExport` mutations are intentionally public,

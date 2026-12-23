@@ -3,9 +3,9 @@ using System.ComponentModel.DataAnnotations;
 namespace Handball.Belgium.RefTestManagement.Api.Configurations;
 
 /// <summary>
-/// Limits protecting the GraphQL endpoint from abuse. Both the participant test-taking flow and
-/// the endpoint's introspection are reachable without signing in, so the endpoint has to defend
-/// itself rather than rely on authorization alone.
+/// Limits protecting the GraphQL endpoint from abuse. The participant test-taking flow is
+/// reachable without signing in, so the endpoint has to defend itself rather than rely on
+/// authorization alone.
 /// </summary>
 public class GraphQlLimitsConfiguration
 {
@@ -42,6 +42,19 @@ public class GraphQlLimitsConfiguration
     /// </remarks>
     [Range(1d, double.MaxValue)]
     public double MaxTypeCost { get; init; } = 5_000;
+
+    /// <summary>
+    /// Maximum selection depth of an operation, excluding introspection fields. The deepest
+    /// document the UI sends nests five levels, so this leaves headroom while capping recursion.
+    /// </summary>
+    [Range(1, int.MaxValue)]
+    public int MaxExecutionDepth { get; init; } = 15;
+
+    /// <summary>
+    /// Whether schema introspection is served outside Development. Off by default so anonymous
+    /// clients cannot enumerate the admin schema; Development always allows it for codegen.
+    /// </summary>
+    public bool AllowIntrospection { get; init; }
 
     /// <summary>
     /// Requests allowed per client address within <see cref="RateLimitWindowSeconds"/>. Sized for
