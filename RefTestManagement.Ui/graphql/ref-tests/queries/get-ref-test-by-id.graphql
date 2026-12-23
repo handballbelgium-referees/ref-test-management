@@ -3,7 +3,6 @@ query GetRefTestById($id: ID!, $skipQuestions: Boolean! = false) {
     __typename
     ... on RefTest {
       id
-      editRevision
       title {
         id
         value
@@ -12,7 +11,6 @@ query GetRefTestById($id: ID!, $skipQuestions: Boolean! = false) {
       lastName
       name
       email
-      delivery { invitation result }
       invitationSent
       resultsSent
       sendInvitationsAutomatically

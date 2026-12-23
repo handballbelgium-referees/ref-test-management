@@ -1,13 +1,11 @@
 using System.Globalization;
 using System.Security.Claims;
-using Handball.Belgium.RefTestManagement.Api.Controllers;
 using Handball.Belgium.RefTestManagement.Api.Identity;
 using Handball.Belgium.RefTestManagement.Api.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
-using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -26,22 +24,6 @@ public static class SecurityStartup
     // Access tokens are renewed this long before they expire so requests never run on an expired token.
     private static readonly TimeSpan TokenRefreshLeeway = TimeSpan.FromSeconds(60);
 
-    // Cookie challenges run before MVC response filters. Match the routed action
-    // so casing, path bases and missing XHR headers cannot turn Session into a login page.
-    private static Func<RedirectContext<CookieAuthenticationOptions>, Task> SessionStatus(
-        int status, Func<RedirectContext<CookieAuthenticationOptions>, Task> fallback) => context =>
-    {
-        var action = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
-        if (action?.ControllerTypeInfo.AsType() != typeof(AccountController) ||
-            action.MethodInfo.Name is not (nameof(AccountController.GetSession) or nameof(AccountController.CompleteReturn)))
-            return fallback(context);
-
-        context.Response.StatusCode = status;
-        context.Response.Headers.CacheControl = "no-store";
-        context.Response.Headers.Remove("Location");
-        return Task.CompletedTask;
-    };
-
     internal static void AddSecurityConfiguration(this IServiceCollection services, IConfiguration configuration)
     {
         var provider = IdentityProviderSelector.Resolve(configuration);
@@ -52,7 +34,6 @@ public static class SecurityStartup
         var audience = configuration[$"{IdentityProviderSelector.SettingsPath(provider)}:Audience"];
 
         services.TryAddSingleton<OidcTokenRefresher>();
-        services.TryAddSingleton<Identity.OrganizerReturnIntent>();
 
         services.AddAuthentication(options =>
             {
@@ -65,10 +46,6 @@ public static class SecurityStartup
                 options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
                 options.Cookie.SameSite = SameSiteMode.Strict;
                 options.Cookie.HttpOnly = true;
-                options.Events.OnRedirectToLogin = SessionStatus(
-                    StatusCodes.Status401Unauthorized, options.Events.OnRedirectToLogin);
-                options.Events.OnRedirectToAccessDenied = SessionStatus(
-                    StatusCodes.Status403Forbidden, options.Events.OnRedirectToAccessDenied);
                 options.Events.OnValidatePrincipal = async context =>
                 {
                     var tokenOutcome = await RefreshTokensIfExpiringAsync(context, provider, schemeName);

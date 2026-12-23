@@ -1,6 +1,4 @@
-import { DestroyRef, effect, inject, Service } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { RetiredRecords } from '../../services/ref-test-cache-updater';
+import { DestroyRef, inject, Service } from '@angular/core';
 import { Router } from '@angular/router';
 import { TranslateService } from '@ngx-translate/core';
 import {
@@ -15,7 +13,6 @@ import { Banner } from '../../../services/banner';
 import { createDialogOperation } from '../../../shared/utils/dialog-utils';
 import { IResetOptions } from '../../list/services/types';
 import { RefTestData } from '../../services/ref-test-data';
-import { editFailure } from './edit-outcome';
 import { RefTestDetailData } from './ref-test-detail-data';
 
 type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
@@ -36,39 +33,6 @@ export class RefTestDetailOperationManager {
   // DIALOG OPERATIONS
   // ========================================================================
 
-  private readonly activeIds = () => {
-    const record = this._detailDataService.refTestData();
-    return record ? [record.id] : [];
-  };
-
-  constructor() {
-    effect(() => {
-      if (!this._detailDataService.participantConcealed()) return;
-      this._bannerService.clear();
-      for (const dialog of [
-        this.deleteDialog, this.sendResultDialog, this.sendInvitationDialog, this.resetDialog,
-        this.reviveDialog, this.approveDialog, this.rejectDialog, this.updateRefTestConfigurationDialog,
-        this.updateRefTestNotificationSettingsDialog, this.extendRefTestTimeDialog,
-        this.regenerateRefTestTokenDialog,
-      ]) {
-        if (dialog.show()) dialog.bannerManager().clear();
-        dialog.cancel();
-      }
-    });
-    inject(RetiredRecords).retired.pipe(takeUntilDestroyed()).subscribe(id => {
-      if (this._detailDataService.refTestId() && this._detailDataService.refTestId() !== id) return;
-      for (const dialog of [
-        this.deleteDialog, this.sendResultDialog, this.sendInvitationDialog, this.resetDialog,
-        this.reviveDialog, this.approveDialog, this.rejectDialog, this.updateRefTestDetailsDialog,
-        this.updateRefTestConfigurationDialog, this.updateRefTestNotificationSettingsDialog,
-        this.extendRefTestTimeDialog, this.regenerateRefTestTokenDialog,
-      ]) {
-        if (dialog.show()) dialog.bannerManager().clear();
-        dialog.cancel();
-      }
-    });
-  }
-
   readonly deleteDialog = createDialogOperation(
     (ids, _, bannerManager) =>
       this._dataService.deleteRefTests(ids, this._destroyRef, {
@@ -76,46 +40,44 @@ export class RefTestDetailOperationManager {
           this._bannerService.success(
             this._translateService.instant('ref_tests.detail.delete_success'),
           );
-          // A confirmed retirement already navigates even if its event arrived first.
-          if (this._detailDataService.refTestId() === ids[0]) void this._router.navigate(['/ref-tests']);
+          // Navigate back to list after successful delete
+          this._router.navigate(['/ref-tests']);
         },
         onError: () => {
           bannerManager?.error(this._translateService.instant('ref_tests.detail.delete_error'));
         },
       }),
-    this.activeIds,
+    () => [this._detailDataService.refTestId()],
   );
 
   readonly sendResultDialog = createDialogOperation(
     (ids, _, bannerManager) =>
       this._dataService.sendResults(ids, this._destroyRef, {
-        onSuccess: ({ queuedIds }) => {
-          const queued = queuedIds.length;
-          const message = this._translateService.instant('mail_queued', { queued, rejected: ids.length - queued });
-          if (queued) this._bannerService.success(message);
-          else this._bannerService.warning(message);
+        onSuccess: () => {
+          this._bannerService.success(
+            this._translateService.instant('ref_tests.detail.results_sent'),
+          );
         },
         onError: () => {
           bannerManager?.error(this._translateService.instant('ref_tests.detail.results_error'));
         },
       }),
-    this.activeIds,
+    () => [this._detailDataService.refTestId()],
   );
 
   readonly sendInvitationDialog = createDialogOperation(
     (ids, _, bannerManager) =>
       this._dataService.sendInvitations(ids, this._destroyRef, {
-        onSuccess: ({ queuedIds }) => {
-          const queued = queuedIds.length;
-          const message = this._translateService.instant('mail_queued', { queued, rejected: ids.length - queued });
-          if (queued) this._bannerService.success(message);
-          else this._bannerService.warning(message);
+        onSuccess: () => {
+          this._bannerService.success(
+            this._translateService.instant('ref_tests.detail.invitation_sent'),
+          );
         },
         onError: () => {
           bannerManager?.error(this._translateService.instant('ref_tests.detail.invitation_error'));
         },
       }),
-    this.activeIds,
+    () => [this._detailDataService.refTestId()],
   );
 
   readonly resetDialog = createDialogOperation<IResetOptions>(
@@ -138,7 +100,7 @@ export class RefTestDetailOperationManager {
             bannerManager?.error(this._translateService.instant('ref_tests.list.reset_error')),
         },
       ),
-    this.activeIds,
+    () => [this._detailDataService.refTestId()],
   );
 
   readonly reviveDialog = createDialogOperation(
@@ -157,7 +119,7 @@ export class RefTestDetailOperationManager {
         onError: () =>
           bannerManager?.error(this._translateService.instant('ref_tests.list.revive_error')),
       }),
-    this.activeIds,
+    () => [this._detailDataService.refTestId()],
   );
 
   readonly approveDialog = createDialogOperation(
@@ -176,7 +138,7 @@ export class RefTestDetailOperationManager {
         onError: () =>
           bannerManager?.error(this._translateService.instant('ref_tests.list.approve_error')),
       }),
-    this.activeIds,
+    () => [this._detailDataService.refTestId()],
   );
 
   readonly rejectDialog = createDialogOperation<string>(
@@ -195,78 +157,59 @@ export class RefTestDetailOperationManager {
         onError: () =>
           bannerManager?.error(this._translateService.instant('ref_tests.list.reject_error')),
       }),
-    this.activeIds,
+    () => [this._detailDataService.refTestId()],
   );
 
   readonly updateRefTestDetailsDialog = createDialogOperation<UpdateRefTestDetailsInput, RefTest>(
-    (_, updatedData, bannerManager, isCurrent) =>
+    (_, updatedData, bannerManager) =>
       this._detailDataService.editParticipantDetails(updatedData, this._destroyRef, {
         onSuccess: () => {
           this._bannerService.success(
             this._translateService.instant('ref_tests.detail.edit_participant.success'),
           );
         },
-        onError: error => {
-          if (!isCurrent() || this._destroyRef.destroyed ||
-              updatedData.id !== this._detailDataService.refTestId()) return;
-          bannerManager.error(this.editError(error, 'ref_tests.detail.edit_participant.error'));
-          if (this.isConflict(error)) this._detailDataService.reconcileWrite();
+        onError: () => {
+          bannerManager?.error(
+            this._translateService.instant('ref_tests.detail.edit_participant.error'),
+          );
         },
       }),
-    this.activeIds,
   );
-
-  private isConflict(error: unknown): boolean {
-    const failure = error as { errors?: Array<{ extensions?: { code?: string } }> };
-    return !!failure?.errors?.some(item => item.extensions?.code === 'CONCURRENT_MODIFICATION');
-  }
-
-  private editError(error: unknown, fallback: string): string {
-    return this._translateService.instant(this.isConflict(error) ? 'ref_tests.detail.review_edit' : fallback);
-  }
 
   readonly updateRefTestConfigurationDialog = createDialogOperation<
     UpdateRefTestConfigurationInput,
     RefTest
-  >((_, updatedData, bannerManager, isCurrent) =>
-    this._detailDataService.updateRefTestConfiguration(updatedData, {
+  >((_, updatedData, bannerManager) =>
+    this._detailDataService.updateRefTestConfiguration(updatedData, this._destroyRef, {
       onSuccess: () => {
-        if (String(updatedData.id) !== this._detailDataService.refTestId()) return;
-        if (this._destroyRef.destroyed || !isCurrent()) return;
         this._bannerService.success(
           this._translateService.instant('ref_tests.detail.edit_configuration.success'),
         );
       },
-      onError: error => {
-        if (String(updatedData.id) !== this._detailDataService.refTestId()) return;
-        if (this._destroyRef.destroyed || !isCurrent()) return;
-        const reason = editFailure('updateRefTestConfiguration', error).message;
-        bannerManager?.error(this._translateService.instant(reason ?? 'ref_tests.detail.edit_configuration.error'));
+      onError: () => {
+        bannerManager?.error(
+          this._translateService.instant('ref_tests.detail.edit_configuration.error'),
+        );
       },
     }),
-    this.activeIds,
   );
 
   readonly updateRefTestNotificationSettingsDialog = createDialogOperation<
     UpdateRefTestNotificationSettingsInput,
     RefTest
-  >((_, updatedData, bannerManager, isCurrent) =>
-    this._detailDataService.updateRefTestNotificationSettings(updatedData, {
+  >((_, updatedData, bannerManager) =>
+    this._detailDataService.updateRefTestNotificationSettings(updatedData, this._destroyRef, {
       onSuccess: () => {
-        if (String(updatedData.id) !== this._detailDataService.refTestId()) return;
-        if (this._destroyRef.destroyed || !isCurrent()) return;
         this._bannerService.success(
           this._translateService.instant('ref_tests.detail.edit_notification_settings.success'),
         );
       },
-      onError: error => {
-        if (String(updatedData.id) !== this._detailDataService.refTestId()) return;
-        if (this._destroyRef.destroyed || !isCurrent()) return;
-        const reason = editFailure('updateRefTestNotificationSettings', error).message;
-        bannerManager?.error(this._translateService.instant(reason ?? 'ref_tests.detail.edit_notification_settings.error'));
+      onError: () => {
+        bannerManager?.error(
+          this._translateService.instant('ref_tests.detail.edit_notification_settings.error'),
+        );
       },
     }),
-    this.activeIds,
   );
 
   readonly extendRefTestTimeDialog = createDialogOperation<ExtendRefTestTimeInput, RefTest>(
@@ -283,7 +226,6 @@ export class RefTestDetailOperationManager {
           );
         },
       }),
-    this.activeIds,
   );
 
   readonly regenerateRefTestTokenDialog = createDialogOperation<RegenerateRefTestTokenInput>(
@@ -300,6 +242,5 @@ export class RefTestDetailOperationManager {
           );
         },
       }),
-    this.activeIds,
   );
 }

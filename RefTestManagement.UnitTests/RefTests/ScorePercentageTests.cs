@@ -43,10 +43,6 @@ public class ScorePercentageTests
     /// </summary>
     [Theory]
     [InlineData("85,5")]
-    [InlineData("NaN")]
-    [InlineData("Infinity%")]
-    [InlineData("-Infinity")]
-    [InlineData("1e999")]
     [InlineData("abc")]
     [InlineData("%")]
     [InlineData("")]

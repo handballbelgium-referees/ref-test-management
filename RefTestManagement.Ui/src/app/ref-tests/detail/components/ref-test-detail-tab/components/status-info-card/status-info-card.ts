@@ -3,16 +3,14 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { RefTestStatus } from '../../../../../../../../graphql/generated';
 import { HasPermission } from '../../../../../../auth/directives/has-permission.directive';
 import { Permissions } from '../../../../../../auth/models/permissions';
-import { MailStatus } from '../../../../../shared/mail-status/mail-status';
 
 @Component({
   selector: 'app-status-info-card',
-  imports: [MailStatus, TranslatePipe, HasPermission],
+  imports: [TranslatePipe, HasPermission],
   templateUrl: './status-info-card.html',
   host: { class: 'block' },
 })
 export class StatusInfoCard {
-  readonly delivery = input<{ invitation: string; result: string } | null>();
   readonly invitationSent = input.required<boolean>();
   readonly resultsSent = input.required<boolean>();
   readonly sendInvitationsAutomatically = input.required<boolean>();

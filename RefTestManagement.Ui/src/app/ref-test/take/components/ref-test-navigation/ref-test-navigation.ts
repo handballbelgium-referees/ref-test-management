@@ -16,7 +16,6 @@ interface IQuestion {
   },
 })
 export class RefTestNavigation {
-  readonly disabled = input(false);
   readonly questions = input.required<IQuestion[]>();
   readonly currentQuestionIndex = input.required<number>();
   readonly answeredCount = input.required<number>();

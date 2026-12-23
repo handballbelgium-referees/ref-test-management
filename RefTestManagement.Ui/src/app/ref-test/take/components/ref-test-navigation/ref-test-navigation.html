@@ -5,7 +5,6 @@
       {{ 'ref_test.question' | translate }}
     </span>
     <select
-      [disabled]="disabled()"
       [value]="currentQuestionIndex()"
       (change)="questionSelected.emit(+$any($event.target).value)"
       [attr.aria-label]="'ref_test.jump_to_question' | translate"
@@ -30,7 +29,7 @@
     <button
       type="button"
       (click)="previousClick.emit()"
-      [disabled]="disabled() || !canPrevious()"
+      [disabled]="!canPrevious()"
       class="flex-1 sm:flex-none px-4 sm:px-6 py-3 border-2 border-neutral-300 rounded-lg font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed hover:bg-neutral-50"
     >
       {{ 'ref_test.previous' | translate }}
@@ -39,7 +38,6 @@
     @if (isLastQuestion()) {
     <button
       type="button"
-      [disabled]="disabled()"
       (click)="submitClick.emit()"
       class="flex-1 sm:flex-none px-4 sm:px-6 py-3 bg-primary-600 text-white rounded-lg font-semibold transition-colors hover:bg-primary-700"
     >
@@ -49,7 +47,7 @@
     <button
       type="button"
       (click)="nextClick.emit()"
-      [disabled]="disabled() || !canNext()"
+      [disabled]="!canNext()"
       class="flex-1 sm:flex-none px-4 sm:px-6 py-3 bg-primary-600 text-white rounded-lg font-semibold transition-colors hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed"
     >
       {{ 'ref_test.next' | translate }}

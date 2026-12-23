@@ -93,7 +93,6 @@ public static class HostingServiceCollectionExtensions
                 JobType.ApprovalNotificationEmail);
             services.AddHostedService<PermissionSyncService>();
             services.AddHostedService<RefTestExpirationService>();
-            services.AddHostedService<OperationReceiptCleanupService>();
             services.AddHostedService<PrivacyRetentionService>();
             services.AddHostedService<PersonalDataExportRequestCleanupService>();
             services.AddHostedService<PrivacyWithdrawalCleanupService>();

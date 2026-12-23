@@ -1,4 +1,4 @@
-@if (show() && !detail.participantConcealed() && (detail.participantGrantChecking() || detail.participantAllowed())) {
+@if (show()) {
   <div
     class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4"
     (click)="cancel.emit()"
@@ -26,20 +26,6 @@
 
       <!-- Form Content -->
       <div class="px-6 py-6 overflow-y-auto flex-1 scrollbar-hide">
-        @if (detail.refreshFailed()) {
-          <p role="alert" class="mb-4">
-            {{ 'ref_tests.detail.edit_participant.refresh_failed' | translate }}
-            <button type="button" class="underline" (click)="retry(firstName)">{{ 'common.retry' | translate }}</button>
-          </p>
-        } @else if (detail.refreshing()) {
-          <p role="status" class="mb-4">{{ 'common.refreshing' | translate }}</p>
-        } @else if (conflict()) {
-          <p role="alert" class="mb-4">
-            {{ 'ref_tests.detail.edit_participant.conflict' | translate }}
-            <button type="button" class="underline" [disabled]="!detail.participantReady() || loading()"
-              (click)="reload(firstName)">{{ 'ref_tests.detail.discard_edits' | translate }}</button>
-          </p>
-        }
         <div class="space-y-6">
           <div>
             <label
@@ -49,7 +35,6 @@
               {{ 'ref_tests.detail.edit_participant.first_name' | translate }} *
             </label>
             <input
-              #firstName
               id="participantFirstName"
               type="text"
               [formField]="participantForm.firstName"
@@ -112,21 +97,6 @@
           </div>
         </div>
       </div>
-
-      @if (changingAddress()) {
-        <div class="px-6 pb-3 text-sm">
-          <p role="status" class="mb-2">{{ 'ref_tests.detail.edit_participant.new_acceptance' | translate }}</p>
-          <p class="mb-2">{{ 'ref_tests.detail.edit_participant.legacy_review' | translate }}</p>
-          @if (detail.refTestData().invitationSent) {
-            <label>
-              <input #resendBox type="checkbox" [checked]="resend()" (change)="resend.set(resendBox.checked)" />
-              {{ 'ref_tests.detail.edit_participant.resend' | translate }}
-            </label>
-          } @else {
-            {{ 'ref_tests.detail.edit_participant.queued' | translate }}
-          }
-        </div>
-      }
 
       <!-- Footer -->
       <div class="px-6 py-4 border-t border-neutral-200 flex gap-3 justify-end">

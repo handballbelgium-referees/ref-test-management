@@ -1,4 +1,3 @@
-import { MAX_TEST_MINUTES } from '../../../../../../shared/ref-test-duration';
 import {
   Component,
   computed,
@@ -22,6 +21,7 @@ type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }
 interface IExtendTimeData {
   id: string;
   additionalMinutes: number;
+  currentMaxTime: number;
 }
 
 @Component({
@@ -33,6 +33,7 @@ export class ExtendTimeDialog {
   protected readonly extendTimeModel = signal<IExtendTimeData>({
     id: '',
     additionalMinutes: 15,
+    currentMaxTime: 0,
   });
 
   protected readonly extendTimeForm = form(this.extendTimeModel, (schema) => {
@@ -51,35 +52,36 @@ export class ExtendTimeDialog {
   protected readonly confirm = output<ExtendRefTestTimeInput>();
   protected readonly cancel = output<void>();
 
-  protected readonly currentMaxTime = computed(() => this.initialData()?.maxTimeInMinutes);
-  protected readonly remaining = computed(() => {
-    const current = this.currentMaxTime();
-    return current && current > 0 ? Math.max(0, MAX_TEST_MINUTES - current) : 0;
+  protected readonly canSave = computed(() => {
+    return this.extendTimeForm().valid() && !this.loading();
   });
-  protected readonly canSave = computed(() => this.newMaxTime() !== null && !this.loading());
 
   protected readonly newMaxTime = computed(() => {
-    const current = this.currentMaxTime();
-    const extra = this.extendTimeModel().additionalMinutes;
-    return current != null && this.extendTimeForm().valid() && Number.isInteger(extra)
-      && extra <= this.remaining()
-      ? current + extra
-      : null;
+    return (this.initialData()?.maxTimeInMinutes ?? 0) + this.extendTimeModel().additionalMinutes;
   });
 
   constructor() {
     effect(() => {
+      if (this.show()) {
+        document.body.style.overflow = 'hidden';
+      } else {
+        document.body.style.overflow = '';
+      }
+    });
+
+    effect(() => {
       const data = this.initialData();
-      if (!this.show() || !data) return;
+      if (!data) return;
       this.extendTimeModel.set({
         id: data.id,
-        additionalMinutes: Math.min(15, this.remaining()),
+        additionalMinutes: 15,
+        currentMaxTime: data.maxTimeInMinutes,
       });
     });
   }
 
   protected onConfirm(): void {
-    if (!this.canSave()) {
+    if (this.extendTimeForm().invalid()) {
       this.extendTimeForm().markAsTouched();
       return;
     }

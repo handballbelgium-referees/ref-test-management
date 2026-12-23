@@ -14,7 +14,7 @@ public class RefTestDetailsUpdatedEventTests
             firstName: "Ada",
             lastName: "Lovelace",
             email: "ada@example.org",
-            numberOfQuestions: 1,
+            numberOfQuestions: 10,
             maxTimeInMinutes: 30,
             questionIds: ["q1"],
             sendInvitationAutomatically: false,

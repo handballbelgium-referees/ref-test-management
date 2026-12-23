@@ -141,12 +141,10 @@ public sealed class RefTestApprovalHandlerTests
         public Task CancelPendingJobsAsync(Guid refTestId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        public Task<bool> ReconcileDeliveryAsync(RefTest test, bool invitation, bool disable, CancellationToken ct) => Task.FromResult(false);
-        public Task<InvitationIntent?> CancelInvitationsAsync(Guid id, string previousToken, CancellationToken cancellationToken) => Task.FromResult<InvitationIntent?>(null);
         public Task CancelPendingResultEmailsAsync(Guid refTestId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken, DeliveryOrigin origin = DeliveryOrigin.Automatic)
+        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken)
         {
             Jobs.Add($"invitation:{refTest.Id}");
             if (refTest.Id == FailInvitationFor)

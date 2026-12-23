@@ -9,8 +9,7 @@ public record UpdateRefTestConfigurationInput(
     int NumberOfQuestions,
     int MaxTimeInMinutes,
     List<string>? SpecificQuestionNumbers = null,
-    bool RandomQuestions = false,
-    string? ExpectedRevision = null
+    bool RandomQuestions = false
 );
 
 

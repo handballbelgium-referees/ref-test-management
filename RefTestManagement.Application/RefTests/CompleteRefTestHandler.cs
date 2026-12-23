@@ -20,7 +20,7 @@ public static class ResultEmailPayloadFactory
             refTest.Percentage ?? 0,
             [.. refTest.SelectedAnswerIds],
             [.. refTest.WrongQuestionIds],
-            [.. refTest.WrongAnswerIds], DeliveryOrigin.Automatic, refTest.CompletedAt, refTest.ResultsSentAt);
+            [.. refTest.WrongAnswerIds]);
 }
 
 /// <summary>
@@ -32,8 +32,7 @@ public sealed class CompleteRefTestHandler(
     IIhfRulesQuestionsService questionsService,
     IRefTestSubscriptionService subscriptionService,
     EmailConfiguration emailConfiguration,
-    TimeProvider timeProvider,
-    ScoreConfiguration scoreConfiguration)
+    TimeProvider timeProvider)
 {
     /// <param name="source">
     /// Who completes the test. Only a participant is held to the time limit; the expiration service
@@ -45,21 +44,12 @@ public sealed class CompleteRefTestHandler(
         string? language,
         RefTestCompletionSource source,
         IRefTestUnitOfWork unitOfWork,
-        CancellationToken cancellationToken,
-        Func<CancellationToken, Task>? verifyClaim = null,
-        Func<CancellationToken, Task>? commit = null,
-        IReadOnlyList<Question>? validatedQuestions = null)
+        CancellationToken cancellationToken)
     {
-        refTest.EnsureCanComplete(source, timeProvider.GetUtcNow().UtcDateTime);
-        RefTest.ValidateQuestions(refTest.NumberOfQuestions, refTest.QuestionIds);
-        var questions = validatedQuestions ?? await QuestionSetValidator.LoadAsync(questionsService, refTest.QuestionIds,
-            includeNumber: false, includeIsCorrect: true, cancellationToken);
-        QuestionSetValidator.ValidateSelections(questions, selectedAnswerIds);
-        // The question lookup may outlast a participant deadline or worker lease.
-        refTest.EnsureCanComplete(source, timeProvider.GetUtcNow().UtcDateTime);
-        if (verifyClaim is not null) await verifyClaim(cancellationToken);
+        if (refTest.Status != RefTestStatus.InProgress)
+            throw new InvalidRefTestStatusException(refTest.Status, RefTestStatus.InProgress);
+
         var score = await questionsService.CalculateScoreAsync(refTest.QuestionIds, selectedAnswerIds, cancellationToken);
-        QuestionSetValidator.ValidateScore(questions, selectedAnswerIds, score, scoreConfiguration);
         var now = timeProvider.GetUtcNow().UtcDateTime;
 
         refTest.Complete(
@@ -69,12 +59,13 @@ public sealed class CompleteRefTestHandler(
 
         if (refTest.SendResultsAutomatically)
         {
-            refTest.RecordResultSchedule(now.AddMinutes(emailConfiguration.ScheduledDelayMinutes));
-            await unitOfWork.StageResultEmailAsync(
-                ResultEmailPayloadFactory.For(refTest), refTest.AutomaticResultDueAt, cancellationToken);
+            DateTime? executeAfter = emailConfiguration.ScheduledDelayMinutes > 0
+                ? now.AddMinutes(emailConfiguration.ScheduledDelayMinutes)
+                : null;
+            await unitOfWork.StageResultEmailAsync(ResultEmailPayloadFactory.For(refTest), executeAfter, cancellationToken);
         }
 
-        await (commit ?? unitOfWork.SaveChangesAsync)(cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
 
         await subscriptionService.PublishRefTestCompletedAsync(
             refTest.Id,

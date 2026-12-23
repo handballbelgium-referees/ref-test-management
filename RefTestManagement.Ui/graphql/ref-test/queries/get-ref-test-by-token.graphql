@@ -1,4 +1,4 @@
-query GetRefTestByToken($token: String!, $timingOnly: Boolean! = false) {
+query GetRefTestByToken($token: String!) {
   refTestByToken(token: $token) {
     __typename
     ... on ParticipantRefTest {
@@ -6,16 +6,9 @@ query GetRefTestByToken($token: String!, $timingOnly: Boolean! = false) {
       name
       email
       numberOfQuestions
-      serverUtc
-      deadlineUtc
-      startedAt
       maxTimeInMinutes
       resultsSent
       status
-      submissionPending
-      submissionFailed
-      progressRevision
-      progressLanguage
       currentQuestionIndex
       selectedAnswerIds
       questionScore
@@ -24,7 +17,7 @@ query GetRefTestByToken($token: String!, $timingOnly: Boolean! = false) {
       answerTotal
       percentage
       sendResultsAutomatically
-      questions @skip(if: $timingOnly) {
+      questions {
         id
         number
         phrase

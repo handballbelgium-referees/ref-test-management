@@ -42,7 +42,7 @@ public static partial class ConfigurationQueries
     /// <summary>
     /// Gets the configured identity provider for public sign-in information.
     /// </summary>
-    [CacheControl(MaxAge = 0)]
+    [CacheControl(MaxAge = 3600)]
     public static string GetIdentityProvider([Service] IConfiguration configuration)
     {
         var provider = IdentityProviderSelector.Resolve(configuration);

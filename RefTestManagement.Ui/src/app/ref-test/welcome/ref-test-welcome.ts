@@ -95,15 +95,14 @@ export class RefTestWelcome {
       switchMap((token) =>
         this._getRefTestByTokenGQL
           .watch({
-            variables: { token, timingOnly: true },
+            variables: { token },
             fetchPolicy: 'cache-and-network',
           })
           .valueChanges.pipe(
             tap((result) => {
               if (
                 result.data?.refTestByToken?.__typename === 'ParticipantRefTest' &&
-                (result.data.refTestByToken.submissionPending || result.data.refTestByToken.submissionFailed ||
-                  result.data.refTestByToken.status === 'COMPLETED' ||
+                (result.data.refTestByToken.status === 'COMPLETED' ||
                   (result.data.refTestByToken.currentQuestionIndex !== null &&
                     result.data.refTestByToken.currentQuestionIndex !== undefined))
               ) {

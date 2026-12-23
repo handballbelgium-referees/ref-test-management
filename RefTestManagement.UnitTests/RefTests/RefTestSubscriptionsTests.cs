@@ -266,7 +266,7 @@ public sealed class RefTestSubscriptionsTests
             "Ada",
             "Lovelace",
             "ada@example.org",
-            numberOfQuestions: 2,
+            numberOfQuestions: 10,
             maxTimeInMinutes: 30,
             questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false,

@@ -1,11 +1,7 @@
-import { notificationChanges, notificationFields } from '../../../../../services/edit-eligibility';
-import { editBaseline, reconcile, type EditSnapshot as RefTest } from '../../../../../services/edit-baseline';
 import {
-  afterRenderEffect,
-  ElementRef,
-  viewChild,
   Component,
   computed,
+  effect,
   input,
   output,
   signal,
@@ -13,12 +9,15 @@ import {
 import { disabled, form, FormField, required } from '@angular/forms/signals';
 import { TranslatePipe } from '@ngx-translate/core';
 import {
+  GetRefTestByIdQuery,
   RefTestStatus,
   UpdateRefTestNotificationSettingsInput,
 } from '../../../../../../../../../graphql/generated';
 import { IsolatedBannerManager } from '../../../../../../../services/banner';
 import { Banner } from '../../../../../../../shared/components/banner/banner';
 import { Dialog } from '../../../../../../../shared/components/dialog/dialog';
+
+type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
 
 interface INotificationSettings {
   id: string;
@@ -50,80 +49,59 @@ export class UpdateNotificationSettingsDialog {
     disabled(schema.sendResultsAutomatically, () => !this.canEditResults());
   });
 
-  readonly refreshing = input(false);
-  readonly failed = input(false);
-  readonly uncertain = input(false);
-  // Pending permission checks suspend the editor without destroying its draft.
-  readonly checking = input(false);
-  readonly allowed = input.required<boolean>();
-  readonly fields = input.required<ReturnType<typeof notificationFields>>();
-  protected readonly retry = output<void>();
   readonly loading = input.required<boolean>();
   readonly show = input.required<boolean>();
   readonly initialData = input.required<RefTest | undefined>();
   readonly bannerManager = input.required<IsolatedBannerManager>();
   protected readonly confirm = output<UpdateRefTestNotificationSettingsInput>();
   protected readonly cancel = output<void>();
-  protected readonly edit = editBaseline(
-    () => this.show() ? this.initialData() : undefined,
-    (latest, previous) => this.merge(latest, previous),
-  );
 
-  private readonly notice = viewChild<ElementRef<HTMLElement>>('notice');
-  protected readonly available = computed(() => {
-    const record = this.initialData();
-    return !!record && this.allowed() && notificationFields(record).available;
+  protected readonly canEditInvitations = computed(() => {
+    // Can update sendInvitationsAutomatically only if pending and invitation not yet sent
+    return this.settingsModel().status === 'PENDING' && !this.settingsModel().invitationSent;
+  });
+
+  protected readonly canEditResults = computed(() => {
+    // Can update sendResultsAutomatically only if not expired and results not yet sent
+    return this.settingsModel().status !== 'EXPIRED' && !this.settingsModel().resultsSent;
   });
 
   constructor() {
-    afterRenderEffect(() => this.notice()?.nativeElement.focus());
-  }
-
-  protected readonly ready = computed(() => {
-    const current = this.edit.baseline();
-    return !!current?.editRevision && current === this.initialData() && !current.isAnonymized &&
-      this.show() && this.available() && !this.edit.conflict() && !this.loading() &&
-      current.delivery?.invitation !== 'processing' && current.delivery?.result !== 'processing' &&
-      !this.refreshing() && !this.failed();
-  });
-
-  protected readonly canEditInvitations = computed(() =>
-    this.fields().invitations && notificationFields(this.settingsModel()).invitations);
-  protected readonly canEditResults = computed(() =>
-    this.fields().results && notificationFields(this.settingsModel()).results);
-
-  private merge(latest: RefTest, previous?: RefTest): boolean {
-    const draft = previous ? this.settingsModel() : latest;
-    const base = previous ?? latest;
-    const invitations = reconcile(base.sendInvitationsAutomatically,
-      draft.sendInvitationsAutomatically, latest.sendInvitationsAutomatically);
-    const results = reconcile(base.sendResultsAutomatically,
-      draft.sendResultsAutomatically, latest.sendResultsAutomatically);
-    this.settingsModel.set({
-      id: latest.id, status: latest.status,
-      invitationSent: latest.invitationSent, resultsSent: latest.resultsSent,
-      sendInvitationsAutomatically: invitations.value, sendResultsAutomatically: results.value,
+    effect(() => {
+      if (this.show()) {
+        document.body.style.overflow = 'hidden';
+      } else {
+        document.body.style.overflow = '';
+      }
     });
-    return !invitations.conflict && !results.conflict &&
-      (this.canEditInvitations() || invitations.value === latest.sendInvitationsAutomatically) &&
-      (this.canEditResults() || results.value === latest.sendResultsAutomatically);
-  }
 
-  private readonly changes = computed(() => {
-    const current = this.edit.baseline();
-    if (!current || !this.ready() || !this.settingsForm().valid()) return;
-    return notificationChanges(current, this.settingsModel(), this.fields());
-  });
-  protected readonly canSave = computed(() => !!this.changes());
+    effect(() => {
+      const data = this.initialData();
+      if (!data) return;
+      this.settingsModel.set({
+        id: data.id,
+        sendInvitationsAutomatically: data.sendInvitationsAutomatically,
+        sendResultsAutomatically: data.sendResultsAutomatically,
+        status: data.status,
+        invitationSent: data.invitationSent,
+        resultsSent: data.resultsSent,
+      });
+    });
+  }
 
   protected onSave(): void {
-    const changes = this.changes();
-    const current = this.edit.baseline();
-    if (!current || !changes) {
+    if (this.settingsForm().invalid()) {
       this.settingsForm().markAsTouched();
       return;
     }
-    this.confirm.emit({ id: current.id, expectedRevision: current.editRevision, ...changes });
+
+    const data = this.settingsModel();
+
+    this.confirm.emit({
+      id: data.id,
+      sendInvitationsAutomatically: data.sendInvitationsAutomatically,
+      sendResultsAutomatically: data.sendResultsAutomatically,
+    });
   }
 
   protected onBackdropClick(event: MouseEvent): void {

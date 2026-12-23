@@ -81,42 +81,6 @@ describe('CreateRefTests', () => {
     return { fixture, component };
   }
 
-  it('requires whole minutes up to 24 hours', () => {
-    const field = render().fixture.componentInstance['refTestForm'].maxTimeInMinutes;
-    for (const value of [1441, 1.5, 1440]) {
-      field().value.set(value);
-      expect(field().valid()).toBe(value === 1440);
-    }
-  });
-
-  it('disables randomization only while specific questions are selected', () => {
-    const { fixture } = render();
-    const component = fixture.componentInstance;
-    const field = component['refTestForm'].randomQuestionsForEachUser;
-    expect(field().disabled()).toBe(false);
-    component['onQuestionSelect']({ number: '1', phrase: { en: 'Question' } });
-    expect(field().disabled()).toBe(true);
-    component['onQuestionRemove']('1');
-    expect(field().disabled()).toBe(false);
-  });
-
-  it('does not submit a previous choice or replay a submit after resolving its replacement', () => {
-    const { component, fixture } = render();
-    component.refTestModel.update(model => ({
-      ...model, title: { id: 'old', name: 'Old' },
-      users: [{ firstName: 'Test', lastName: 'User', email: 'test@example.invalid' }],
-    }));
-    fixture.componentInstance['onTitleSelect']({ name: '' });
-    component.onSubmit();
-    fixture.componentInstance['onTitleSelect']({ id: 'new', name: 'New' });
-    expect(mutate).not.toHaveBeenCalled();
-    component.onSubmit();
-    expect(mutate).toHaveBeenCalledOnce();
-    expect(mutate).toHaveBeenCalledWith(expect.objectContaining({
-      variables: { input: expect.objectContaining({ title: { id: 'new' } }) },
-    }));
-  });
-
   it('keeps mutation loading active and ignores duplicate submits until the request completes', () => {
     const { component } = render();
     component.refTestModel.set({
@@ -140,20 +104,6 @@ describe('CreateRefTests', () => {
     mutation.error(new Error('creation failed'));
     expect(component.loading()).toBe(false);
     expect(banner.error).toHaveBeenCalledWith('creation failed');
-  });
-
-  it('rejects a count that does not match the selected questions', () => {
-    const { component } = render();
-    component.refTestModel.update((value) => ({
-      ...value,
-      title: { name: 'Training' },
-      users: [{ firstName: 'Test', lastName: 'Fixture', email: 'test@example.invalid' }],
-      specificQuestionNumbers: '1, 2',
-      numberOfQuestions: 30,
-    }));
-    component.onSubmit();
-    expect(mutate).not.toHaveBeenCalled();
-    expect(banner.error).toHaveBeenCalledWith('ref_tests.detail.edit_configuration.invalid_set');
   });
 
   it('shows question lookup failures and retries the retained import', () => {

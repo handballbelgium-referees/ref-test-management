@@ -34,8 +34,7 @@ public class EmailService(
     private static readonly Regex WhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
 
     public async Task<bool> SendRefTestInvitationAsync(Guid refTestId, string name, string email, string token, int numberOfQuestions,
-        int maxTimeInMinutes, Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
-        CancellationToken cancellationToken)
+        int maxTimeInMinutes, CancellationToken cancellationToken)
     {
         var enabledLanguages = GetEnabledLanguagesForInvitation(token);
 
@@ -47,19 +46,16 @@ public class EmailService(
         ServiceLoggerMessages.LogSendingRefTestInvitation(logger, refTestId, LogRedaction.MaskEmail(email),
             numberOfQuestions, maxTimeInMinutes);
 
-        return await SendEmailAsync(email, subject, emailBody, cancellationToken: cancellationToken,
-            finalDeliverabilityCheck: finalDeliverabilityCheck);
+        return await SendEmailAsync(email, subject, emailBody, cancellationToken: cancellationToken);
     }
 
     public async Task<bool> SendRefTestResultsAsync(Guid refTestId, string name, string email, int questionScore, int answerScore,
         int totalQuestions, int answerTotal, double percentage,
         List<string> selectedAnswerIds, List<string> wrongQuestionIds, List<string> wrongAnswerIds,
-        List<Question> questionsWithCorrectAnswers, bool scheduleEmail, Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
-        CancellationToken cancellationToken)
+        List<Question> questionsWithCorrectAnswers, bool scheduleEmail, CancellationToken cancellationToken)
     {
         const string subject = "Referees Handball Belgium RefTest - Results";
-        var passingPercentage = scoreConfiguration.PassingPercentage;
-        var passed = percentage >= passingPercentage;
+        var passed = percentage >= scoreConfiguration.PassingPercentage;
         var resultColor = passed ? "#22c55e" : "#ef4444";
         var resultBgColor = passed ? "#dcfce7" : "#fee2e2";
         var resultIcon = passed ? "✓" : "✗";
@@ -70,7 +66,7 @@ public class EmailService(
 
         var emailBody = await templateService.BuildCompleteResultsEmailAsync(enabledLanguages, name, questionScore,
             answerScore,
-            totalQuestions, answerTotal, percentage, passed, passingPercentage, resultColor, resultBgColor, resultIcon,
+            totalQuestions, answerTotal, percentage, passed, resultColor, resultBgColor, resultIcon,
             enabledLanguagesDisplay);
 
         // Generate PDF attachments sequentially to reduce memory pressure
@@ -86,8 +82,7 @@ public class EmailService(
 
         ServiceLoggerMessages.LogSendingRefTestResults(logger, refTestId, LogRedaction.MaskEmail(email));
 
-        return await SendEmailAsync(email, subject, emailBody, attachments, scheduleEmail, cancellationToken,
-            finalDeliverabilityCheck: finalDeliverabilityCheck);
+        return await SendEmailAsync(email, subject, emailBody, attachments, scheduleEmail, cancellationToken);
     }
 
 
@@ -172,7 +167,7 @@ public class EmailService(
 
             var brevoUrl = $"{configuration.BrevoApiUrl}/smtp/email";
 
-            // Delivery is revalidated after all message and attachment preparation, just
+            // Export delivery is revalidated after all message and attachment preparation, just
             // before the provider handoff. No database transaction or lock spans the network call.
             if (finalDeliverabilityCheck is not null)
             {

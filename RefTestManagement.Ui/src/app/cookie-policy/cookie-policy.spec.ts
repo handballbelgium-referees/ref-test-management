@@ -5,7 +5,7 @@ import { of } from 'rxjs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import en from '../../../public/i18n/en.json';
 import { CookiePolicy } from './cookie-policy';
-import { GetIdentityProviderGQL } from '../../../graphql/generated';
+import { IdentityProviderConfig } from './identity-provider-config';
 
 describe('CookiePolicy', () => {
   beforeEach(async () => {
@@ -13,10 +13,7 @@ describe('CookiePolicy', () => {
       providers: [
         provideTranslateService({ fallbackLang: 'en' }),
         provideRouter([]),
-        {
-          provide: GetIdentityProviderGQL,
-          useValue: { fetch: () => of({ data: { identityProvider: 'Keycloak' } }) },
-        },
+        { provide: IdentityProviderConfig, useValue: { getProviderName: () => of('Keycloak') } },
       ],
     });
 

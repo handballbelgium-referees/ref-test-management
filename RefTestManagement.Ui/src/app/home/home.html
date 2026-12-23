@@ -7,14 +7,14 @@
 >
   <div class="max-w-6xl mx-auto relative z-10">
     <div class="text-center space-y-4 md:space-y-6">
-      <h1 #heading tabindex="-1" class="text-3xl md:text-6xl font-bold">
+      <h1 class="text-3xl md:text-6xl font-bold">
         {{ 'home.hero.title' | translate }}
       </h1>
       <p class="text-lg md:text-2xl text-primary-100 max-w-4xl mx-auto">
         {{ 'home.hero.subtitle' | translate }}
       </p>
       <div class="flex flex-col sm:flex-row gap-4 justify-center items-center pt-4">
-        @if (!isLoading() && !isLoggedIn() && !hasAuthenticationCheckError() && !denied()) {
+        @if (!isLoading() && !isLoggedIn() && !hasAuthenticationCheckError()) {
           <button
             type="button"
             (click)="login()"
@@ -49,28 +49,11 @@
         <p class="mt-3">{{ 'home.authenticationCheckFailed.description' | translate }}</p>
         <button
           type="button"
-          #retryButton
           (click)="retryAuthenticationCheck()"
           class="mt-5 rounded-lg bg-primary-700 px-6 py-3 font-semibold text-white transition-colors hover:bg-primary-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-700"
         >
           {{ 'common.retry' | translate }}
         </button>
-        @if (recovery.destination()) {
-          <button type="button" class="p-3 underline" (click)="cancelRecovery()">
-            {{ 'common.cancel' | translate }}
-          </button>
-        }
-      </div>
-    } @else if (denied()) {
-      <div role="alert">
-        <p>{{ 'home.accessDenied' | translate }}</p>
-        @if (recovery.accessDenied()) {
-          <button type="button" class="p-3 underline" (click)="cancelRecovery()">
-            {{ 'common.close' | translate }}
-          </button>
-        } @else {
-          <a class="inline-block p-3 underline" href="/">{{ 'home.hero.title' | translate }}</a>
-        }
       </div>
     } @else if (isLoading()) {
       <div class="min-h-96 flex items-center justify-center">
@@ -192,7 +175,7 @@
                 ></path>
               </svg>
             </div>
-            <div class="min-w-0 hyphens-auto wrap-anywhere">
+            <div>
               <h3 class="text-xl font-bold text-neutral-900 mb-2">
                 {{ 'home.about.creation.title' | translate }}
               </h3>

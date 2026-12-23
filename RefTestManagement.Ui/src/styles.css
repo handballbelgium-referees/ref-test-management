@@ -163,10 +163,3 @@ body {
 button {
   cursor: pointer;
 }
-
-/* Translated credits and policy links can exceed a tablet's landscape width. */
-@media (min-width: 640px) and (max-width: 1024px) {
-  app-root footer p > span.whitespace-nowrap {
-    white-space: normal;
-  }
-}

@@ -1,50 +1,5 @@
 {
-  "submission_cutoff": "Submit before time runs out. Once the server validates and saves your answers in time, later scoring will use them.",
-  "submission_check": "Check results",
-  "submission_failed": "Your answers were saved, but scoring needs attention. Contact the organizer.",
-  "submission_pending": "Your answers were received. We’re calculating your score. You can return later using your link.",
-  "duration_extra": "Enter whole minutes within the available limit.",
-  "duration_available": "Minutes available to add",
-  "duration_limit": "Enter 1 to 1440 whole minutes (24 hours maximum).",
-  "questions_unavailable": "We could not load the full test. Retry now. If the test was already running, contact the organizer about lost time.",
-  "questions_retry": "Retry loading questions",
-  "save_unsaved": "Unsaved changes. Keep this page open.",
-  "save_saving": "Saving…",
-  "save_saved": "Saved",
-  "save_retry": "Retry save",
-  "clock_frozen": "Time is up on this device. Answers are locked while we confirm the deadline. Keep this page open.",
-  "clock_retry": "Check remaining time",
-  "answers_not_submitted": "The test closed before all your changes were saved. The results show the answers received by the server. Contact the organizer.",
-  "clock_warning": "Unable to confirm the remaining time. Check your connection. The test clock continues.",
-  "retry_select": "Select for retry",
-  "mail_status": {
-    "invitation": {
-      "sent": "Invitation sent",
-      "pending": "Invitation pending",
-      "resending": "Invitation resend pending",
-      "failed": "Invitation failed",
-      "cancelled": "Invitation cancelled",
-      "unknown": "Invitation status unknown"
-    },
-    "result": {
-      "sent": "Results sent",
-      "pending": "Results pending",
-      "resending": "Results resend pending",
-      "failed": "Results email failed",
-      "cancelled": "Results email cancelled",
-      "unknown": "Results email status unknown"
-    }
-  },
-  "mail_queued": "Pending {{queued}} · Could not schedule {{rejected}}",
-  "report_queued": "Report pending",
-  "delivery_settings_note": "Turning off automatic mail cancels scheduled automatic messages. Manual requests stay queued. Messages already accepted cannot be recalled.",
   "app": {
-    "language_failed": "Could not change language.",
-    "recover_committed": "The previous action was recorded. Choose OK to retrieve its result using the same input. Cancel to review other options.",
-    "recover_batch": "The previous batch started. Some items may still be pending. Choose OK only with the original selection to resume unfinished items. Cancel for other options.",
-    "recover_new": "Have you verified the previous outcome and want a separate new action? OK may create a duplicate. Cancel if unsure and check the records first.",
-    "recover_storage": "Tab storage is unavailable. After a reload, check the records manually before trying again. Continue?",
-    "unknown_outcome": "Outcome unknown. Check the current status before trying again.",
     "title": "Handball RefTest Management",
     "page_title": "Handball RefTest Management"
   },
@@ -94,7 +49,6 @@
       "subtitle": "Create and manage handball rules RefTests for referees and delegates of the Belgian Handball Federation",
       "login": "Login to Dashboard"
     },
-    "accessDenied": "Access denied.",
     "authenticationCheckFailed": {
       "title": "Sign-in status unavailable",
       "description": "We couldn't confirm your sign-in status. Retry the check to continue."
@@ -399,12 +353,6 @@
       "name": "Name",
       "email": "Email",
       "edit_participant": {
-        "conflict": "These details changed. Copy your edits before reloading, then reapply them to the latest details.",
-        "refresh_failed": "Could not refresh the details. Try again before saving.",
-        "legacy_review": "The old link will stop working. Invitations of unknown origin are held for review. Check delivery history before requesting a new send.",
-        "new_acceptance": "Changing the email address requires the recipient to accept the privacy notice again.",
-        "resend": "Send a new link to the corrected address. The old link will stop working either way.",
-        "queued": "Any pending invitation will use the corrected address at the scheduled time.",
         "title": "Edit Participant",
         "subtitle": "Update participant name and email address",
         "edit_button": "Edit participant details",
@@ -421,17 +369,7 @@
         "success": "Participant details updated successfully",
         "error": "Failed to update participant details"
       },
-      "edit_ready": "Settings ready for review.",
-      "unknown_save": "We could not confirm the save. Retry checks the current version without sending your changes again.",
-      "edit_unavailable": "This test has changed. You can no longer edit these settings. Close this message to review the test.",
-      "review_edit": "This record changed. Review your edits before saving.",
-      "discard_edits": "Discard edits and reload",
       "edit_configuration": {
-        "mode": "Question selection",
-        "keep": "Keep existing questions",
-        "specific": "Select questions",
-        "random": "New random set",
-        "invalid_set": "Choose 1 to 200 distinct questions or change the selection mode.",
         "title": "Edit Test Configuration",
         "subtitle": "Update test settings and question selection",
         "edit_button": "Edit test configuration",
@@ -482,7 +420,7 @@
         "subtitle": "Generate a new test link",
         "button": "Regenerate token",
         "warning_title": "Warning",
-        "warning_message": "The old link will stop working. A queued invitation keeps its scheduled time. If an invitation was already sent, a new one is queued immediately for a pending test. Otherwise no email is created.",
+        "warning_message": "Regenerating the token will invalidate the current test link. The participant will need to use the new link to access the test.",
         "confirm_button": "Regenerate Token",
         "success": "Test token regenerated successfully",
         "error": "Failed to regenerate test token"
@@ -568,8 +506,6 @@
           "create_new": "Press Enter to create a new title with this name",
           "search_error": "Could not search titles. Please try again.",
           "existing_title": "Using existing title",
-          "ambiguous": "Several titles match. Choose one from the list.",
-          "option": "Option {{number}}",
           "new_title": "Will create new title",
           "clear": "Clear title"
         },
@@ -802,7 +738,7 @@
     },
     "recipients": {
       "title": "Recipients and service providers",
-      "body": "Participant data is shared with Handball Belgium assessment administrators who manage assessments and receive result reports, and, where approval is required, with designated approvers who receive approval notifications. We also use {{ provider }} for authentication, Brevo to deliver emails, and the IHF Rules Questions service to retrieve assessment content and calculate results. These recipients and providers receive data only as needed for these purposes."
+      "body": "Participant data is shared with Handball Belgium assessment administrators who manage assessments and receive result reports, and, where approval is required, with designated approvers who receive approval notifications. We also use Auth0 for authentication, Brevo to deliver emails, and the IHF Rules Questions service to retrieve assessment content and calculate results. These recipients and providers receive data only as needed for these purposes."
     },
     "retention": {
       "title": "Retention",
@@ -862,8 +798,6 @@
     "storageTitle": "Browser storage",
     "storageBody": "We store your language choice (app-language) and whether you have dismissed this cookie notice (cookie-notice-acknowledged) in local storage. These values never leave your browser.",
     "thirdPartyTitle": "Identity provider",
-    "providerFallback": "our sign-in service",
-    "providerUnavailable": "We could not load the name of the sign-in service.",
     "thirdPartyBody": "Sign-in is handled by {{ provider }}. When you sign in, {{ provider }} may set its own cookies on its domain under its own policy. We do not control those cookies."
   },
   "audit-logs": {

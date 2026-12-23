@@ -57,11 +57,14 @@ export class ResetRefTestsDialog {
   constructor() {
     effect(() => {
       if (this.show()) {
+        document.body.style.overflow = 'hidden';
         // Reset form when dialog opens
         this.resetOptionsModel.set({
           resetType: 'SOFT',
           regenerateToken: false,
         });
+      } else {
+        document.body.style.overflow = '';
       }
     });
   }

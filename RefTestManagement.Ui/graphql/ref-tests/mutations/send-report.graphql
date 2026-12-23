@@ -1,7 +1,7 @@
 mutation sendReport($input: SendReportInput!) {
   sendReport(input: $input) {
     sendReportResult {
-      queued
+      success
       message
       refTestCount
     }

@@ -88,7 +88,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
             "Ada",
             "Lovelace",
             email,
-            numberOfQuestions: 2,
+            numberOfQuestions: 10,
             maxTimeInMinutes: 30,
             questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false,
@@ -259,7 +259,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
                 current.TitleId,
                 numberOfQuestions: 17,
                 maxTimeInMinutes: 45,
-                questionIds: Enumerable.Range(1, 17).Select(i => $"q{i}"));
+                questionIds: ["q1", "q2", "q3"]);
             await concurrentContext.SaveChangesAsync(cancellationToken);
         }
     }

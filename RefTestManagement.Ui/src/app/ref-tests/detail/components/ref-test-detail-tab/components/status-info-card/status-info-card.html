@@ -40,10 +40,26 @@
   <dl class="space-y-3">
     <div>
       <dt class="text-sm font-medium text-neutral-500">
-        {{ 'ref_tests.list.table.invitation' | translate }}
+        {{ 'ref_tests.detail.invitation_sent' | translate }}
       </dt>
       <dd class="mt-1 flex items-center gap-1.5">
-        <app-mail-status kind="invitation" [delivery]="delivery()" [sent]="invitationSent()" />
+        @if (invitationSent()) {
+          <svg class="h-5 w-5 text-success-600" fill="currentColor" viewBox="0 0 20 20">
+            <path
+              fill-rule="evenodd"
+              d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
+              clip-rule="evenodd"
+            />
+          </svg>
+        } @else {
+          <svg class="h-5 w-5 text-neutral-400" fill="currentColor" viewBox="0 0 20 20">
+            <path
+              fill-rule="evenodd"
+              d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z"
+              clip-rule="evenodd"
+            />
+          </svg>
+        }
         @if (sendInvitationsAutomatically()) {
           <svg
             class="h-4 w-4 text-primary-600"
@@ -65,10 +81,26 @@
     </div>
     <div>
       <dt class="text-sm font-medium text-neutral-500">
-        {{ 'ref_tests.list.table.results' | translate }}
+        {{ 'ref_tests.detail.results_sent' | translate }}
       </dt>
       <dd class="mt-1 flex items-center gap-1.5">
-        <app-mail-status kind="result" [delivery]="delivery()" [sent]="resultsSent()" />
+        @if (resultsSent()) {
+          <svg class="h-5 w-5 text-success-600" fill="currentColor" viewBox="0 0 20 20">
+            <path
+              fill-rule="evenodd"
+              d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
+              clip-rule="evenodd"
+            />
+          </svg>
+        } @else {
+          <svg class="h-5 w-5 text-neutral-400" fill="currentColor" viewBox="0 0 20 20">
+            <path
+              fill-rule="evenodd"
+              d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z"
+              clip-rule="evenodd"
+            />
+          </svg>
+        }
         @if (sendResultsAutomatically()) {
           <svg
             class="h-4 w-4 text-primary-600"

@@ -17,7 +17,6 @@ query GetRefTests(
         lastName
         name
         email
-        delivery { invitation result }
         invitationSent
         resultsSent
         sendInvitationsAutomatically

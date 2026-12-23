@@ -2,8 +2,6 @@ using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
-using Handball.Belgium.RefTestManagement.Domain.RefTests;
-using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -21,35 +19,17 @@ public sealed class ResultEmailJobHandler(
 {
     public async Task HandleAsync(Job job, CancellationToken cancellationToken)
     {
-        var version = job.Version;
-        async Task<bool> OwnsJobAsync()
-        {
-            var entry = context.Entry(job);
-            await entry.ReloadAsync(cancellationToken);
-            if (entry.State != EntityState.Detached && job.Version == version &&
-                job.Status is JobStatus.Pending or JobStatus.Processing) return true;
-            entry.State = EntityState.Detached;
-            return false;
-        }
-
-        if (!await OwnsJobAsync()) return;
         var payload = JobPayload.Deserialize<ResultEmailPayload>(job, logger);
-        if (payload.Origin == DeliveryOrigin.Legacy || payload.Completion == null)
+
+        ServiceLoggerMessages.LogSendingResultEmail(logger, payload.RefTestId);
+
+        // Get the RefTest to retrieve all question IDs
+        var refTest = await context.RefTests
+            .FirstOrDefaultAsync(r => r.Id == payload.RefTestId, cancellationToken);
+
+        if (refTest == null)
         {
-            job.MarkAsPermanentlyFailed("Legacy delivery needs review");
-            return;
-        }
-        var refTest = await context.RefTests.FirstOrDefaultAsync(r => r.Id == payload.RefTestId, cancellationToken);
-        bool Eligible() => refTest != null && context.Entry(refTest).State != EntityState.Detached
-            && !refTest.IsAnonymized && refTest.Status == RefTestStatus.Completed
-            && payload.MatchesPriorDelivery(refTest.ResultsSentAt)
-            && payload.MatchesCompletion(refTest.CompletedAt) && refTest.Email == payload.Email
-            && (payload.Origin == DeliveryOrigin.Manual || (refTest.SendResultsAutomatically && !refTest.ResultsSentAt.HasValue));
-        if (refTest != null) await context.Entry(refTest).ReloadAsync(cancellationToken);
-        if (refTest == null || !Eligible())
-        {
-            job.Cancel("Result no longer eligible");
-            return;
+            throw new InvalidOperationException($"RefTest {payload.RefTestId} not found");
         }
 
         // Get ALL questions with correct answers (not just the wrong ones)
@@ -60,25 +40,6 @@ public sealed class ResultEmailJobHandler(
             randomAnswerOrder: false,
             cancellationToken: cancellationToken);
 
-        // The question lookup may outlive the claim or the attempt.
-        if (!await OwnsJobAsync()) return;
-        await context.Entry(refTest).ReloadAsync(cancellationToken);
-        if (!Eligible())
-        {
-            job.Cancel("Result no longer eligible");
-            return;
-        }
-        if (payload.Origin == DeliveryOrigin.Automatic)
-        {
-            await EfRefTestUnitOfWork.RecoverResultScheduleAsync(context, refTest, cancellationToken);
-            if (refTest.AutomaticResultDueAt != job.ExecuteAfter)
-            {
-                job.MarkAsPermanentlyFailed("Result schedule needs review");
-                return;
-            }
-        }
-        var dispatch = new MailDispatch(context, job, refTest);
-        ServiceLoggerMessages.LogSendingResultEmail(logger, payload.RefTestId);
         var wasAccepted = await emailService.SendRefTestResultsAsync(
             payload.RefTestId,
             payload.Name,
@@ -93,10 +54,15 @@ public sealed class ResultEmailJobHandler(
             payload.WrongAnswerIds,
             questionsWithCorrectAnswers,
             scheduleEmail: false,
-            dispatch.ReserveAsync,
-            cancellationToken);
-        if (!await dispatch.FinishAsync(wasAccepted, cancellationToken)) return;
+            cancellationToken); // Already scheduled via the job system
+        if (!wasAccepted)
+            throw new EmailException(payload.Email);
 
+        // Mark the RefTest results as sent
+        refTest.SendResults();
+        await context.SaveChangesWithRetryAsync(cancellationToken);
+
+        // Publish subscription event
         await subscriptionService.PublishResultSentAsync(
             refTest.Id,
             refTest.ResultsSentAt!.Value,

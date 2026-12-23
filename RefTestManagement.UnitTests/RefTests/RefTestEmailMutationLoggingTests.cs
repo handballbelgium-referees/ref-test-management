@@ -139,7 +139,7 @@ public class RefTestEmailMutationLoggingTests
             firstName: "Ada",
             lastName: "Lovelace",
             email: "ada@example.org",
-            numberOfQuestions: 2,
+            numberOfQuestions: 10,
             maxTimeInMinutes: 30,
             questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false,
@@ -279,8 +279,6 @@ public class RefTestEmailMutationLoggingTests
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public Task<bool> ReconcileDeliveryAsync(RefTest test, bool invitation, bool disable, CancellationToken ct) => Task.FromResult(false);
-        public Task<InvitationIntent?> CancelInvitationsAsync(Guid id, string previousToken, CancellationToken cancellationToken) => Task.FromResult<InvitationIntent?>(null);
         public Task CancelPendingResultEmailsAsync(
             Guid refTestId,
             bool saveChanges = true,

@@ -10,7 +10,6 @@ import { TranslationPipe } from '../../../../pipes/translation-pipe';
   },
 })
 export class AnswerOption {
-  readonly disabled = input(false);
   readonly phrase = input.required<Record<string, string>>();
   readonly selected = input.required<boolean>();
   readonly currentLanguage = input.required<string>();

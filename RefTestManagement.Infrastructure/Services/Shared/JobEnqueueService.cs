@@ -36,10 +36,6 @@ public interface IJobEnqueueService
         IJobPersistenceContext? unitOfWorkContext = null,
         CancellationToken cancellationToken = default);
 
-    Task EnqueueInvitationEmailAsync(RefTest refTest, DeliveryOrigin origin, DateTime? executeAfter,
-        bool saveChanges, IJobPersistenceContext? unitOfWorkContext, CancellationToken cancellationToken) =>
-        EnqueueInvitationEmailAsync(refTest, executeAfter, saveChanges, unitOfWorkContext, cancellationToken);
-
     Task EnqueueResultEmailAsync(ResultEmailPayload payload, DateTime? executeAfter = null,
         bool saveChanges = true,
         IJobPersistenceContext? unitOfWorkContext = null,
@@ -112,15 +108,10 @@ public class JobEnqueueService(
     private IJobPersistenceContext ResolveContext(IJobPersistenceContext? unitOfWorkContext) =>
         unitOfWorkContext ?? context;
 
-    public Task EnqueueInvitationEmailAsync(RefTest refTest, DateTime? executeAfter = null,
+    public async Task EnqueueInvitationEmailAsync(RefTest refTest, DateTime? executeAfter = null,
         bool saveChanges = true,
         IJobPersistenceContext? unitOfWorkContext = null,
-        CancellationToken cancellationToken = default) =>
-        EnqueueInvitationEmailAsync(refTest, DeliveryOrigin.Automatic, executeAfter, saveChanges,
-            unitOfWorkContext, cancellationToken);
-
-    public async Task EnqueueInvitationEmailAsync(RefTest refTest, DeliveryOrigin origin, DateTime? executeAfter,
-        bool saveChanges, IJobPersistenceContext? unitOfWorkContext, CancellationToken cancellationToken)
+        CancellationToken cancellationToken = default)
     {
         var dbContext = ResolveContext(unitOfWorkContext);
         var token = refTest.GetIssuedToken();
@@ -131,7 +122,7 @@ public class JobEnqueueService(
             refTest.Email,
             refTest.Token,
             refTest.NumberOfQuestions,
-            refTest.MaxTimeInMinutes, origin);
+            refTest.MaxTimeInMinutes);
         var payloadJson = JsonSerializer.Serialize(payload, _jsonOptions);
         var job = Job.Create(JobType.InvitationEmail, payloadJson, executeAfter, now: Now(), refTestId: refTest.Id);
 
@@ -182,69 +173,15 @@ public class JobEnqueueService(
         IJobPersistenceContext? unitOfWorkContext = null,
         CancellationToken cancellationToken = default)
     {
-        if (payload.ObservedVersion is not > 0 || !Enum.IsDefined(payload.Action))
-            throw new ArgumentException("Expiration requires an observed version and action.", nameof(payload));
-
         var dbContext = ResolveContext(unitOfWorkContext);
         var payloadJson = JsonSerializer.Serialize(payload, _jsonOptions);
-        var now = Now() ?? DateTime.UtcNow;
-        var job = Job.CreateExpiration(payload.RefTestId, payload.ObservedVersion.Value, (int)payload.Action,
-            payloadJson, executeAfter, now);
-        var key = job.ActiveExpirationKey!;
-        ScoringDiagnostics.Record("expiration_enqueue");
-        // A sweep and an expired link can observe the same attempt before either commits.
-        // The read avoids repeated writes. Only the unique index arbitrates concurrent inserts.
-        var jobs = dbContext.Jobs;
-        if (jobs.Local.Any(j => j.ActiveExpirationKey == key && jobs.Entry(j).State == EntityState.Added)
-            || await jobs.AnyAsync(j => j.ActiveExpirationKey == key, cancellationToken))
-        {
-            ScoringDiagnostics.Record("expiration_suppressed");
-            logger.LogDebug("Coalesced active expiration for {RefTestId}", payload.RefTestId);
-            return;
-        }
+        var job = Job.Create(JobType.RefTestExpiration, payloadJson, executeAfter, now: Now(), refTestId: payload.RefTestId);
 
-        // Reopening an expired link must not reset the retry budget on every request.
-        var cutoff = now.AddMinutes(-5);
-        if (await jobs.AnyAsync(j => j.RefTestId == payload.RefTestId && j.JobType == JobType.RefTestExpiration
-                && j.Status == JobStatus.Failed && j.CompletedAt > cutoff && j.Payload == payloadJson, cancellationToken))
-        {
-            ScoringDiagnostics.Record("expiration_exhausted");
-            logger.LogWarning("Deferring recently exhausted expiration for {RefTestId}", payload.RefTestId);
-            return;
-        }
-
-        jobs.Add(job);
+        dbContext.Jobs.Add(job);
         if (saveChanges)
-        {
-            try
-            {
-                await dbContext.SaveChangesWithRetryAsync(cancellationToken);
-            }
-            catch (DbUpdateException error) when (IsExpirationCollision(error, job))
-            {
-                // EF rolled back the insert (or its savepoint). Never accept unrelated writes
-                // as saved. A winner already finalized is re-evaluated by the next due sweep.
-                jobs.Entry(job).State = EntityState.Detached;
-                if (dbContext is DbContext db && db.ChangeTracker.HasChanges()) throw;
-                var active = await jobs.AnyAsync(j => j.ActiveExpirationKey == key, cancellationToken);
-                ScoringDiagnostics.Record("expiration_collision");
-                logger.LogInformation("Concurrent expiration coalesced for {RefTestId}, still active: {Active}",
-                    payload.RefTestId, active);
-                return;
-            }
-        }
+            await dbContext.SaveChangesWithRetryAsync(cancellationToken);
 
         ServiceLoggerMessages.LogJobEnqueued(logger, JobType.RefTestExpiration, job.Id);
-    }
-
-    private static bool IsExpirationCollision(DbUpdateException error, Job job)
-    {
-        if (error.Entries.Count != 1 || error.Entries[0].Entity != job ||
-            error.InnerException is not System.Data.Common.DbException cause) return false;
-
-        // SQLite reports column names. The other providers report the index name.
-        return cause.Message.Contains("UNIQUE constraint failed: Jobs.ActiveExpirationKey", StringComparison.Ordinal)
-            || cause.Message.Contains("IX_Jobs_ActiveExpirationKey", StringComparison.OrdinalIgnoreCase);
     }
 
     public async Task EnqueueApprovalNotificationAsync(
@@ -395,7 +332,7 @@ public class JobEnqueueService(
     {
         var dbContext = ResolveContext(unitOfWorkContext);
         var pendingResultJobs = await dbContext.Jobs
-            .Where(j => (j.JobType == JobType.ResultEmail || j.JobType == JobType.RefTestExpiration)
+            .Where(j => j.JobType == JobType.ResultEmail
                         && (j.Status == JobStatus.Pending || j.Status == JobStatus.Processing)
                         && (j.RefTestId == refTestId || j.RefTestId == null))
             .ToListAsync(cancellationToken);

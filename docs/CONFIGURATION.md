@@ -102,62 +102,6 @@ Full reference for `RefTestManagement.Api/appsettings.json`. For local developme
 }
 ```
 
-### Beta deployment checks
-
-Use `/health/live` for liveness and `/health/ready` for routing. Both are anonymous and uncached.
-Readiness checks the migration history and any registered Redis connection. A ready API returns its
-build revision. Dependency errors and pending migrations return 503. Probes share work for three seconds.
-Configure ingress to wait for readiness before routing. In split mode migrate before starting new processes.
-
-Before Azure login the testing workflow requires a healthy baseline. Every ten seconds it checks
-public readiness, empty liveness, anonymous authentication, the standalone language query, the UI
-index and main script, and usable translations in all four catalogs. Only the baseline revision and
-index digest or the validated candidate pair may serve during replacement. Three consecutive
-candidate samples must finish within five minutes of the upload marker (30 minutes overall).
-Each sample has at most 12 seconds. Within that shared budget, the language lookup must
-finish in under five seconds and each parallel translation read in under ten seconds.
-Both checks include body consumption and validation, matching the browser limits.
-For each candidate locale both checks use the browser's timestamped catalog request
-without a bare-path fallback. The prior build retains its original catalog check. Sampling can miss shorter outages. A broken response, missing monitor result or
-failure to reach the candidate within five minutes after upload fails the continuity check, even if
-the later release probes pass. Inspect the deploy job's continuity log for UTC timestamps and traces.
-
-The beta publish job builds with `--stats-json`. It resolves the Angular entry, lazy Home
-module, all four mandatory Angular locale modules (EN, NL, FR, DE) and their recursive
-static JavaScript imports from `browser-stats.json` outside
-wwwroot. The build passes a bounded manifest of published filenames and SHA-256 digests
-to both jobs, tied to the validated revision and index hash. Candidate samples check every
-listed file within the existing deadline, without redirects or executing remote code.
-The locale scripts are separate from the JSON catalogs. A single missing script prevents
-bootstrap in every language. Check the build's locale mapping and published file digests
-before retrying a failed deployment. The previous version retains its entry-point check. For a failed asset, compare the
-published bytes with the origin and public response and check content type and caching.
-A failed Home import offers a localized manual reload. A digest check alone cannot
-establish that the UI rendered. Build with statistics, then from RefTestManagement.Ui
-run `node --test scripts/check-startup.mjs` with CHROMIUM_PATH set for the browser checks.
-
-The current client and both candidate probes import the same required startup and
-account recovery paths from `RefTestManagement.Ui/src/app/services/required-messages.ts`.
-An incomplete selection offers a manual retry before activation. A failed switch leaves
-the working language active. Only the previous revision uses the legacy minimum during cutover.
-
-Configure App Service warmup and health checks to require a successful readiness response. Verify
-the origin and public route independently. Never rewrite service paths to the SPA or cache errors.
-Before switching instances verify schema compatibility, shared data protection and worker isolation.
-Drain incompatible consumers before cutover. If the plan cannot keep a healthy instance available,
-arrange an approved maintenance window and return 503 with Retry-After. A browser starting during
-transient failures makes up to four fresh language reads within 30 seconds. Exhaustion offers a
-localized manual reload without retrying a participant mutation. Exercise a cold and warm rollout,
-including an open browser and a cached client, before promotion.
-
-After Azure deploys, the read-only beta job checks the validated revision, exact index digest, anonymous
-session and public GraphQL configuration. It requires three successful samples 15 seconds apart within
-five minutes and checks once a minute for ten further minutes. A failed gate does not undo deployment.
-Pause new cohorts and correlate the trace ID and UTC time with proxy status, instance restarts, migration
-logs and resolver failures. Keep request bodies, tokens and personal data out of diagnostics. Compare an
-independent path before attributing a transient failure. Recover using a schema-compatible artifact.
-Refresh a cached browser and verify sign-in and an organizer read separately before promotion.
-
 ### Hosting mode and shared state
 
 `Hosting:Mode` controls which processes run the background services. The API accepts `All` or
@@ -382,38 +326,6 @@ Refresh tokens are requested with `offline_access`, and both providers must issu
 If the provider issues no refresh token, the access token cannot be renewed: the user is signed out when it nears
 expiry (60 seconds before) and must sign in again.
 
-#### Returning to an organizer page
-
-After a temporary session failure, the UI can remember one destination in memory for Retry.
-It accepts the test list, creation form, audit log and a test's base, details or questions page.
-Test links must use the application ID from the list or audit log. Raw GUID links go to Home
-without loading a record and cannot be restored after sign-in.
-The UI removes query parameters and fragments and applies the same path rules to sign-in returns.
-Participant links and privacy pages stay outside this flow.
-
-Retry checks the session again. A successful return consumes the destination once.
-Cancelling recovery, signing out, changing accounts or losing authorization clears the pending
-return in the current tab. An acknowledged cancellation also invalidates copied attempts
-through the shared receipt. If cancellation cannot be confirmed, the current tab stays on Home.
-The destination identifies a page only. The current account still needs permission to open it.
-Recovery never submits a draft.
-
-All instances must share the data protection keys and operation receipt database. Keep the
-existing receipt cleanup buffer beyond the ten-minute return lifetime. Preserve the effective public
-scheme and Host at trusted ingress and forward the browser's Origin header for return POSTs.
-Mixed application versions leave interrupted sign-ins at Home. Ordinary navigation remains available.
-For an isolated provider replay, supply `R81_DB_SECRET` and the loopback ports
-`R81_PG_PORT`, `R81_MYSQL_PORT` and `R81_MSSQL_PORT` of disposable servers to
-`OrganizerReturnCompletionTests`. The test creates a unique database on each configured
-server. Use a temporary password containing only ASCII letters, digits and underscores.
-SQLite always runs. Remove the disposable servers after testing.
-
-Deploy the UI and API together. Copy unsaved work before reloading an older tab.
-A temporary question lookup failure can leave an authorized settings draft open with Save
-disabled. Retry loads the current record so the organizer can review changes before saving.
-Confirmed removal or anonymization closes the editor. If a rollback is needed, restore the
-matching UI and API and verify the deployed versions before resuming edits.
-
 ### EmailConfiguration
 
 | Key                     | Description                                  | Required | Default |
@@ -433,21 +345,6 @@ Job retries run within seconds, well inside that window. Emails sent directly by
 a job, carry no key.
 
 ### RulesQuestions
-
-Configure the final HTTPS GraphQL URL on the API and worker. HTTP is accepted only
-on loopback for local fixtures. Omit credentials and fragments. The bank client
-does not follow redirects, even for question reads. Verify a direct read on both
-hosts before rollout. Never put endpoint addresses or redirect locations in logs.
-The API and worker disable default HTTP request logging for the named question-bank
-client. Both reads and scoring replace transport exception details before resilience
-telemetry, retaining the HTTP error category and status. Use the fixed scoring event
-stages for diagnostics and check external telemetry
-exporters separately for URL capture.
-
-A scoring redirect records `http_3xx` and fails the current live job immediately.
-Alert on this event. Check routing and reconcile bank activity and committed results
-before using the version-checked recovery procedure for a frozen submission.
-An unreserved expiration remains subject to the five-minute enqueue backoff.
 
 | Key   | Description                                 | Required |
 | ----- | ------------------------------------------- | -------- |
@@ -472,19 +369,6 @@ Unsupported non-empty `EnabledLanguages` values cause the API to fail startup wi
 | `NotAnswered`              | Points for each correct answer NOT selected     | `0`     |
 | `NegativeScore`            | Allow a negative score per question             | `false` |
 | `PenalizeGuessingStrategy` | Zero the question score if all answers selected | `false` |
-
-The API and expiry worker must use the same scoring settings. Both verify the returned
-points, question and answer IDs, and percentage against the answer key and submitted
-selections before completing an attempt. The bank counts correct options for the
-denominator. Only selected incorrect options belong in the wrong-answer list.
-A missed correct option makes its question incorrect and earns the configured
-`NotAnswered` value. The negative-score floor applies to each question separately.
-
-The percentage must be finite and match the ratio of points to correct options, either
-unrounded or formatted with two or three decimal places by the bank. If the bank
-returns an inconsistent score, the attempt and saved progress remain unchanged.
-Check the deployed bank contract and settings before retrying. No result notification
-is queued for a rejected response.
 
 ### ReportConfiguration
 
@@ -772,148 +656,3 @@ either required App credential is missing, and there is no personal-access-token
 
 Do not create a `GH_PAT` repository secret or a personal access token for releases. Preserve the App's least-privilege permissions and keep the
 workflow action references SHA-pinned.
-
-### Pending test window
-
-Use the same RefTestExpirationConfiguration:ExpirationIfNotStarted on API and
-worker. The pending period starts at the later of activation (creation or
-approval) and scheduled opening, in UTC. A seven-day period opening on day
-10 expires at the same time on day 17. Starting at the opening is allowed,
-starting at expiry is not. Soft reset retains creation time, hard reset and
-revival refresh it. Review already expired future schedules with organizers
-before any revival. Existing scores and terminal states are not rewritten.
-
-### Expiration queue upgrade
-
-Drain old producers and workers before applying `CoalesceActiveExpirations`. Keep the additive
-schema for rollback and avoid mixing writer versions. Reconcile outstanding leases before restarting.
-Older unkeyed expiry rows are skipped when claimed. The next sweep checks eligibility again.
-The unique key covers the assessment ID, observed version and action. Retries and lease recovery
-keep it until a terminal transition. Failed work has a five-minute cooldown for the same payload.
-Monitor repeated exhaustion, overdue attempts, coalesced jobs and scoring calls per version. If
-processing stalls, pause producers and reconcile jobs before restarting compatible workers. Never
-replay unrelated mail. A lost remote response or lease expiry can still require another bank call.
-
-### Mutation replay
-
-Forward the Idempotency-Key HTTP header unchanged on /graphql. Creation,
-extension, invitation, result and report mutations accept a key consisting of
-13 Unix millisecond digits, a dot and a new UUID per confirmed action. The
-client marks these requests with `?requireOperationKey=true`. Preserve the
-query string as well as the header so the API rejects a stripped key. Older
-clients without either retain legacy behavior.
-
-In the same tab, re-enter the original input and confirm recovery after a
-lost response. A batch marker only means processing started. Confirming
-the same input resumes outstanding targets. For unknown or expired outcomes,
-a closed tab, unavailable storage or a different login, check the records
-manually before confirming a separate action. A new key can repeat the effect.
-Do not start a parallel retry in another tab.
-Keys older than 24 hours or more than five minutes ahead are rejected.
-Deploy the AddOperationReceipts migration and API before the new client.
-A concurrent database conflict can require repeating the same keyed request
-after the first commit. A retry returns the prior outcome with current entity
-data, subject to current authorization. Mail batches resume by target.
-
-### Scheduled mail and changes to automation
-
-Drain old consumers before upgrading. Inventory pending and processing invitation and result jobs by ID and origin without copying payloads. New payloads record automatic or manual origin. Result jobs also carry the completion timestamp. Review untagged jobs before changing settings. An unidentifiable completion or a legacy job conflicting with disabled automation is held as a failed job for review. Check provider acceptance before authorizing a replacement.
-
-Turning automation off cancels outstanding automatic work. Explicit requests survive unless the recipient, token, consent or attempt changes. Invitations keep their opening time. The first automatic result schedule uses completion plus the delay then in effect, including zero. A first opt-in on a new unscheduled completion uses the current delay. Disabling and re-enabling preserves the original UTC due time, even after configuration changes. Overdue work is eligible on the next cycle. An explicit manual send can advance delivery. Both mail types share the dispatch reservation described in DEPLOYMENT.md. A provider handoff with an uncertain outcome requires reconciliation before editing or retrying.
-
-### Participant question integrity
-
-A start or resume reads the full assigned set before returning questions. Initial
-bank latency occurs before the clock starts. A changed attempt during the read
-requires a fresh lookup. The server rejects missing, substituted or repeated IDs,
-empty questions and answers, and invalid selections. The timing-only query does
-not fetch the bank. Retry a failed load without replacing the assignment.
-
-Participant and worker scoring both re-read the assignment with the server-only
-answer key. The IHF scoring service returns the number of correct answers in
-`total`, which can exceed the number of questions. Each assigned question must
-have a correct answer and the returned total must match the verified key.
-The service must honor the supplied IDs and use a consistent bank and language
-for reads and scoring. Verify this against the deployed provider before opening
-a cohort. The API has no immutable content version. Keep the question set stable
-through the cohort. Hold disputed attempts if the provider cannot meet this
-contract or content changes, even when the answer count is unchanged.
-
-On an interrupted resume or disputed result, use the authorized assessment view
-to record the affected attempt, failure window and any time adjustment. Keep
-answers, keys and credentials out of support logs. Reconcile time with the
-organizer before retrying. Do not manually issue a partial result.
-
-Rotating a link or correcting an address revokes the old credential even
-when an untagged invitation is held. Changing automation settings does not
-release that hold. Tagged manual requests retain their original schedule.
-
-Enabling invitations saves the preference even when the pending window has
-closed. At or after the configured cutoff it leaves credentials unchanged
-and queues no new invitation. The expiration sweep finalizes the record.
-The same window starts at the later of activation and scheduled opening.
-
-### Test duration
-
-Creation, editing, start and extensions allow 1–1,440 whole minutes in total.
-Before rollout, inventory assessments outside that range by status and duration.
-Correct pending tests with their organizer before start. Running tests with valid
-longer schedules keep their deadlines and cannot be extended. Investigate nonpositive
-durations or dates without room for the session's additional hour separately.
-Do not truncate them or automatically score corrupt attempts.
-
-### Final submissions and scoring recovery
-
-Drain older API and worker instances, back up the database, and apply
-`RecordFinalSubmission` once before starting compatible instances together. Do
-not roll back writers while any `PendingSubmissionId` remains. The participant
-timer is unchanged. The server validates the session, consent, assignment and
-answer IDs before accepting an attempt. Admission uses server UTC immediately
-before the conditional save. The cutoff is exclusive, including the 60-second
-transport grace. A validated submission recorded at 30:59 counts for a 30-minute
-test even if scoring finishes after 31:00. At 31:00 expiry uses saved progress.
-
-The first scoring lease belongs to the API. An interrupted request consumes a
-normal attempt. Workers reclaim the same job after the configured lock duration.
-Monitor permanent expiration failures and expired final attempts. An unresolved
-submission remains frozen, including when its retry budget runs out. Resolve
-bank incidents before retrying. Remote processing may repeat after a lost reply.
-Only one result and its automatic delivery may commit.
-
-The question-bank HTTP client keeps its usual retry policy for question reads. For
-calculateScore, the durable job owns retries. Each claim can issue one HTTP attempt
-through the resilience pipeline. Cache hits or an open circuit may yield none.
-The `http_attempt` counter measures pipeline sends. Compare it with receiver
-records for network request counts. Neither establishes remote execution counts.
-Immediately before scoring, the claim must have more than the 30-second client timeout
-plus five seconds for commit. After lookup, an owner with at most 35 seconds left
-can renew once for the configured lock duration. The atomic update advances its
-version without consuming an attempt (metric `claim_renewed`). An expired or
-superseded claim cannot renew. A worker lost after renewal still consumes an
-attempt at takeover under the existing cap. Investigate slow lookups, clock skew and
-repeated claim rejections before increasing lock durations or retry budgets.
-
-Collect the .NET meter and activity source `RefTest.Scoring` on both hosts. Compare
-`reftest.scoring.events` by `stage` for reservation, expiration suppression, worker claim,
-recovery, invocation, HTTP attempt, status class, rejection, commit, automatic result
-staging and publication. A timeout and caller cancellation share one category. Restrict
-`scoring.claim` spans with opaque job IDs, versions, attempts and sources to authorized
-operators. Keep these out of metric labels. Compare attempts with bank-side counts
-when investigating a lost reply. Never include request bodies or answer IDs. Test
-one authorized submission and one expiry on beta after deployment and reconcile the
-trace with the winning job and any automatic mail. A repeated remote execution after
-loss of ownership is possible even though only one result can commit.
-
-For authorized offline recovery, record the incident, failed job ID and version,
-confirm the job still matches the pending attempt and reconcile any uncertain
-remote outcome. In a maintenance process using the matching Infrastructure build
-and a fresh context, call
-`SubmissionStore.RecoverFailedAsync(context, jobId, failedVersion, cancellationToken)`.
-A true return grants the same job one new bounded retry budget. A false return
-requires reinspection. Never reset answers or enqueue a replacement. Verify the
-pending marker clears, exactly one completion is recorded, and automatic delivery
-matches the assessment settings. Keep participant data out of operational logs.
-
-### Updating organizer clients
-
-Deploy the API first and refresh the UI promptly. The participant, test configuration and automatic email editors load the current edit revision with the full detail record. After an upgrade, reload any older open tabs before editing. A save from an old tab can report a conflict. Copy any unsaved changes before reloading, review the latest record and submit once. If a newer client cannot load details from an older API, finish the rollout or restore the matching pair before retrying. No new setting or migration is required.

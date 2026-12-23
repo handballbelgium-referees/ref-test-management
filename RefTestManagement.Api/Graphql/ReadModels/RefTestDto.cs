@@ -5,7 +5,6 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 public sealed class RefTestDto
 {
     public Guid Id { get; init; }
-    public long Version { get; init; }
 
     public RefTestTitleDto? Title { get; init; }
 

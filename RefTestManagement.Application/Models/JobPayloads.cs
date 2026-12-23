@@ -7,10 +7,6 @@ public interface IJobPayload
 {
 }
 
-public enum DeliveryOrigin { Legacy, Automatic, Manual }
-
-public sealed record InvitationIntent(DateTime Due, DeliveryOrigin Origin);
-
 /// <summary>
 /// Payload for invitation email jobs
 /// </summary>
@@ -20,8 +16,7 @@ public record InvitationEmailPayload(
     string Email,
     string TokenHash,
     int NumberOfQuestions,
-    int MaxTimeInMinutes,
-    DeliveryOrigin Origin = DeliveryOrigin.Legacy
+    int MaxTimeInMinutes
 ) : IJobPayload;
 
 /// <summary>
@@ -38,20 +33,8 @@ public record ResultEmailPayload(
     double Percentage,
     List<string> SelectedAnswerIds,
     List<string> WrongQuestionIds,
-    List<string> WrongAnswerIds,
-    DeliveryOrigin Origin = DeliveryOrigin.Legacy,
-    DateTime? Completion = null,
-    DateTime? PreviousAcceptance = null
-) : IJobPayload
-{
-    // Providers differ in timestamp precision. Compare at the persisted millisecond.
-    public bool MatchesCompletion(DateTime? current) => Completion.HasValue && SameInstant(Completion, current);
-
-    public bool MatchesPriorDelivery(DateTime? current) => SameInstant(PreviousAcceptance, current);
-
-    private static bool SameInstant(DateTime? left, DateTime? right) =>
-        left?.Ticks / TimeSpan.TicksPerMillisecond == right?.Ticks / TimeSpan.TicksPerMillisecond;
-}
+    List<string> WrongAnswerIds
+) : IJobPayload;
 
 /// <summary>
 /// Payload for report email jobs
@@ -87,8 +70,7 @@ public record RefTestReportPayloadData(
 /// </summary>
 public record RefTestExpirationPayload(
     Guid RefTestId,
-    RefTestExpirationAction Action,
-    long? ObservedVersion = null
+    RefTestExpirationAction Action
 ) : IJobPayload;
 
 /// <summary>

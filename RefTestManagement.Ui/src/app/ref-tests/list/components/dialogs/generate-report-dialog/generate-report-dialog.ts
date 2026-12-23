@@ -1,4 +1,4 @@
-import { Component, computed, input, output } from '@angular/core';
+import { Component, computed, effect, input, output } from '@angular/core';
 import { TranslatePipe } from '@ngx-translate/core';
 import { IsolatedBannerManager } from '../../../../../services/banner';
 import { Banner } from '../../../../../shared/components/banner/banner';
@@ -31,4 +31,14 @@ export class GenerateReportDialog {
     const total = this.totalCount();
     return total > 10 ? total - 10 : 0;
   });
+
+  constructor() {
+    effect(() => {
+      if (this.show()) {
+        document.body.style.overflow = 'hidden';
+      } else {
+        document.body.style.overflow = '';
+      }
+    });
+  }
 }

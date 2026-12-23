@@ -15,7 +15,7 @@ public class RefTestTokenTests
             firstName: "John",
             lastName: "Doe",
             email: "john.doe@example.com",
-            numberOfQuestions: 2,
+            numberOfQuestions: 20,
             maxTimeInMinutes: 30,
             questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false,

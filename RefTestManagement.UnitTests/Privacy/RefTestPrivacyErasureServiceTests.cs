@@ -48,7 +48,7 @@ public class RefTestPrivacyErasureServiceTests
             firstName: ParticipantFirstName,
             lastName: ParticipantLastName,
             email: ParticipantEmail,
-            numberOfQuestions: 2,
+            numberOfQuestions: 10,
             maxTimeInMinutes: 30,
             questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false,

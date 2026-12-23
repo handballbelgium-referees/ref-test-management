@@ -2,7 +2,6 @@ mutation UpdateRefTestNotificationSettings($input: UpdateRefTestNotificationSett
   updateRefTestNotificationSettings(input: $input) {
     refTest {
       id
-      editRevision
       sendInvitationsAutomatically
       sendResultsAutomatically
     }
