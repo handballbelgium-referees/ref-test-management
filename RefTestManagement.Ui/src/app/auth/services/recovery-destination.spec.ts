@@ -33,3 +33,27 @@ describe('temporary protected navigation', () => {
       expect(recovery.destination()).toBeNull();
     });
 });
+
+it('consumes only a fresh matching tab return and clears canceled or superseded attempts', () => {
+  TestBed.configureTestingModule({ providers: [provideRouter([])] });
+  const recovery = TestBed.inject(RecoveryDestination);
+  const win = window;
+  try {
+    expect(recovery.prepareReturn(win, '/ref-tests')).toBe('/');
+    expect(recovery.prepareReturn(win, '/privacy', 'fixture')).toBe('/');
+    const path = recovery.prepareReturn(win, '/ref-tests?private#fragment', 'fixture');
+    win.history.replaceState(null, '', path);
+    expect(recovery.takeReturn(win)).toEqual({ path: '/ref-tests', evidence: 'fixture' });
+    expect(recovery.takeReturn(win)).toBeUndefined();
+    const newer = recovery.prepareReturn(win, '/audit-logs', 'fixture');
+    expect(recovery.takeReturn(win)).toBeUndefined();
+    win.history.replaceState(null, '', newer);
+    expect(recovery.takeReturn(win)).toBeUndefined();
+    const canceled = recovery.prepareReturn(win, '/ref-tests', 'fixture');
+    win.history.replaceState(null, '', canceled);
+    recovery.cancelReturn(win);
+    expect(recovery.takeReturn(win)).toBeUndefined();
+  } finally {
+    win.history.replaceState(null, '', '/');
+  }
+});

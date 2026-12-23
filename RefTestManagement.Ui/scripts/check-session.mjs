@@ -64,7 +64,10 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
     if (url.pathname === '/Account/Session') {
       state.checks++;
       const user = { name: state.subject, sub: state.subject };
-      const response = { status: state.status, json: state.malformed ? { user } : { user, permissions: [...state.grants] } };
+      const continuity = state.subject === 'AlphaOrganizer' ? 'first-fixture' : 'second-fixture';
+      const response = { status: state.status, json: state.malformed ? { user } : {
+        user, permissions: [...state.grants], continuity, sameOrganizer: req.headers()['x-organizer-return'] === continuity,
+      } };
       const held = state.hold;
       if (held) {
         state.hold = undefined;
@@ -2013,4 +2016,42 @@ for (const config of [true, false]) {
       assert.equal(writes, 1);
     });
   }
+}
+
+for (const mode of ['same', 'changed', 'reduced', 'missing', 'cancel', 'replay']) {
+  test('full sign-in recovery returns once for the original organizer ' + mode, { timeout: 24000 }, async t => {
+    const path = '/ref-tests/' + id + '/details';
+    const { page, state } = await open(t, path, 'en', { publish: true });
+    const signIn = Promise.withResolvers();
+    await page.route('**/Account/Login*', async route => {
+      signIn.resolve(new URL(route.request().url()).searchParams.get('returnUrl'));
+      await route.fulfill({ contentType: 'text/html', body: '<main>Sign in</main>' });
+    });
+    await interrupt(page, state, 503);
+    state.status = 401;
+    await page.locator('main [role=alert] button').first().click();
+    const landing = await signIn.promise;
+    await page.waitForURL('**/Account/Login*');
+    assert.equal(new URL(landing, page.url()).pathname, '/');
+    state.status = 200;
+    if (mode === 'changed') state.subject = 'BetaViewer';
+    if (mode === 'reduced') state.grants = [list];
+    if (mode === 'missing') await page.evaluate(() => sessionStorage.clear());
+    const before = state.details;
+    const target = new URL(landing, page.url()).href;
+    await page.goto(mode === 'cancel' ? new URL('/', page.url()).href : target);
+    if (mode === 'same' || mode === 'replay') {
+      await page.waitForURL('**' + path);
+      await page.waitForLoadState('networkidle');
+      assert.equal(state.details, before + 1);
+    }
+    if (mode === 'cancel' || mode === 'replay') await page.goto(target);
+    if (mode !== 'same') {
+      await page.waitForLoadState('networkidle');
+      assert.equal(new URL(page.url()).pathname, '/');
+      assert.equal(state.details, before + Number(mode === 'replay'));
+      assert.equal(await page.locator('app-ref-test-detail').count(), 0);
+    }
+    assert.equal(state.writes, 0);
+  });
 }

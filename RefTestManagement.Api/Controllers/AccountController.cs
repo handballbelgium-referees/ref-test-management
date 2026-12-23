@@ -13,7 +13,8 @@ namespace Handball.Belgium.RefTestManagement.Api.Controllers;
 public class AccountController(
     IPermissionSnapshotService permissionSnapshotService,
     IHostEnvironment hostEnvironment,
-    IConfiguration configuration) : Controller
+    IConfiguration configuration,
+    OrganizerReturnIntent? returnIntent = null) : Controller
 {
     /// <summary>The authentication scheme configured for the active identity provider.</summary>
     private string AuthenticationScheme =>
@@ -79,6 +80,8 @@ public class AccountController(
         return Ok(new
         {
             User = CurrentUser(),
+            Continuity = returnIntent?.Issue(Subject),
+            SameOrganizer = returnIntent?.Matches(Request.Headers["X-Organizer-Return"].ToString(), Subject) == true,
             Permissions = permissions.OrderBy(permission => permission, StringComparer.OrdinalIgnoreCase).ToArray()
         });
     }

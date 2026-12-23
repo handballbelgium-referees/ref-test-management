@@ -52,6 +52,7 @@ public static class SecurityStartup
         var audience = configuration[$"{IdentityProviderSelector.SettingsPath(provider)}:Audience"];
 
         services.TryAddSingleton<OidcTokenRefresher>();
+        services.TryAddSingleton<Identity.OrganizerReturnIntent>();
 
         services.AddAuthentication(options =>
             {

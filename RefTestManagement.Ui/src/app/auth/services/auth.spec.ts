@@ -311,7 +311,7 @@ describe('Auth', () => {
     const login = vi.spyOn(auth, 'login').mockImplementation(() => {});
     TestBed.inject(RecoveryDestination).remember('/audit-logs?discard');
     auth.retryAuthenticationCheck();
-    expect(login).toHaveBeenCalledExactlyOnceWith('/audit-logs');
+    expect(login).toHaveBeenCalledExactlyOnceWith('/audit-logs', true);
   });
 
   it('does not trust an HTTP 200 response with a non-boolean body', () => {

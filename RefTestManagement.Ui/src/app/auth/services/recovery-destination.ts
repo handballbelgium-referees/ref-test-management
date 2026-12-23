@@ -23,6 +23,46 @@ export class RecoveryDestination {
     return this.router.parseUrl(path);
   }
 
+  private readonly storageKey = 'organizer-return';
+
+  /** No account data or draft is persisted. Only the matching sign-in may return once. */
+  prepareReturn(win: Window, url: string, evidence?: string): string {
+    this.cancelReturn(win);
+    const path = this.parse(url)?.toString();
+    if (!evidence || !path) return '/';
+    try {
+      const attempt = win.crypto.randomUUID();
+      win.sessionStorage.setItem(this.storageKey, JSON.stringify({
+        attempt, path, evidence, expires: Date.now() + 600_000,
+      }));
+      return '/?organizerReturn=' + attempt;
+    } catch {
+      return '/';
+    }
+  }
+
+  takeReturn(win: Window | null): { path: string; evidence: string } | undefined {
+    if (!win) return;
+    try {
+      const raw = win.sessionStorage.getItem(this.storageKey);
+      win.sessionStorage.removeItem(this.storageKey);
+      const attempt = new URLSearchParams(win.location.search).get('organizerReturn');
+      if (win.location.pathname !== '/' || !attempt || !raw) return;
+      const item = JSON.parse(raw);
+      if (item?.attempt !== attempt || !Number.isFinite(item.expires) || item.expires <= Date.now() ||
+          typeof item.evidence !== 'string' || !item.evidence || typeof item.path !== 'string') return;
+      const path = this.parse(item.path)?.toString();
+      if (path) return { path, evidence: item.evidence };
+    } catch {
+      // Storage can be unavailable in private browsing. Stay on Home.
+    }
+    return;
+  }
+
+  cancelReturn(win: Window): void {
+    try { win.sessionStorage.removeItem(this.storageKey); } catch { /* No storage. */ }
+  }
+
   remember(url: string): void {
     this.refused.set(false);
     this.pending.set(this.parse(url));

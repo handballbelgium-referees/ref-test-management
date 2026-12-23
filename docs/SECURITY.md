@@ -356,9 +356,16 @@ upstream snapshot and polling cadence while online. API policies still apply to 
 
 If a mounted page loses verification, the client leaves it for Home. A 401 offers sign-in
 and a 403 shows denial. A temporary outage offers a manual retry with one ten-second
-deadline. Only a sanitized organizer path is kept in memory. Cancellation, changed identity,
+deadline. Only a sanitized organizer path is retained for recovery. Cancellation, changed identity,
 denial or leaving Home discards it. A successful retry runs the guards again and restarts
 periodic checks. No mutation is replayed.
+
+When a retry requires a full sign-in, the browser returns to Home first. The initiating tab
+keeps one short-lived organizer path and opaque continuity reference in session storage.
+The next document consumes it before requesting a fresh session. The account must match
+and route guards must allow the destination. Missing evidence, unavailable storage or a
+different attempt leaves the user at Home. The reference expires after ten minutes and
+cannot authenticate a request or grant permissions. No participant link or draft is stored.
 
 PermissionsService exposes a reactive `permissions` signal (`undefined` while loading) and a `hasPermission(permission)` helper.
 

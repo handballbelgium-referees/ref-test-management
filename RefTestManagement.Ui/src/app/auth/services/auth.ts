@@ -26,6 +26,8 @@ export class Auth {
   private subject?: string;
   private reveal?: () => void;
   private readonly document = inject(DOCUMENT);
+  private continuity?: string;
+  private returning = this.recovery.takeReturn(this.document.defaultView);
   private suspended = this.document.hidden;
   private changedOwner = false;
 
@@ -58,8 +60,13 @@ export class Auth {
   }
 
   private snapshot() {
-    return this.http.get<{ user: User; permissions: string[] }>('/Account/Session').pipe(
-      map(({ user, permissions }): AuthenticationState => {
+    const returning = this.returning;
+    this.returning = undefined;
+    const options = returning ? { headers: { 'X-Organizer-Return': returning.evidence } } : {};
+    return this.http.get<{ user: User; permissions: string[]; continuity?: string; sameOrganizer?: boolean }>(
+      '/Account/Session', options,
+    ).pipe(
+      map(({ user, permissions, continuity, sameOrganizer }): AuthenticationState => {
         if (typeof user?.sub !== 'string' || !user.sub.trim() || typeof user.name !== 'string' ||
             !Array.isArray(permissions) || !permissions.every(value => typeof value === 'string')) {
           throw new Error('Invalid account response');
@@ -67,6 +74,11 @@ export class Auth {
         if (this.subject && this.subject !== user.sub) {
           this.changedOwner = true;
           this.recovery.clear();
+        }
+        this.continuity = typeof continuity === 'string' ? continuity : undefined;
+        if (returning && sameOrganizer === true && this.document.location.pathname === '/') {
+          // Home resumes through the normal route guards using this fresh snapshot.
+          this.recovery.remember(returning.path);
         }
         this.session.update(user.sub, permissions);
         this.subject = user.sub;
@@ -120,6 +132,7 @@ export class Auth {
       tap(state => {
         if (state.status === 'checking') return;
         if (state.status !== 'authenticated') {
+          this.returning = undefined;
           this.reveal = undefined;
           this.session.update(undefined, [], state.status === 'error');
         }
@@ -127,7 +140,9 @@ export class Auth {
           this.subject = undefined;
           const destination = this.recovery.destination();
           this.recovery.clear();
-          if (state.status === 'unauthenticated' && destination) this.login(destination.toString());
+          this.returning = undefined;
+          if (state.status === 'unauthenticated' && destination) this.login(destination.toString(), true);
+          this.continuity = undefined;
         }
       }),
       startWith<AuthenticationState>({ status: 'checking' }),
@@ -175,8 +190,10 @@ export class Auth {
     this.retry.next();
   }
 
-  login(path = window.location.pathname): void {
-    const safePath = this.recovery.parse(path)?.toString() ?? '/';
+  login(path = window.location.pathname, recovering = false): void {
+    const safePath = recovering ? this.recovery.prepareReturn(window, path, this.continuity)
+      : this.recovery.parse(path)?.toString() ?? '/';
+    if (!recovering) this.recovery.cancelReturn(window);
     this.recovery.clear();
     const returnUrl = window.location.hostname === 'localhost' && window.location.port === '4200'
       ? window.location.origin + safePath : safePath;
@@ -184,6 +201,9 @@ export class Auth {
   }
 
   logout(): void {
+    this.continuity = undefined;
+    this.returning = undefined;
+    this.recovery.cancelReturn(window);
     this.suspendOrganizer();
     this.session.update();
     this.recovery.clear();
