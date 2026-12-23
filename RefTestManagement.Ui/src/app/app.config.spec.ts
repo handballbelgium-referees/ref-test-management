@@ -12,8 +12,8 @@ const subscriptionOperations = [
     name: 'RefTestTimeExtended',
     field: 'refTestTimeExtended',
     document:
-      'subscription RefTestTimeExtended($id: ID!) { refTestTimeExtended(id: $id) { id } }',
-    variables: { id: 'ref-test-id' },
+      'subscription RefTestTimeExtended($token: String!) { refTestTimeExtended(token: $token) { id } }',
+    variables: { token: 'participant-token' },
   },
   {
     name: 'RefTestUpdated',

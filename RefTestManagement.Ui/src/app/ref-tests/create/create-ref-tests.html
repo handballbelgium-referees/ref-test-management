@@ -175,12 +175,7 @@
                 (removeQuestion)="onQuestionRemove($event)"
                 (import)="toggleQuestionImport()"
               />
-              <input
-                type="hidden"
-                [formField]="refTestForm.specificQuestionNumbers"
-                title="Specific question numbers"
-                aria-label="Specific question numbers"
-              />
+              <input type="hidden" [formField]="refTestForm.specificQuestionNumbers" />
             </div>
           </div>
         </div>

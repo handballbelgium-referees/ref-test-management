@@ -321,6 +321,49 @@ public sealed class RefTestSessionTokenTests
     }
 
     [Fact]
+    public async Task TimeExtensionStreamIsEmptyForAStaleCredential()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        var titleId = await SeedTitleAsync(database);
+        var refTest = NewRefTest(titleId);
+        var sessionTokenService = NewSessionTokenService();
+        var sessionToken = sessionTokenService.Create(refTest);
+
+        await using (var seedContext = database.CreateContext())
+        {
+            seedContext.RefTests.Add(refTest);
+            await seedContext.SaveChangesAsync(ct);
+        }
+
+        await using var context = database.CreateContext();
+        var storedRefTest = await context.RefTests.SingleAsync(candidate => candidate.Id == refTest.Id, ct);
+        storedRefTest.RegenerateToken();
+        await context.SaveChangesWithRetryAsync(ct);
+
+        foreach (var credential in new[] { sessionToken, "not-a-token" })
+        {
+            await foreach (var _ in RefTestSubscriptions.SubscribeToRefTestTimeExtended(
+                               credential, context, sessionTokenService, new RejectingReceiver(), ct))
+            {
+                Assert.Fail("A stale or malformed credential must not receive time extensions.");
+            }
+        }
+    }
+
+    private sealed class RejectingReceiver : HotChocolate.Subscriptions.ITopicEventReceiver
+    {
+        public ValueTask<HotChocolate.Execution.ISourceStream<TMessage>> SubscribeAsync<TMessage>(
+            string topic, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Topic must not be subscribed.");
+
+        public ValueTask<HotChocolate.Execution.ISourceStream<TMessage>> SubscribeAsync<TMessage>(
+            string topic, int? capacity, HotChocolate.Subscriptions.TopicBufferFullMode? bufferFullMode,
+            CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Topic must not be subscribed.");
+    }
+
+    [Fact]
     public async Task SessionLockAcquiresForAValidSessionCredential()
     {
         var ct = TestContext.Current.CancellationToken;

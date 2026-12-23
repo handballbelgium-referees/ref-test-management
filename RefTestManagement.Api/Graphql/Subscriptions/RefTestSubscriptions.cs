@@ -23,18 +23,47 @@ public static partial class RefTestSubscriptions
     private static readonly TimeSpan SubscriptionEventRecheckThrottle = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// Subscribe to time extension events for a specific RefTest.
-    /// PUBLIC: No authorization required - test takers need to see time extensions in real-time.
+    /// Subscribe to time extension events for the RefTest identified by a participant credential.
+    /// PUBLIC: test takers are not authenticated, so the participant token (invitation or session
+    /// token) is the capability; a RefTest ID alone grants nothing. An unknown or anonymized
+    /// credential yields an empty stream.
     /// </summary>
-    /// <param name="id">The ID of the RefTest to monitor</param>
     /// <param name="message">The time extension event message</param>
     /// <returns>The RefTestTimeExtended event</returns>
-    [Subscribe]
-    [Topic(RefTestSubscriptionService.TimeExtendedTopic)]
+    [Subscribe(With = nameof(SubscribeToRefTestTimeExtended))]
     public static RefTestTimeExtended RefTestTimeExtended(
-        [ID<RefTestDto>] Guid id,
         [EventMessage] RefTestTimeExtendedEvent message) =>
         new(message.Id, message.NewMaxTimeInMinutes, message.AdditionalMinutes, message.ExtendedAt);
+
+    /// <summary>
+    /// Source stream for <see cref="RefTestTimeExtended"/>: resolves the RefTest from the
+    /// participant credential and forwards only that RefTest's time-extension topic.
+    /// </summary>
+    public static async IAsyncEnumerable<RefTestTimeExtendedEvent> SubscribeToRefTestTimeExtended(
+        string token,
+        RefTestManagementContext context,
+        [Service] IRefTestSessionTokenService sessionTokenService,
+        [Service] ITopicEventReceiver topicEventReceiver,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        if (!RefTest.IsValidTokenFormat(token)
+            && !RefTestSessionTokenService.HasSessionTokenFormat(token))
+        {
+            yield break;
+        }
+
+        var refTest = await context.RefTests
+            .AsNoTracking()
+            .FindByParticipantCredentialAsync(token, sessionTokenService, cancellationToken);
+        if (refTest is null || refTest.IsAnonymized)
+            yield break;
+
+        var topic = RefTestSubscriptionService.TimeExtendedTopic.Replace("{id}", refTest.Id.ToString());
+        await using var source = await topicEventReceiver.SubscribeAsync<RefTestTimeExtendedEvent>(
+            topic, cancellationToken);
+        await foreach (var message in source.ReadEventsAsync().WithCancellation(cancellationToken))
+            yield return message;
+    }
 
     /// <summary>
     /// Subscribe to status/notification events for a SPECIFIC RefTest (for admin detail views).
