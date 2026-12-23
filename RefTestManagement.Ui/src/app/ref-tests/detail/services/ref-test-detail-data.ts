@@ -1,3 +1,4 @@
+import { PendingDetailEdits } from './pending-detail-edits';
 import { Dialog } from '../../../shared/components/dialog/dialog';
 import { afterNextRender, computed, DestroyRef, DOCUMENT, inject, Injector, Service, Signal, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
@@ -130,11 +131,9 @@ export class RefTestDetailData {
   private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
   private readonly readReady = signal(false);
-  private readonly pendingEdit = signal<{ id: string; loading: Signal<boolean> } | undefined>(undefined);
-  readonly editorReady = computed(() => {
-    const pending = this.pendingEdit();
-    return this.readReady() && !(pending?.id === this.refTestId() && pending.loading());
-  });
+  private readonly edits = inject(PendingDetailEdits);
+  readonly uncertain = computed(() => this.edits.current(this.refTestId())?.phase === 'unknown');
+  readonly editorReady = computed(() => this.readReady() && !this.edits.current(this.refTestId()));
   readonly participantEditable = computed(() => {
     const record = this.refTestData();
     return !!record && completeParticipant(record, this.refTestId()) &&
@@ -159,6 +158,7 @@ export class RefTestDetailData {
 
         return this.editingChanges.pipe(
           switchMap(editing => {
+            const outcome = this.edits.current(id);
             this.readReady.set(false);
             const skipQuestions = !this._permissions.hasPermission(Permissions.RefTests.ViewDetailQuestions);
             const ref = this._getRefTestByIdGQL.watch({
@@ -183,7 +183,10 @@ export class RefTestDetailData {
                     this._cacheUpdater.confirmMissing(id);
                   } else if (record?.__typename === 'RefTest' && record.id === id) {
                     if (record.isAnonymized === false) this.activeRecordId = id;
-                    if (editing && dataState === 'complete') this._cacheUpdater.retirement.observe(record);
+                    if (editing && dataState === 'complete') {
+                      this._cacheUpdater.retirement.observe(record);
+                      if (record.isAnonymized === false) this.edits.reconcile(id, outcome, record.editRevision);
+                    }
                   }
                 }
                 const visible = record?.__typename !== 'RefTest' ||
@@ -283,6 +286,9 @@ export class RefTestDetailData {
   readonly refreshFailed = computed(() => this._queryResult().retry);
 
   constructor() {
+    this.edits.settled.pipe(takeUntilDestroyed()).subscribe(id => {
+      if (this.refTestId() === id) this.reconcileWrite();
+    });
     this._cacheUpdater.retirement.retired.pipe(takeUntilDestroyed()).subscribe(id => {
       // A first visit to an already redacted projection has no live draft to retire.
       if (id !== this._refTestId()) return;
@@ -441,37 +447,33 @@ export class RefTestDetailData {
   updateRefTestConfiguration(
     input: UpdateRefTestConfigurationInput,
     callbacks: MutationCallbacks<void> = {},
-  ): { loading: Signal<boolean>; success: Signal<boolean> } {
-    const result = runMutation(
-      this._updateRefTestConfigurationGQL.mutate({
+  ) {
+    const id = this.refTestId();
+    const revision = input.expectedRevision;
+    if (!this.editorReady() || input.id !== id || !revision || revision !== this.refTestData()?.editRevision) return;
+    return this.edits.run(id, revision,
+      () => this._updateRefTestConfigurationGQL.mutate({
         fetchPolicy: 'no-cache', refetchQueries: ['GetRefTests'], variables: { input },
       }),
-      this.destroyRef,
+      result => !!result.data?.updateRefTestConfiguration?.refTest,
       callbacks,
-      (r) => {
-        if (!r.data?.updateRefTestConfiguration?.refTest) throw new Error('updateRefTestConfiguration failed');
-      },
     );
-    this.pendingEdit.set({ id: String(input.id), loading: result.loading });
-    return result;
   }
 
   updateRefTestNotificationSettings(
     input: UpdateRefTestNotificationSettingsInput,
     callbacks: MutationCallbacks<void> = {},
-  ): { loading: Signal<boolean>; success: Signal<boolean> } {
-    const result = runMutation(
-      this._updateRefTestNotificationSettingsGQL.mutate({
+  ) {
+    const id = this.refTestId();
+    const revision = input.expectedRevision;
+    if (!this.editorReady() || input.id !== id || !revision || revision !== this.refTestData()?.editRevision) return;
+    return this.edits.run(id, revision,
+      () => this._updateRefTestNotificationSettingsGQL.mutate({
         fetchPolicy: 'no-cache', refetchQueries: ['GetRefTests'], variables: { input },
       }),
-      this.destroyRef,
+      result => !!result.data?.updateRefTestNotificationSettings?.refTest,
       callbacks,
-      (r) => {
-        if (!r.data?.updateRefTestNotificationSettings?.refTest) throw new Error('Change rejected');
-      },
     );
-    this.pendingEdit.set({ id: String(input.id), loading: result.loading });
-    return result;
   }
 
   extendRefTestTime(

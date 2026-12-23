@@ -211,17 +211,13 @@ export class RefTestDetailOperationManager {
     this._detailDataService.updateRefTestConfiguration(updatedData, {
       onSuccess: () => {
         if (String(updatedData.id) !== this._detailDataService.refTestId()) return;
-        if (this._destroyRef.destroyed || !isCurrent()) {
-          this._detailDataService.reconcileWrite();
-          return;
-        }
+        if (this._destroyRef.destroyed || !isCurrent()) return;
         this._bannerService.success(
           this._translateService.instant('ref_tests.detail.edit_configuration.success'),
         );
       },
       onError: error => {
         if (String(updatedData.id) !== this._detailDataService.refTestId()) return;
-        this._detailDataService.reconcileWrite();
         if (!this._destroyRef.destroyed && isCurrent()) bannerManager?.error(this.editError(error, 'ref_tests.detail.edit_configuration.error'));
       },
     }),
@@ -235,17 +231,13 @@ export class RefTestDetailOperationManager {
     this._detailDataService.updateRefTestNotificationSettings(updatedData, {
       onSuccess: () => {
         if (String(updatedData.id) !== this._detailDataService.refTestId()) return;
-        if (this._destroyRef.destroyed || !isCurrent()) {
-          this._detailDataService.reconcileWrite();
-          return;
-        }
+        if (this._destroyRef.destroyed || !isCurrent()) return;
         this._bannerService.success(
           this._translateService.instant('ref_tests.detail.edit_notification_settings.success'),
         );
       },
       onError: error => {
         if (String(updatedData.id) !== this._detailDataService.refTestId()) return;
-        this._detailDataService.reconcileWrite();
         if (!this._destroyRef.destroyed && isCurrent()) bannerManager?.error(this.editError(error, 'ref_tests.detail.edit_notification_settings.error'));
       },
     }),

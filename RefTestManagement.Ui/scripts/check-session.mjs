@@ -1962,3 +1962,55 @@ for (const creating of [true, false]) {
     assert.equal(state.writes, 1);
   });
 }
+
+for (const config of [true, false]) {
+  for (const outcome of ['success', 'rejected', 'uncertain']) {
+    test('route return holds pending edit ' + config + ' ' + outcome, { timeout: 30000 }, async t => {
+      const { page, state, dialog, save, opener } = await openEditor(t, config);
+      const change = async () => {
+        if (config) await dialog.locator('#maxTimeInMinutes').fill('40');
+        else await dialog.locator('#sendResultsAutomatically').check();
+      };
+      await change();
+      const hold = Promise.withResolvers();
+      t.after(() => hold.resolve());
+      let writes = 0;
+      await page.route('**/graphql', async route => {
+        if (route.request().postDataJSON().query.startsWith('mutation')) {
+          writes++;
+          await hold.promise;
+          if (outcome === 'uncertain') return route.abort();
+        }
+        return route.fallback();
+      });
+      await Promise.all([page.waitForRequest(r => r.postData()?.includes('mutation')), save.click()]);
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'detached' });
+      await page.locator('app-ref-test-detail button').first().click();
+      await page.waitForURL('**/ref-tests');
+      if (config) await page.locator('tr[app-ref-test-table-row]:visible').first().click();
+      else await page.goBack();
+      await page.waitForURL('**/details');
+      await opener.click();
+      await dialog.waitFor();
+      await change();
+      await page.waitForTimeout(500);
+      assert.ok(await save.isDisabled());
+      await save.dispatchEvent('click');
+      assert.equal(writes, 1);
+      const before = state.details;
+      state.reject = outcome === 'rejected';
+      hold.resolve();
+      await page.waitForLoadState('networkidle');
+      if (outcome === 'uncertain') {
+        await dialog.getByRole('button', { name: 'Retry' }).waitFor();
+        assert.ok(await save.isDisabled());
+        state.revision = '2';
+        await dialog.getByRole('button', { name: 'Retry' }).click();
+      }
+      await save.click({ trial: true });
+      assert.ok(state.details > before);
+      assert.equal(writes, 1);
+    });
+  }
+}

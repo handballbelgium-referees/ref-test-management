@@ -36,7 +36,7 @@
         </span>
         @if (failed()) {
           <p role="alert" class="mb-4">
-            {{ 'ref_tests.detail.edit_participant.refresh_failed' | translate }}
+            {{ (uncertain() ? 'ref_tests.detail.unknown_save' : 'ref_tests.detail.edit_participant.refresh_failed') | translate }}
             <button type="button" class="underline" (click)="dismiss.focus(); retry.emit()">{{ 'common.retry' | translate }}</button>
           </p>
         } @else if (edit.conflict() || !allowed()) {

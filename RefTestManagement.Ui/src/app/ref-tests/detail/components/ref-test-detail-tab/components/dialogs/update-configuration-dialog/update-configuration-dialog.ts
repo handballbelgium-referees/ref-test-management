@@ -66,6 +66,7 @@ export class UpdateConfigurationDialog {
   >([]);
   readonly refreshing = input(false);
   readonly failed = input(false);
+  readonly uncertain = input(false);
   readonly allowed = input.required<boolean>();
   protected readonly retry = output<void>();
   readonly loading = input.required<boolean>();
