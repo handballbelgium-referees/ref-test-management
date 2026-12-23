@@ -8,8 +8,7 @@ describe('temporary protected navigation', () => {
   // Same synthetic record as RefTestAndAuditLinksUseTheSameUrlSafeNodeId.
   const node = 'UmVmVGVzdDr7-_v7-_v7-_v7-_v7-_v7';
   it.each(['/ref-tests/' + node, '/ref-tests/' + node + '/details', '/ref-tests/' + node + '/questions',
-    '/ref-tests', '/ref-tests/create', '/audit-logs', '/ref-tests/' + id,
-    '/ref-tests/' + id + '/questions', '/ref-tests/' + id + '/details'])(
+    '/ref-tests', '/ref-tests/create', '/audit-logs'])(
     'keeps only the internal path and consumes %s once', path => {
       TestBed.configureTestingModule({ providers: [provideRouter([])] });
       const recovery = TestBed.inject(RecoveryDestination);
@@ -18,11 +17,12 @@ describe('temporary protected navigation', () => {
       recovery.resume();
       recovery.resume();
       expect(navigate).toHaveBeenCalledTimes(1);
-      expect(navigate.mock.calls[0][0].toString()).toBe(path.replace(id, 'UmVmVGVzdDoREdGkIiIzM0REVVVVVVVV'));
+      expect(navigate.mock.calls[0][0].toString()).toBe(path);
       expect(recovery.destination()).toBeNull();
     });
 
-  it.each(['/ref-tests/' + node.toLowerCase(), '/ref-tests/' + node + '=',
+  it.each(['/ref-tests/' + id, '/ref-tests/' + id + '/questions', '/ref-tests/' + id + '/details',
+    '/ref-tests/' + node.toLowerCase(), '/ref-tests/' + node + '=',
     '/ref-tests/' + node.slice(1), '/ref-tests/' + node + '/other', '/ref-tests/' + 'a'.repeat(32),
     '/ref-tests/' + node.replace('-', '+'), '/ref-tests/' + node.replace('_', '/'),
     '//other.invalid', 'https://other.invalid/', '/ref-tests/%2f', '/ref-tests/invalid',
@@ -58,7 +58,7 @@ it('consumes only a fresh matching tab return and clears canceled or superseded 
     stored.path = '/ref-tests/00112233-4455-6677-8899-aabbccddeeff/questions';
     win.sessionStorage.setItem('organizer-return', JSON.stringify(stored));
     win.history.replaceState(null, '', existing);
-    expect(recovery.takeReturn(win)?.path).toBe('/ref-tests/UmVmVGVzdDozIhEAVUR3ZoiZqrvM3e7_/questions');
+    expect(recovery.takeReturn(win)).toBeUndefined();
     const canceled = recovery.prepareReturn(win, '/ref-tests', 'fixture');
     win.history.replaceState(null, '', canceled);
     recovery.cancelReturn(win);

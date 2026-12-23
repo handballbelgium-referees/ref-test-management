@@ -54,7 +54,7 @@ export class RecoveryDestination {
       if (!landing || !current || item.version !== 2 || typeof item.evidence !== 'string' ||
           !item.evidence || typeof item.path !== 'string') return;
       const path = this.parse(item.path)?.toString();
-      if (!path || /[?#]/.test(item.path) || win.location.hash ||
+      if (!path || path !== item.path || win.location.hash ||
           win.location.search !== '?organizerReturn=' + attempt) return;
       const target: 'list' | 'audit' | 'create' | 'questions' | 'details' = path === '/audit-logs' ? 'audit' : path === '/ref-tests' ? 'list' :
         path === '/ref-tests/create' ? 'create' : path.endsWith('/questions') ? 'questions' : 'details';

@@ -386,9 +386,8 @@ expiry (60 seconds before) and must sign in again.
 
 After a temporary session failure, the UI can remember one destination in memory for Retry.
 It accepts the test list, creation form, audit log and a test's base, details or questions page.
-Test links may use the application ID from the list or audit log, or a legacy GUID.
-The router replaces the legacy entry with the corresponding application link before loading
-the record. Both formats preserve the selected tab and share the same edit and retirement state.
+Test links must use the application ID from the list or audit log. Raw GUID links go to Home
+without loading a record and cannot be restored after sign-in.
 The UI removes query parameters and fragments and applies the same path rules to sign-in returns.
 Participant links and privacy pages stay outside this flow.
 
