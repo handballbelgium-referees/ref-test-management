@@ -93,6 +93,7 @@
     [show]="operationManager.updateRefTestNotificationSettingsDialog.show()"
     [initialData]="refTest()"
     [allowed]="notificationsAllowed()"
+    [fields]="notificationAccess()"
     [refreshing]="!_dataService.editorReady() || _dataService.refreshing()"
     [failed]="_dataService.refreshFailed() || _dataService.uncertain()"
     [uncertain]="_dataService.uncertain()"

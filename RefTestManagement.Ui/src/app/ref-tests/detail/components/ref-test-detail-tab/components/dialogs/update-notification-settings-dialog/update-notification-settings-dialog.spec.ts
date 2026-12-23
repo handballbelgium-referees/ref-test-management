@@ -18,6 +18,7 @@ it('merges two successive settings reads and blocks writes while ineligible or a
   fixture.componentRef.setInput('show', true);
   fixture.componentRef.setInput('loading', false);
   fixture.componentRef.setInput('allowed', true);
+  fixture.componentRef.setInput('fields', { invitations: true, results: true, available: true });
   set('initialData', initial);
   const dialog = fixture.componentInstance;
   const emit = vi.fn();

@@ -2123,3 +2123,43 @@ for (const locale of ['en', 'fr', 'nl', 'de']) {
     }
   }
 }
+
+test('a core read can restrict one notification field without losing the other edit', async t => {
+  const { page, state, dialog, save } = await openEditor(t, false);
+  const invitations = dialog.locator('#sendInvitationsAutomatically');
+  const results = dialog.locator('#sendResultsAutomatically');
+  assert.ok(await invitations.isEnabled());
+  await results.check();
+  let restored = false;
+  await page.route('**/graphql', route => {
+    const op = route.request().postDataJSON();
+    if (op.operationName !== 'GetRefTestById') return route.fallback();
+    if (op.variables.skipQuestions || restored) {
+      state.changes = { status: 'IN_PROGRESS', invitationSent: true, resultsSent: false };
+      state.revision = '2';
+      return route.fallback();
+    }
+    return route.fulfill({ json: { data: null, errors: [{
+      message: 'Unavailable', path: ['refTest', 'questions'], extensions: {},
+    }] } });
+  });
+  await transition(page, 'pagehide');
+  await transition(page, 'pageshow');
+  const retry = dialog.getByRole('alert').getByRole('button');
+  await retry.waitFor();
+  assert.ok(await invitations.isDisabled());
+  assert.ok(await results.isEnabled() && await results.isChecked());
+  assert.ok(await save.isDisabled());
+  restored = true;
+  await retry.click();
+  await save.click({ trial: true });
+  assert.ok(await invitations.isDisabled());
+  assert.ok(await results.isEnabled() && await results.isChecked());
+  assert.equal(state.writes, 0);
+  await save.click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(state.writes, 1);
+  assert.equal(state.lastInput.sendInvitationsAutomatically, undefined);
+  assert.equal(state.lastInput.sendResultsAutomatically, true);
+  assert.equal(state.lastInput.expectedRevision, '2');
+});

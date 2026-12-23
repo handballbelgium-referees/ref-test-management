@@ -67,9 +67,10 @@ export class RefTestDetailTab {
   protected readonly configurationAllowed = computed(() =>
     this.permissions.hasPermission(Permissions.RefTests.UpdateConfiguration) &&
     configurationAvailable(this._dataService.eligibility()));
+  protected readonly notificationAccess = computed(() => notificationFields(this._dataService.eligibility()));
   protected readonly notificationsAllowed = computed(() =>
     this.permissions.hasPermission(Permissions.RefTests.UpdateNotifications) &&
-    notificationFields(this._dataService.eligibility()).available);
+    this.notificationAccess().available);
 
   protected readonly regenerateTokenDialog = viewChild(RegenerateTokenDialog);
   protected readonly showRegenerateTokenDialog = signal(false);

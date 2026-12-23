@@ -54,6 +54,7 @@ export class UpdateNotificationSettingsDialog {
   readonly failed = input(false);
   readonly uncertain = input(false);
   readonly allowed = input.required<boolean>();
+  readonly fields = input.required<ReturnType<typeof notificationFields>>();
   protected readonly retry = output<void>();
   readonly loading = input.required<boolean>();
   readonly show = input.required<boolean>();
@@ -84,8 +85,10 @@ export class UpdateNotificationSettingsDialog {
       !this.refreshing() && !this.failed();
   });
 
-  protected readonly canEditInvitations = computed(() => notificationFields(this.settingsModel()).invitations);
-  protected readonly canEditResults = computed(() => notificationFields(this.settingsModel()).results);
+  protected readonly canEditInvitations = computed(() =>
+    this.fields().invitations && notificationFields(this.settingsModel()).invitations);
+  protected readonly canEditResults = computed(() =>
+    this.fields().results && notificationFields(this.settingsModel()).results);
 
   private merge(latest: RefTest, previous?: RefTest): boolean {
     const draft = previous ? this.settingsModel() : latest;
