@@ -1,7 +1,6 @@
 import { inject, Service, signal } from '@angular/core';
 import { Router, UrlTree } from '@angular/router';
-
-const organizerPath = /^\/(?:audit-logs|ref-tests(?:\/create|\/[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}(?:\/(?:details|questions))?)?)$/i;
+import { refTestRouteId } from '../../ref-tests/ref-test-route-id';
 
 /** One transient navigation only. Never persist a participant or privacy URL. */
 @Service()
@@ -14,13 +13,11 @@ export class RecoveryDestination {
 
   parse(url: string): UrlTree | null {
     const path = url.split(/[?#]/, 1)[0];
-    if (organizerPath.test(path)) return this.router.parseUrl(path);
-
-    // RefTest links from both the list and the audit log encode the eight-byte
-    // type prefix followed by a 16-byte GUID as unpadded URL-safe base64.
-    const node = /^\/ref-tests\/([A-Za-z0-9_-]{32})(?:\/(?:details|questions))?$/.exec(path)?.[1];
-    if (!node || !atob(node.replace(/-/g, '+').replace(/_/g, '/')).startsWith('RefTest:')) return null;
-    return this.router.parseUrl(path);
+    if (['/audit-logs', '/ref-tests', '/ref-tests/create'].includes(path)) return this.router.parseUrl(path);
+    const match = /^\/ref-tests\/([^/]+)(\/(?:details|questions))?$/.exec(path);
+    if (!match) return null;
+    const id = refTestRouteId(match[1]);
+    return id ? this.router.parseUrl('/ref-tests/' + id + (match[2] ?? '')) : null;
   }
 
   private readonly storageKey = 'organizer-return';
@@ -57,7 +54,7 @@ export class RecoveryDestination {
       if (!landing || !current || item.version !== 2 || typeof item.evidence !== 'string' ||
           !item.evidence || typeof item.path !== 'string') return;
       const path = this.parse(item.path)?.toString();
-      if (!path || path !== item.path || win.location.hash ||
+      if (!path || /[?#]/.test(item.path) || win.location.hash ||
           win.location.search !== '?organizerReturn=' + attempt) return;
       const target: 'list' | 'audit' | 'create' | 'questions' | 'details' = path === '/audit-logs' ? 'audit' : path === '/ref-tests' ? 'list' :
         path === '/ref-tests/create' ? 'create' : path.endsWith('/questions') ? 'questions' : 'details';

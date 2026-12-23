@@ -1,5 +1,7 @@
 import { HomeRecovery } from '../startup-recovery';
-import { Routes } from '@angular/router';
+import { inject } from '@angular/core';
+import { CanActivateFn, RedirectCommand, Router, Routes } from '@angular/router';
+import { refTestRouteId } from './ref-tests/ref-test-route-id';
 import { authGuard } from './auth/guards/auth-guard';
 import { permissionGuard } from './auth/guards/permission-guard';
 import { Permissions } from './auth/models/permissions';
@@ -10,6 +12,16 @@ import {
   refTestTakeGuard,
 } from './ref-test/guards/ref-test-token.guard';
 import { refTestGuard } from './ref-test/take/guards/can-deactivate-ref-test.guard';
+
+// Redirect before mounting the detail watch, including on a parameter-only route change.
+const canonicalRefTest: CanActivateFn = (route, state) => {
+  const router = inject(Router);
+  const id = refTestRouteId(route.paramMap.get('id'));
+  if (!id) return new RedirectCommand(router.parseUrl('/'), { replaceUrl: true });
+  const tab = route.firstChild?.routeConfig?.path === 'questions' ? 'questions' : 'details';
+  const canonical = '/ref-tests/' + id + '/' + tab;
+  return state.url === canonical || new RedirectCommand(router.parseUrl(canonical), { replaceUrl: true });
+};
 
 function protectedBy(permission: string) {
   return { data: { permission }, canActivate: [authGuard, permissionGuard(permission)] };
@@ -80,7 +92,8 @@ export const routes: Routes = [
       {
         path: 'ref-tests/:id',
         loadComponent: () => import('./ref-tests/detail/ref-test-detail').then((m) => m.RefTestDetail),
-        ...protectedBy(Permissions.RefTests.ViewDetail),
+        data: { permission: Permissions.RefTests.ViewDetail },
+        canActivate: [authGuard, permissionGuard(Permissions.RefTests.ViewDetail), canonicalRefTest],
         children: [
           {
             path: '',

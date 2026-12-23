@@ -324,7 +324,7 @@ public class AuthorizationSchemaTests
         return app;
     }
 
-    private static ServiceProvider BuildApiSchemaProvider()
+    internal static ServiceProvider BuildApiSchemaProvider()
     {
         var services = new ServiceCollection();
         services.AddLogging();

@@ -18,7 +18,7 @@ describe('temporary protected navigation', () => {
       recovery.resume();
       recovery.resume();
       expect(navigate).toHaveBeenCalledTimes(1);
-      expect(navigate.mock.calls[0][0].toString()).toBe(path);
+      expect(navigate.mock.calls[0][0].toString()).toBe(path.replace(id, 'UmVmVGVzdDoREdGkIiIzM0REVVVVVVVV'));
       expect(recovery.destination()).toBeNull();
     });
 
@@ -53,6 +53,12 @@ it('consumes only a fresh matching tab return and clears canceled or superseded 
     win.history.replaceState(null, '', newer);
     expect(recovery.takeReturn(win)).toMatchObject({ path: '/audit-logs', target: 'audit', evidence: 'fixture' });
     expect(recovery.takeReturn(win)).toBeUndefined();
+    const existing = recovery.prepareReturn(win, '/ref-tests', 'fixture');
+    const stored = JSON.parse(win.sessionStorage.getItem('organizer-return')!);
+    stored.path = '/ref-tests/00112233-4455-6677-8899-aabbccddeeff/questions';
+    win.sessionStorage.setItem('organizer-return', JSON.stringify(stored));
+    win.history.replaceState(null, '', existing);
+    expect(recovery.takeReturn(win)?.path).toBe('/ref-tests/UmVmVGVzdDozIhEAVUR3ZoiZqrvM3e7_/questions');
     const canceled = recovery.prepareReturn(win, '/ref-tests', 'fixture');
     win.history.replaceState(null, '', canceled);
     recovery.cancelReturn(win);

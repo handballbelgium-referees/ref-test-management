@@ -23,7 +23,7 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
   const state = {
     subject: organizer, grants: [list, detail, questions, 'ref-tests:send-invitations',
       'ref-tests:send-results', 'ref-tests:update-details', 'ref-tests:create', 'audit-logs:view'],
-    checks: 0, lists: 0, details: 0, writes: 0, status: 200, delivery,
+    checks: 0, lists: 0, details: 0, detailIds: [], writes: 0, status: 200, delivery,
   };
   if (publish || editing) state.grants.push('ref-tests:update-configuration', 'ref-tests:update-notifications');
   await page.addInitScript(publish => {
@@ -94,7 +94,10 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
     if (url.pathname === '/graphql') {
       const op = req.postDataJSON();
       if (op.query.startsWith('mutation')) state.writes++;
-      if (op.operationName === 'GetRefTestById') state.details++;
+      if (op.operationName === 'GetRefTestById') {
+        state.details++;
+        state.detailIds.push(op.variables.id);
+      }
       if (op.operationName === 'GetRefTests') {
         state.lists++;
         if (!state.grants.includes(list)) return route.fulfill({ status: 403 });
@@ -2682,10 +2685,12 @@ for (const retire of [true, false]) {
   });
 }
 
-for (const order of ['original', 'copy', 'simultaneous']) {
+const legacyId = 'fbfbfbfb-fbfb-fbfb-fbfb-fbfbfbfbfbfb';
+for (const order of ['original', 'copy', 'simultaneous', 'legacy simultaneous']) {
   test('T85 one return across windows ' + order, { timeout: 45000 }, async t => {
     const path = '/ref-tests/' + id + '/questions';
-    const original = await pendingReturn(t, path);
+    const simultaneous = order.endsWith('simultaneous');
+    const original = await pendingReturn(t, order.startsWith('legacy') ? path.replace(id, legacyId) : path);
     const copy = await open(t);
     const stored = await original.page.evaluate(() => sessionStorage.getItem('organizer-return'));
     assert.ok(stored);
@@ -2710,12 +2715,108 @@ for (const order of ['original', 'copy', 'simultaneous']) {
       await page.waitForLoadState('networkidle');
     };
     const tabs = order === 'copy' ? [copy, original] : [original, copy];
-    if (order === 'simultaneous') await Promise.all(tabs.map(settle));
+    if (simultaneous) await Promise.all(tabs.map(settle));
     else for (const tab of tabs) await settle(tab);
     const paths = tabs.map(tab => new URL(tab.page.url()).pathname);
-    assert.deepEqual(order === 'simultaneous' ? paths.sort().reverse() : paths, [path, '/']);
+    assert.deepEqual(simultaneous ? paths.sort().reverse() : paths, [path, '/']);
     assert.equal(original.state.details + copy.state.details, before + 1);
     assert.equal(original.state.writes + copy.state.writes, 0);
     assert.equal(claims.size, 1);
   });
 }
+
+for (const form of ['legacy', 'current']) {
+  for (const tab of ['', '/details', '/questions']) {
+    test('T86 one canonical read ' + form + (tab || '/default'), async t => {
+      const { page, state } = await open(t, '/ref-tests/' + (form === 'legacy' ? legacyId : id) + tab);
+      assert.deepEqual(state.detailIds, [id]);
+      assert.equal(new URL(page.url()).pathname, '/ref-tests/' + id + (tab || '/details'));
+      await page.locator('app-ref-test-detail').getByText('Synthetic Record', { exact: false }).first().waitFor();
+      assert.equal(state.writes, 0);
+    });
+  }
+}
+
+test('T86 invalid node types and malformed IDs never start detail reads', async t => {
+  const { page, state } = await open(t);
+  for (const invalid of ['invalid', 'a'.repeat(32), id.slice(1), id + '=']) {
+    await page.goto('https://fixture.invalid/ref-tests/' + invalid + '/questions');
+    await page.locator('app-home a[href="/ref-tests/create"]').waitFor();
+    assert.equal(state.details, 0);
+  }
+  assert.equal(state.writes, 0);
+});
+
+test('T86 replaces the legacy entry and restores the canonical tab only once', async t => {
+  const path = '/ref-tests/' + id + '/questions';
+  const { page, state, landing } = await pendingReturn(t, '/ref-tests/' + legacyId + '/questions');
+  const before = state.detailIds.length;
+  assert.deepEqual(state.detailIds, [id]);
+  const target = new URL(landing, page.url()).href;
+  await page.goto(target);
+  await page.waitForURL('**' + path);
+  await page.locator('app-ref-test-detail').getByText('Synthetic Record', { exact: false }).first().waitFor();
+  assert.deepEqual(state.detailIds.slice(before), [id]);
+  await page.goto(target);
+  await page.locator('app-home a[href="/ref-tests/create"]').waitFor();
+  assert.equal(state.details, before + 1);
+  assert.equal(state.writes, 0);
+});
+
+test('T86 Back and Forward cross one normalized history entry', async t => {
+  const { page, state } = await open(t);
+  await page.goto('https://fixture.invalid/ref-tests/' + legacyId + '/details?discard=1#discard');
+  const canonical = 'https://fixture.invalid/ref-tests/' + id + '/details';
+  await page.waitForURL(canonical);
+  await page.locator('app-details-card').waitFor();
+  await page.goBack();
+  await page.waitForURL('**/ref-tests');
+  await page.goForward();
+  await page.waitForURL(canonical);
+  await page.locator('app-details-card').waitFor();
+  assert.deepEqual(state.detailIds, [id, id]);
+  assert.equal(state.writes, 0);
+});
+
+test('T86 legacy navigation shares pending and retired state with the application link', async t => {
+  const { page, state, dialog, save, opener } = await openEditor(t, true);
+  await dialog.locator('#maxTimeInMinutes').fill('40');
+  const held = Promise.withResolvers();
+  t.after(() => held.resolve());
+  let writes = 0;
+  await page.route('**/graphql', async route => {
+    if (route.request().postDataJSON().operationName === 'UpdateRefTestConfiguration') {
+      writes++;
+      await held.promise;
+    }
+    return route.fallback();
+  });
+  const legacy = () => page.evaluate(path => {
+    history.pushState({}, '', path);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, '/ref-tests/' + legacyId + '/details');
+
+  await Promise.all([page.waitForRequest(r => r.postData()?.includes('mutation')), save.click()]);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  await page.locator('app-ref-test-detail button').first().click();
+  await page.waitForURL('**/ref-tests');
+  await legacy();
+  await page.waitForURL('**/ref-tests/' + id + '/details');
+  await opener.click();
+  await dialog.locator('#maxTimeInMinutes').fill('41');
+  assert.ok(await save.isDisabled());
+  await save.dispatchEvent('click');
+  state.redacted = true;
+  await transition(page, 'pagehide');
+  await transition(page, 'pageshow');
+  await page.waitForURL('**/ref-tests');
+  held.resolve();
+  await page.waitForLoadState('networkidle');
+  await legacy();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await dialog.count(), 0);
+  assert.doesNotMatch(await page.locator('body').ariaSnapshot(), /Synthetic Record/);
+  assert.ok(state.detailIds.every(value => value === id));
+  assert.equal(writes, 1);
+});
