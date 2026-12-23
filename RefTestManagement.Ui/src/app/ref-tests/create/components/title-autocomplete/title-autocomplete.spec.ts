@@ -89,7 +89,7 @@ describe('TitleAutocomplete', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
-  it.each(['change', 'clear', 'select', 'destroy', 'complete', 'retry', 'page', 'exact'])(
+  it.each(['change', 'clear', 'select', 'destroy', 'complete', 'retry', 'page', 'exact', 'blur'])(
     'handles suspended title work on %s', async mode => {
       vi.useFakeTimers();
       try {
@@ -105,7 +105,7 @@ describe('TitleAutocomplete', () => {
         const page = new Promise<void>((_, reject) => { rejectPage = reject; });
         enter('Training');
         await vi.advanceTimersByTimeAsync(300);
-        if (['complete', 'page', 'exact'].includes(mode)) {
+        if (['complete', 'page', 'exact', 'blur'].includes(mode)) {
           results[0].next(response);
           fixture.detectChanges();
         }
@@ -115,6 +115,10 @@ describe('TitleAutocomplete', () => {
           expect(fetchMore).toHaveBeenCalledOnce();
         }
         if (mode === 'exact') component['onManualEntry']();
+        if (mode === 'blur') {
+          component['onBlur']();
+          await vi.advanceTimersByTimeAsync(450);
+        }
         suspension.next(true);
         if (mode === 'change') enter('New');
         if (mode === 'clear') component['onClear']();
@@ -125,12 +129,12 @@ describe('TitleAutocomplete', () => {
         suspension.next(false);
         suspension.next(false);
         await vi.advanceTimersByTimeAsync(500);
-        if (mode === 'exact') {
+        if (mode === 'exact' || mode === 'blur') {
           expect(fetch).toHaveBeenCalledTimes(2);
           exactResults[0].next(response);
           expect(component['selectedTitle']()).toBeNull();
           exactResults[1].next({ loading: false, data: { refTestTitles: { edges: [], totalCount: 0, pageInfo: { hasNextPage: false } } } });
-          expect(component['selectedTitle']()?.name).toBe('Training');
+          expect(component['selectedTitle']()?.name).toBe(mode === 'blur' ? undefined : 'Training');
         }
         if (['change', 'page', 'retry'].includes(mode)) {
           expect(watch).toHaveBeenCalledTimes(2);
@@ -409,7 +413,7 @@ describe('TitleAutocomplete', () => {
     expect(input.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('selects the active listbox option on Tab without preventing focus movement', async () => {
+  it.each([false, true])('Tab requires deliberate option navigation (%s)', async navigated => {
     const fixture: ComponentFixture<TitleAutocomplete> = TestBed.createComponent(TitleAutocomplete);
     fixture.detectChanges();
     const selected: Array<{ id?: string; name: string }> = [];
@@ -432,13 +436,14 @@ describe('TitleAutocomplete', () => {
     fixture.detectChanges();
 
     const input = fixture.nativeElement.querySelector('input') as HTMLInputElement;
+    if (navigated) input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
     input.dispatchEvent(tab);
     fixture.detectChanges();
 
     expect(tab.defaultPrevented).toBe(false);
-    expect(selected).toEqual([{ id: 'title-1', name: 'Training A' }]);
-    expect(input.getAttribute('aria-expanded')).toBe('false');
+    expect(selected).toEqual(navigated ? [{ id: 'title-1', name: 'Training A' }] : []);
+    if (navigated) expect(input.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('allows Tab focus movement when selecting an exact match from a closed dropdown', async () => {
@@ -587,6 +592,8 @@ describe('TitleAutocomplete', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
+    expect(selected).toEqual([]);
+    component.onManualEntry();
     await vi.waitFor(() => expect(selected).toEqual([{ name: 'New title' }]));
 
     component.onSearchInput({ target: { value: 'Existing title' } } as unknown as Event);
@@ -763,6 +770,8 @@ describe('TitleAutocomplete', () => {
     await fixture.whenStable();
     fixture.detectChanges();
 
+    expect(selected).toEqual([]);
+    component.onManualEntry();
     expect(selected).toEqual([{ name: 'Delayed title' }]);
   });
 

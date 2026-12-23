@@ -61,7 +61,7 @@ export class TitleAutocomplete {
   protected readonly suggestions = signal<ITitle[]>([]);
   private readonly _pendingBlur = signal(false);
   private blurTimer?: ReturnType<typeof setTimeout>;
-  private readonly _verifiedNoExactMatch = signal<string | null>(null);
+  protected readonly _verifiedNoExactMatch = signal<string | null>(null);
   private _exactTitleLookupInProgress = false;
   private _exactTitleLookupId = 0;
   private _exactTitleLookupErrorTerm: string | null = null;
@@ -70,6 +70,8 @@ export class TitleAutocomplete {
   protected readonly searchSucceeded = signal(false);
   protected readonly showDropdown = signal(false);
   protected readonly highlightedIndex = signal(-1);
+  // A default visual highlight is not a keyboard selection.
+  private navigated = false;
   protected readonly selectedTitle = signal<{ id?: string; name: string } | null>(null);
   private readonly isFocused = signal(false);
   protected readonly hasNextPage = signal(false);
@@ -84,6 +86,7 @@ export class TitleAutocomplete {
   // Retain freshness through debounce, refocus and errors until a complete first page arrives.
   private freshTerm: string | null = null;
   private resumeExact = false;
+  private commitAfterLookup = false;
 
   private readonly _searchResult = toSignal(
     this._searchSubject.pipe(
@@ -204,7 +207,7 @@ export class TitleAutocomplete {
       }
     } else if (this.resumeExact) {
       this.resumeExact = false;
-      this.verifyExactTitleDoesNotExist(term);
+      this.verifyExactTitleDoesNotExist(term, this.commitAfterLookup);
     } else if (this.pendingSearch) {
       this.search(true);
     }
@@ -270,7 +273,8 @@ export class TitleAutocomplete {
           (result.titles.length > 0 || result.isSearching || currentTerm.length > 0),
       );
 
-      // Auto-select first suggestion when results arrive
+      if (!paging) this.navigated = false;
+      // Preserve the Enter default. Tab only accepts an intentional choice or exact text.
       if (result.titles.length > 0 && !paging) {
         this.highlightedIndex.set(0);
       }
@@ -319,7 +323,7 @@ export class TitleAutocomplete {
     }
     this.isFocused.set(true);
     const term = this.searchTerm().trim();
-    if (this.paused || this.pendingSearch || this._exactTitleLookupInProgress) return;
+    if (this.selectedTitle() || this.paused || this.pendingSearch || this._exactTitleLookupInProgress) return;
     if (this.freshTerm === term || this._exactTitleLookupErrorTerm === term) {
       this.showDropdown.set(true);
       return;
@@ -340,17 +344,16 @@ export class TitleAutocomplete {
     const suggestions = this.suggestions();
 
     if (event.key === 'Tab') {
-      if (this.showDropdown() && suggestions.length > 0) {
+      if (this.searching() || this.searchError() || this.pendingSearch) return;
+      if (this.navigated && this.showDropdown() && suggestions.length > 0) {
         const index = this.highlightedIndex();
         if (index >= 0 && index < suggestions.length) {
           this.onSelectTitle(suggestions[index]);
-        } else {
-          this.onSelectTitle(suggestions[0]);
         }
         return;
       }
 
-      // Dropdown not open — check for exact match in already-loaded suggestions
+      // Never replace an existing choice or select the first row for blank text.
       const term = this.searchTerm().trim();
       if (term.length > 0 && !this.selectedTitle()) {
         const match = suggestions.find((s) => s.value.toLowerCase() === term.toLowerCase());
@@ -377,12 +380,14 @@ export class TitleAutocomplete {
 
     switch (event.key) {
       case 'ArrowDown':
+        this.navigated = true;
         event.preventDefault();
         this.highlightedIndex.update((current) =>
           current < suggestions.length - 1 ? current + 1 : 0,
         );
         break;
       case 'ArrowUp':
+        this.navigated = true;
         event.preventDefault();
         this.highlightedIndex.update((current) =>
           current > 0 ? current - 1 : suggestions.length - 1,
@@ -412,6 +417,7 @@ export class TitleAutocomplete {
     this._verifiedNoExactMatch.set(null);
     this.cancelExactTitleLookup();
     this.cancelSearch();
+    this.suggestions.set([]);
     this.selectedTitle.set(selected);
     this.searchTerm.set(title.value);
     this.selectTitle.emit(selected);
@@ -419,6 +425,7 @@ export class TitleAutocomplete {
   }
 
   protected onManualEntry(): void {
+    if (this.selectedTitle()) return;
     const term = this.searchTerm().trim();
     const matchingSuggestion = this.suggestions().find(
       (suggestion) => suggestion.value.toLowerCase() === term.toLowerCase(),
@@ -446,6 +453,7 @@ export class TitleAutocomplete {
     this._verifiedNoExactMatch.set(null);
     const selected = { name: term };
     this.cancelSearch();
+    this.suggestions.set([]);
     this.selectedTitle.set(selected);
     this.selectTitle.emit(selected);
     this.closeDropdown();
@@ -474,6 +482,7 @@ export class TitleAutocomplete {
   }
 
   protected closeDropdown(): void {
+    this.navigated = false;
     this.showDropdown.set(false);
     this.searching.set(false);
     this.highlightedIndex.set(-1);
@@ -543,12 +552,17 @@ export class TitleAutocomplete {
     );
     if (matchingSuggestion) {
       this.onSelectTitle(matchingSuggestion);
+    } else if (this._verifiedNoExactMatch() === term) {
+      this._pendingBlur.set(false);
+      this.closeDropdown();
     } else {
-      this.onManualEntry();
+      // Blur can resolve an existing ID, but must never commit a new name.
+      this.verifyExactTitleDoesNotExist(term, false);
     }
   }
 
-  private verifyExactTitleDoesNotExist(term: string): void {
+  private verifyExactTitleDoesNotExist(term: string, commit = true): void {
+    this.commitAfterLookup = commit;
     const lookupId = ++this._exactTitleLookupId;
     this._exactTitleLookupInProgress = true;
     this.searching.set(true);
@@ -602,7 +616,11 @@ export class TitleAutocomplete {
             return;
           }
           this._verifiedNoExactMatch.set(term);
-          this.onManualEntry();
+          if (commit) this.onManualEntry();
+          else {
+            this._pendingBlur.set(false);
+            this.closeDropdown();
+          }
         },
         error: () => {
           if (lookupId === this._exactTitleLookupId && this.searchTerm().trim() === term) {

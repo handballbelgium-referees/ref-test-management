@@ -11,6 +11,7 @@
 
   <div class="relative">
     <input
+      #titleField
       id="title-autocomplete-input"
       type="text"
       [value]="searchTerm()"
@@ -51,7 +52,7 @@
     @if (selectedTitle()) {
     <button
       type="button"
-      (click)="onClear()"
+      (click)="onClear(); titleField.focus()"
       title="{{ 'ref_tests.create.form.title.clear' | translate }}"
       [attr.aria-label]="'ref_tests.create.form.title.clear' | translate"
       class="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 focus-visible:outline-2 focus-visible:outline-primary-600 focus-visible:outline-offset-2"
@@ -182,7 +183,14 @@
     </div>
     }
   </div>
-  } @if (selectedTitle()) {
+  }
+  @if (_verifiedNoExactMatch() && !selectedTitle()) {
+    <button type="button" class="mt-2 text-sm text-primary-700 underline"
+      (click)="onManualEntry(); titleField.focus()">
+      {{ 'ref_tests.create.form.title.new_title' | translate }} — {{ searchTerm() }}
+    </button>
+  }
+  @if (selectedTitle()) {
   <div class="mt-2 text-sm text-neutral-600">
     @if (selectedTitle()!.id) {
     <span class="inline-flex items-center gap-1 text-primary-700">

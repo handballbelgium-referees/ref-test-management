@@ -1495,3 +1495,67 @@ test('late partial list data cannot overwrite healthy participant detail', async
   assert.equal(await field.inputValue(), 'Draft');
   assert.equal(state.writes, 0);
 });
+
+for (const creating of [true, false]) {
+  for (const action of ['refocus', 'erase', 'save']) {
+    test('preserve chosen title on Tab: ' + action + (creating ? ' creation' : ' configuration'), async t => {
+      const { page, state } = creating ? await open(t, '/ref-tests/create', 'en', { editing: true })
+        : await openEditor(t, true);
+      const field = page.locator('#title-autocomplete-input');
+      const save = creating ? page.locator('app-create-ref-tests button[type=submit]')
+        : page.getByRole('dialog').locator('button').last();
+      if (creating) {
+        await page.locator('app-cookie-banner button').first().click();
+        const fields = page.locator('app-ref-test-user-list-item input');
+        for (const [i, value] of ['Test', 'User', 'test@example.invalid'].entries()) await fields.nth(i).fill(value);
+      }
+      await page.route('**/graphql', route => {
+        const op = route.request().postDataJSON();
+        if (op.operationName !== 'GetRefTestTitles') return route.fallback();
+        const term = op.variables.where?.value?.contains ?? '';
+        const edges = ['Test A', 'Test B'].filter(key => key.includes(term)).map(key => ({
+          __typename: 'RefTestTitlesEdge', cursor: key,
+          node: { __typename: 'RefTestTitle', id: key, value: key },
+        }));
+        return route.fulfill({ json: { data: { refTestTitles: {
+          __typename: 'RefTestTitlesConnection', edges, totalCount: edges.length,
+          pageInfo: { __typename: 'PageInfo', hasNextPage: false, endCursor: null },
+        } } } });
+      });
+      const options = page.locator('#title-autocomplete-options [role=option]');
+      await field.fill('Test');
+      await options.nth(1).click();
+      await page.waitForFunction(() => document.getElementById('title-autocomplete-input')?.value === 'Test B');
+      await page.waitForTimeout(600);
+      if (action !== 'save') {
+        await field.blur();
+        await field.focus();
+        if (action === 'erase') {
+          await field.press('ControlOrMeta+a');
+          await field.press('Backspace');
+          await options.nth(1).waitFor();
+        }
+        await page.keyboard.press('Tab');
+        await page.waitForTimeout(450);
+      }
+      assert.equal(state.writes, 0);
+      if (action === 'erase') {
+        assert.equal(await field.inputValue(), '');
+        assert.ok(await save.isDisabled());
+        if (creating) await page.locator('app-create-ref-tests form').dispatchEvent('submit');
+        else await save.dispatchEvent('click');
+        await page.waitForTimeout(100);
+        assert.equal(state.writes, 0);
+      } else {
+        assert.equal(await field.inputValue(), 'Test B');
+        await field.press('Enter');
+        await page.waitForTimeout(400);
+        assert.equal(state.writes, 0);
+        await save.click();
+        await page.waitForLoadState('networkidle');
+        assert.deepEqual(state.lastInput.title, { id: 'Test B' });
+        assert.equal(state.writes, 1);
+      }
+    });
+  }
+}
