@@ -5,7 +5,10 @@ import { RecoveryDestination } from './recovery-destination';
 
 describe('temporary protected navigation', () => {
   const id = 'a4d11111-2222-3333-4444-555555555555';
-  it.each(['/ref-tests', '/ref-tests/create', '/audit-logs', '/ref-tests/' + id,
+  // Same synthetic record as RefTestAndAuditLinksUseTheSameUrlSafeNodeId.
+  const node = 'UmVmVGVzdDr7-_v7-_v7-_v7-_v7-_v7';
+  it.each(['/ref-tests/' + node, '/ref-tests/' + node + '/details', '/ref-tests/' + node + '/questions',
+    '/ref-tests', '/ref-tests/create', '/audit-logs', '/ref-tests/' + id,
     '/ref-tests/' + id + '/questions', '/ref-tests/' + id + '/details'])(
     'keeps only the internal path and consumes %s once', path => {
       TestBed.configureTestingModule({ providers: [provideRouter([])] });
@@ -19,7 +22,10 @@ describe('temporary protected navigation', () => {
       expect(recovery.destination()).toBeNull();
     });
 
-  it.each(['//other.invalid', 'https://other.invalid/', '/ref-tests/%2f', '/ref-tests/invalid',
+  it.each(['/ref-tests/' + node.toLowerCase(), '/ref-tests/' + node + '=',
+    '/ref-tests/' + node.slice(1), '/ref-tests/' + node + '/other', '/ref-tests/' + 'a'.repeat(32),
+    '/ref-tests/' + node.replace('-', '+'), '/ref-tests/' + node.replace('_', '/'),
+    '//other.invalid', 'https://other.invalid/', '/ref-tests/%2f', '/ref-tests/invalid',
     '/privacy/withdrawal-confirmation', '/ref-test/take', '/ref-tests;key=discard', '/ref-tests(aux:out)'])(
     'drops %s', path => {
       const recovery = TestBed.inject(RecoveryDestination);

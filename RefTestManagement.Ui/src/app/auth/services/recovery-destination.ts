@@ -14,7 +14,13 @@ export class RecoveryDestination {
 
   parse(url: string): UrlTree | null {
     const path = url.split(/[?#]/, 1)[0];
-    return organizerPath.test(path) ? this.router.parseUrl(path) : null;
+    if (organizerPath.test(path)) return this.router.parseUrl(path);
+
+    // RefTest links from both the list and the audit log encode the eight-byte
+    // type prefix followed by a 16-byte GUID as unpadded URL-safe base64.
+    const node = /^\/ref-tests\/([A-Za-z0-9_-]{32})(?:\/(?:details|questions))?$/.exec(path)?.[1];
+    if (!node || !atob(node.replace(/-/g, '+').replace(/_/g, '/')).startsWith('RefTest:')) return null;
+    return this.router.parseUrl(path);
   }
 
   remember(url: string): void {

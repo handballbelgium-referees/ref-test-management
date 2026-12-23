@@ -13,7 +13,7 @@ after(() => browser?.close());
 const list = 'ref-tests:view-list';
 const detail = 'ref-tests:view-detail';
 const questions = 'ref-tests:view-detail-questions';
-const id = 'deadbeef-0000-0000-0000-000000000001';
+const id = Buffer.concat([Buffer.from('RefTest:'), Buffer.alloc(16, 251)]).toString('base64url');
 
 async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasTouch = false, completed = false, holdFirst = false, publish = false, editing = false } = {}) {
   const page = await browser.newPage({ locale, hasTouch, serviceWorkers: 'block' });
@@ -130,7 +130,14 @@ async function open(t, path = '/ref-tests', locale = 'en', { delivery = {}, hasT
       const empty = { __typename: 'RefTestsConnection', edges: [], totalCount: 0, pageInfo: { __typename: 'PageInfo', hasNextPage: false, endCursor: null } };
       return route.fulfill({ json: { data: {
         enabledLanguages: ['en', 'fr', 'nl', 'de'], scoreConfiguration: { passingPercentage: 70 },
-        resultsEmailDelayMinutes: 30, refTestTitles: empty, refTest: node, auditLogs: empty,
+        resultsEmailDelayMinutes: 30, refTestTitles: empty, refTest: node,
+        auditLogs: state.audit ? { ...empty, __typename: 'AuditLogsConnection', totalCount: 1, edges: [{
+          __typename: 'AuditLogsEdge', cursor: '1', node: {
+            __typename: 'AuditLog', seqId: 1, id: '1', streamId: 'fbfbfbfb-fbfb-fbfb-fbfb-fbfbfbfbfbfb',
+            version: 1, data: '{}', type: 'RefTestCreated', timestamp: '2026-01-01T10:00:00Z',
+            actorName: 'System', actorEmail: '', headers: '{}', nodeId: id,
+          },
+        }] } : empty,
         refTests: { ...empty, totalCount: 1, edges: [{ __typename: 'RefTestsEdge', cursor: 'one', node }] },
       } } });
     }
@@ -1840,5 +1847,44 @@ for (const mode of ['equal', 'ascii', 'accent', 'ambiguous', 'different', 'stale
       assert.ok(await save.isDisabled());
       assert.equal(await title.inputValue(), mode === 'stale' ? 'Replacement' : proposed);
     }
+  });
+}
+
+for (const tab of ['details', 'questions']) {
+  test('retry restores the application-generated record link for ' + tab, async t => {
+    const path = '/ref-tests/' + id + '/' + tab;
+    const { page, state } = await open(t, path);
+    for (let cycle = 0; cycle < 2; cycle++) {
+      await interrupt(page, state, 503);
+      state.status = 200;
+      const before = state.checks;
+      await page.locator('main [role=alert] button').first().click();
+      await page.waitForURL('**' + path);
+      await page.waitForLoadState('networkidle');
+      assert.equal(state.checks, before + 1);
+      assert.equal(new URL(page.url()).pathname, path);
+      assert.equal(state.writes, 0);
+    }
+  });
+}
+
+for (const audit of [false, true]) {
+  test('retry restores the record opened via ' + (audit ? 'audit' : 'list'), async t => {
+    const { page, state } = await open(t, '/ref-tests');
+    await page.locator('app-cookie-banner button').first().click();
+    if (audit) {
+      state.audit = true;
+      await page.goto(new URL('/audit-logs', page.url()).href);
+      await page.locator('a[href="/ref-tests/' + id + '"]:visible').first().click();
+    } else {
+      await page.locator('tr[app-ref-test-table-row]:visible').first().click();
+    }
+    const path = '/ref-tests/' + id + '/details';
+    await page.waitForURL('**' + path);
+    await interrupt(page, state, 503);
+    state.status = 200;
+    await page.locator('main [role=alert] button').first().click();
+    await page.waitForURL('**' + path);
+    assert.equal(state.writes, 0);
   });
 }

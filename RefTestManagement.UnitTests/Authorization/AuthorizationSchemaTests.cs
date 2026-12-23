@@ -178,6 +178,21 @@ public class AuthorizationSchemaTests
     }
 
     [Fact]
+    public async Task RefTestAndAuditLinksUseTheSameUrlSafeNodeId()
+    {
+        var questions = DispatchProxy.Create<IIhfRulesQuestionsService, QuestionAuthorizationQuestionsService>();
+        await using var app = await BuildQuestionAuthorizationTestServer(questions);
+        using var client = app.GetTestClient();
+        using var response = await ExecuteGraphQlAsync(client, "query { refTest { id } audit { nodeId } }",
+            TestContext.Current.CancellationToken, Permissions.RefTests.ViewDetail, Permissions.RefTests.ViewList);
+        Assert.Empty(GraphQlErrors(response));
+        var data = response.RootElement.GetProperty("data");
+        var id = data.GetProperty("refTest").GetProperty("id").GetString();
+        Assert.Equal("UmVmVGVzdDr7-_v7-_v7-_v7-_v7-_v7", id);
+        Assert.Equal(id, data.GetProperty("audit").GetProperty("nodeId").GetString());
+    }
+
+    [Fact]
     public async Task RefTestQuestionIdentifiersRequireQuestionPermissionButResultIdsRemainAvailable()
     {
         var questionsService =
@@ -279,6 +294,7 @@ public class AuthorizationSchemaTests
             .AddApplicationService<ILogger<UnhandledExceptionLoggingErrorFilter>>()
             .AddErrorFilter<UnhandledExceptionLoggingErrorFilter>()
             .AddType<RefTestType>()
+            .AddType<AuditLogType>()
             .AddType<QuestionType>()
             .AddType<AnswerType>()
             .AddDefaultNodeIdSerializer(useUrlSafeBase64: true)
@@ -369,10 +385,19 @@ public class AuthorizationSchemaTests
 
     public sealed class QuestionAuthorizationSchemaQuery
     {
+        private static readonly Guid RecordId = new(Enumerable.Repeat((byte)251, 16).ToArray());
+
+        public AuditLogDto Audit => new()
+        {
+            StreamId = RecordId.ToString(),
+            Headers = """{"entityType":"RefTest"}""",
+            RefTestExists = true,
+        };
+
         public RefTestDto RefTest => new()
         {
             Version = 9007199254740993,
-            Id = Guid.Empty,
+            Id = RecordId,
             FirstName = "Test",
             LastName = "User",
             FullName = "Test User",
