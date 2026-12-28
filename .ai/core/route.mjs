@@ -94,6 +94,52 @@ export function validate(p, catalog = read("packs")) {
       (id === "*" || Object.hasOwn(routes, id)) && strings(c),
       "Invalid checks for " + id,
     );
+  const modelID = (id) =>
+    typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9.:_/-]*$/.test(id);
+  const isoDate = (date) =>
+    typeof date === "string" &&
+    /^\d{4}-\d\d-\d\d$/.test(date) &&
+    Number.isFinite(Date.parse(date)) &&
+    new Date(date).toISOString().startsWith(date);
+  valid(Array.isArray(p.catalog ?? []), "Invalid host catalog");
+  valid(
+    p.usePublishedModels === undefined ||
+      typeof p.usePublishedModels === "boolean",
+    "Invalid public model policy",
+  );
+  const selections = new Set();
+  for (const entry of p.catalog ?? []) {
+    const key = JSON.stringify([
+      entry.host,
+      entry.surface,
+      entry.tier,
+      entry.preferFor,
+    ]);
+    valid(
+      Object.keys(entry).every((k) =>
+        [
+          "host",
+          "surface",
+          "id",
+          "observed",
+          "tier",
+          "capabilities",
+          "preferFor",
+        ].includes(k),
+      ) &&
+        hosts.includes(entry.host) &&
+        strings([entry.surface]) &&
+        tier(entry.tier) &&
+        modelID(entry.id) &&
+        strings(entry.capabilities) &&
+        (entry.preferFor === undefined ||
+          entry.capabilities.includes(entry.preferFor)) &&
+        isoDate(entry.observed) &&
+        !selections.has(key),
+      "Invalid or duplicate catalog selection",
+    );
+    selections.add(key);
+  }
   valid(Array.isArray(p.models), "Expected models array");
   for (const m of p.models) {
     valid(
@@ -101,7 +147,7 @@ export function validate(p, catalog = read("packs")) {
         hosts.includes(m.host) &&
         strings([m.id, m.surface]) &&
         (m.role === undefined || Object.hasOwn(roles, m.role)) &&
-        /^[A-Za-z0-9][A-Za-z0-9.:_/-]*$/.test(m.id) &&
+        modelID(m.id) &&
         tier(m.tier) &&
         strings(m.capabilities) &&
         Object.hasOwn(routes, m.task),
@@ -113,12 +159,7 @@ export function validate(p, catalog = read("packs")) {
         m.scores.every((n) => Number.isFinite(n) && n >= 0 && n <= 100),
       "Invalid model scores",
     );
-    valid(
-      /^\d{4}-\d\d-\d\d$/.test(m.verified) &&
-        Number.isFinite(Date.parse(m.verified)) &&
-        new Date(m.verified).toISOString().startsWith(m.verified),
-      "Invalid verification date",
-    );
+    valid(isoDate(m.verified), "Invalid verification date");
   }
   const contracts = {};
   for (const [id, mission] of Object.entries(roles)) {
@@ -195,21 +236,35 @@ export function route(
         : "R1";
   const score = (m) =>
     m.scores.reduce((s, n, i) => s + n * [40, 25, 15, 10, 10][i], 0) / 100;
-  // A role-specific exercise is stronger evidence than a generic task exercise.
+  const current = (date) =>
+    Date.parse(date) <= now && now - Date.parse(date) < 30 * 86400000;
+  const matches = (m) => m.host === host && m.surface === surface;
+  const capable = (m) => capabilities.every((c) => m.capabilities.includes(c));
+  // Check recency before capability and score so a newer exclusion wins.
+  const published = read("catalog");
+  const guide = published.providers[host];
   const choose = (role, task, floor) => {
-    const candidates = p.models
-      .filter(
-        (m) =>
-          m.available !== false &&
-          m.host === host &&
-          m.surface === surface &&
-          m.task === task &&
-          (m.role === undefined || m.role === role) &&
-          m.tier >= floor &&
-          capabilities.every((c) => m.capabilities.includes(c)) &&
-          Date.parse(m.verified) <= now &&
-          now - Date.parse(m.verified) < 30 * 86400000,
+    const byId = new Map();
+    for (const m of p.models) {
+      if (
+        !matches(m) ||
+        !current(m.verified) ||
+        m.task !== task ||
+        (m.role !== undefined && m.role !== role)
       )
+        continue;
+      const previous = byId.get(m.id);
+      if (
+        !previous ||
+        m.verified > previous.verified ||
+        (m.verified === previous.verified &&
+          (m.available === false ||
+            (previous.available !== false && m.role === role)))
+      )
+        byId.set(m.id, m);
+    }
+    const candidates = [...byId.values()]
+      .filter((m) => m.available !== false && m.tier >= floor && capable(m))
       .sort(
         (a, b) =>
           score(b) - score(a) ||
@@ -217,7 +272,45 @@ export function route(
           b.tier - a.tier ||
           a.id.localeCompare(b.id),
       );
-    return candidates[0];
+    if (candidates.length) return { ...candidates[0], source: "benchmark" };
+    // A project observation blocks public fallback even when stale or missing a capability.
+    const hostEntries = (p.catalog ?? []).filter(matches);
+    if (hostEntries.length) {
+      const eligible = hostEntries.filter(
+        (m) =>
+          m.tier === floor &&
+          current(m.observed) &&
+          capable(m) &&
+          !byId.has(m.id),
+      );
+      const preferred =
+        eligible.find(
+          (m) => m.preferFor && capabilities.includes(m.preferFor),
+        ) ?? eligible.find((m) => !m.preferFor);
+      if (preferred) return { ...preferred, source: "catalog" };
+      return;
+    }
+    if (
+      p.usePublishedModels &&
+      guide?.surfaces.includes(surface) &&
+      current(published.checked) &&
+      !capabilities.length
+    ) {
+      const specialist = guide.specialists?.find(
+        (m) =>
+          m.surfaces.includes(surface) &&
+          m.tier === floor &&
+          (m.tasks.includes(task) || m.roles.includes(role)),
+      );
+      const id = specialist?.id ?? guide.byTier[floor - 1];
+      if (!byId.has(id))
+        return {
+          id,
+          source: "documentation",
+          reference: guide.reference,
+          checked: published.checked,
+        };
+    }
   };
   const assignments = [owner, ...consulted, ...reviewers].map((role) => {
     const duty =
@@ -241,7 +334,12 @@ export function route(
       task,
       access: duty === "owner" ? contracts[role].access : "read-only",
       model: model?.id ?? null,
-      score: model ? score(model) : null,
+      source: model?.source ?? "manual",
+      ...(model?.source === "documentation"
+        ? { reference: model.reference, checked: model.checked }
+        : {}),
+      observed: model?.source === "catalog" ? model.observed : null,
+      score: model?.scores ? score(model) : null,
       verified: model?.verified ?? null,
     };
   });
@@ -265,9 +363,16 @@ export function route(
     surface,
     capabilities,
     model: best,
-    selection: best
-      ? "Reconfirm availability before launch"
-      : "Manual selection required",
+    source: assignments[0].source,
+    requiresHostCheck: true,
+    selection:
+      assignments[0].source === "documentation"
+        ? "Public recommendation only. Verify model ID, plan, organization policy and credits in the picker"
+        : assignments[0].source === "catalog"
+          ? "Catalog recommendation only. Confirm availability and quality before manual launch"
+          : best
+            ? "Reconfirm availability before launch"
+            : "Manual selection required",
     checks: [...new Set(["*", ...tags].flatMap((t) => p.checks[t] ?? []))],
     invariants: p.invariants,
   };

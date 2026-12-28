@@ -80,7 +80,9 @@ approval token, fixed agent count, or proprietary orchestration is required.
 - [ ] Before delegation, follow AGENTS model selection and run
   `node .ai/scripts/resolve-model.mjs <provider> implementer` from the repository root.
   Use the execution host, not the model brand. Explicit current user choice wins;
-  otherwise pass the resolved model, omitting the argument for null. If selection is
+  when the task and surface are known use `node .ai/scripts/resolve-model.mjs --task <provider> <surface> <tags...>`
+  and verify the recommendation and included usage in the picker. A missing task match
+  needs manual selection. For role-only calls pass the resolved model, omitting the argument for null. If selection is
   unsupported or rejected, disclose it and pause that delegation rather than silently
   substituting. Record requested/effective model or unknown in the handoff. Inline
   implementation keeps the current session model.

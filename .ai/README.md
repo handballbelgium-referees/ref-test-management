@@ -42,8 +42,11 @@ Edit [models.json](models.json) to choose models independently for `claude`, `co
 Copilot using a Claude model still reads `github-copilot`.
 
 Each provider has a `default` plus `agents.implementer`, `agents.auditor`, and
-`agents.reviewer`. Claude defaults to `haiku-5.5`; Codex and GitHub Copilot default to
-`gpt-6-luna`. All agent overrides use JSON `null`, inheriting their provider default.
+`agents.reviewer`. For role-only calls Claude uses `opus`. Codex and GitHub Copilot
+prefer `gpt-6.2-sol` with `gpt-6.3-astra` for audit and review.
+For known tasks use [task routing](knowledge/models.md) to account for the actual client,
+required capabilities and fresh evidence. Check the picker and included usage first.
+A null task result requires manual selection.
 Set a provider default to null to inherit the host model, or use an available model ID
 or alias accepted by that specific host.
 For example, edit the existing `github-copilot` entry as follows, replacing these
@@ -76,7 +79,7 @@ node .ai/scripts/resolve-model.mjs github-copilot reviewer
 With the configured defaults, the last command prints exactly:
 
 ```json
-{"provider":"github-copilot","agent":"reviewer","model":"gpt-6-luna"}
+{"provider":"github-copilot","agent":"reviewer","model":"gpt-6.3-astra"}
 ```
 
 The CLI resolves its repository root from its own location. It exits 0 with JSON on stdout

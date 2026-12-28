@@ -339,5 +339,104 @@
     "staff": [
       "staff"
     ]
-  }
+  },
+  "catalog": [
+    {
+      "host": "codex",
+      "surface": "cli",
+      "tier": 1,
+      "id": "gpt-6-luna",
+      "observed": "2026-12-28",
+      "capabilities": [
+        "vision"
+      ]
+    },
+    {
+      "host": "codex",
+      "surface": "cli",
+      "tier": 2,
+      "id": "gpt-6.2-sol",
+      "observed": "2026-12-28",
+      "capabilities": [
+        "vision"
+      ]
+    },
+    {
+      "host": "codex",
+      "surface": "cli",
+      "tier": 3,
+      "id": "gpt-6.2-sol",
+      "observed": "2026-12-28",
+      "capabilities": [
+        "vision"
+      ]
+    },
+    {
+      "host": "codex",
+      "surface": "cli",
+      "tier": 4,
+      "id": "gpt-6.2-astra",
+      "observed": "2026-12-28",
+      "capabilities": [
+        "vision"
+      ]
+    },
+    {
+      "host": "codex",
+      "surface": "cloud",
+      "tier": 1,
+      "id": "gpt-6-luna",
+      "observed": "2026-12-28",
+      "capabilities": []
+    },
+    {
+      "host": "codex",
+      "surface": "cloud",
+      "tier": 2,
+      "id": "gpt-6.2-sol",
+      "observed": "2026-12-28",
+      "capabilities": []
+    },
+    {
+      "host": "codex",
+      "surface": "cloud",
+      "tier": 3,
+      "id": "gpt-6.2-sol",
+      "observed": "2026-12-28",
+      "capabilities": []
+    },
+    {
+      "host": "codex",
+      "surface": "cloud",
+      "tier": 4,
+      "id": "gpt-6.3-astra",
+      "observed": "2026-12-28",
+      "capabilities": [
+        "vision"
+      ]
+    },
+    {
+      "host": "codex",
+      "surface": "cli",
+      "tier": 3,
+      "id": "gpt-6.1-terra",
+      "observed": "2026-12-28",
+      "capabilities": [
+        "vision"
+      ],
+      "preferFor": "vision"
+    },
+    {
+      "host": "codex",
+      "surface": "cloud",
+      "tier": 3,
+      "id": "gpt-6.1-terra",
+      "observed": "2026-12-28",
+      "capabilities": [
+        "vision"
+      ],
+      "preferFor": "vision"
+    }
+  ],
+  "usePublishedModels": true
 }

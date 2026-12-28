@@ -1,0 +1,29 @@
+{
+  "checked": "2026-12-28",
+  "providers": {
+    "codex": {
+      "reference": "https://learn.chatgpt.com/docs/models",
+      "surfaces": ["cli", "ide"],
+      "byTier": ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.2-sol", "gpt-6.3-astra"]
+    },
+    "claude": {
+      "reference": "https://code.claude.com/docs/en/model-config",
+      "surfaces": ["cli", "ide"],
+      "byTier": ["haiku", "sonnet", "opus", "opus"]
+    },
+    "github-copilot": {
+      "reference": "https://docs.github.com/en/copilot/reference/ai-models/model-comparison",
+      "surfaces": ["cli", "ide", "github.com"],
+      "byTier": ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.2-sol", "gpt-6.3-astra"],
+      "specialists": [
+        {
+          "id": "gemini-4-carbon",
+          "surfaces": ["cli", "ide"],
+          "tasks": ["security"],
+          "roles": ["security-reviewer"],
+          "tier": 4
+        }
+      ]
+    }
+  }
+}

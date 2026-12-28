@@ -1,6 +1,6 @@
 {
   "claude": {
-    "default": "haiku-5.5",
+    "default": "opus",
     "agents": {
       "implementer": null,
       "auditor": null,
@@ -8,19 +8,19 @@
     }
   },
   "codex": {
-    "default": "gpt-6-luna",
+    "default": "gpt-6.2-sol",
     "agents": {
       "implementer": null,
-      "auditor": null,
-      "reviewer": null
+      "auditor": "gpt-6.3-astra",
+      "reviewer": "gpt-6.3-astra"
     }
   },
   "github-copilot": {
-    "default": "gpt-6-luna",
+    "default": "gpt-6.2-sol",
     "agents": {
       "implementer": null,
-      "auditor": null,
-      "reviewer": null
+      "auditor": "gpt-6.3-astra",
+      "reviewer": "gpt-6.3-astra"
     }
   }
 }

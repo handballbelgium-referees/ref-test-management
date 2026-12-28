@@ -88,7 +88,7 @@ export function sync(root = defaultRoot, { check = false } = {}) {
 
   safe(".ai/models.json");
   safe(".ai/project.json");
-  for (const resource of ["packs", "policy", "roles", "routes"]) safe(`.ai/core/${resource}.json`);
+  for (const resource of ["catalog", "packs", "policy", "roles", "routes"]) safe(`.ai/core/${resource}.json`);
   loadModelConfig(root);
 
   const outputs = new Map();

@@ -1,14 +1,15 @@
 {
   "repository": "KristofGilis/ai-enterprise-template",
-  "revision": "06d76c52304c2b6ba5ad9e44a0a59583de3e99a0",
-  "version": "2.1.0",
+  "revision": "ed0a64cc8825fb8db45f80907f3ae9cb3c3976e2",
+  "version": "2.2.0",
   "hashes": {
+    "catalog.json": "59571d903dd0da23804158595e046d5f5a0bb8edd20cd8b91b74cb23091ae43e",
     "classify.mjs": "98ecb15416e109611483e340d5b151311dd9540c61e118c0961d7c5ffe6340f4",
     "control.mjs": "482ae65ba038686f1ad0e2a4de9ed063298c257ce2ec38bc6a9249e664cbec25",
     "packs.json": "33c5a0b141253a43385625f891a640afea7d855186d2dbbc1200cc73f9ba4f15",
     "policy.json": "4fcfebe4e7defdce022228814a1da6275e0265dc7dd353fb6aded65adbab2839",
     "roles.json": "011e4b8cb6feb11227077f5ff8089f68b592e2d61b26dccc61448c0023a299fc",
-    "route.mjs": "6d1ca0641414fe97b065328a993e8ca992faf44f042e17c7d6e21fbb2ddbdaa1",
+    "route.mjs": "846745a94be95249e770be9a1ccadffa6c8e69d88d4f59208a746bbbf07fece1",
     "routes.json": "50ac3a2dd6861c973768e216d3be184d6c61ae43fc2c7e7633ac56f28e79f89e",
     "scenarios.json": "43c98879ce7ce6cbe373a10675e7bec3c59760143381e5fb1b4b08361efb1407",
     "skills.json": "28a2ad3cb4a33c74d8cc735e70132b59d60bd0431fcbbe9e31dab24b38c37f74"

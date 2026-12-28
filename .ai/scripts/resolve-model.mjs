@@ -73,13 +73,16 @@ export function resolveTask(root, provider, surface, tags, capabilities = [], op
   const task = route(profile(root), provider, surface, tags, capabilities);
   if (task.state === "investigate-only") return task;
   const preference = resolveModel(root, provider, task.owner, options);
-  model(task.model, "evaluated task model");
+  model(task.model, "task model");
   const explicit = options.override !== undefined;
   return {
     ...task, preference: preference.model,
-    assignments: task.assignments.map(assignment => explicit && assignment.duty === "owner"
-      ? { ...assignment, model: preference.model, score: null, verified: null }
-      : assignment),
+    source: explicit ? "explicit" : task.source,
+    assignments: task.assignments.map(assignment => {
+      if (!explicit || assignment.duty !== "owner") return assignment;
+      const { reference, checked, ...owner } = assignment;
+      return { ...owner, model: preference.model, source: "explicit", observed: null, score: null, verified: null };
+    }),
     model: explicit ? preference.model : task.model,
     selection: explicit ? "Check explicit choice against host and required capabilities" : task.selection,
     requiresHostCheck: true,

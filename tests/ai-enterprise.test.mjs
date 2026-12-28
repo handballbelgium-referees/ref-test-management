@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { validate, recommend } from "../.ai/core/route.mjs";
+import { validate, recommend, route } from "../.ai/core/route.mjs";
 import { evaluate, skills, run } from "../.ai/core/control.mjs";
 
 const read = (file) =>
@@ -48,7 +48,8 @@ test("review does not authorize implementation and privacy checks accumulate", (
     assert.equal(result.minimum, 4);
     assert.ok(result.reviewers.includes("privacy-reviewer"));
     assert.ok(result.reviewers.includes("accessibility-specialist"));
-    assert.equal(result.model, null);
+    assert.ok(result.assignments.every(a => a.score === null && a.verified === null));
+    assert.equal(result.requiresHostCheck, true);
   }
 });
 
@@ -68,7 +69,11 @@ test("specialist defaults are preferences and not measured availability", () => 
     result.preference,
     resolveModel(root, "codex", "angular-engineer").model,
   );
-  assert.equal(result.model, null);
+  assert.equal(result.assignments[0].score, null);
+  assert.equal(result.assignments[0].verified, null);
+  const unsupported = resolveTask(root, "codex", "cli", ["ui"], ["unconfirmed"]);
+  assert.equal(unsupported.model, null);
+  assert.equal(unsupported.source, "manual");
   assert.equal(result.requiresHostCheck, true);
   assert.equal(
     resolveTask(root, "claude", "ide", ["backend"], [], { override: "chosen" })
@@ -87,10 +92,15 @@ test("each assignment retains its own model duty and read-only review boundary",
     { override: "user-choice" },
   );
   assert.equal(task.assignments[0].model, "user-choice");
+  assert.equal(task.source, "explicit");
+  assert.equal(task.assignments[0].source, "explicit");
+  assert.equal(task.assignments[0].observed, null);
+  assert.equal(task.assignments[0].reference, undefined);
+  assert.equal(task.assignments[0].checked, undefined);
   assert.ok(
     task.assignments
       .slice(1)
-      .every((a) => a.access === "read-only" && a.model === null),
+      .every((a) => a.access === "read-only" && a.source !== "explicit" && a.score === null),
   );
   assert.ok(
     task.assignments.some(
@@ -105,4 +115,28 @@ test("each assignment retains its own model duty and read-only review boundary",
     run(project, "brief", ["chief-coordinator"], ".").minimumTier,
     4,
   );
+});
+
+test("the pinned catalog scopes advice to the client without claiming measurements", () => {
+  const snapshot = Date.parse("2026-12-28");
+  for (const [host, surface, tags, capabilities, model, source] of [
+    ["codex", "cloud", ["review"], [], "gpt-6.3-astra", "catalog"],
+    ["codex", "cli", ["review"], [], "gpt-6.2-astra", "catalog"],
+    ["codex", "cli", ["ui"], ["vision"], "gpt-6.1-terra", "catalog"],
+    ["codex", "cli", ["ui", "privacy"], ["vision"], "gpt-6.2-astra", "catalog"],
+    ["claude", "ide", ["docs"], [], "sonnet", "documentation"],
+    ["claude", "cli", ["backend"], [], "opus", "documentation"],
+    ["github-copilot", "ide", ["security"], [], "gemini-4-carbon", "documentation"],
+    ["github-copilot", "github.com", ["security"], [], "gpt-6.3-astra", "documentation"],
+    ["github-copilot", "ide", ["security"], ["vision"], null, "manual"],
+  ]) {
+    const result = route(project, host, surface, tags, capabilities, snapshot);
+    assert.equal(result.model, model);
+    assert.equal(result.source, source);
+    assert.equal(result.assignments[0].score, null);
+    assert.equal(result.assignments[0].verified, null);
+  }
+  const expired = route(project, "codex", "cli", ["review"], [], snapshot + 30 * 86400000);
+  assert.equal(expired.model, null);
+  assert.equal(expired.source, "manual");
 });
