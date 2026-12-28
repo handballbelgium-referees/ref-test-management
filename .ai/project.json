@@ -1,0 +1,285 @@
+{
+  "name": "RefTest Management",
+  "sources": [
+    "AGENTS.md",
+    ".ai/README.md",
+    "docs/SECURITY.md",
+    "docs/PRIVACY.md",
+    "docs/CONFIGURATION.md",
+    "RefTestManagement.slnx"
+  ],
+  "invariants": [
+    "Keep the existing canonical policy, approved WP format, model resolver and generated adapters authoritative until an approved migration.",
+    "GraphQL operations require permissions, policies and security documentation or a documented public alternative. Audit security-relevant changes.",
+    "EF model changes require matching migrations on SQL Server, PostgreSQL, SQLite and MySQL.",
+    "Use en, nl, fr and de. Never hand-edit generated GraphQL code.",
+    "Never export participant records, tokens, individual scores or identifying aggregates. Business roles prepare drafts only. Existing authorized screens handle all actions.",
+    "A resend invalidates the previous invitation link. Do not retry whole batches. A main push triggers the beta workflow."
+  ],
+  "checks": {
+    "*": [
+      "git diff --check",
+      "Check approved scope, untracked files and applicable AGENTS.md rules."
+    ],
+    "backend": [
+      "dotnet build RefTestManagement.slnx -nologo -v q -clp:ErrorsOnly",
+      "Run affected xUnit v3 classes with dotnet test --solution RefTestManagement.slnx --configuration Release --filter-class <class>"
+    ],
+    "ui": [
+      "From RefTestManagement.Ui run affected specs, npm run check:i18n and npm run build -- --configuration production"
+    ],
+    "migration": [
+      "Compare all four providers, model snapshots and rollback effects."
+    ],
+    "ai": [
+      "node .ai/scripts/sync.mjs --check",
+      "node --test tests/ai-workflow.test.mjs"
+    ],
+    "staff": [
+      "Verify no personal data leaves the authorized interface. Check all four locales and human review."
+    ],
+    "privacy": [
+      "Check consent, retention, withdrawal, redaction and participant credential isolation."
+    ],
+    "security": [
+      "Verify denied access, permission revocation and docs/SECURITY.md against the real policy."
+    ],
+    "identity": [
+      "Verify Auth0 and Keycloak. Confirm approval and recipient permissions remain separate."
+    ],
+    "graphql": [
+      "Verify HotChocolate permission constants, policy, field visibility, subscriptions and security reference."
+    ],
+    "apollo": [
+      "Regenerate from a local API when operations change. Verify cache invalidation and cursor boundaries."
+    ],
+    "ci": [
+      "Check action pins, least privilege and release provenance. Run release-safety tests."
+    ]
+  },
+  "roles": {
+    "domain-engineer": "Own scoring, lifecycle rules and state transitions.",
+    "referee-training-specialist": "Draft educational objectives using authorized source material.",
+    "question-quality-specialist": "Review question clarity and source fidelity without exposing protected test content.",
+    "test-composition-specialist": "Draft difficulty, scoring and test structures for staff review.",
+    "communications-specialist": "Draft localized staff messages without recipients or live links.",
+    "results-analyst": "Summarize approved anonymous aggregates and flag uncertainty.",
+    "support-specialist": "Draft staff troubleshooting guidance from sanitized symptoms."
+  },
+  "routes": {
+    "domain": [
+      "domain-engineer",
+      4,
+      "code-reviewer",
+      "test-strategist"
+    ],
+    "staff": [
+      "support-specialist",
+      2,
+      "privacy-reviewer"
+    ],
+    "training": [
+      "referee-training-specialist",
+      3,
+      "question-quality-specialist"
+    ],
+    "composition": [
+      "test-composition-specialist",
+      3,
+      "question-quality-specialist"
+    ],
+    "communications": [
+      "communications-specialist",
+      2,
+      "localization-specialist",
+      "privacy-reviewer"
+    ],
+    "results": [
+      "results-analyst",
+      4,
+      "privacy-reviewer"
+    ],
+    "questions": [
+      "question-quality-specialist",
+      4,
+      "referee-training-specialist"
+    ]
+  },
+  "models": [],
+  "packs": [
+    "governance",
+    "frontend",
+    "angular",
+    "dotnet",
+    "graphql",
+    "ef-core",
+    "identity",
+    "distributed",
+    "integrations",
+    "quality",
+    "operations",
+    "azure"
+  ],
+  "paths": {
+    "RefTestManagement.Domain/": [
+      "domain",
+      "backend"
+    ],
+    "RefTestManagement.Api/Graphql/": [
+      "graphql",
+      "backend"
+    ],
+    "RefTestManagement.Api/": [
+      "backend"
+    ],
+    "RefTestManagement.Application/": [
+      "backend"
+    ],
+    "RefTestManagement.Infrastructure/": [
+      "data",
+      "backend"
+    ],
+    "RefTestManagement.Security/": [
+      "identity",
+      "security",
+      "backend"
+    ],
+    "RefTestManagement.Auth0/": [
+      "identity",
+      "security",
+      "backend"
+    ],
+    "RefTestManagement.Keycloak/": [
+      "identity",
+      "security",
+      "backend"
+    ],
+    "RefTestManagement.AuditLog/": [
+      "domain",
+      "privacy",
+      "backend"
+    ],
+    "RefTestManagement.Hosting/": [
+      "distributed",
+      "backend"
+    ],
+    "RefTestManagement.Hosting.Azure/": [
+      "azure",
+      "backend"
+    ],
+    "RefTestManagement.Worker/": [
+      "queue",
+      "backend"
+    ],
+    "RefTestManagement.Migrations.": [
+      "migration",
+      "data",
+      "backend"
+    ],
+    "RefTestManagement.UnitTests/": [
+      "test",
+      "backend"
+    ],
+    "RefTestManagement.Ui/graphql/": [
+      "apollo",
+      "ui"
+    ],
+    "RefTestManagement.Ui/public/i18n/": [
+      "translations",
+      "ui"
+    ],
+    "RefTestManagement.Ui/": [
+      "ui"
+    ],
+    ".github/workflows/": [
+      "ci"
+    ],
+    ".ai/": [
+      "ai"
+    ],
+    ".claude/": [
+      "ai"
+    ],
+    ".agents/": [
+      "ai"
+    ],
+    "AGENTS.md": [
+      "ai"
+    ],
+    "CLAUDE.md": [
+      "ai"
+    ],
+    "docs/": [
+      "docs"
+    ]
+  },
+  "scenarios": [
+    [
+      "change Angular form for consent withdrawal",
+      "angular-engineer",
+      4,
+      [
+        "privacy-reviewer",
+        "security-reviewer",
+        "accessibility-specialist"
+      ]
+    ],
+    [
+      "add GraphQL mutation for permissions",
+      "graphql-engineer",
+      4,
+      [
+        "security-reviewer"
+      ]
+    ],
+    [
+      "fix database migration",
+      "migration-engineer",
+      4,
+      [
+        "database-engineer"
+      ]
+    ],
+    [
+      "update Keycloak authentication",
+      "identity-engineer",
+      4,
+      [
+        "security-reviewer"
+      ]
+    ],
+    [
+      "change scoring",
+      "domain-engineer",
+      4,
+      [
+        "code-reviewer"
+      ]
+    ],
+    [
+      "draft training material",
+      "referee-training-specialist",
+      3,
+      [
+        "question-quality-specialist"
+      ]
+    ],
+    [
+      "translate UI text",
+      "localization-specialist",
+      3,
+      [
+        "accessibility-specialist"
+      ]
+    ],
+    [
+      "update github actions",
+      "devops-engineer",
+      4,
+      [
+        "dependency-reviewer"
+      ]
+    ]
+  ],
+  "schemaVersion": 1
+}

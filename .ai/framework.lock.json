@@ -1,0 +1,15 @@
+{
+  "repository": "KristofGilis/ai-enterprise-template",
+  "revision": "88a4c67",
+  "version": "2.0.0",
+  "hashes": {
+    "classify.mjs": "2f1dc223b2f9679665c29b04211eb10e53404d488a91bc51da933d1d2d7b44a9",
+    "control.mjs": "195fd70273169d83be27aea264f8bd8f0a566749f1c6768e33e8542b6c10ce0d",
+    "packs.json": "702074c6f3fcf97a94a82d59a4ca93990469fa1a1443b6e61317b1d97193a7bf",
+    "roles.json": "011e4b8cb6feb11227077f5ff8089f68b592e2d61b26dccc61448c0023a299fc",
+    "route.mjs": "74037f1bef467596bf4d060384e98e983713c3daea6fd7232ffb17e2d092eb02",
+    "routes.json": "50ac3a2dd6861c973768e216d3be184d6c61ae43fc2c7e7633ac56f28e79f89e",
+    "scenarios.json": "43c98879ce7ce6cbe373a10675e7bec3c59760143381e5fb1b4b08361efb1407",
+    "skills.json": "28a2ad3cb4a33c74d8cc735e70132b59d60bd0431fcbbe9e31dab24b38c37f74"
+  }
+}

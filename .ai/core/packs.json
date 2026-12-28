@@ -1,0 +1,289 @@
+{
+  "governance": {
+    "requires": [],
+    "roles": {
+      "business-analyst": "Read-only. Translate staff needs into rules and acceptance examples.",
+      "solution-architect": "Read-only. Document boundaries, dependencies and architecture decisions.",
+      "project-controller": "Read-only. Track blockers, progress and remaining packages.",
+      "risk-manager": "Read-only. Assess operational impact, dependencies and recovery.",
+      "product-manager": "Read-only. Prioritize user outcomes and define exclusions.",
+      "knowledge-curator": "Maintain evidence-backed decisions, lessons and source references.",
+      "ai-platform-engineer": "Maintain AI contracts, provider generation, routing and benchmarks."
+    },
+    "routes": {
+      "analysis": [
+        "business-analyst",
+        3,
+        "product-manager"
+      ],
+      "architecture": [
+        "solution-architect",
+        4,
+        "risk-manager",
+        "code-reviewer"
+      ],
+      "progress": [
+        "project-controller",
+        2,
+        "chief-coordinator"
+      ],
+      "knowledge": [
+        "knowledge-curator",
+        2,
+        "technical-writer"
+      ],
+      "ai": [
+        "ai-platform-engineer",
+        4,
+        "security-reviewer",
+        "code-reviewer"
+      ]
+    }
+  },
+  "frontend": {
+    "requires": [],
+    "roles": {
+      "ux-designer": "Draft user journeys with alternate paths and explicit loading, failure and empty states.",
+      "ui-designer": "Specify responsive layouts and component states.",
+      "accessibility-specialist": "Read-only. Check semantics, keyboard access, focus and contrast.",
+      "localization-specialist": "Maintain terminology, locale parity and accessibility text in every configured language.",
+      "frontend-test-engineer": "Verify UI interactions, loading, errors, focus, state and teardown in the selected runner."
+    },
+    "routes": {
+      "design": [
+        "ux-designer",
+        3,
+        "ui-designer",
+        "accessibility-specialist"
+      ],
+      "accessibility": [
+        "accessibility-specialist",
+        3,
+        "code-reviewer"
+      ],
+      "translations": [
+        "localization-specialist",
+        2,
+        "code-reviewer"
+      ]
+    }
+  },
+  "angular": {
+    "requires": [
+      "frontend"
+    ],
+    "roles": {
+      "angular-engineer": "Maintain Angular signals, templates, forms and component behavior."
+    },
+    "routes": {
+      "ui": [
+        "angular-engineer",
+        3,
+        "frontend-test-engineer",
+        "accessibility-specialist",
+        "localization-specialist",
+        "code-reviewer"
+      ]
+    }
+  },
+  "dotnet": {
+    "requires": [],
+    "roles": {
+      "application-engineer": "Maintain application handlers, boundaries and use cases.",
+      "backend-test-engineer": "Develop xUnit v3 regression and integration tests."
+    },
+    "routes": {
+      "backend": [
+        "application-engineer",
+        3,
+        "code-reviewer",
+        "backend-test-engineer"
+      ]
+    }
+  },
+  "graphql": {
+    "requires": [],
+    "roles": {
+      "graphql-engineer": "Maintain schema, operations, policies, field access, projections and subscription authorization.",
+      "graphql-client-engineer": "Manage Apollo cache correctness, operation documents and local codegen."
+    },
+    "routes": {
+      "graphql": [
+        "graphql-engineer",
+        3,
+        "security-reviewer",
+        "code-reviewer"
+      ],
+      "apollo": [
+        "graphql-client-engineer",
+        3,
+        "graphql-engineer",
+        "code-reviewer"
+      ]
+    }
+  },
+  "ef-core": {
+    "requires": [
+      "dotnet"
+    ],
+    "roles": {
+      "migration-engineer": "Generate and review migrations and snapshots independently for each configured database provider."
+    },
+    "routes": {
+      "migration": [
+        "migration-engineer",
+        4,
+        "database-engineer",
+        "backend-test-engineer",
+        "code-reviewer"
+      ]
+    }
+  },
+  "identity": {
+    "requires": [],
+    "roles": {
+      "identity-engineer": "Maintain authentication, claim mapping, revocation behavior and permission synchronization."
+    },
+    "routes": {
+      "identity": [
+        "identity-engineer",
+        4,
+        "security-reviewer",
+        "code-reviewer"
+      ]
+    }
+  },
+  "distributed": {
+    "requires": [],
+    "roles": {
+      "background-jobs-engineer": "Maintain queue semantics, worker behavior and safe retries.",
+      "distributed-systems-engineer": "Maintain leases, concurrency, retries and multi-replica consistency."
+    },
+    "routes": {
+      "queue": [
+        "background-jobs-engineer",
+        3,
+        "distributed-systems-engineer",
+        "code-reviewer"
+      ],
+      "distributed": [
+        "distributed-systems-engineer",
+        4,
+        "test-strategist",
+        "code-reviewer"
+      ]
+    }
+  },
+  "integrations": {
+    "requires": [
+      "distributed"
+    ],
+    "roles": {
+      "integration-engineer": "Maintain external service contracts, failure isolation and safe email delivery.",
+      "reporting-engineer": "Maintain PDF and spreadsheet exports and their access controls."
+    },
+    "routes": {
+      "email": [
+        "integration-engineer",
+        3,
+        "privacy-reviewer",
+        "background-jobs-engineer",
+        "code-reviewer"
+      ],
+      "report": [
+        "reporting-engineer",
+        3,
+        "privacy-reviewer",
+        "code-reviewer"
+      ]
+    }
+  },
+  "quality": {
+    "requires": [],
+    "roles": {
+      "e2e-test-engineer": "Verify administrator and participant journeys using synthetic fixtures.",
+      "performance-engineer": "Measure query, rendering and load behavior with reproducible baselines.",
+      "dependency-reviewer": "Read-only. Assess updates, advisories, licenses and supply-chain risk."
+    },
+    "routes": {
+      "dependencies": [
+        "implementer",
+        3,
+        "dependency-reviewer",
+        "security-reviewer",
+        "code-reviewer"
+      ],
+      "e2e": [
+        "e2e-test-engineer",
+        3,
+        "test-strategist",
+        "code-reviewer"
+      ],
+      "performance": [
+        "performance-engineer",
+        4,
+        "test-strategist",
+        "code-reviewer"
+      ]
+    }
+  },
+  "operations": {
+    "requires": [
+      "quality"
+    ],
+    "roles": {
+      "devops-engineer": "Maintain CI, pinned actions and build reproducibility.",
+      "incident-manager": "Read-only. Triage incidents and recommend recovery steps.",
+      "observability-engineer": "Maintain privacy-safe logs, monitoring and diagnostic evidence."
+    },
+    "routes": {
+      "ci": [
+        "devops-engineer",
+        4,
+        "security-reviewer",
+        "dependency-reviewer",
+        "code-reviewer"
+      ],
+      "incident": [
+        "incident-manager",
+        4,
+        "observability-engineer",
+        "security-reviewer"
+      ],
+      "observability": [
+        "observability-engineer",
+        3,
+        "privacy-reviewer",
+        "code-reviewer"
+      ]
+    }
+  },
+  "azure": {
+    "requires": [],
+    "roles": {
+      "azure-engineer": "Assess Azure hosting, identity and configuration readiness."
+    },
+    "routes": {
+      "azure": [
+        "azure-engineer",
+        4,
+        "security-reviewer",
+        "release-manager"
+      ]
+    }
+  },
+  "python": {
+    "requires": [],
+    "roles": {
+      "cli-engineer": "Maintain command parsing, output formats, error handling and CLI tests."
+    },
+    "routes": {
+      "cli": [
+        "cli-engineer",
+        2,
+        "code-reviewer",
+        "test-strategist"
+      ]
+    }
+  }
+}

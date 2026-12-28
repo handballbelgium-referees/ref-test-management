@@ -1,0 +1,13 @@
+{
+  "plan": ["delivery-planner", 4, "code-reviewer"],
+  "feature": ["implementer", 3, "code-reviewer", "test-strategist"],
+  "bug": ["implementer", 3, "code-reviewer", "test-strategist"],
+  "docs": ["technical-writer", 1, "code-reviewer"],
+  "test": ["implementer", 2, "test-strategist", "code-reviewer"],
+  "review": ["code-reviewer", 3],
+  "audit": ["audit-specialist", 4, "code-reviewer"],
+  "security": ["implementer", 4, "security-reviewer", "code-reviewer"],
+  "privacy": ["implementer", 4, "privacy-reviewer", "security-reviewer", "code-reviewer"],
+  "data": ["database-engineer", 4, "code-reviewer", "test-strategist"],
+  "release": ["release-manager", 4, "security-reviewer", "code-reviewer"]
+}

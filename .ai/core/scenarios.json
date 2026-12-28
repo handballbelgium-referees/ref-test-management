@@ -1,0 +1,11 @@
+[
+  ["update documentation","technical-writer",1,["code-reviewer"]],
+  ["implement feature","implementer",3,["test-strategist"]],
+  ["fix consent bug","implementer",4,["security-reviewer","privacy-reviewer"]],
+  ["change permission","implementer",4,["security-reviewer"]],
+  ["prepare release","release-manager",4,["security-reviewer"]],
+  ["audit privacy","audit-specialist",4,["privacy-reviewer"]],
+  ["review authorization","code-reviewer",4,["security-reviewer"]],
+  ["add database column","database-engineer",4,["test-strategist"]],
+  ["plan feature","delivery-planner",4,["code-reviewer"]]
+]
