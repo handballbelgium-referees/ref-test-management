@@ -35,7 +35,7 @@ Edit [models.json](models.json) to choose models independently for `claude`, `co
 Copilot using a Claude model still reads `github-copilot`.
 
 Each provider has a `default` plus `agents.implementer`, `agents.auditor`, and
-`agents.reviewer`. Claude defaults to `haiku`; Codex and GitHub Copilot default to
+`agents.reviewer`. Claude defaults to `haiku-5.5`; Codex and GitHub Copilot default to
 `gpt-6-luna`. All agent overrides use JSON `null`, inheriting their provider default.
 Set a provider default to null to inherit the host model, or use an available model ID
 or alias accepted by that specific host.

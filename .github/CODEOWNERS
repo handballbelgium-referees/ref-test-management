@@ -24,8 +24,6 @@
 /commitlint.config.mjs @KristofGilis
 
 # AI setup
-
-/.github/ @KristofGilis
 /.ai/ @KristofGilis
 /.claude/ @KristofGilis
 /.agents/ @KristofGilis

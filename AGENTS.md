@@ -4,7 +4,8 @@ This is the canonical, provider-neutral contract. Read [README.md](README.md) fi
 
 ## Repository map
 
-- Backend: .NET 11 / HotChocolate 16 in `RefTestManagement.Api`, `RefTestManagement.Domain`, `RefTestManagement.Application`, `RefTestManagement.Infrastructure`, `RefTestManagement.Security`, and `RefTestManagement.Auth0`.
+- Backend: .NET 11 / HotChocolate 16 in `RefTestManagement.Api`, `RefTestManagement.Domain`, `RefTestManagement.Application`, `RefTestManagement.Infrastructure`, `RefTestManagement.Security`, `RefTestManagement.Auth0`, `RefTestManagement.Keycloak`, and `RefTestManagement.AuditLog`.
+- Processes and configuration: `RefTestManagement.Hosting`, `RefTestManagement.Hosting.Azure`, and `RefTestManagement.Worker` (split workers and one-shot migrations).
 - Database migrations: `RefTestManagement.Migrations.SqlServer`, `.PostgreSQL`, `.SQLite`, and `.MySQL`. Backend tests: `RefTestManagement.UnitTests`.
 - Frontend: Angular 22 in `RefTestManagement.Ui`; GraphQL documents in its `graphql` directory.
 - Operational references: [configuration](docs/CONFIGURATION.md), [security](docs/SECURITY.md), and prior evidence in `docs/Audits` and `docs/Remediations`. Historical reports are not proof of the current state.
