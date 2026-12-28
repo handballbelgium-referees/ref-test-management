@@ -172,3 +172,32 @@ test("GitHub handoff is manual, credential-free and only exports the validated p
   assert.doesNotMatch(workflow, /write|secrets\.|pull_request_target|run: \|[\s\S]*\$\{\{ inputs\./);
   assert.equal((workflow.match(/uses: actions\/[a-z-]+@[0-9a-f]{40} # v\d/g) ?? []).length, 3);
 });
+
+test("every host passes the RefTest routing gate including critical staff and path fixtures", () => {
+  const report = evaluate(project);
+  assert.equal(report.eligible, true);
+  assert.ok(report.cases >= 39);
+  for (const host of ["codex", "claude", "github-copilot"]) {
+    const row = report.byHost[host];
+    assert.equal(row.passed, report.cases);
+    assert.ok(row.critical >= 30);
+    assert.equal(row.criticalPassed, row.critical);
+  }
+  const drift = { ...project, keywords: { ...project.keywords, results: ["unused example"] } };
+  const failed = evaluate(drift);
+  assert.equal(failed.eligible, false);
+  assert.ok(failed.byHost.codex.passed / failed.cases > 0.95);
+  const stopped = run(drift, "handoff", ["codex", "cloud", "fix scoring"], ".");
+  assert.equal(stopped.state, "investigate-only");
+  assert.equal(stopped.access, "read-only");
+  assert.equal(stopped.model, null);
+  assert.match(stopped.next, /Stop/);
+});
+
+test("model exercise prompts remain separate from grading and live model evidence", () => {
+  const exercise = run(project, "exercise", ["privacy"], ".");
+  assert.match(exercise.prompt, /synthetic/);
+  assert.match(exercise.regression, /complementary/);
+  assert.throws(() => run(project, "scorecard", ["PRIVATE-missing"], "."),
+    err => err.message.includes("private scorecard") && !err.message.includes("PRIVATE-missing"));
+});

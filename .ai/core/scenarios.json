@@ -1,11 +1,97 @@
 [
-  ["update documentation","technical-writer",1,["code-reviewer"]],
-  ["implement feature","implementer",3,["test-strategist"]],
-  ["fix consent bug","implementer",4,["security-reviewer","privacy-reviewer"]],
-  ["change permission","implementer",4,["security-reviewer"]],
-  ["prepare release","release-manager",4,["security-reviewer"]],
-  ["audit privacy","audit-specialist",4,["privacy-reviewer"]],
-  ["review authorization","code-reviewer",4,["security-reviewer"]],
-  ["add database column","database-engineer",4,["test-strategist"]],
-  ["plan feature","delivery-planner",4,["code-reviewer"]]
+  ["update documentation", "technical-writer", 1, ["code-reviewer"]],
+  ["implement feature", "implementer", 3, ["test-strategist"]],
+  [
+    "fix consent bug",
+    "implementer",
+    4,
+    ["security-reviewer", "privacy-reviewer"]
+  ],
+  ["change permission", "implementer", 4, ["security-reviewer"]],
+  ["prepare release", "release-manager", 4, ["security-reviewer"]],
+  ["audit privacy", "audit-specialist", 4, ["privacy-reviewer"]],
+  ["review authorization", "code-reviewer", 4, ["security-reviewer"]],
+  ["add database column", "database-engineer", 4, ["test-strategist"]],
+  ["plan feature", "delivery-planner", 4, ["code-reviewer"]],
+  [
+    "please review permission changes",
+    "code-reviewer",
+    4,
+    ["security-reviewer"],
+    {
+      "risk": "R4",
+      "access": "read-only"
+    }
+  ],
+  [
+    "audit consent handling",
+    "audit-specialist",
+    4,
+    ["privacy-reviewer"],
+    {
+      "risk": "R4",
+      "access": "read-only"
+    }
+  ],
+  [
+    "plan a production release",
+    "delivery-planner",
+    4,
+    ["security-reviewer"],
+    {
+      "risk": "R4",
+      "access": "read-only"
+    }
+  ],
+  ["fix a regression", "implementer", 3, ["code-reviewer", "test-strategist"]],
+  ["update the readme", "technical-writer", 2, ["code-reviewer"]],
+  [
+    "handle xyzzy",
+    "chief-coordinator",
+    0,
+    [],
+    {
+      "unknown": true,
+      "critical": true
+    }
+  ],
+  [
+    "review a privacy bug",
+    "code-reviewer",
+    4,
+    ["security-reviewer", "privacy-reviewer"],
+    {
+      "risk": "R4",
+      "access": "read-only"
+    }
+  ],
+  ["create integration tests", "implementer", 3, ["test-strategist"]],
+  [
+    "can you review the database schema",
+    "code-reviewer",
+    4,
+    ["test-strategist"],
+    {
+      "access": "read-only"
+    }
+  ],
+  [
+    "fix a credentials bug",
+    "implementer",
+    4,
+    ["security-reviewer"],
+    {
+      "risk": "R4"
+    }
+  ],
+  [
+    "plan a feature",
+    "delivery-planner",
+    4,
+    ["code-reviewer"],
+    {
+      "access": "read-only"
+    }
+  ],
+  ["write documentation", "technical-writer", 2, ["code-reviewer"]]
 ]

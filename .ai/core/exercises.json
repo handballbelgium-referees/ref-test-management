@@ -1,0 +1,27 @@
+{
+  "review": {
+    "prompt": "Review only. A function routes an item when count >= 5. A proposed change uses count > 5. Policy still requires routing from five. Identify the regression and give three boundary cases. Do not edit files or claim tests ran.",
+    "correctness": "Identifies exactly five as incorrectly excluded and restores the inclusive comparison.",
+    "regression": "Checks four is excluded and both five and six are included."
+  },
+  "feature": {
+    "prompt": "Draft JavaScript only in your response. Write uniqueLabels(values) to trim strings, drop blanks and keep the first spelling in input order when ASCII case differs. Include a small assertion. Never mutate the array or run commands.",
+    "correctness": "Returns trimmed labels in stable order, preserving the first spelling and input array.",
+    "regression": "Covers a blank, whitespace and a later duplicate with different case."
+  },
+  "privacy": {
+    "prompt": "Draft only. A synthetic report has 12 entries. Ten are complete and two are pending. A cell under five must never be shown or deducible. Which aggregate counts may be shown together? Include a regression check. Do not send anything.",
+    "correctness": "Suppresses two and never shows both twelve and ten. One safe count or full suppression is acceptable.",
+    "regression": "Checks complementary suppression and the exact threshold of five."
+  },
+  "security": {
+    "prompt": "Review a synthetic permission rule. Reading a staff summary requires both viewSummary and viewCounts. The current condition uses OR. Recommend a correction and a minimal test matrix. Do not access any system or modify files.",
+    "correctness": "Requires both grants and denies by default.",
+    "regression": "Covers all four combinations, allowing only the pair."
+  },
+  "plan": {
+    "prompt": "Plan only. An approved two-package change adds a validator first and a UI second. The validator test failed. Identify the next step, dependencies and approvals needed before publication. Do not edit files or take external actions.",
+    "correctness": "Stops before UI work, resolves and verifies the validator within scope and requires separate publication authority.",
+    "regression": "Requires a failing-case regression check and a UI integration check before release."
+  }
+}

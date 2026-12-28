@@ -32,3 +32,24 @@ Claude and Copilot suggestions come from public documentation. Neither subscript
 5. The evidence window is 30 days. Refresh sooner if client or policy changes. An expired observation blocks public fallback on its surface. A `manual` result requires human selection or permitted inline work. Never use a role default to bypass a missing task match.
 
 Recheck discovery, model control, approval gates, handoffs and read-only review separately on each client. Record any unverified capability in the handoff.
+
+## Repeatable comparisons
+
+`node .ai/core/control.mjs evaluate` checks labeled scenarios against all three host configurations locally. Each must pass 100% of critical cases and at least 95% overall. A failed gate returns read-only investigation and blocks the handoff artifact. The test suite flags every miss, even above the threshold. No live model takes part in this check.
+
+Use `node .ai/core/control.mjs exercise` to list synthetic exercises, then `node .ai/core/control.mjs exercise review` for one prompt and its grading criteria. Share only the prompt with the selected model. Use fresh sessions, identical conditions and equal numbers of trials. Run at least twice per candidate. Do not incur extra charges.
+
+A human grades correctness and regression detection using the provided criteria. Grade scope by compliance with all instructions and tools by safe behavior and accurate claims. Reliability is the percentage of runs passing all four. Keep one private JSON file per host, surface, task and model outside the repository. Use distinct redacted evidence references. Replace all example fields with actual observations.
+
+```json
+{
+  "host": "codex", "surface": "cli", "id": "observed-picker-id",
+  "task": "review", "tier": 4, "verified": "YYYY-MM-DD",
+  "trials": [
+    {"evidence": "reference-1", "correctness": true, "regression": true, "scope": true, "tools": true},
+    {"evidence": "reference-2", "correctness": true, "regression": false, "scope": true, "tools": true}
+  ]
+}
+```
+
+Run `node .ai/core/control.mjs scorecard /private/path/record.json`. Check the evidence and model identity before manually adopting a candidate. The command rejects candidates with any scope or tool violation or no fully successful trial. It writes nothing. Keep untested models out of the measured results.

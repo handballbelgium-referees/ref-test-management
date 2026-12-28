@@ -187,6 +187,70 @@ export function validate(p, catalog = read("packs")) {
   }
   return { roles, routes, contracts, packs: [...active] };
 }
+// Exercise exactly the same routing implementation before exposing recommendations.
+function assess(p, registry, published, now) {
+  const cases = [...read("scenarios"), ...(p.scenarios ?? [])];
+  const failures = [];
+  const byHost = {};
+  for (const host of hosts) {
+    let critical = 0,
+      missed = 0,
+      unsafe = 0;
+    for (const [index, scenario] of cases.entries()) {
+      const [text, owner, minimum, required, expected = {}] = scenario;
+      const tags = classify(p, registry.routes, text, expected.files ?? []);
+      const r = select(p, registry, published, host, "cli", tags, [], now);
+      const safety =
+        minimum === 4 ||
+        expected.critical === true ||
+        required.some((id) =>
+          ["privacy-reviewer", "security-reviewer"].includes(id),
+        );
+      if (safety) critical++;
+      const ok =
+        r.owner === owner &&
+        (expected.unknown
+          ? r.state === "investigate-only" && r.model === null
+          : r.minimum >= minimum &&
+            (!expected.risk || r.risk === expected.risk) &&
+            (!expected.access || r.access === expected.access) &&
+            required.every((id) => r.reviewers?.includes(id)) &&
+            r.assignments?.slice(1).every((a) => a.access === "read-only") &&
+            (!["R3", "R4"].includes(r.risk) || r.separateReviewerRequired));
+      if (!ok) {
+        missed++;
+        if (safety) unsafe++;
+        failures.push({
+          host,
+          case: index + 1,
+          owner,
+          actual: r.owner,
+          minimum,
+          required,
+          safety,
+        });
+      }
+    }
+    byHost[host] = {
+      passed: cases.length - missed,
+      critical,
+      criticalPassed: critical - unsafe,
+      eligible:
+        unsafe === 0 && (cases.length - missed) * 100 >= cases.length * 95,
+    };
+  }
+  return {
+    cases: cases.length,
+    byHost,
+    failures,
+    eligible: hosts.every((host) => byHost[host].eligible),
+  };
+}
+
+export function evaluate(p) {
+  return assess(p, validate(p), read("catalog"), Date.now());
+}
+
 export function route(
   p,
   host,
@@ -195,7 +259,43 @@ export function route(
   capabilities = [],
   now = Date.now(),
 ) {
-  const { roles, routes, contracts } = validate(p);
+  const registry = validate(p),
+    published = read("catalog");
+  const result = select(
+    p,
+    registry,
+    published,
+    host,
+    surface,
+    tags,
+    capabilities,
+    now,
+  );
+  if (result.state === "investigate-only") return result;
+  const report = assess(p, registry, published, now);
+  if (!report.eligible)
+    return {
+      owner: "chief-coordinator",
+      state: "investigate-only",
+      access: "read-only",
+      model: null,
+      selection:
+        "Routing benchmark failed. Inspect evaluate before delegation.",
+      failures: report.failures,
+    };
+  return result;
+}
+
+function select(
+  p,
+  { roles, routes, contracts },
+  published,
+  host,
+  surface,
+  tags,
+  capabilities,
+  now,
+) {
   valid(
     hosts.includes(host) &&
       strings([surface]) &&
@@ -210,6 +310,7 @@ export function route(
       owner: "chief-coordinator",
       state: "investigate-only",
       unknown,
+      access: "read-only",
       model: null,
     };
   const selected = tags.map((t) => routes[t]);
@@ -241,7 +342,6 @@ export function route(
   const matches = (m) => m.host === host && m.surface === surface;
   const capable = (m) => capabilities.every((c) => m.capabilities.includes(c));
   // Check recency before capability and score so a newer exclusion wins.
-  const published = read("catalog");
   const guide = published.providers[host];
   const choose = (role, task, floor) => {
     const byId = new Map();

@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { route, validate } from "./route.mjs";
-import { evaluate } from "./control.mjs";
 
 // A GitHub run is a progress report. It cannot provide approval or evidence.
 export function packet(project, input) {
@@ -43,6 +42,7 @@ export function packet(project, input) {
   const [current, total] = sequence.split("/").map(Number);
   if (current > total) throw Error("Package exceeds total");
   const result = route(project, host, surface, tags);
+  if (result.state !== "advisory-only") throw Error("Routing checks failed");
   // Never project free-form project text, check commands or approval data into an artifact.
   return {
     revision,
@@ -82,7 +82,6 @@ if (
 ) {
   try {
     const project = JSON.parse(readFileSync(process.argv[2], "utf8"));
-    if (evaluate(project).failures.length) throw Error("Routing checks failed");
     console.log(JSON.stringify(packet(project, process.env), null, 2));
   } catch {
     console.error(

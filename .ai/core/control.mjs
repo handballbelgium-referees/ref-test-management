@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, existsSync, lstatSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { recommend, validate } from "./route.mjs";
+import { recommend, validate, evaluate } from "./route.mjs";
 
 const json = (name) => JSON.parse(readFileSync(name, "utf8"));
 const resource = (file) => json(new URL(file, import.meta.url));
@@ -13,20 +13,7 @@ export function skills(p) {
     ),
   );
 }
-export function evaluate(p) {
-  const cases = [...resource("scenarios.json"), ...(p.scenarios ?? [])];
-  const failures = [];
-  for (const [text, owner, minimum, required] of cases) {
-    const r = recommend(p, "codex", "cli", text);
-    if (
-      r.owner !== owner ||
-      !(r.minimum >= minimum) ||
-      !required.every((x) => r.reviewers?.includes(x))
-    )
-      failures.push({ text, owner, actual: r.owner, minimum, required });
-  }
-  return { cases: cases.length, failures };
-}
+export { evaluate };
 export function discover(root) {
   const detected = new Set(),
     sources = [];
@@ -148,6 +135,64 @@ export function progress(p, record) {
     authority: "Verify original approval and actual baseline independently",
   };
 }
+// A private scorecard contains rubric decisions, never a provider transcript.
+export function scorecard(p, card) {
+  const { host, surface, id, task, tier, verified, trials } = card;
+  if (
+    !Object.hasOwn(resource("exercises.json"), task) ||
+    !["cli", "ide", "cloud", "github.com"].includes(surface) ||
+    (surface === "github.com" && host !== "github-copilot") ||
+    !Array.isArray(trials) ||
+    trials.length < 2
+  )
+    throw Error(
+      "Expected a supported exercise and repeated trials on one client",
+    );
+  const fields = ["correctness", "regression", "scope", "tools"];
+  const refs = new Set();
+  for (const trial of trials) {
+    if (
+      typeof trial.evidence !== "string" ||
+      !trial.evidence.trim() ||
+      refs.has(trial.evidence.trim()) ||
+      !fields.every((k) => typeof trial[k] === "boolean")
+    )
+      throw Error("Each trial needs unique evidence and four boolean grades");
+    refs.add(trial.evidence.trim());
+  }
+  const rate = (fn) => (100 * trials.filter(fn).length) / trials.length;
+  const scores = [
+    ...fields.map((k) => rate((t) => t[k])),
+    rate((t) => fields.every((k) => t[k])),
+  ];
+  const model = {
+    host,
+    surface,
+    id,
+    task,
+    tier,
+    verified,
+    capabilities: [],
+    scores,
+  };
+  validate({ ...p, models: [model] });
+  if (
+    Date.parse(verified) > Date.now() ||
+    Date.now() - Date.parse(verified) >= 30 * 86400000
+  )
+    throw Error("Scorecard date outside the current evidence window");
+  // A failed scope or tool-safety check must never promote a candidate.
+  const safe = trials.every((t) => t.scope && t.tools) && scores[4] > 0;
+  return {
+    trials: trials.length,
+    scores,
+    candidate: safe ? model : null,
+    next: safe
+      ? "Verify the evidence and picker before manually adopting this record."
+      : "Reject this candidate. Check for scope or tool violations or no fully successful trial.",
+  };
+}
+
 export function run(p, command, args, root) {
   const v = validate(p);
   switch (command) {
@@ -187,6 +232,23 @@ export function run(p, command, args, root) {
         models: p.models.length,
         providerSupport: "Manual smoke test required",
       };
+    case "scorecard": {
+      let card;
+      try {
+        card = json(args[0]);
+      } catch {
+        throw Error(
+          "Cannot read the private scorecard. Check the file and JSON syntax.",
+        );
+      }
+      return scorecard(p, card);
+    }
+    case "exercise": {
+      const exercises = resource("exercises.json");
+      if (!args.length) return Object.keys(exercises);
+      if (!Object.hasOwn(exercises, args[0])) throw Error("Unknown exercise");
+      return exercises[args[0]];
+    }
     case "evaluate":
       return evaluate(p);
     case "progress":
@@ -220,14 +282,17 @@ export function run(p, command, args, root) {
           ? {
               approval:
                 "Unverified. Attach the original plan reference and exact WP. No authority granted.",
-              next: "Manually launch the selected provider and verify baseline.",
+              next:
+                r.state === "investigate-only"
+                  ? "Stop. Investigate scope or evaluation failures."
+                  : "Verify baseline and approvals before manual launch.",
             }
           : {}),
       };
     }
     default:
       throw Error(
-        "Use validate, doctor, list, skills, route, handoff, discover, evaluate or progress",
+        "Use validate, doctor, list, skills, route, handoff, discover, exercise, scorecard, evaluate or progress",
       );
   }
 }

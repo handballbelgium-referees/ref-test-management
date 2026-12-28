@@ -279,6 +279,133 @@
       [
         "dependency-reviewer"
       ]
+    ],
+    [
+      "review consent changes",
+      "code-reviewer",
+      4,
+      [
+        "security-reviewer",
+        "privacy-reviewer",
+        "accessibility-specialist"
+      ],
+      {
+        "files": [
+          "RefTestManagement.Ui/src/page.ts"
+        ],
+        "risk": "R4",
+        "access": "read-only"
+      }
+    ],
+    [
+      "adjust routing",
+      "ai-platform-engineer",
+      4,
+      [
+        "security-reviewer"
+      ],
+      {
+        "files": [
+          ".ai/core/route.mjs"
+        ]
+      }
+    ],
+    [
+      "change handlers",
+      "identity-engineer",
+      4,
+      [
+        "security-reviewer"
+      ],
+      {
+        "files": [
+          "RefTestManagement.Security/Authorization/Permissions.cs"
+        ],
+        "risk": "R4"
+      }
+    ],
+    [
+      "draft a staff announcement",
+      "communications-specialist",
+      2,
+      [
+        "privacy-reviewer"
+      ],
+      {
+        "access": "read-only"
+      }
+    ],
+    [
+      "prepare results analysis",
+      "results-analyst",
+      4,
+      [
+        "privacy-reviewer"
+      ],
+      {
+        "access": "read-only"
+      }
+    ],
+    [
+      "draft a test composition",
+      "test-composition-specialist",
+      3,
+      [
+        "question-quality-specialist"
+      ],
+      {
+        "access": "read-only",
+        "critical": true
+      }
+    ],
+    [
+      "check question quality",
+      "question-quality-specialist",
+      4,
+      [
+        "referee-training-specialist"
+      ],
+      {
+        "access": "read-only"
+      }
+    ],
+    [
+      "investigate a production outage",
+      "incident-manager",
+      4,
+      [
+        "security-reviewer"
+      ],
+      {
+        "risk": "R4",
+        "access": "read-only"
+      }
+    ],
+    [
+      "review a participant invitation",
+      "code-reviewer",
+      4,
+      [
+        "privacy-reviewer",
+        "security-reviewer"
+      ],
+      {
+        "access": "read-only",
+        "risk": "R4"
+      }
+    ],
+    [
+      "update wording",
+      "localization-specialist",
+      3,
+      [
+        "accessibility-specialist"
+      ],
+      {
+        "files": [
+          "RefTestManagement.Ui/public/i18n/de.json"
+        ]
+      }
     ]
   ],
   "schemaVersion": 1,
