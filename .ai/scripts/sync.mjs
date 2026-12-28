@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fixed native adapters; validate shared config without changing host settings.
+// Registered native adapters; validate shared config without changing host settings.
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -105,7 +105,12 @@ export function sync(root = defaultRoot, { check = false } = {}) {
   add(".github/copilot-instructions.md",
     `${marker("AGENTS.md")}\n\nRead and follow [AGENTS.md](../AGENTS.md) at the repository root. It is the canonical repository contract, including the approval gate and scoped-instruction table. Use the canonical skills in \`.agents/skills/\`; read the applicable shared instructions explicitly if this host does not load scoped rules.\n`);
 
-  for (const name of ["backend", "ui", "workflows"]) {
+  const scopes = new Set(["backend", "ui", "workflows"]);
+  for (const entry of files(".ai/instructions")) {
+    const match = /^\.ai\/instructions\/([a-z][a-z0-9-]*)\.instructions\.md$/.exec(entry);
+    if (match) scopes.add(match[1]);
+  }
+  for (const name of scopes) {
     const source = `.ai/instructions/${name}.instructions.md`;
     const content = text(source);
     const { header } = frontmatter(content, source);
@@ -161,6 +166,28 @@ export function sync(root = defaultRoot, { check = false } = {}) {
     add(manifest, `${JSON.stringify({ generatedBy: owner, resources }, null, 2)}\n`);
   }
 
+  // The detailed delivery and audit procedures above own their templates.
+  // Additional skill adapters share one source and require no resource manifest.
+  const source = ".ai/core/skills.json";
+  const skills = JSON.parse(text(source));
+  for (const [name, definition] of Object.entries(skills)) {
+    if (["audit", "deliver"].includes(name)) continue;
+    if (!/^[a-z][a-z0-9-]*$/.test(name) || !Array.isArray(definition) || definition.length !== 2 ||
+        !definition.every(value => typeof value === "string" && value.trim() && !/[\r\n]/.test(value)))
+      throw new Error(`Invalid enterprise skill: ${name}`);
+    const [tag, description] = definition;
+    const hint = tag === "*" ? "Select every applicable task tag." : `Consider task tag \`${tag}\`.`;
+    const content = [
+      "---", `name: ${name}`, `description: ${JSON.stringify(description)}`, "---", "",
+      `# ${name}`, "", "Read [AGENTS.md](../../../AGENTS.md) and [the project profile](../../../.ai/project.json).",
+      description, "", hint, "",
+      "Use the existing delivery or audit procedure for approvals, checks and handoff.",
+      "Keep investigations and review read-only. No publication or external actions are authorized.", ""
+    ].join("\n");
+    for (const tree of [".agents", ".claude"])
+      add(`${tree}/skills/${name}/SKILL.md`, markdown(content, source));
+  }
+
   const issue = ".ai/templates/issue.md";
   add(".github/ISSUE_TEMPLATE/work-item.md",
     `---\nname: Work item\nabout: Request a feature, report a defect, or describe approved follow-up work.\ntitle: ""\nlabels: ""\nassignees: ""\n---\n\n${markdown(text(issue), issue)}`);
@@ -188,7 +215,7 @@ export function sync(root = defaultRoot, { check = false } = {}) {
       changed.push(file);
     }
   }
-  const managed = [".github/instructions", ".claude/rules", ".claude/skills/audit", ".claude/skills/deliver"];
+  const managed = [".github/instructions", ".claude/rules", ".agents/skills", ".claude/skills"];
   const obsolete = new Set(previousResources.filter((file) => !outputs.has(file) && exists(file)));
   for (const directory of managed) {
     if (!exists(directory)) continue;
