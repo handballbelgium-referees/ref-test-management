@@ -1,4 +1,39 @@
 {
+  "assistant": {
+    "title": "Assistant de rédaction IA",
+    "task": "Choisir une tâche",
+    "safety": "Relisez le texte avant de le copier dans un outil approuvé. N’ajoutez aucune donnée personnelle. Aucun envoi automatique.",
+    "preview": "Aperçu de la consigne",
+    "copy": "Copier la consigne",
+    "copied": "Consigne copiée.",
+    "manual": "Sélectionnez le texte et copiez-le manuellement.",
+    "guard": "Préparez un brouillon à relire par le personnel. Évitez les données personnelles, les liens et les faits inventés. Signalez les informations manquantes.",
+    "context": "Nombre approximatif d’adresses e-mail distinctes par statut pour tous les tests. Les groupes peuvent se chevaucher. Les groupes omis sont inconnus. Ne déduisez ni totaux ni résultats individuels.",
+    "pending": "En attente",
+    "inProgress": "En cours",
+    "completed": "Terminés",
+    "expired": "Expirés",
+    "tasks": {
+      "overview": "Vue des tests",
+      "training": "Formation",
+      "composition": "Composition du test",
+      "quality": "Relecture des questions",
+      "communication": "Communication",
+      "analysis": "Analyse des résultats",
+      "translation": "Traduction",
+      "support": "Assistance"
+    },
+    "prompts": {
+      "overview": "Résumez les fourchettes disponibles par statut pour le personnel et proposez deux vérifications complémentaires.",
+      "training": "Préparez une formation de 45 minutes pour les arbitres de handball avec objectifs, exercices et bilan. Indiquez les règles à confirmer.",
+      "composition": "Proposez une structure équilibrée de test pour arbitres de handball avec pondération des thèmes, durée et barème transparent.",
+      "quality": "Créez une liste de contrôle pour vérifier la clarté, l’équité et les sources d’une question sur les règles du handball.",
+      "communication": "Rédigez un rappel neutre pour un test d’arbitrage avec des champs à compléter pour les dates. Ne l’envoyez pas.",
+      "analysis": "Expliquez ce que révèlent les fourchettes de tests terminés et les données agrégées supplémentaires nécessaires. Ne déduisez ni notes ni taux de réussite.",
+      "translation": "Préparez un glossaire cohérent en anglais, néerlandais, français et allemand pour les consignes des tests d’arbitrage.",
+      "support": "Rédigez un guide pour aider un arbitre qui ne peut pas commencer son test. Ne demandez jamais de lien d’invitation ni d’identifiants."
+    }
+  },
   "app": {
     "title": "Gestion du RefTest de Handball",
     "page_title": "Gestion du RefTest de Handball"

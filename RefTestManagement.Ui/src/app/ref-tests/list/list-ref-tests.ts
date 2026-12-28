@@ -33,6 +33,7 @@ import { SendResultsDialog } from './components/dialogs/send-results-dialog/send
 import { RefTestFiltersCard } from './components/filters/ref-test-filters-card/ref-test-filters-card';
 import { RefTestActions } from './components/ref-test-actions/ref-test-actions';
 import { RefTestEmptyState } from './components/ref-test-empty-state/ref-test-empty-state';
+import { StaffAssistant } from './components/staff-assistant/staff-assistant';
 import { RefTestListHero } from './components/ref-test-list-hero/ref-test-list-hero';
 import { RefTestListToolbar } from './components/ref-test-list-toolbar/ref-test-list-toolbar';
 import { RefTestMobileList } from './components/ref-test-mobile-list/ref-test-mobile-list';
@@ -70,6 +71,7 @@ import { IResetOptions, RefTestNode, SortField } from './services/types';
     RejectRefTestsDialog,
     PullToRefresh,
     RefTestListHero,
+    StaffAssistant,
     RefTestListToolbar,
     RefTestEmptyState,
     RefTestTable,

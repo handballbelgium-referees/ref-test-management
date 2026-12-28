@@ -1,4 +1,39 @@
 {
+  "assistant": {
+    "title": "AI drafting assistant",
+    "task": "Choose a task",
+    "safety": "Review the preview before copying it to an approved tool. Never add personal data. Nothing is sent automatically.",
+    "preview": "Prompt preview",
+    "copy": "Copy prompt",
+    "copied": "Prompt copied.",
+    "manual": "Select the preview and copy it manually.",
+    "guard": "Prepare a draft for staff review. Use no personal data, links or invented facts. If information is missing, state what is needed.",
+    "context": "Approximate numbers of distinct mailboxes by test status, across all tests. Groups may overlap. Omitted groups are unknown. Do not infer totals or individual outcomes.",
+    "pending": "Pending",
+    "inProgress": "In progress",
+    "completed": "Completed",
+    "expired": "Expired",
+    "tasks": {
+      "overview": "Test overview",
+      "training": "Training session",
+      "composition": "Test composition",
+      "quality": "Question review",
+      "communication": "Communication",
+      "analysis": "Results analysis",
+      "translation": "Translation",
+      "support": "Support"
+    },
+    "prompts": {
+      "overview": "Summarize the available status ranges for staff and propose two follow-up checks.",
+      "training": "Plan a 45-minute handball referee training session with objectives, exercises and a debrief. Flag rules requiring confirmation.",
+      "composition": "Propose a balanced handball referee test structure with topic weights, timing and a transparent scoring approach.",
+      "quality": "Create a checklist to review a handball rules question for ambiguity, fairness and source accuracy.",
+      "communication": "Draft a neutral reminder for a referee test using placeholders for dates. Do not send it.",
+      "analysis": "Explain what test completion ranges can tell staff and what further aggregate evidence is needed. Do not infer scores or pass rates.",
+      "translation": "Prepare a consistent English, Dutch, French and German glossary for referee test instructions.",
+      "support": "Write a troubleshooting guide for staff helping a referee who cannot start a test. Never request invitation links or credentials."
+    }
+  },
   "app": {
     "title": "Handball RefTest Management",
     "page_title": "Handball RefTest Management"

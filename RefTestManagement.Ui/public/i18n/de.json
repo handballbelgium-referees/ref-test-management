@@ -1,4 +1,39 @@
 {
+  "assistant": {
+    "title": "KI-Schreibhilfe",
+    "task": "Aufgabe ausw\u00e4hlen",
+    "safety": "Pr\u00fcfen Sie die Vorschau, bevor Sie den Text in ein zugelassenes Werkzeug kopieren. F\u00fcgen Sie keine personenbezogenen Daten hinzu. Nichts wird automatisch versendet.",
+    "preview": "Vorschau der Anfrage",
+    "copy": "Anfrage kopieren",
+    "copied": "Anfrage kopiert.",
+    "manual": "Markieren und kopieren Sie den Text manuell.",
+    "guard": "Erstellen Sie einen Entwurf zur Pr\u00fcfung durch das Team. Verwenden Sie keine personenbezogenen Daten, Links oder erfundenen Fakten. Benennen Sie fehlende Angaben.",
+    "context": "Ungef\u00e4hre Anzahl unterschiedlicher E-Mail-Adressen pro Status f\u00fcr alle Tests. Gruppen k\u00f6nnen sich \u00fcberschneiden. Fehlende Gruppen sind unbekannt. Leiten Sie keine Summen oder Einzelergebnisse ab.",
+    "pending": "Ausstehend",
+    "inProgress": "In Bearbeitung",
+    "completed": "Abgeschlossen",
+    "expired": "Abgelaufen",
+    "tasks": {
+      "overview": "Test\u00fcbersicht",
+      "training": "Schulung",
+      "composition": "Testaufbau",
+      "quality": "Fragenpr\u00fcfung",
+      "communication": "Kommunikation",
+      "analysis": "Ergebnisanalyse",
+      "translation": "\u00dcbersetzung",
+      "support": "Unterst\u00fctzung"
+    },
+    "prompts": {
+      "overview": "Fassen Sie die verf\u00fcgbaren Zahlenbereiche je Teststatus f\u00fcr das Team zusammen und schlagen Sie zwei weitere Pr\u00fcfungen vor.",
+      "training": "Planen Sie eine 45-min\u00fctige Schulung f\u00fcr Handballschiedsrichter mit Lernzielen, \u00dcbungen und Nachbesprechung. Kennzeichnen Sie Regeln, die zu best\u00e4tigen sind.",
+      "composition": "Entwerfen Sie einen ausgewogenen Test f\u00fcr Handballschiedsrichter mit Themengewichtung, Zeitplan und transparenter Punktevergabe.",
+      "quality": "Erstellen Sie eine Checkliste, um eine Handballregelfrage auf Eindeutigkeit, Fairness und korrekte Quellen zu pr\u00fcfen.",
+      "communication": "Formulieren Sie eine neutrale Erinnerung an einen Schiedsrichtertest mit Platzhaltern f\u00fcr Termine. Senden Sie nichts.",
+      "analysis": "Erkl\u00e4ren Sie die Aussagekraft der Anzahl abgeschlossener Tests und welche weiteren Gruppendaten ben\u00f6tigt werden. Leiten Sie keine Punktzahlen oder Bestehensquoten ab.",
+      "translation": "Erstellen Sie ein einheitliches Glossar f\u00fcr Anweisungen zu Schiedsrichtertests auf Englisch, Niederl\u00e4ndisch, Franz\u00f6sisch und Deutsch.",
+      "support": "Verfassen Sie eine Anleitung f\u00fcr das Team zur Unterst\u00fctzung bei Startproblemen. Fragen Sie niemals nach Einladungslinks oder Zugangsdaten."
+    }
+  },
   "app": {
     "title": "Handball-RefTest-Verwaltung",
     "page_title": "Handball-RefTest-Verwaltung"

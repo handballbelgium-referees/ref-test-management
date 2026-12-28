@@ -1,5 +1,6 @@
 export const Permissions = {
   Superadmin: 'superadmin',
+  Assistant: { Use: 'ai-assistant:use' },
   RefTests: {
     Create: 'ref-tests:create',
     Delete: 'ref-tests:delete',

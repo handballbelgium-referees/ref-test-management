@@ -1,4 +1,39 @@
 {
+  "assistant": {
+    "title": "AI-schrijfhulp",
+    "task": "Kies een taak",
+    "safety": "Controleer de tekst voordat je deze naar een goedgekeurde tool kopieert. Voeg nooit persoonsgegevens toe. Er wordt niets automatisch verstuurd.",
+    "preview": "Voorbeeld van de opdracht",
+    "copy": "Opdracht kopiëren",
+    "copied": "Opdracht gekopieerd.",
+    "manual": "Selecteer de tekst en kopieer deze handmatig.",
+    "guard": "Maak een concept dat medewerkers kunnen beoordelen. Gebruik geen persoonsgegevens, links of verzonnen feiten. Benoem ontbrekende informatie.",
+    "context": "Geschat aantal unieke e-mailadressen per status voor alle tests. Groepen kunnen overlappen. Niet-getoonde groepen zijn onbekend. Leid geen totalen of individuele resultaten af.",
+    "pending": "In afwachting",
+    "inProgress": "Bezig",
+    "completed": "Voltooid",
+    "expired": "Verlopen",
+    "tasks": {
+      "overview": "Testoverzicht",
+      "training": "Opleiding",
+      "composition": "Testsamenstelling",
+      "quality": "Vragencontrole",
+      "communication": "Communicatie",
+      "analysis": "Resultatenanalyse",
+      "translation": "Vertaling",
+      "support": "Ondersteuning"
+    },
+    "prompts": {
+      "overview": "Vat de beschikbare aantalsbereiken per teststatus samen voor medewerkers en stel twee vervolgcontroles voor.",
+      "training": "Plan een opleiding van 45 minuten voor handbalscheidsrechters met leerdoelen, oefeningen en nabespreking. Vermeld welke regels nog moeten worden bevestigd.",
+      "composition": "Stel een evenwichtige test voor handbalscheidsrechters voor met een weging per thema, tijdsindeling en transparante puntentelling.",
+      "quality": "Maak een checklist om een vraag over handbalregels te controleren op dubbelzinnigheid, eerlijkheid en bronvermelding.",
+      "communication": "Schrijf een neutrale herinnering voor een scheidsrechterstest met tijdelijke aanduidingen voor datums. Verstuur niets.",
+      "analysis": "Leg uit wat de aantalsbereiken van voltooide tests betekenen en welke aanvullende groepsgegevens nodig zijn. Leid geen scores of slaagpercentages af.",
+      "translation": "Maak een consistente woordenlijst in het Engels, Nederlands, Frans en Duits voor instructies bij scheidsrechterstests.",
+      "support": "Schrijf een handleiding voor medewerkers die een scheidsrechter helpen om een test te starten. Vraag nooit om uitnodigingslinks of inloggegevens."
+    }
+  },
   "app": {
     "title": "Handbal RefTest Beheer",
     "page_title": "Handbal RefTest Beheer"
