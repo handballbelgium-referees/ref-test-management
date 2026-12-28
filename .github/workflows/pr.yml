@@ -34,7 +34,10 @@ jobs:
         run: node .ai/scripts/sync.mjs --check
 
       - name: Test AI workflow contracts and generator
-        run: node --test tests/ai-workflow.test.mjs
+        run: node --test tests/ai-workflow.test.mjs tests/ai-enterprise.test.mjs
+
+      - name: Verify specialist scenarios
+        run: node .ai/core/control.mjs evaluate
 
   dependency-review:
     name: 🛡 Dependency Review (Critical only)

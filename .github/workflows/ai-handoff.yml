@@ -1,0 +1,46 @@
+name: Prepare AI handoff
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: Execution host
+        required: true
+        type: choice
+        options: [codex, claude, github-copilot]
+      surface:
+        description: Host surface
+        required: true
+        type: choice
+        options: [cli, ide, cloud]
+      task:
+        description: Short sanitized task only. No participant data, secrets or approval text.
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Validate routing and prepare a manual handoff
+        env:
+          PROVIDER: ${{ inputs.provider }}
+          SURFACE: ${{ inputs.surface }}
+          TASK: ${{ inputs.task }}
+        run: |
+          node .ai/scripts/sync.mjs --check
+          node .ai/core/control.mjs evaluate
+          {
+            echo '### Advisory handoff'
+            echo 'Verify the full plan, trusted human approval, original commit and any Git permissions before manual launch.'
+            echo '```json'
+            node .ai/core/control.mjs handoff "$PROVIDER" "$SURFACE" "$TASK"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

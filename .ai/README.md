@@ -31,7 +31,7 @@ Copilot and Codex discover `.agents/skills/` directly; there is no duplicate `.g
 
 ### Enterprise specialists
 
-[Compatibility and upgrade guide](knowledge/compatibility.md) · [Project rules](project.json) · [Model evaluations](knowledge/models.md)
+[Coordinator guide](knowledge/index.md) · [Compatibility and upgrade guide](knowledge/compatibility.md) · [Project rules](project.json) · [Model evaluations](knowledge/models.md)
 
 Use `node .ai/core/control.mjs list` for ownership and access contracts, `skills` for procedures and `evaluate` for offline scenarios. Pass the specialist ID in handoffs along with the applicable base contract (implementer, auditor or reviewer). Configure optional specialist preferences under the same agents object as the required legacy keys. The legacy resolver still returns preferences for existing integrations.
 
