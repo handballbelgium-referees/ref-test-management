@@ -11,16 +11,30 @@ on:
         description: Host surface
         required: true
         type: choice
-        options: [cli, ide, cloud]
+        options: [cli, ide, cloud, github.com]
       task:
-        description: Short sanitized task only. No participant data, secrets or approval text.
+        description: Space-separated routing tags only, primary first (e.g. review privacy)
         required: true
         type: string
+      work_item:
+        description: Numeric issue or local work item ID
+        required: true
+        type: string
+      package:
+        description: Current package and total (e.g. 2/5)
+        required: true
+        type: string
+      status:
+        description: Reported progress only. Never grants approval.
+        required: true
+        type: choice
+        options: [pending, blocked, reported-complete]
 permissions:
   contents: read
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -29,18 +43,26 @@ jobs:
         with:
           node-version: 26
           package-manager-cache: false
-      - name: Validate routing and prepare a manual handoff
+      - name: Validate intake and prepare a manual handoff
         env:
           PROVIDER: ${{ inputs.provider }}
           SURFACE: ${{ inputs.surface }}
           TASK: ${{ inputs.task }}
+          WORK_ITEM: ${{ inputs.work_item }}
+          PACKAGE: ${{ inputs.package }}
+          STATUS: ${{ inputs.status }}
         run: |
           node .ai/scripts/sync.mjs --check
-          node .ai/core/control.mjs evaluate
+          node .ai/core/packet.mjs .ai/project.json > "$RUNNER_TEMP/handoff.json"
           {
             echo '### Advisory handoff'
-            echo 'Verify the full plan, trusted human approval, original commit and any Git permissions before manual launch.'
             echo '```json'
-            node .ai/core/control.mjs handoff "$PROVIDER" "$SURFACE" "$TASK"
+            cat "$RUNNER_TEMP/handoff.json"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: handoff-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/handoff.json
+          retention-days: 7
+          if-no-files-found: error

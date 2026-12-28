@@ -78,7 +78,18 @@ export function discover(root) {
     }
   }
   visit(root, 0);
-  if (existsSync(join(root, ".github/workflows"))) detected.add("operations");
+  // The generated handoff alone says nothing about the project's delivery stack.
+  const workflows = join(root, ".github/workflows");
+  if (
+    lstatSync(workflows, { throwIfNoEntry: false })?.isDirectory() &&
+    readdirSync(workflows, { withFileTypes: true }).some(
+      (entry) =>
+        entry.isFile() &&
+        entry.name !== "ai-handoff.yml" &&
+        /\.ya?ml$/i.test(entry.name),
+    )
+  )
+    detected.add("operations");
   return { recommended: [...detected].sort(), sources };
 }
 

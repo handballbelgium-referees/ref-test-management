@@ -140,3 +140,35 @@ test("the pinned catalog scopes advice to the client without claiming measuremen
   assert.equal(expired.model, null);
   assert.equal(expired.source, "manual");
 });
+
+import { packet } from "../.ai/core/packet.mjs";
+
+test("manual progress reports use restricted tags and never confer approval", () => {
+  const input = {
+    PROVIDER: "github-copilot", SURFACE: "github.com", TASK: "review e2e privacy",
+    WORK_ITEM: "42", PACKAGE: "2/5", STATUS: "blocked", GITHUB_SHA: "a".repeat(40),
+  };
+  const report = packet(project, input);
+  assert.equal(report.owner, "code-reviewer");
+  assert.equal(report.risk, "R4");
+  assert.equal(report.progress.current, 2);
+  assert.match(report.next, /Stop/);
+  assert.match(report.authority, /None/);
+  assert.ok(report.assignments.every(a => a.access === "read-only"));
+  assert.throws(() => packet(project, { ...input, TASK: "review free text" }));
+  assert.throws(() => packet(project, { ...input, STATUS: "approved" }));
+  assert.throws(() => packet(project, { ...input, PACKAGE: "6/5" }));
+});
+
+test("GitHub handoff is manual, credential-free and only exports the validated packet", () => {
+  const workflow = read("../.github/workflows/ai-handoff.yml");
+  assert.match(workflow, /on:\n  workflow_dispatch:/);
+  assert.match(workflow, /permissions:\n  contents: read/);
+  assert.match(workflow, /persist-credentials: false/);
+  assert.match(workflow, /node \.ai\/scripts\/sync\.mjs --check/);
+  assert.match(workflow, /node \.ai\/core\/packet\.mjs \.ai\/project\.json/);
+  assert.match(workflow, /path: \$\{\{ runner.temp \}\}\/handoff\.json/);
+  assert.match(workflow, /retention-days: 7/);
+  assert.doesNotMatch(workflow, /write|secrets\.|pull_request_target|run: \|[\s\S]*\$\{\{ inputs\./);
+  assert.equal((workflow.match(/uses: actions\/[a-z-]+@[0-9a-f]{40} # v\d/g) ?? []).length, 3);
+});

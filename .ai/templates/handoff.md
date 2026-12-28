@@ -7,9 +7,10 @@
 - Applicable contract / scope instructions: {AGENTS.md and matching paths}
 - Host capabilities and limits: {native approval, skills, separate reviewer, shell, cloud pause; do not assume support}
 - Execution provider / agent role: {claude | codex | github-copilot; implementer | auditor | reviewer, or inline}
-- Requested model / selection source: {explicit user choice | agent override | provider default | host inheritance; model ID or null}
+- Requested model / selection source: {explicit user choice | benchmark | catalog | documentation | manual | agent override | provider default | host inheritance, model ID or null}
 - Effective model / evidence: {confirmed model ID and host evidence, or unknown/inherited; disclose unsupported or blocked selections}
 
+- Optional Actions snapshot: {work item, run ID, reported position/status and revision, separately checked against trusted records}
 - Specialist and risk: {one owner, consulted roles, independent reviewers, risk and task tags}
 - Routing evidence: {surface, minimum tier, required capabilities and any manual selection reason}
 

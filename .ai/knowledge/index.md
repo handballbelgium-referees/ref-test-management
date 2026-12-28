@@ -11,7 +11,15 @@ Use [the existing intake](../templates/issue.md), [plan](../../.agents/skills/de
 
 ## Handoff and progress
 
-Use the read-only Prepare AI handoff workflow on an authorized revision or run locally with a short sanitized description. Workflow inputs are visible to repository operators. Never include personal data or secrets. Its summary is a routing suggestion. It does not launch a provider, edit an issue or approve a package.
+Use **Prepare AI handoff** only on a trusted, authorized revision. The manual workflow accepts a numeric issue or work item ID, package position such as `2/5`, status, execution host, surface and project tags. Look up tags with `node .ai/core/control.mjs list`. Put the primary tag first. Never paste prompts, participant data, secrets or approval text into GitHub inputs. Use the local route command to classify a sanitized description first.
+
+Each dispatch records a progress snapshot in the Actions summary and a seven-day JSON artifact. Match work item and revision to the trusted plan. A blocked report stops the package. Verify checks and review before advancing past a completion report. The workflow never launches a provider, changes an issue or approves work. The original plan, evidence and approvals stay in the trusted session. GitHub requires the workflow on the default branch for manual dispatch.
+
+Preview a snapshot locally without publishing it.
+
+```sh
+PROVIDER=codex SURFACE=cli TASK="review privacy ui" WORK_ITEM=42 PACKAGE=2/5 STATUS=pending GITHUB_SHA="$(git rev-parse HEAD)" node .ai/core/packet.mjs .ai/project.json
+```
 
 ```sh
 node .ai/core/control.mjs handoff claude cli "update Keycloak authentication"
