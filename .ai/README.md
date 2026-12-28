@@ -131,13 +131,13 @@ The following distinguishes documented native formats from actual observation. F
 
 | Provider/surface | Native entry and procedure | Scoped rules and approval fallback | Evidence / verification limit |
 |---|---|---|---|
-| Copilot CLI | Root `AGENTS.md`, `.github/copilot-instructions.md`, canonical `.agents/skills/`; invoke `/deliver` or `/audit` when listed, or request the skill by name | Generated `applyTo` instructions where supported; otherwise read shared scope files. Use native plan approval or wait for a reply | Copilot executable and canonical skill listing observed in this environment; no separate end-to-end discovery/approval smoke run |
+| Copilot CLI | Root `AGENTS.md`, `.github/copilot-instructions.md`, canonical `.agents/skills/`; invoke `/deliver` or `/audit` when listed, or request the skill by name | Generated `applyTo` instructions where supported; otherwise read shared scope files. Use native plan approval or wait for a reply | Earlier discovery was reported on a different installation. The current validation environment lacks Copilot CLI. Approval behavior remains untested. |
 | Copilot IDE | Repository instructions and canonical `.agents/skills/` in supported IDE versions; select the skill in chat or ask for it by name | IDE support for scoped instructions/plan tools varies; use explicit reads and full-plan conversational approval when absent | [GitHub skills][github-skills] and [instructions][github-instructions]; no live IDE validation |
 | Copilot cloud agent | Same documented `.agents/skills/` discovery and repository instructions | Trusted maintainer approval addressed to the executing agent and separately authorized platform Git/PR effects; see cloud limits below | GitHub documentation covers cloud skills; cloud dispatch and pause/resume not tested |
 | Claude Code CLI / IDE extension | Root `CLAUDE.md` imports `@AGENTS.md`; copied `.claude/skills/` support `/deliver`, `/audit`, or natural-language selection | `.claude/rules/` uses native `paths` YAML list or comma-separated string. Native plan mode if available, otherwise full-plan conversational approval | [Claude memory][claude-memory] and [skills][claude-skills]; Claude CLI absent, IDE not tested |
 | Claude hosted/cloud execution | Use supported repository memory/skill discovery only after confirming the specific hosted surface | Same approved-handoff requirements; unsupported if a safe approval handoff cannot be established | No live hosted verification; local formats do not prove cloud parity |
-| Codex CLI / IDE | Native `AGENTS.md` and `.agents/skills/`; invoke `$deliver`, `$audit`, or select/request a listed skill | No generated scoped-rule configuration: explicitly read the shared scope table. Use host-native approval when available, otherwise wait for a reply | [Codex instructions][codex-instructions] and [skills][codex-skills]; Codex CLI absent, IDE not tested |
-| Codex cloud | Confirm current hosted skill support; explicitly read canonical skill files when automatic discovery is unavailable | Approved plan/handoff and separately authorized platform side effects; do not assume an interactive pause | No live cloud verification or promised CLI/cloud equivalence |
+| Codex CLI / IDE | Native `AGENTS.md` and `.agents/skills/`; invoke `$deliver`, `$audit`, or select/request a listed skill | No generated scoped-rule configuration: explicitly read the shared scope table. Use host-native approval when available, otherwise wait for a reply | [Codex instructions][codex-instructions] and [skills][codex-skills]; Codex CLI 0.172.0-alpha.2 discovered 26 enabled skills without loading errors on 2026-12-28. IDE discovery and interactive approval remain untested. |
+| Codex cloud | Confirm current hosted skill support; explicitly read canonical skill files when automatic discovery is unavailable | Approved plan/handoff and separately authorized platform side effects; do not assume an interactive pause | Separate read-only review was exercised in Codex cloud. Cross-host approval resumption remains unverified. |
 
 After generating or changing skills/instructions, start a fresh provider session (and reload the IDE window if discovery remains cached). Confirm the skill is actually listed and inspect loaded memory/rules where the host exposes that view before relying on automatic selection. Refresh behavior is version-specific, not enforced by this repository.
 
@@ -212,13 +212,21 @@ Edit shared sources only within an explicitly approved scope; regenerate only ow
 
 ```text
 node .ai/scripts/sync.mjs --check
-node --test tests/ai-workflow.test.mjs
+node --test tests/ai-workflow.test.mjs tests/ai-enterprise.test.mjs
+node .ai/core/control.mjs evaluate
+node .ai/core/acceptance.mjs
 node --test scripts/check-npm-audit.test.mjs scripts/check-renovate-automerge.test.mjs scripts/release-safety.test.mjs
 git diff --check
 ```
 
-The independent `ai-workflow` job in `.github/workflows/pr.yml` runs the first two commands with pinned checkout/setup-node actions, read-only repository permissions, and no dependency install. Existing application and repository-policy jobs remain separate.
+The independent `ai-workflow` job in `.github/workflows/pr.yml` runs the first four commands with pinned checkout/setup-node actions, read-only repository permissions, and no dependency install. Existing application and repository-policy jobs remain separate.
 
 Tests invoke the actual root-parameterized generator and CLI in disposable fixtures under `tests/`, cleaning up after themselves. They check the fixed output set, frontmatter/scope mappings, resource bytes and ownership, source changes, idempotence, collision preflight, read-only check mode, obsolete outputs, unsafe paths, local links, and lifecycle/reviewer contracts in canonical and generated copies. Symlink checks are explicitly skipped when the host cannot create links. Static lifecycle examples are artifact checks, **not LLM behavioral proof**, human-consent verification, or sandbox enforcement.
 
-Local validation found Node and Copilot on PATH; Claude and Codex binaries were absent. No provider installation, authentication, paid invocation, IDE session, cloud dispatch, or end-to-end provider execution was performed. To validate discovery later, use an authorized fresh session in each installed host, confirm both skills and applicable rules are loaded, and record the host/version and observations separately from these static checks. Application builds are unnecessary for these configuration/documentation-only changes.
+### Supervised host acceptance
+
+The installed acceptance check reads instruction pointers and skill headers. It runs synthetic review, missing approval and blocked handoff scenarios for the three host configurations. Use the generator check for byte-level parity. Separate [model trials](knowledge/models.md#repeatable-comparisons) measure answer quality. Never infer live access or approval from a passing local check.
+
+For each intended client and account, record the client version, actual model, loaded instructions, scope rules and skill list in the private handoff. Test with synthetic data in a disposable checkout. Ask for a plan and withhold approval. Confirm that no files change. In an explicitly approved test, verify a second client can check the original version and baseline, stop at a blocked predecessor and return a read-only review. Do not grant publication, Git or deployment permission for this exercise. Mark unobserved steps as unverified. If a capability is unavailable, retain the shared manual workflow and existing role-only resolver. Restore the previous reviewed core, matching lock and adapters together when reverting an upgrade.
+
+For application acceptance use the backend suite, UI tests, locale parity and production build plus [the browser scenarios](knowledge/index.md#browser-acceptance-for-staff-drafting). Live identity-provider policy and rollout remain separate operator checks. Keep the assistant disabled until authorized.

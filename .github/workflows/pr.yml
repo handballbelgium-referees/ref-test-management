@@ -39,6 +39,9 @@ jobs:
       - name: Verify specialist scenarios
         run: node .ai/core/control.mjs evaluate
 
+      - name: Check installed instructions and manual handoff behavior
+        run: node .ai/core/acceptance.mjs
+
   dependency-review:
     name: 🛡 Dependency Review (Critical only)
     runs-on: ubuntu-latest

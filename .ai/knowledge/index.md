@@ -27,7 +27,7 @@ node .ai/core/control.mjs progress /path/to/private-session-record.json
 node .ai/core/control.mjs doctor
 ```
 
-The optional private record contains version, baseline, approvalReference and packages in dependency order. Each package includes id, owner, files, after (prior IDs), status (pending, blocked or verified). A verified record also needs acceptance, review and a checks array with result pass and evidence. This verifies shape and sequence only. Confirm the trusted original and compare the actual checkout. Keep GitHub progress changes separately authorized.
+The optional private record contains version, baseline, approvalReference and packages in dependency order. Each package includes id, a single string owner, exact repository-relative files, after (prior IDs), status (pending, blocked or verified). A verified record needs a nonblank approval reference, acceptance and review text and a checks array with result pass and nonblank evidence for every check. This verifies shape and sequence only. Confirm the trusted original and compare the actual checkout. Keep GitHub progress changes separately authorized.
 
 When a defect recurs, propose a focused fixture and a correction to its authoritative source. Recheck the relevant rows above and document the revision, limitation and evidence. Do not copy previous reports as current facts.
 

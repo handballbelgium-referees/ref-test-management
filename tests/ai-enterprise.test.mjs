@@ -201,3 +201,15 @@ test("model exercise prompts remain separate from grading and live model evidenc
   assert.throws(() => run(project, "scorecard", ["PRIVATE-missing"], "."),
     err => err.message.includes("private scorecard") && !err.message.includes("PRIVATE-missing"));
 });
+
+import { acceptance } from "../.ai/core/acceptance.mjs";
+
+test("installed RefTest adapters and manual handoffs pass the same acceptance check used in CI", () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const result = acceptance(project, root);
+  assert.deepEqual(result.failures, []);
+  assert.equal(result.skills, 26);
+  assert.deepEqual(result.hosts, ["codex", "claude", "github-copilot"]);
+  assert.match(result.liveVerification, /Manual checks required/);
+  assert.match(read("../.github/workflows/pr.yml"), /run: node \.ai\/core\/acceptance\.mjs/);
+});

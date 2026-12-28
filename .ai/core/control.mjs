@@ -82,28 +82,34 @@ export function discover(root) {
 
 // This only checks the structure of a handoff. The human verifies authority separately.
 export function progress(p, record) {
+  const text = (value) => typeof value === "string" && value.trim().length > 0;
   const { roles } = validate(p);
   const done = new Set(),
     ids = new Set();
   let next = null;
   if (
-    !record.version ||
-    !record.baseline ||
+    !(
+      text(record.version) ||
+      (Number.isSafeInteger(record.version) && record.version > 0)
+    ) ||
+    !text(record.baseline) ||
     !Array.isArray(record.packages) ||
     !record.packages.length
   )
     throw Error("Missing plan version, baseline or packages");
   for (const wp of record.packages) {
     if (
-      !wp.id ||
+      !text(wp.id) ||
       ids.has(wp.id) ||
+      !text(wp.owner) ||
       !Object.hasOwn(roles, wp.owner) ||
       !Array.isArray(wp.files) ||
       !wp.files.length ||
       !wp.files.every(
         (f) =>
-          typeof f === "string" &&
-          f &&
+          text(f) &&
+          f.split("/").every(text) &&
+          !/[\x00-\x1f]/.test(f) &&
           !/^(?:\/|[A-Za-z]:)|\\|(^|\/)\.\.?(\/|$)|[*?]/.test(f),
       ) ||
       !Array.isArray(wp.after) ||
@@ -119,10 +125,10 @@ export function progress(p, record) {
         !wp.after.every((id) => done.has(id)) ||
         !Array.isArray(wp.checks) ||
         !wp.checks.length ||
-        !wp.checks.every((c) => c.result === "pass" && c.evidence) ||
-        !wp.review ||
-        !wp.acceptance ||
-        !record.approvalReference
+        !wp.checks.every((c) => c.result === "pass" && text(c.evidence)) ||
+        !text(wp.review) ||
+        !text(wp.acceptance) ||
+        !text(record.approvalReference)
       )
         throw Error("Missing verification, review or predecessor");
       done.add(wp.id);
@@ -251,8 +257,17 @@ export function run(p, command, args, root) {
     }
     case "evaluate":
       return evaluate(p);
-    case "progress":
-      return progress(p, json(args[0]));
+    case "progress": {
+      let record;
+      try {
+        record = json(args[0]);
+      } catch {
+        throw Error(
+          "Cannot read the private progress record. Check the file and JSON syntax.",
+        );
+      }
+      return progress(p, record);
+    }
     case "discover":
       return discover(root);
     case "route":
