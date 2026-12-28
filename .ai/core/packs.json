@@ -38,6 +38,36 @@
         "security-reviewer",
         "code-reviewer"
       ]
+    },
+    "policy": {
+      "business-analyst": {
+        "access": "read-only",
+        "tier": 3
+      },
+      "solution-architect": {
+        "access": "read-only",
+        "tier": 4
+      },
+      "project-controller": {
+        "access": "read-only",
+        "tier": 2
+      },
+      "risk-manager": {
+        "access": "read-only",
+        "tier": 4
+      },
+      "product-manager": {
+        "access": "read-only",
+        "tier": 3
+      },
+      "knowledge-curator": {
+        "access": "approved-write",
+        "tier": 3
+      },
+      "ai-platform-engineer": {
+        "access": "approved-write",
+        "tier": 4
+      }
     }
   },
   "frontend": {
@@ -66,6 +96,28 @@
         2,
         "code-reviewer"
       ]
+    },
+    "policy": {
+      "ux-designer": {
+        "access": "read-only",
+        "tier": 3
+      },
+      "ui-designer": {
+        "access": "read-only",
+        "tier": 3
+      },
+      "accessibility-specialist": {
+        "access": "read-only",
+        "tier": 3
+      },
+      "localization-specialist": {
+        "access": "approved-write",
+        "tier": 2
+      },
+      "frontend-test-engineer": {
+        "access": "read-only",
+        "tier": 3
+      }
     }
   },
   "angular": {
@@ -84,6 +136,12 @@
         "localization-specialist",
         "code-reviewer"
       ]
+    },
+    "policy": {
+      "angular-engineer": {
+        "access": "approved-write",
+        "tier": 3
+      }
     }
   },
   "dotnet": {
@@ -99,6 +157,16 @@
         "code-reviewer",
         "backend-test-engineer"
       ]
+    },
+    "policy": {
+      "application-engineer": {
+        "access": "approved-write",
+        "tier": 3
+      },
+      "backend-test-engineer": {
+        "access": "read-only",
+        "tier": 3
+      }
     }
   },
   "graphql": {
@@ -120,6 +188,16 @@
         "graphql-engineer",
         "code-reviewer"
       ]
+    },
+    "policy": {
+      "graphql-engineer": {
+        "access": "approved-write",
+        "tier": 3
+      },
+      "graphql-client-engineer": {
+        "access": "approved-write",
+        "tier": 3
+      }
     }
   },
   "ef-core": {
@@ -137,6 +215,12 @@
         "backend-test-engineer",
         "code-reviewer"
       ]
+    },
+    "policy": {
+      "migration-engineer": {
+        "access": "approved-write",
+        "tier": 4
+      }
     }
   },
   "identity": {
@@ -151,6 +235,12 @@
         "security-reviewer",
         "code-reviewer"
       ]
+    },
+    "policy": {
+      "identity-engineer": {
+        "access": "approved-write",
+        "tier": 4
+      }
     }
   },
   "distributed": {
@@ -172,6 +262,16 @@
         "test-strategist",
         "code-reviewer"
       ]
+    },
+    "policy": {
+      "background-jobs-engineer": {
+        "access": "approved-write",
+        "tier": 3
+      },
+      "distributed-systems-engineer": {
+        "access": "approved-write",
+        "tier": 4
+      }
     }
   },
   "integrations": {
@@ -196,6 +296,16 @@
         "privacy-reviewer",
         "code-reviewer"
       ]
+    },
+    "policy": {
+      "integration-engineer": {
+        "access": "approved-write",
+        "tier": 3
+      },
+      "reporting-engineer": {
+        "access": "approved-write",
+        "tier": 3
+      }
     }
   },
   "quality": {
@@ -225,6 +335,20 @@
         "test-strategist",
         "code-reviewer"
       ]
+    },
+    "policy": {
+      "e2e-test-engineer": {
+        "access": "read-only",
+        "tier": 3
+      },
+      "performance-engineer": {
+        "access": "approved-write",
+        "tier": 4
+      },
+      "dependency-reviewer": {
+        "access": "read-only",
+        "tier": 3
+      }
     }
   },
   "operations": {
@@ -256,6 +380,20 @@
         "privacy-reviewer",
         "code-reviewer"
       ]
+    },
+    "policy": {
+      "devops-engineer": {
+        "access": "approved-write",
+        "tier": 3
+      },
+      "incident-manager": {
+        "access": "read-only",
+        "tier": 4
+      },
+      "observability-engineer": {
+        "access": "approved-write",
+        "tier": 3
+      }
     }
   },
   "azure": {
@@ -270,6 +408,12 @@
         "security-reviewer",
         "release-manager"
       ]
+    },
+    "policy": {
+      "azure-engineer": {
+        "access": "read-only",
+        "tier": 4
+      }
     }
   },
   "python": {
@@ -284,6 +428,12 @@
         "code-reviewer",
         "test-strategist"
       ]
+    },
+    "policy": {
+      "cli-engineer": {
+        "access": "approved-write",
+        "tier": 3
+      }
     }
   }
 }

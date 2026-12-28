@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, existsSync, lstatSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { recommend, route, validate } from "./route.mjs";
+import { recommend, validate } from "./route.mjs";
 
 const json = (name) => JSON.parse(readFileSync(name, "utf8"));
 const resource = (file) => json(new URL(file, import.meta.url));
@@ -142,6 +142,27 @@ export function run(p, command, args, root) {
   switch (command) {
     case "list":
       return v;
+    case "brief": {
+      const [id] = args;
+      if (!Object.hasOwn(v.contracts, id)) throw Error("Unknown specialist");
+      const contract = v.contracts[id];
+      return {
+        id,
+        ...contract,
+        sources: p.sources,
+        invariants: p.invariants,
+        checks: [
+          ...new Set(
+            ["*", ...contract.topics].flatMap((tag) => p.checks[tag] ?? []),
+          ),
+        ],
+        reviewers: [
+          ...new Set(contract.topics.flatMap((tag) => v.routes[tag].slice(2))),
+        ],
+        instructions:
+          "Read the project contract and the applicable approved work package. Consultant and reviewer assignments are always read-only. Report scope, evidence, uncertainty and next action.",
+      };
+    }
     case "skills":
       return skills(p);
     case "doctor":

@@ -5,17 +5,10 @@ const patterns = {
   translations: /\b(translate|translation|locali[sz]ation|i18n)\b/i,
   apollo: /\bapollo\b/i,
   graphql: /\b(graphql|hotchocolate)\b/i,
-  domain: /\b(scoring|lifecycle|retake|referee timer)\b/i,
   ci: /\b(github actions|ci|pipeline)\b/i,
   azure: /\bazure\b/i,
   queue: /\b(workers?|queues?|background jobs?)\b/i,
   distributed: /\b(redis|concurrency|replicas?)\b/i,
-  training: /\btraining\b/i,
-  questions: /\bquestion quality\b/i,
-  composition: /\btest composition\b/i,
-  communications: /\b(communications|announcement)\b/i,
-  results: /\bresults analysis\b/i,
-  staff: /\bstaff\b/i,
   ai: /\b(agent registry|ai workflow|model routing)\b/i,
   cli: /\b(cli|command.line)\b/i,
   ui: /\b(angular|ui|frontend|component)\b/i,
@@ -49,12 +42,21 @@ export function classify(profile, routes, text, files = []) {
       .filter(([prefix]) => file.startsWith(prefix))
       .flatMap(([, tags]) => tags),
   );
+  const normalized =
+    " " + text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ") + " ";
+  const local = Object.entries(profile.keywords ?? {})
+    .filter(([, words]) =>
+      words.some((w) => normalized.includes(" " + w.toLowerCase() + " ")),
+    )
+    .map(([id]) => id);
   const terms = Object.entries(patterns)
     .filter(([id, re]) => Object.hasOwn(routes, id) && re.test(text))
     .map(([id]) => id);
-  const all = [...new Set([...hits, ...terms])];
+  const all = [...new Set([...hits, ...local, ...terms])];
   // Read-only intent takes precedence over a component match.
-  const goal = /^\s*(audit|review|plan)\b/i.exec(text)?.[1].toLowerCase();
+  const goal = /^\s*(?:(?:please|can you|could you)\s+)*(audit|review|plan)\b/i
+    .exec(text)?.[1]
+    .toLowerCase();
   if (goal) return [goal, ...all.filter((id) => id !== goal)];
   return all.length ? all : ["unclassified"];
 }

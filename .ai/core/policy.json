@@ -1,0 +1,46 @@
+{
+  "chief-coordinator": {
+    "access": "read-only",
+    "tier": 4
+  },
+  "delivery-planner": {
+    "access": "read-only",
+    "tier": 4
+  },
+  "implementer": {
+    "access": "approved-write",
+    "tier": 3
+  },
+  "technical-writer": {
+    "access": "approved-write",
+    "tier": 2
+  },
+  "test-strategist": {
+    "access": "read-only",
+    "tier": 4
+  },
+  "code-reviewer": {
+    "access": "read-only",
+    "tier": 4
+  },
+  "audit-specialist": {
+    "access": "read-only",
+    "tier": 4
+  },
+  "security-reviewer": {
+    "access": "read-only",
+    "tier": 4
+  },
+  "privacy-reviewer": {
+    "access": "read-only",
+    "tier": 4
+  },
+  "release-manager": {
+    "access": "read-only",
+    "tier": 4
+  },
+  "database-engineer": {
+    "access": "approved-write",
+    "tier": 4
+  }
+}

@@ -77,6 +77,9 @@ export function resolveTask(root, provider, surface, tags, capabilities = [], op
   const explicit = options.override !== undefined;
   return {
     ...task, preference: preference.model,
+    assignments: task.assignments.map(assignment => explicit && assignment.duty === "owner"
+      ? { ...assignment, model: preference.model, score: null, verified: null }
+      : assignment),
     model: explicit ? preference.model : task.model,
     selection: explicit ? "Check explicit choice against host and required capabilities" : task.selection,
     requiresHostCheck: true,

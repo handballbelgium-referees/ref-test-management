@@ -40,6 +40,7 @@ export function validate(p, catalog = read("packs")) {
   );
   const roles = read("roles"),
     routes = read("routes");
+  const policies = read("policy");
   for (const part of [...Array.from(active, (id) => catalog[id]), p]) {
     for (const [id, text] of Object.entries(part.roles)) {
       valid(
@@ -47,6 +48,15 @@ export function validate(p, catalog = read("packs")) {
         "Invalid or duplicate role " + id,
       );
       roles[id] = text;
+    }
+    for (const [id, rule] of Object.entries(part.policy ?? {})) {
+      valid(
+        Object.hasOwn(part.roles, id) &&
+          ["approved-write", "read-only"].includes(rule.access) &&
+          tier(rule.tier),
+        "Invalid specialist policy " + id,
+      );
+      policies[id] = rule;
     }
     for (const [id, r] of Object.entries(part.routes)) {
       valid(
@@ -56,6 +66,11 @@ export function validate(p, catalog = read("packs")) {
       routes[id] = r;
     }
   }
+  for (const [tag, words] of Object.entries(p.keywords ?? {}))
+    valid(
+      Object.hasOwn(routes, tag) && strings(words) && words.length,
+      "Invalid keywords for " + tag,
+    );
   for (const [prefix, tags] of Object.entries(p.paths ?? {}))
     valid(
       prefix &&
@@ -85,6 +100,8 @@ export function validate(p, catalog = read("packs")) {
       (m.available === undefined || typeof m.available === "boolean") &&
         hosts.includes(m.host) &&
         strings([m.id, m.surface]) &&
+        (m.role === undefined || Object.hasOwn(roles, m.role)) &&
+        /^[A-Za-z0-9][A-Za-z0-9.:_/-]*$/.test(m.id) &&
         tier(m.tier) &&
         strings(m.capabilities) &&
         Object.hasOwn(routes, m.task),
@@ -105,37 +122,16 @@ export function validate(p, catalog = read("packs")) {
   }
   const contracts = {};
   for (const [id, mission] of Object.entries(roles)) {
-    const owned = Object.values(routes).filter((r) => r[0] === id);
-    const advisory =
-      !owned.length ||
-      ![
-        "implementer",
-        "technical-writer",
-        "database-engineer",
-        "knowledge-curator",
-        "ai-platform-engineer",
-        "localization-specialist",
-        "angular-engineer",
-        "application-engineer",
-        "graphql-engineer",
-        "graphql-client-engineer",
-        "migration-engineer",
-        "identity-engineer",
-        "background-jobs-engineer",
-        "distributed-systems-engineer",
-        "integration-engineer",
-        "reporting-engineer",
-        "e2e-test-engineer",
-        "performance-engineer",
-        "devops-engineer",
-        "observability-engineer",
-        "domain-engineer",
-        "cli-engineer",
-      ].includes(id);
+    const rule = policies[id] ?? { access: "read-only", tier: 3 };
+    const advisory = rule.access === "read-only";
     contracts[id] = {
       mission,
       access: advisory ? "read-only" : "approved-write",
-      minimumTier: Math.max(1, ...owned.map((r) => r[1])),
+      minimumTier: rule.tier,
+      topics: Object.keys(routes).filter((tag) => routes[tag][0] === id),
+      consultedFor: Object.keys(routes).filter((tag) =>
+        routes[tag].slice(2).includes(id),
+      ),
       inputs: [
         "project sources",
         "request",
@@ -177,8 +173,13 @@ export function route(
     };
   const selected = tags.map((t) => routes[t]);
   const owner = selected[0][0],
-    minimum = Math.max(...selected.map((r) => r[1]));
-  const reviewers = [...new Set(selected.flatMap((r) => r.slice(2)))];
+    minimum = Math.max(
+      ...selected.map((r) => r[1]),
+      contracts[owner].minimumTier,
+    );
+  const reviewers = [...new Set(selected.flatMap((r) => r.slice(2)))].filter(
+    (id) => id !== owner,
+  );
   const consulted = [...new Set(selected.slice(1).map((r) => r[0]))].filter(
     (r) => r !== owner && !reviewers.includes(r),
   );
@@ -194,23 +195,57 @@ export function route(
         : "R1";
   const score = (m) =>
     m.scores.reduce((s, n, i) => s + n * [40, 25, 15, 10, 10][i], 0) / 100;
-  const candidates = p.models
-    .filter(
-      (m) =>
-        m.available !== false &&
-        m.host === host &&
-        m.surface === surface &&
-        m.task === tags[0] &&
-        m.tier >= minimum &&
-        capabilities.every((c) => m.capabilities.includes(c)) &&
-        Date.parse(m.verified) <= now &&
-        now - Date.parse(m.verified) < 30 * 86400000,
-    )
-    .sort(
-      (a, b) =>
-        score(b) - score(a) || b.tier - a.tier || a.id.localeCompare(b.id),
-    );
-  const best = candidates[0];
+  // A role-specific exercise is stronger evidence than a generic task exercise.
+  const choose = (role, task, floor) => {
+    const candidates = p.models
+      .filter(
+        (m) =>
+          m.available !== false &&
+          m.host === host &&
+          m.surface === surface &&
+          m.task === task &&
+          (m.role === undefined || m.role === role) &&
+          m.tier >= floor &&
+          capabilities.every((c) => m.capabilities.includes(c)) &&
+          Date.parse(m.verified) <= now &&
+          now - Date.parse(m.verified) < 30 * 86400000,
+      )
+      .sort(
+        (a, b) =>
+          score(b) - score(a) ||
+          Number(b.role === role) - Number(a.role === role) ||
+          b.tier - a.tier ||
+          a.id.localeCompare(b.id),
+      );
+    return candidates[0];
+  };
+  const assignments = [owner, ...consulted, ...reviewers].map((role) => {
+    const duty =
+      role === owner
+        ? "owner"
+        : reviewers.includes(role)
+          ? "reviewer"
+          : "consultant";
+    const tier = Math.max(minimum, contracts[role].minimumTier);
+    const task =
+      duty === "owner"
+        ? tags[0]
+        : duty === "reviewer"
+          ? "review"
+          : tags.find((t) => routes[t][0] === role);
+    const model = choose(role, task, tier);
+    return {
+      role,
+      duty,
+      tier,
+      task,
+      access: duty === "owner" ? contracts[role].access : "read-only",
+      model: model?.id ?? null,
+      score: model ? score(model) : null,
+      verified: model?.verified ?? null,
+    };
+  });
+  const best = assignments[0].model;
   return {
     project: p.name,
     state: "advisory-only",
@@ -220,7 +255,8 @@ export function route(
     owner,
     consulted,
     reviewers,
-    separateReviewerRequired: reviewers.includes(owner) || minimum === 4,
+    separateReviewerRequired: minimum === 4 || tags.includes("review"),
+    assignments,
     mandates: Object.fromEntries(
       [owner, ...consulted, ...reviewers].map((r) => [r, roles[r]]),
     ),
@@ -228,7 +264,7 @@ export function route(
     host,
     surface,
     capabilities,
-    model: best?.id ?? null,
+    model: best,
     selection: best
       ? "Reconfirm availability before launch"
       : "Manual selection required",

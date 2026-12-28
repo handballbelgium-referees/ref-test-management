@@ -281,5 +281,63 @@
       ]
     ]
   ],
-  "schemaVersion": 1
+  "schemaVersion": 1,
+  "policy": {
+    "domain-engineer": {
+      "access": "approved-write",
+      "tier": 4
+    },
+    "referee-training-specialist": {
+      "access": "read-only",
+      "tier": 3
+    },
+    "question-quality-specialist": {
+      "access": "read-only",
+      "tier": 4
+    },
+    "test-composition-specialist": {
+      "access": "read-only",
+      "tier": 3
+    },
+    "communications-specialist": {
+      "access": "read-only",
+      "tier": 2
+    },
+    "results-analyst": {
+      "access": "read-only",
+      "tier": 4
+    },
+    "support-specialist": {
+      "access": "read-only",
+      "tier": 2
+    }
+  },
+  "keywords": {
+    "domain": [
+      "scoring",
+      "lifecycle",
+      "retake",
+      "referee timer"
+    ],
+    "training": [
+      "training"
+    ],
+    "questions": [
+      "question quality"
+    ],
+    "composition": [
+      "test composition"
+    ],
+    "communications": [
+      "communication",
+      "communications",
+      "announcement"
+    ],
+    "results": [
+      "results analysis"
+    ],
+    "staff": [
+      "staff"
+    ]
+  }
 }
