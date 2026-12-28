@@ -501,3 +501,9 @@ outside Development, with a one-year max-age and no subdomain scope.
 but CSP is intentionally response-header-only to avoid duplicate policies. Browsers ignore
 `X-Frame-Options` and `X-Content-Type-Options` in markup, and a meta `Referrer-Policy` applies
 only from the point the parser reaches it. The response headers are authoritative.
+
+## Staff drafting assistant
+
+`GET /Account/AssistantSummary` requires authentication, `ai-assistant:use` **and** `ref-tests:view-list`. Existing namespace wildcard and superadmin rules apply. This MVC read follows the same permission snapshot window as the list. The assistant grants no access to questions, scores, individual details or mutations. The server feature flag is off by default and returns 204 when disabled for an authorized caller.
+
+The database counts distinct non-null mailbox lookup keys across non-anonymized tests within each of four fixed statuses. Only bands for groups of at least five are returned. The response is non-cacheable. There are no filters, totals, approval states or raw identifiers. Do not add a per-participant breakdown or submit generated text automatically.

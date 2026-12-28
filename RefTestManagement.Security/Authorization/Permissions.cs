@@ -1,7 +1,7 @@
 namespace Handball.Belgium.RefTestManagement.Security;
 
 /// <summary>
-/// Task-based permission constants. Each constant maps 1:1 to a protected GraphQL operation.
+/// Task-based permission constants. Individual permissions protect GraphQL operations and staff endpoints.
 /// Wildcards (e.g. <see cref="RefTests.All"/>) grant all permissions in the namespace.
 /// <see cref="Superadmin"/> bypasses all permission checks.
 /// </summary>
@@ -46,6 +46,11 @@ public static class Permissions
         public const string All = "questions:*";
     }
 
+    public static class Assistant
+    {
+        public const string Use = "ai-assistant:use";
+    }
+
     public static class AuditLogs
     {
         public const string View = "audit-logs:view";
@@ -79,5 +84,6 @@ public static class Permissions
         Questions.Search,
         Questions.View,
         AuditLogs.View,
+        Assistant.Use,
     ];
 }

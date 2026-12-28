@@ -197,3 +197,9 @@ this repository. The controller maintains these records in its own document syst
 - GDPR record of processing activities (RoPA)
 - GDPR legal-basis record
 - GDPR DSAR operating procedure
+
+## Optional staff drafting assistant
+
+The summary uses distinct mailbox keys within each status as a grouping measure, not a count of distinct people. One mailbox can occur in multiple statuses. Missing groups and groups below five are both suppressed. Only ranges are available. No totals are provided to subtract from. Suppression reduces disclosure risk but does not guarantee anonymity against auxiliary knowledge or repeated observations.
+
+Prompts use fixed translated instructions. Staff must review the preview before copying anything to a separately approved service. Do not add names, identifiers, private links, free-text records, individual scores or test content. External use requires the organization's own privacy and processor assessment. The application has no connection to a model provider and does not import generated answers.

@@ -658,3 +658,7 @@ either required App credential is missing, and there is no personal-access-token
 
 Do not create a `GH_PAT` repository secret or a personal access token for releases. Preserve the App's least-privilege permissions and keep the
 workflow action references SHA-pinned.
+
+## Staff drafting assistant
+
+Leave `Assistant__Enabled` unset (false) until privacy review and operator approval. Set it to `true` on the API only for a controlled rollout. Grant `ai-assistant:use` and `ref-tests:view-list` to selected staff through the configured identity provider. Existing superadmin rules apply. Permission sync registers the new permission without assigning it to staff. No model key or additional service is required. Disable the flag and reload the staff page to roll back. Existing test administration is unaffected.
