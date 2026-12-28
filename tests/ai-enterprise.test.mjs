@@ -32,3 +32,15 @@ test('review does not authorize implementation and privacy checks accumulate',()
   assert.equal(result.model,null);
  }
 });
+
+import {resolveModel,resolveTask} from '../.ai/scripts/resolve-model.mjs';
+import {fileURLToPath} from 'node:url';
+test('specialist defaults are preferences and not measured availability',()=>{
+ const root=fileURLToPath(new URL('../',import.meta.url));
+ const result=resolveTask(root,'codex','cli',['ui','privacy'],['vision']);
+ assert.equal(result.owner,'angular-engineer');
+ assert.equal(result.preference,resolveModel(root,'codex','angular-engineer').model);
+ assert.equal(result.model,null);
+ assert.equal(result.requiresHostCheck,true);
+ assert.equal(resolveTask(root,'claude','ide',['backend'],[],{override:'chosen'}).model,'chosen');
+});

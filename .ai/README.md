@@ -28,6 +28,12 @@ The shared contract, canonical skills/templates, and 16 generated native adapter
 
 Copilot and Codex discover `.agents/skills/` directly; there is no duplicate `.github/skills/` tree or `.codex` configuration. Portable role guidance remains under `.ai/agents/`, not provider-specific custom agents. Agent model preferences use the shared config below; context limits, tools, and permissions inherit host/user choices. The generator validates configuration but does not switch models, add hooks, merge host settings, or establish a permission sandbox.
 
+### Enterprise specialists
+
+[Compatibility and upgrade guide](knowledge/compatibility.md) · [Project rules](project.json) · [Model evaluations](knowledge/models.md)
+
+Use `node .ai/core/control.mjs list` for ownership and access contracts, `skills` for procedures and `evaluate` for offline scenarios. Pass the specialist ID in handoffs along with the applicable base contract (implementer, auditor or reviewer). Configure optional specialist preferences under the same agents object as the required legacy keys. The legacy resolver still returns preferences for existing integrations.
+
 ### Agent model configuration
 
 Edit [models.json](models.json) to choose models independently for `claude`, `codex`, and

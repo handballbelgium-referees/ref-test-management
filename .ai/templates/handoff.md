@@ -10,6 +10,9 @@
 - Requested model / selection source: {explicit user choice | agent override | provider default | host inheritance; model ID or null}
 - Effective model / evidence: {confirmed model ID and host evidence, or unknown/inherited; disclose unsupported or blocked selections}
 
+- Specialist and risk: {one owner, consulted roles, independent reviewers, risk and task tags}
+- Routing evidence: {surface, minimum tier, required capabilities and any manual selection reason}
+
 ## Verified baseline
 
 - Repository / branch / HEAD: {values}

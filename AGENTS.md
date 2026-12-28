@@ -22,7 +22,13 @@ This is the canonical, provider-neutral contract. Read [README.md](README.md) fi
 
 Approval is a human workflow requirement, **not a technical sandbox**. Repository checks validate configuration and consistency, not that every host obtained human approval. No signing service, approval token, fixed model, or custom agent is required. Context, tools, and permissions remain host/user choices. Never bypass an active host security policy; report a blocked approved action to the maintainer.
 
+### Enterprise coordination
+
+Read [.ai/project.json](.ai/project.json) and use `node .ai/core/control.mjs route <provider> <surface> "sanitized task" [paths]` before planning. Check the detected owner, task tags, risks and reviewer requirements against current sources. Include missed impacts manually. Unknown scope stays read-only. Split unrelated work by owner, combine all required checks, and give reviewers read-only scope. For R3/R4 get independent human or agent review before marking ready. Use the existing plan template and approval process. Do not copy sensitive text into shell arguments.
+
 ### Agent model selection
+
+For a specialist, inspect `node .ai/scripts/resolve-model.mjs --task <provider> <surface> <primary-tag> [other-tags] [+capability]`. An explicit current user choice takes precedence. Choose the highest ranked verified eligible candidate for the assigned task. A null result requires manual selection or supported inline work. Confirm actual availability, tier and capability before launch. The two-argument resolver returns configured preferences only, never evidence of availability.
 
 Before delegating an `implementer`, `auditor`, or `reviewer`, read [.ai/models.json](.ai/models.json) and use `node .ai/scripts/resolve-model.mjs <provider> <agent>`. Select the execution host (`claude`, `codex`, or `github-copilot`), not the model vendor: Copilot running a Claude model is still `github-copilot`.
 
