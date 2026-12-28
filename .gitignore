@@ -22,6 +22,15 @@ mono_crash.*
 [Dd]ebugPublic/
 [Rr]elease/
 [Rr]eleases/
+
+# Keep only the generated release skill in each provider tree.
+!/.agents/skills/release/
+!/.claude/skills/release/
+/.agents/skills/release/*
+/.claude/skills/release/*
+!/.agents/skills/release/SKILL.md
+!/.claude/skills/release/SKILL.md
+
 x64/
 x86/
 [Ww][Ii][Nn]32/

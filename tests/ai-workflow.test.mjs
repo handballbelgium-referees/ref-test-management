@@ -672,6 +672,28 @@ test("the repository adapters are synchronized with the actual canonical sources
   assert.deepEqual(sync(root, { check: true }), { issues: [], written: 0, total: expectedOutputs.length });
 });
 
+test("all generated adapters are tracked and release skill exceptions stay narrow", (t) => {
+  if (!existsSync(path.join(root, ".git"))) return t.skip("Git index unavailable in a source archive");
+
+  // Local regeneration can mask missing files in a clean checkout.
+  const tracked = spawnSync("git", ["ls-files", "--error-unmatch", "--", ...expectedOutputs], {
+    cwd: root, encoding: "utf8",
+  });
+  assert.ifError(tracked.error);
+  assert.equal(tracked.status, 0, tracked.stderr);
+
+  // Ignore rules must work even before the generated files have been added to Git.
+  const releaseSkills = expectedOutputs.filter(file => file.endsWith("/release/SKILL.md"));
+  const ignored = ["src/Release/build.txt", "src/release/build.txt",
+    ".agents/skills/release/other.txt", ".claude/skills/release/other.txt"];
+  const probe = spawnSync("git", ["check-ignore", "--no-index", "--stdin"], {
+    cwd: root, encoding: "utf8", input: [...releaseSkills, ...ignored].join("\n") + "\n",
+  });
+  assert.ifError(probe.error);
+  assert.equal(probe.status, 0, probe.stderr);
+  assert.deepEqual(probe.stdout.trim().split(/\r?\n/), ignored);
+});
+
 // These assertions protect written contracts and examples, not LLM behavior or human consent.
 test("active contracts contain no obsolete signer, fixed-model or mandatory-team dependencies", () => {
   const forbidden = /approvals\/active\.json|guards\.mjs|create-approval\.mjs|providers\.json|approval-public-key|(?:must|required|mandatory).{0,40}(?:four|4)[- ]agents|(?:exactly|spawn|launch) (?:four|4) agents/i;
