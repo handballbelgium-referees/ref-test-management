@@ -213,3 +213,21 @@ test("installed RefTest adapters and manual handoffs pass the same acceptance ch
   assert.match(result.liveVerification, /Manual checks required/);
   assert.match(read("../.github/workflows/pr.yml"), /run: node \.ai\/core\/acceptance\.mjs/);
 });
+
+import { verifyDiscovery } from "../.ai/core/discovery.mjs";
+import { join } from "node:path";
+
+test("native skill verification uses all RefTest procedures including the project-owned pair", () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const records = Object.keys(skills(project)).map(name => ({
+    name, enabled: true, source: "project", path: join(root, ".agents", "skills", name),
+  }));
+  const verify = () => verifyDiscovery(project, root, "github-copilot", records);
+  assert.equal(verify().expected, 26);
+  assert.equal(verify().passed, true);
+  records.find(row => row.name === "deliver").enabled = false;
+  records.find(row => row.name === "audit").source = "builtin";
+  assert.deepEqual(verify().disabled, ["deliver"]);
+  assert.deepEqual(verify().missing, ["audit"]);
+  assert.equal(verify().passed, false);
+});
