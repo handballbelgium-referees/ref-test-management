@@ -47,6 +47,8 @@ prefer `gpt-6.2-sol` with `gpt-6.3-astra` for audit and review.
 For known tasks use [task routing](knowledge/models.md) to account for the actual client,
 required capabilities and fresh evidence. Check the picker and included usage first.
 A null task result requires manual selection.
+
+The optional `selectionBenchmarks` array holds reviewed Codex Cloud text scores under the [Level 2 admission rules](knowledge/models.md#level-2-selection-attribution). A `selection-benchmark` records performance associated with an accepted selection. Runtime identity remains unverified. R4 work excludes these scores from ranking. No score grants authorization or confirms subscription entitlement.
 Set a provider default to null to inherit the host model, or use an available model ID
 or alias accepted by that specific host.
 For example, edit the existing `github-copilot` entry as follows, replacing these
@@ -168,12 +170,12 @@ Do not create a second canonical plan or audit report template here. Use the two
 ## Practical use
 
 1. For a feature or issue, read the intake template and follow the canonical delivery skill. Resolve material unknowns before presenting the full plan.
-2. Use native plan approval; otherwise present the full plan in the conversation and wait for explicit approval. Record the exact quote, approver, plan version, and native reference. Tool consent is not this gate.
+2. Use native plan approval; otherwise present the full plan in the conversation and wait for explicit approval. Record the plan version, authorized scope, role and a redacted approval reference. Keep approval text and personal identifiers only in the trusted native record. Verify authority there before acting. Tool consent is not this gate.
 3. Inspect the current branch, HEAD, and user edits. Execute one approved WP at a time. If handing off, include its verbatim definition and applicable scope instructions.
 4. Validate the WP, then use a separate read-only reviewer if supported and permitted. Otherwise record **Self-review (not independent)**, explicitly noting the lack of independent context, with the same evidence requirements.
 5. Deliver a local summary or PR draft without staging, committing, pushing, publishing, or merging unless those specific actions were explicitly authorized.
 
-For a saved plan or cross-provider handoff, verify the approval record against the original trusted conversation or maintainer comment and compare the baseline with the actual checkout. A copied quote is context, not a portable authorization token. If authority cannot be verified, or changes invalidate the approved scope, pause for renewed approval; do not infer permission from the handoff.
+For a saved plan or cross-provider handoff, verify the approval record against the original trusted conversation or maintainer comment and compare the baseline with the actual checkout. Never copy the original approval into files, packets or evidence. If authority cannot be verified, or changes invalidate the approved scope, pause for renewed approval; do not infer permission from the handoff.
 
 For an audit, inspect current code and prior rounds without modifying tracked files. Cover backend, GraphQL authorization, privacy/logging, frontend/i18n/accessibility, CI/releases/supply chain, and documentation, or explicitly mark excluded areas. Present the full report and proposed documentation paths for publication approval. Use a separate delivery plan and remediation tracker for fixes; report approval never authorizes implementation.
 
@@ -227,7 +229,7 @@ Tests invoke the actual root-parameterized generator and CLI in disposable fixtu
 
 On 2026-12-28 the three CLI metadata checks above each found every expected RefTest skill exactly once. Claude Code and Copilot used isolated client profiles. Discovery did not send a user prompt, run a benchmark or establish subscription access. Keep raw responses private as they can contain account details or local paths.
 
-From the trusted repository root, use `copilot skill list --json | node .ai/core/discovery.mjs github-copilot`. For Claude Code, pipe the initialization control response into `node .ai/core/discovery.mjs claude`. For Codex, pipe the single app-server `skills/list` response for this checkout into `node .ai/core/discovery.mjs codex`. The [pinned discovery instructions](https://github.com/KristofGilis/ai-enterprise-template/blob/c6b2c94d18ce4750983270dea3d6cda90642db76/core/WORKFLOW.md#native-cli-discovery) show the metadata formats. Substitute `.ai/core/` for the starter's `.ai-workflow/` directory. Exit 1 indicates a skill mismatch or load error. Exit 2 indicates unusable input.
+From the trusted repository root, use `copilot skill list --json | node .ai/core/discovery.mjs github-copilot`. For Claude Code, pipe the initialization control response into `node .ai/core/discovery.mjs claude`. For Codex, pipe the single app-server `skills/list` response for this checkout into `node .ai/core/discovery.mjs codex`. See the native CLI discovery section of core/WORKFLOW.md in the template revision specified by [the framework lock](framework.lock.json). Version 2.10.0 is pinned to a local commit pending upstream publication. Substitute `.ai/core/` for the starter's `.ai-workflow/` directory. Exit 1 indicates a skill mismatch or load error. Exit 2 indicates unusable input.
 
 ### Supervised host acceptance
 

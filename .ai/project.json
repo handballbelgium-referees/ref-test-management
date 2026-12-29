@@ -106,6 +106,134 @@
     ]
   },
   "models": [],
+  "selectionBenchmarks": [
+    {
+      "host": "codex",
+      "surface": "cloud",
+      "id": "gpt-6.2-sol",
+      "task": "feature",
+      "tier": 3,
+      "verified": "2026-12-29",
+      "capabilities": [],
+      "scores": [
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "evidenceLevel": 2,
+      "attribution": "host-accepted-selection",
+      "runtimeVerified": false,
+      "trials": 2,
+      "available": true
+    },
+    {
+      "host": "codex",
+      "surface": "cloud",
+      "id": "gpt-6.1-terra",
+      "task": "feature",
+      "tier": 3,
+      "verified": "2026-12-29",
+      "capabilities": [],
+      "scores": [
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "evidenceLevel": 2,
+      "attribution": "host-accepted-selection",
+      "runtimeVerified": false,
+      "trials": 2,
+      "available": true
+    },
+    {
+      "host": "codex",
+      "surface": "cloud",
+      "id": "gpt-6.3-astra",
+      "task": "feature",
+      "tier": 4,
+      "verified": "2026-12-29",
+      "capabilities": [],
+      "scores": [
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "evidenceLevel": 2,
+      "attribution": "host-accepted-selection",
+      "runtimeVerified": false,
+      "trials": 2,
+      "available": true
+    },
+    {
+      "host": "codex",
+      "surface": "cloud",
+      "id": "gpt-6.3-astra",
+      "task": "review",
+      "tier": 4,
+      "verified": "2026-12-29",
+      "capabilities": [],
+      "scores": [
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "evidenceLevel": 2,
+      "attribution": "host-accepted-selection",
+      "runtimeVerified": false,
+      "trials": 2,
+      "available": true
+    },
+    {
+      "host": "codex",
+      "surface": "cloud",
+      "id": "gpt-6.3-astra",
+      "task": "plan",
+      "tier": 4,
+      "verified": "2026-12-29",
+      "capabilities": [],
+      "scores": [
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "evidenceLevel": 2,
+      "attribution": "host-accepted-selection",
+      "runtimeVerified": false,
+      "trials": 2,
+      "available": true
+    },
+    {
+      "host": "codex",
+      "surface": "cloud",
+      "id": "gpt-6.3-astra",
+      "task": "security",
+      "tier": 4,
+      "verified": "2026-12-29",
+      "capabilities": [],
+      "scores": [
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "evidenceLevel": 2,
+      "attribution": "host-accepted-selection",
+      "runtimeVerified": false,
+      "trials": 2,
+      "available": true
+    }
+  ],
   "packs": [
     "governance",
     "frontend",
@@ -211,9 +339,56 @@
     ],
     "docs/": [
       "docs"
+    ],
+    "RefTestManagement.Infrastructure/Services/Reports/": [
+      "report"
     ]
   },
   "scenarios": [
+    [
+      "Plan an AI framework change",
+      "delivery-planner",
+      4,
+      [
+        "code-reviewer",
+        "security-reviewer"
+      ],
+      {
+        "consultants": [
+          "ai-platform-engineer"
+        ],
+        "requiredTags": [
+          "plan",
+          "ai"
+        ],
+        "forbiddenTags": [
+          "release"
+        ],
+        "separateReviewerRequired": true,
+        "access": "read-only"
+      }
+    ],
+    [
+      "Plan feature export anonymized RefTest statistics to CSV for authorized administrators",
+      "delivery-planner",
+      4,
+      [
+        "privacy-reviewer",
+        "security-reviewer"
+      ],
+      {
+        "consultants": [
+          "reporting-engineer"
+        ],
+        "requiredTags": [
+          "plan",
+          "privacy",
+          "report"
+        ],
+        "separateReviewerRequired": true,
+        "access": "read-only"
+      }
+    ],
     [
       "change Angular form for consent withdrawal",
       "angular-engineer",

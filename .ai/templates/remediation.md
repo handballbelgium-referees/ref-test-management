@@ -13,8 +13,10 @@
 ## Separate remediation approval
 
 - Status: {pending / approved}
-- Approver and role: {trusted user/maintainer}
-- Exact quote and native message/comment reference: {verifiable evidence}
+- Redacted approval reference: {opaque reference and verified authority role only}
+
+Keep approval text and personal identifiers only in the trusted native record. Verify authority there before acting.
+
 - Approved scope and limitations: {WP IDs; reference their exact file scopes}
 - Authorized side effects: {none by default; record explicit separate target/action authority}
 

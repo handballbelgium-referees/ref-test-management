@@ -80,8 +80,11 @@ export function resolveTask(root, provider, surface, tags, capabilities = [], op
     source: explicit ? "explicit" : task.source,
     assignments: task.assignments.map(assignment => {
       if (!explicit || assignment.duty !== "owner") return assignment;
-      const { reference, checked, ...owner } = assignment;
-      return { ...owner, model: preference.model, source: "explicit", observed: null, score: null, verified: null };
+      // Only the duty survives. The displaced recommendation's evidence
+      // cannot attest a fresh choice, even when both model IDs are equal.
+      const { role, duty, task, tier, access } = assignment;
+      return { role, duty, task, tier, access, model: preference.model,
+        source: "explicit", observed: null, score: null, verified: null };
     }),
     model: explicit ? preference.model : task.model,
     selection: explicit ? "Check explicit choice against host and required capabilities" : task.selection,

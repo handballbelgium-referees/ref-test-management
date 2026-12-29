@@ -58,9 +58,10 @@ Repeat this complete block for each WP; avoid duplicating its definition in trac
 
 - Status: {Pending / Approved / Superseded}
 - Complete plan presented at: {native artifact/message and version}
-- Approver and authority: {trusted user or eligible maintainer}
-- Exact approval quote: {verbatim, only after approval}
-- Native message/comment reference: {original verifiable record, not a copied token}
+- Redacted approval reference: {opaque reference and verified authority role only}
+
+Keep approval text and personal identifiers only in the trusted native record. Verify authority there before acting.
+
 - Approved WPs and limitations: {IDs and exact scope reference}
 
 Present the full plan before native approval (or explicit conversational approval when
@@ -71,7 +72,7 @@ changes or unverifiable authority require renewed approval.
 ## Separate side-effect authority
 
 {None by default. Record each explicitly authorized action category, target, named branch,
-limits, quote, and native reference. Implementation approval does not authorize staging,
+limits and a separate redacted approval reference. Implementation approval does not authorize staging,
 commits, pushes, branch mutations, publication/updates of issues or PRs, merges, releases,
 deployments, or intrinsic cloud-host side effects.}
 

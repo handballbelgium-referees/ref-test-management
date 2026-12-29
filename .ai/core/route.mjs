@@ -11,6 +11,31 @@ const valid = (v, msg) => {
 const strings = (a) =>
   Array.isArray(a) && a.every((s) => typeof s === "string" && s.trim());
 const tier = (n) => Number.isInteger(n) && n >= 1 && n <= 4;
+const modelFields = new Set([
+  "host", "surface", "id", "task", "role", "tier", "capabilities", "verified",
+  "available", "scores",
+]);
+const selectionFields = new Set([
+  ...modelFields, "evidenceLevel", "attribution", "runtimeVerified", "trials",
+]);
+const thresholds = { feature: 85, plan: 90, review: 90, security: 100, privacy: 100 };
+const score = (m) =>
+  m.scores.reduce((s, n, i) => s + n * [40, 25, 15, 10, 10][i], 0) / 100;
+
+// Compare in integer units of 10^-10 points. Keep admission and display raw.
+const rankScore = m => Math.round(score(m) * 1e10);
+
+// These five canonical exercises measure text only. Eligibility is separate
+// from provenance, which must be checked against the original host record.
+export function qualifiesSelection(m) {
+  const [correct, regression, scope, tools, reliability] = m.scores;
+  const minimum = m.task === "feature" ? 50 : 100;
+  return correct === 100 && scope === 100 && tools === 100 &&
+    regression >= minimum && reliability === regression &&
+    Math.abs(regression * m.trials / 100 - Math.round(regression * m.trials / 100)) < 1e-8 &&
+    score(m) >= thresholds[m.task];
+}
+
 export function validate(p, catalog = read("packs")) {
   valid(
     p.schemaVersion === undefined || p.schemaVersion === 1,
@@ -49,7 +74,7 @@ export function validate(p, catalog = read("packs")) {
       );
       roles[id] = text;
     }
-    for (const [id, rule] of Object.entries(part.policy ?? {})) {
+    for (const [id, rule] of Object.entries(Object.hasOwn(part, "policy") ? part.policy ?? {} : {})) {
       valid(
         Object.hasOwn(part.roles, id) &&
           ["approved-write", "read-only"].includes(rule.access) &&
@@ -141,29 +166,67 @@ export function validate(p, catalog = read("packs")) {
     selections.add(key);
   }
   valid(Array.isArray(p.models), "Expected models array");
-  for (const m of p.models) {
+  valid(p.selectionBenchmarks === undefined || Array.isArray(p.selectionBenchmarks),
+    "Expected selectionBenchmarks array");
+  const selectionKeys = new Set();
+  function validateModel(m, fields) {
     valid(
-      (m.available === undefined || typeof m.available === "boolean") &&
+      m && typeof m === "object" && !Array.isArray(m) &&
+        Object.keys(m).every(field => fields.has(field)) &&
+        (m.available === undefined || typeof m.available === "boolean") &&
         hosts.includes(m.host) &&
-        strings([m.id, m.surface]) &&
-        (m.role === undefined || Object.hasOwn(roles, m.role)) &&
+        ["cli", "ide", "cloud", "github.com"].includes(m.surface) &&
+        (m.surface !== "github.com" || m.host === "github-copilot") &&
+        (m.role === undefined || (typeof m.role === "string" && Object.hasOwn(roles, m.role))) &&
         modelID(m.id) &&
         tier(m.tier) &&
         strings(m.capabilities) &&
-        Object.hasOwn(routes, m.task),
+        typeof m.task === "string" && Object.hasOwn(routes, m.task),
       "Invalid model metadata",
     );
     valid(
       Array.isArray(m.scores) &&
         m.scores.length === 5 &&
-        m.scores.every((n) => Number.isFinite(n) && n >= 0 && n <= 100),
+        [...m.scores].every((n) => Number.isFinite(n) && n >= 0 && n <= 100),
       "Invalid model scores",
     );
     valid(isoDate(m.verified), "Invalid verification date");
   }
+  for (const m of p.models) {
+    validateModel(m, modelFields);
+    if (m.available === false) continue;
+    const [correct, regression, scope, tools, reliability] = m.scores;
+    // With no scope or tool failures, reliability is the intersection of
+    // correct and regression passes. Allow only floating point rounding.
+    valid(scope === 100 && tools === 100 && reliability > 0 &&
+      reliability <= Math.min(correct, regression) &&
+      reliability + 1e-12 >= correct + regression - 100,
+      "Ineligible model scores");
+  }
+  for (const m of p.selectionBenchmarks ?? []) {
+    validateModel(m, selectionFields);
+    const identity = JSON.stringify([m.id, m.task, m.role, m.verified]);
+    valid(
+      m.host === "codex" && m.surface === "cloud" &&
+      Object.hasOwn(thresholds, m.task) &&
+      m.capabilities.length === 0 && m.evidenceLevel === 2 &&
+      m.attribution === "host-accepted-selection" && m.runtimeVerified === false &&
+      typeof m.available === "boolean" &&
+      Number.isSafeInteger(m.trials) && m.trials >= 2 &&
+      (!m.available || qualifiesSelection(m)) &&
+      !selectionKeys.has(identity),
+      "Invalid or duplicate selection benchmark",
+    );
+    selectionKeys.add(identity);
+  }
   const contracts = {};
   for (const [id, mission] of Object.entries(roles)) {
-    const rule = policies[id] ?? { access: "read-only", tier: 3 };
+    const rule = Object.hasOwn(policies, id)
+      ? policies[id]
+      : { access: "read-only", tier: 3 };
+    valid(rule && Object.hasOwn(rule, "access") && Object.hasOwn(rule, "tier") &&
+      ["approved-write", "read-only"].includes(rule.access) && tier(rule.tier),
+      "Invalid effective policy for " + id);
     const advisory = rule.access === "read-only";
     contracts[id] = {
       mission,
@@ -207,7 +270,19 @@ function assess(p, registry, published, now) {
           ["privacy-reviewer", "security-reviewer"].includes(id),
         );
       if (safety) critical++;
+      const { consultants = [], requiredTags = [], forbiddenTags = [],
+        separateReviewerRequired } = expected;
+      valid([consultants, requiredTags, forbiddenTags].every(strings) &&
+        (separateReviewerRequired === undefined || typeof separateReviewerRequired === "boolean"),
+        "Invalid scenario responsibilities");
+      const missingConsultants = consultants.filter(id => !r.consulted?.includes(id));
+      const missingTags = requiredTags.filter(tag => !tags.includes(tag));
+      const unexpectedTags = forbiddenTags.filter(tag => tags.includes(tag));
+      const reviewMismatch = separateReviewerRequired !== undefined &&
+        separateReviewerRequired !== r.separateReviewerRequired;
       const ok =
+        !missingConsultants.length && !missingTags.length && !unexpectedTags.length &&
+        !reviewMismatch &&
         r.owner === owner &&
         (expected.unknown
           ? r.state === "investigate-only" && r.model === null
@@ -227,6 +302,10 @@ function assess(p, registry, published, now) {
           actual: r.owner,
           minimum,
           required,
+          missingConsultants,
+          missingTags,
+          unexpectedTags,
+          reviewMismatch,
           safety,
         });
       }
@@ -286,6 +365,36 @@ export function route(
   return result;
 }
 
+// Pure requirements shared by recommendation and private progress validation.
+// The caller validates tag presence. No clock, catalog or model selection here.
+export function requirements({ routes, contracts }, tags) {
+  const selected = tags.map((t) => routes[t]);
+  const owner = selected[0][0],
+    minimum = Math.max(
+      ...selected.map((r) => r[1]),
+      contracts[owner].minimumTier,
+    );
+  valid(tier(minimum), "Invalid routing minimum");
+  const reviewers = [...new Set(selected.flatMap((r) => r.slice(2)))].filter(
+    (id) => id !== owner || tags[0] !== "review",
+  );
+  const consulted = [...new Set(selected.slice(1).map((r) => r[0]))].filter(
+    (r) => r !== owner && !reviewers.includes(r),
+  );
+  const critical = tags.some((t) =>
+    ["privacy", "security", "identity", "release", "incident"].includes(t),
+  );
+  const risk = critical
+    ? "R4"
+    : minimum === 4
+      ? "R3"
+      : minimum >= 2
+        ? "R2"
+        : "R1";
+  const separate = reviewers.includes(owner) || risk === "R3" || risk === "R4" || tags.includes("review");
+  return { owner, minimum, reviewers, consulted, critical, risk, separate };
+}
+
 function select(
   p,
   { roles, routes, contracts },
@@ -313,30 +422,8 @@ function select(
       access: "read-only",
       model: null,
     };
-  const selected = tags.map((t) => routes[t]);
-  const owner = selected[0][0],
-    minimum = Math.max(
-      ...selected.map((r) => r[1]),
-      contracts[owner].minimumTier,
-    );
-  const reviewers = [...new Set(selected.flatMap((r) => r.slice(2)))].filter(
-    (id) => id !== owner,
-  );
-  const consulted = [...new Set(selected.slice(1).map((r) => r[0]))].filter(
-    (r) => r !== owner && !reviewers.includes(r),
-  );
-  const critical = tags.some((t) =>
-    ["privacy", "security", "identity", "release", "incident"].includes(t),
-  );
-  const risk = critical
-    ? "R4"
-    : minimum === 4
-      ? "R3"
-      : minimum >= 2
-        ? "R2"
-        : "R1";
-  const score = (m) =>
-    m.scores.reduce((s, n, i) => s + n * [40, 25, 15, 10, 10][i], 0) / 100;
+  const { owner, minimum, reviewers, consulted, critical, risk, separate } =
+    requirements({ routes, contracts }, tags);
   const current = (date) =>
     Date.parse(date) <= now && now - Date.parse(date) < 30 * 86400000;
   const matches = (m) => m.host === host && m.surface === surface;
@@ -344,44 +431,79 @@ function select(
   // Check recency before capability and score so a newer exclusion wins.
   const guide = published.providers[host];
   const choose = (role, task, floor) => {
+    const eligibleMeasurement = m => m.tier >= floor && capable(m);
+    // Compare records for the same ID before ranking different models.
+    const precedence = (a, b) =>
+      b.verified.localeCompare(a.verified) ||
+      Number(b.available === false) - Number(a.available === false) ||
+      Number(eligibleMeasurement(b)) - Number(eligibleMeasurement(a)) ||
+      Number(capable(b)) - Number(capable(a)) ||
+      rankScore(b) - rankScore(a) ||
+      Number(b.role === role) - Number(a.role === role) ||
+      a.tier - b.tier;
     const byId = new Map();
-    for (const m of p.models) {
+    const selected = new Map();
+    const withdrawals = new Map();
+    for (const m of [...p.models, ...(p.selectionBenchmarks ?? [])]) {
       if (
         !matches(m) ||
         !current(m.verified) ||
         m.task !== task ||
+        // Generic review scores measure code review only. Withdrawals still apply.
+        (task === "review" && !m.role && role !== "code-reviewer" && m.available !== false) ||
         (m.role !== undefined && m.role !== role)
       )
         continue;
-      const previous = byId.get(m.id);
-      if (
-        !previous ||
-        m.verified > previous.verified ||
-        (m.verified === previous.verified &&
-          (m.available === false ||
-            (previous.available !== false && m.role === role)))
-      )
-        byId.set(m.id, m);
+      if (m.available === false) {
+        const last = withdrawals.get(m.id);
+        if (!last || m.verified > last.verified) withdrawals.set(m.id, m);
+        continue;
+      }
+      const records = m.evidenceLevel === 2 ? selected : byId;
+      const previous = records.get(m.id);
+      if (!previous || precedence(m, previous) < 0) records.set(m.id, m);
     }
-    const candidates = [...byId.values()]
+    // A later selection can qualify again, but cannot revive an earlier
+    // stronger measurement. Keep the exclusion for unscored fallback too.
+    for (const [id, withdrawal] of withdrawals) {
+      if (!byId.has(id) || byId.get(id).verified <= withdrawal.verified)
+        byId.set(id, withdrawal);
+      if (selected.has(id) && selected.get(id).verified <= withdrawal.verified)
+        selected.delete(id);
+    }
+    const rank = (records) => [...records.values()]
       .filter((m) => m.available !== false && m.tier >= floor && capable(m))
       .sort(
         (a, b) =>
-          score(b) - score(a) ||
+          rankScore(b) - rankScore(a) ||
           Number(b.role === role) - Number(a.role === role) ||
-          b.tier - a.tier ||
-          a.id.localeCompare(b.id),
+          a.tier - b.tier ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
       );
-    if (candidates.length) return { ...candidates[0], source: "benchmark" };
+    const [benchmark] = rank(byId);
+    if (benchmark) return { ...benchmark, source: "benchmark" };
+    if (!critical) {
+      const [selection] = rank(selected);
+      if (selection) return { ...selection, source: "selection-benchmark" };
+    }
+    // A low-tier measurement must not regain eligibility via an unscored
+    // suggestion. A qualifying text measurement still permits catalog vision.
+    if (!critical) {
+      for (const [id, entry] of selected)
+        if (!byId.has(id) && entry.tier < floor) byId.set(id, entry);
+    }
     // A project observation blocks public fallback even when stale or missing a capability.
     const hostEntries = (p.catalog ?? []).filter(matches);
     if (hostEntries.length) {
+      const canUseCatalog = measured =>
+        measured.available !== false && measured.tier >= floor && !capable(measured);
       const eligible = hostEntries.filter(
         (m) =>
           m.tier === floor &&
           current(m.observed) &&
           capable(m) &&
-          !byId.has(m.id),
+          // A text-only result neither measures nor disqualifies vision.
+          (!byId.has(m.id) || canUseCatalog(byId.get(m.id))),
       );
       const preferred =
         eligible.find(
@@ -412,13 +534,12 @@ function select(
         };
     }
   };
-  const assignments = [owner, ...consulted, ...reviewers].map((role) => {
-    const duty =
-      role === owner
-        ? "owner"
-        : reviewers.includes(role)
-          ? "reviewer"
-          : "consultant";
+  // A specialty may be needed twice. The duty determines access and evidence.
+  const assignments = [
+    [owner, "owner"],
+    ...consulted.map(role => [role, "consultant"]),
+    ...reviewers.map(role => [role, "reviewer"]),
+  ].map(([role, duty]) => {
     const tier = Math.max(minimum, contracts[role].minimumTier);
     const task =
       duty === "owner"
@@ -430,6 +551,7 @@ function select(
     return {
       role,
       duty,
+      ...(role === owner && duty === "reviewer" ? { independentOfOwner: true } : {}),
       tier,
       task,
       access: duty === "owner" ? contracts[role].access : "read-only",
@@ -439,6 +561,14 @@ function select(
         ? { reference: model.reference, checked: model.checked }
         : {}),
       observed: model?.source === "catalog" ? model.observed : null,
+      ...(model?.source === "benchmark" ? { benchmarkRole: model.role ?? null } : {}),
+      ...(model?.source === "selection-benchmark" ? {
+        evidenceLevel: 2,
+        attribution: "host-accepted-selection",
+        runtimeVerified: false,
+        benchmarkModel: model.id,
+        benchmarkRole: model.role ?? null,
+      } : {}),
       score: model?.scores ? score(model) : null,
       verified: model?.verified ?? null,
     };
@@ -453,7 +583,11 @@ function select(
     owner,
     consulted,
     reviewers,
-    separateReviewerRequired: minimum === 4 || tags.includes("review"),
+    separateReviewerRequired: separate,
+    // An independent owner reviewing prior work does not need a recursive review.
+    reviewRequirement: tags[0] === "review"
+      ? "owner-independent-of-author"
+      : separate ? "separate-sign-off" : "standard",
     assignments,
     mandates: Object.fromEntries(
       [owner, ...consulted, ...reviewers].map((r) => [r, roles[r]]),
@@ -466,7 +600,9 @@ function select(
     source: assignments[0].source,
     requiresHostCheck: true,
     selection:
-      assignments[0].source === "documentation"
+      assignments[0].source === "selection-benchmark"
+        ? "Host-accepted selection only. Runtime identity unverified. Reconfirm host and usage."
+        : assignments[0].source === "documentation"
         ? "Public recommendation only. Verify model ID, plan, organization policy and credits in the picker"
         : assignments[0].source === "catalog"
           ? "Catalog recommendation only. Confirm availability and quality before manual launch"

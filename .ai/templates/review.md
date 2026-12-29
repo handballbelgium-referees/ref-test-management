@@ -38,3 +38,30 @@
 {No blocking findings / Changes requested / Inconclusive}
 
 {Residual risks, scope not assessed, and next action. No findings does not guarantee exhaustive correctness. This review does not authorize commits, pushes, PR publication, or merge.}
+
+## Private review trace
+
+- Original author context and scope:
+- Requested role and actual reviewing role/context:
+- Verified separation from author and supporting host reference:
+- Risk and disposition for each required perspective, objections and final sign-off:
+
+Keep this evidence private. Never copy identities into the public handoff packet.
+
+## Recovery history
+
+- Original failure, affected criterion, baseline, safe reproduction and redacted reference
+- Each rerun, changed conditions, result and separate evidence reference
+- Conflicting submissions, original references, impact, severity, confidence and independent resolution
+- Scope check covering paths, risk, dependencies and acceptance criteria
+- Restoration target and authority, separate Git permissions and preserved edits
+- Blocked package, pending dependents, escalation owner, re-review outcome and next permitted action
+
+### Decision reconciliation
+
+For each requiredReviews entry, record the requestedRole, actual role,
+authorReference, reviewerReference, independence and outcome in reviews.
+Record substitutionReason and substitutionApprovalReference for a replacement.
+Keep priorReviews with submissionReference and resolutionReference. Reconcile
+the narrative with all unresolvedObjections and recovery attempts. Verify
+authorization in the trusted native conversation. Exclude quotations from files.

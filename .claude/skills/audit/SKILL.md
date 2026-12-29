@@ -116,7 +116,8 @@ choice and host capabilities.
 - [ ] Present the **complete proposed report and complete documentation changes**.
   Request explicit publication approval through native approval or a question tool;
   without one, wait for an explicit reply. A request to audit is not approval to publish.
-  Record exact content/version, approver, quote, trusted native reference, and path scope.
+  Record the content version, role, redacted approval reference and path scope.
+  Keep approval text and personal identifiers only in the trusted native record. Verify authority there before acting.
   If final content changes materially, present it for renewed approval.
 - [ ] After approval, recheck baseline, destination collisions, and overlapping user edits.
   Write only the approved report/documentation paths. Do not silently overwrite a report,

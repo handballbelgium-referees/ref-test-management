@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { evaluate, progress, run, skills } from "./control.mjs";
+import { route, validate } from "./route.mjs";
 import { packet } from "./packet.mjs";
 
 // Exercise an installed project without writing to it or contacting a provider.
@@ -52,6 +53,13 @@ export function acceptance(p, root) {
       );
     }
 
+  const { routes } = validate(p);
+  if (routes.observability && routes.incident &&
+      routes.incident.slice(2).includes(routes.observability[0])) {
+    const r = route(p, "codex", "cloud", ["observability", "incident"]);
+    check(r.assignments?.some(a => a.role === r.owner && a.duty === "reviewer" &&
+      a.independentOfOwner && a.access === "read-only"), "independent incident review");
+  }
   const report = evaluate(p);
   check(report.failures.length === 0, "labeled routing scenarios");
   for (const host of Object.keys(report.byHost)) {
@@ -88,23 +96,33 @@ export function acceptance(p, root) {
   }
 
   const record = {
-    version: "synthetic",
+    version: "synthetic", recordVersion: 2,
     baseline: "a".repeat(40),
     packages: [
       {
         id: "WP1",
-        owner: "implementer",
+        owner: "implementer", routeTags: ["feature"], risk: "R4",
+        access: "approved-write", writePaths: ["sample.txt"], recoveryRequired: false,
+        requiredReviews: ["code-reviewer", "test-strategist"],
+        reviews: ["code-reviewer", "test-strategist"].map(role => ({
+          role, requestedRole: role, independent: true, outcome: "accepted",
+          authorReference: "author", reviewerReference: "peer-" + role,
+        })),
         files: ["sample.txt"],
         after: [],
         status: "verified",
-        checks: [{ result: "pass", evidence: "synthetic" }],
+        checks: [{ id: "sample", result: "pass", evidence: "synthetic" }],
         review: "synthetic",
         acceptance: "synthetic",
       },
       {
         id: "WP2",
         owner: "code-reviewer",
-        files: ["sample.txt"],
+        access: "read-only",
+        risk: "R3",
+        requiredReviews: [], routeTags: ["review"], recoveryRequired: false,
+        files: [],
+        writePaths: [],
         after: ["WP1"],
         status: "blocked",
       },
@@ -118,6 +136,10 @@ export function acceptance(p, root) {
   }
   check(rejected, "missing approval reference must stop verification");
   const state = progress(p, { ...record, approvalReference: "synthetic" });
+  check(state.assurance === "current", "current record");
+  const legacy = { ...record, recordVersion: undefined, approvalReference: "synthetic",
+    packages: [{ ...record.packages[0], recoveryRequired: undefined }] };
+  check(progress(p, legacy).assurance === "historical-only", "historical record");
   check(
     state.next === "WP2" && state.status === "blocked",
     "sequential progress",

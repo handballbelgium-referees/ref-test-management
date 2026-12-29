@@ -13,19 +13,19 @@ on:
         type: choice
         options: [cli, ide, cloud, github.com]
       task:
-        description: Space-separated routing tags only, primary first (e.g. review privacy)
+        description: Registered tags only, primary first (review privacy). Inputs retained before validation. No private data or approval text.
         required: true
         type: string
       work_item:
-        description: Numeric issue or local work item ID
+        description: Numeric ID only (1–9 digits). No links, names or private data.
         required: true
         type: string
       package:
-        description: Current package and total (e.g. 2/5)
+        description: Numbers only, current/total (2/5). No free text.
         required: true
         type: string
       status:
-        description: Reported progress only. Never grants approval.
+        description: Separate dispatch authority required. No approval. Only the artifact expires after seven days by this setting.
         required: true
         type: choice
         options: [pending, blocked, reported-complete]

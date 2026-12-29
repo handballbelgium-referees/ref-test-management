@@ -60,8 +60,9 @@ approval token, fixed agent count, or proprietary orchestration is required.
   plan/exit-plan approval or a question tool offering Approve / Request changes.
   Without either, wait for an explicit conversational reply. A tool-permission prompt,
   assignment, silence, or request to investigate is not plan approval.
-- [ ] Record plan identity/version and location, approver, exact approval quote,
-  trusted native message/comment reference, and limitations. Do not change the approved
+- [ ] Record plan identity/version, location, role, redacted approval reference and limitations.
+  Keep approval text and personal identifiers only in the trusted native record. Verify authority there before acting.
+  Do not change the approved
   plan in place to enlarge authority. Revise, present, and approve changed scope first.
 
 ## 3. Execute one approved work package
@@ -72,7 +73,7 @@ approval token, fixed agent count, or proprietary orchestration is required.
   the plan. Do not discard user work to obtain a clean tree.
 - [ ] Follow the [implementer role](../../../.ai/agents/implementer.md) directly by
   default. If delegation is useful and supported, hand over only one WP verbatim,
-  the exact plan/version, approval quote/reference, baseline, dependencies, and rules
+  the exact plan/version, redacted approval reference, baseline, dependencies, and rules
   using the [handoff template](../../../.ai/templates/handoff.md). Delegation is not
   required and does not grant permissions. Keep WP implementation sequential.
 - [ ] Before delegation, follow AGENTS model selection and run

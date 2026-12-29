@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, existsSync, lstatSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { recommend, validate, evaluate } from "./route.mjs";
+import { recommend, validate, evaluate, requirements, qualifiesSelection } from "./route.mjs";
 
 const json = (name) => JSON.parse(readFileSync(name, "utf8"));
 const resource = (file) => json(new URL(file, import.meta.url));
@@ -80,31 +80,236 @@ export function discover(root) {
   return { recommended: [...detected].sort(), sources };
 }
 
+const text = value => typeof value === "string" && value.trim().length > 0;
+const key = value => text(value) && value === value.trim() && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value);
+
+function checkReviews(wp, roles, routed, current) {
+  const primary = wp.routeTags?.[0] === "review";
+  if (!primary && wp.primaryReview !== undefined) throw Error("Unexpected primary review");
+  const high = ["R3", "R4"].includes(wp.risk);
+  const final = wp.status === "verified";
+  const known = role => text(role) && Object.hasOwn(roles, role);
+  const required = wp.requiredReviews ?? [];
+  const structured = routed?.separate || wp.requiredReviews !== undefined || wp.reviews !== undefined ||
+    wp.priorReviews !== undefined || (high && wp.access !== undefined) ||
+    (final && wp.attempts !== undefined);
+  const checkObjections = record => {
+    const list = record.unresolvedObjections;
+    if (list !== undefined && (!Array.isArray(list) || !list.every(key) ||
+        (final && list.length))) throw Error("Unresolved review objections");
+  };
+  checkObjections(wp);
+  const validateDecision = e => {
+    if (!e || typeof e !== "object" || Array.isArray(e) ||
+        !key(e.authorReference) || !key(e.reviewerReference) ||
+        [e.submissionReference, e.resolutionReference, e.substitutionApprovalReference]
+          .some(ref => ref !== undefined && !key(ref)) ||
+        !known(e.role) || (e.requestedRole !== undefined && !known(e.requestedRole)) ||
+        typeof e.independent !== "boolean" ||
+        (e.independent && e.authorReference === e.reviewerReference) ||
+        !["accepted", "changes-requested", "inconclusive"].includes(e.outcome))
+      throw Error("Invalid private review evidence");
+  };
+  if (!structured) {
+    const e = wp.reviewEvidence;
+    if (e !== undefined) {
+      validateDecision(e);
+      checkObjections(e);
+    }
+    if (final && ((high && !e?.independent) || (e && e.outcome !== "accepted")))
+      throw Error("Missing required review sign-off");
+    return;
+  }
+  // One unambiguous current decision per required perspective. Keep previous
+  // submissions separate so a later acceptance cannot overwrite an objection.
+  if (!Array.isArray(wp.requiredReviews) || (!required.length && !primary) ||
+      (primary && required.includes(wp.owner)) ||
+      !required.every(known) || new Set(required).size !== required.length ||
+      wp.reviewEvidence !== undefined)
+    throw Error("Invalid required review list or conflicting legacy decision");
+  const pending = new Set(required);
+  const reviews = wp.reviews === undefined ? [] : wp.reviews;
+  const prior = wp.priorReviews === undefined ? [] : wp.priorReviews;
+  if (!Array.isArray(reviews) || !Array.isArray(prior))
+    throw Error("Invalid review history");
+  // A review package assesses an earlier author's work. Its own primary
+  // decision is distinct from any additional required perspectives.
+  let author;
+  if (primary && (final || wp.primaryReview !== undefined)) {
+    const e = wp.primaryReview;
+    validateDecision(e);
+    checkObjections(e);
+    if (e.role !== wp.owner || e.requestedRole !== wp.owner || !e.independent ||
+        (final && e.outcome !== "accepted"))
+      throw Error("Missing independent primary review");
+    author = e.authorReference;
+  }
+  function checkPerspective(e) {
+    validateDecision(e);
+    author ??= e.authorReference;
+    if (e.authorReference !== author || !required.includes(e.requestedRole) ||
+        (e.role !== e.requestedRole &&
+          (!text(e.substitutionReason) || !key(e.substitutionApprovalReference))))
+      throw Error("Inconsistent review author, role or substitution");
+  }
+  const submissions = new Set();
+  function registerSubmission(ref) {
+    if (!key(ref) || submissions.has(ref))
+      throw Error("Missing or duplicate review history submission");
+    submissions.add(ref);
+  }
+  if (primary && wp.primaryReview?.submissionReference !== undefined)
+    registerSubmission(wp.primaryReview.submissionReference);
+  for (const e of prior) {
+    if (primary && e.requestedRole === wp.owner) {
+      validateDecision(e);
+      if (e.role !== wp.owner || (author && author !== e.authorReference))
+        throw Error("Invalid prior primary review");
+      author = e.authorReference;
+    } else checkPerspective(e);
+    checkObjections(e);
+    registerSubmission(e.submissionReference);
+  }
+  const resolutions = new Set();
+  for (const e of prior) {
+    if ((final && !key(e.resolutionReference)) || (e.resolutionReference !== undefined &&
+        (submissions.has(e.resolutionReference) || (current && resolutions.has(e.resolutionReference)))))
+      throw Error("Missing review history or resolution reference");
+    if (e.resolutionReference !== undefined) resolutions.add(e.resolutionReference);
+  }
+  for (const e of reviews) {
+    checkPerspective(e);
+    checkObjections(e);
+    if (e.submissionReference !== undefined) registerSubmission(e.submissionReference);
+    if (!pending.delete(e.requestedRole) ||
+        (final && (!e.independent || e.outcome !== "accepted")))
+      throw Error("Duplicate or adverse review decision");
+  }
+  if (final && pending.size) throw Error("Missing required review sign-off");
+}
+
+// A chain is local to one package and check. Other checks may be interleaved.
+function checkRecovery(wp, planApproval, current) {
+  if (current && wp.recoveryRequired === false && wp.attempts === undefined) return;
+  if (wp.attempts === undefined && wp.recoveryRequired === undefined) return;
+  if (wp.recoveryRequired !== true ||
+      !Array.isArray(wp.attempts) || !wp.attempts.length)
+    throw Error("Missing recovery evidence");
+  const ids = new Set(), references = new Set(), latest = new Map();
+  const authorities = new Map();
+  const resolutions = new Set();
+  const recovered = new Set(), grants = new Set();
+  for (const [index, a] of wp.attempts.entries()) {
+    if (!a || !key(a.id) || ids.has(a.id) || a.sequence !== index + 1 ||
+        a.packageId !== wp.id || !key(a.checkId) || !key(a.evidenceReference) ||
+        references.has(a.evidenceReference) ||
+        !["fail", "unavailable", "pass"].includes(a.result) ||
+        !["pending", "accepted", "changes-requested"].includes(a.reviewDisposition) ||
+        typeof a.outstandingObjection !== "boolean")
+      throw Error("Invalid recovery attempt");
+    const previous = latest.get(a.checkId);
+    if (a.previousAttempt !== (previous?.id ?? null) ||
+        (previous ? !["recheck", "correction", "restoration", "escalation"].includes(a.action)
+          : a.action !== "initial"))
+      throw Error("Invalid recovery order or action");
+    const grant = a.authorizationReference;
+    const restore = a.restorationApprovalReference;
+    const resolution = a.resolutionReference;
+    const writes = a.action === "correction" || a.action === "restoration";
+    const state = authorities.get(a.checkId) ?? { used: new Set(), open: false, needsEscalation: false };
+    authorities.set(a.checkId, state);
+    if ((previous && !key(grant)) || (!previous && grant != null) ||
+        (a.action !== "restoration" && restore !== undefined))
+      throw Error("Invalid renewed or restoration authorization");
+    if (grant) grants.add(grant);
+    if (restore) grants.add(restore);
+    if ((previous?.outstandingObjection || previous?.reviewDisposition === "changes-requested") &&
+        !key(resolution))
+      throw Error("Missing recovery resolution");
+    if (resolution !== undefined) {
+      if (!key(resolution) || !previous || resolutions.has(resolution) ||
+          [planApproval, grant, restore].includes(resolution))
+        throw Error("Invalid recovery resolution");
+      resolutions.add(resolution);
+    }
+    // A passing, accepted check is closed. Escalation can acknowledge an
+    // existing problem but cannot open one or supply a terminal result.
+    if (previous && !state.open) throw Error("Recovery requires an open adverse check");
+    if (a.action === "restoration" && (!key(planApproval) || !key(restore) ||
+        restore === grant || restore === planApproval || grant === planApproval ||
+        state.used.has(restore) || a.targets === undefined))
+      throw Error("Missing restoration authority or targets");
+    if (a.action === "escalation") {
+      state.needsEscalation = false;
+    } else {
+      if (previous && (state.needsEscalation || state.used.has(grant) ||
+          (grant === planApproval && (current || a.action !== "correction" || state.used.size))))
+        throw Error("Failed correction requires escalation and renewed authority");
+      if (writes) {
+        state.used.add(grant);
+        if (restore !== undefined) state.used.add(restore);
+      }
+      state.open = (state.open && a.reviewDisposition === "pending") ||
+        a.result !== "pass" || a.outstandingObjection ||
+        a.reviewDisposition === "changes-requested";
+      state.needsEscalation = writes && (state.open || a.reviewDisposition !== "accepted");
+      if (previous && !state.open && a.reviewDisposition === "accepted") recovered.add(a.checkId);
+    }
+    if ((writes && wp.access !== "approved-write") ||
+        (a.targets !== undefined && (!writes || !Array.isArray(a.targets) ||
+          !a.targets.length || !a.targets.every(f => wp.writePaths.includes(f)))))
+      throw Error("Invalid recovery write scope");
+    ids.add(a.id);
+    references.add(a.evidenceReference);
+    latest.set(a.checkId, a);
+  }
+  for (const ref of resolutions)
+    if (references.has(ref) || ids.has(ref) || grants.has(ref)) throw Error("Circular recovery resolution");
+  if (wp.status !== "verified") return;
+  if (!recovered.size ||
+      !Array.isArray(wp.checks) || wp.checks.length !== latest.size)
+    throw Error("Missing recovery checks");
+  for (const check of wp.checks) {
+    const a = latest.get(check.id);
+    if (!a || a.result !== "pass" || a.action === "escalation" ||
+        a.reviewDisposition !== "accepted" || a.outstandingObjection ||
+        check.evidence !== a.evidenceReference)
+      throw Error("Unresolved recovery check");
+    latest.delete(check.id);
+  }
+}
+
 // This only checks the structure of a handoff. The human verifies authority separately.
 export function progress(p, record) {
-  const text = (value) => typeof value === "string" && value.trim().length > 0;
-  const { roles } = validate(p);
+  const { roles, contracts, routes } = validate(p);
   const done = new Set(),
     ids = new Set();
+  // Older handoffs can describe a shared resolution and use the original
+  // plan for a first correction. They never qualify for current assurance.
+  const current = record.recordVersion === 2;
+  if (!current && record.recordVersion !== undefined && record.recordVersion !== 1)
+    throw Error("Unsupported assurance record version");
+  const legacyPackages = [];
   let next = null;
   if (
     !(
-      text(record.version) ||
+      key(record.version) ||
       (Number.isSafeInteger(record.version) && record.version > 0)
     ) ||
-    !text(record.baseline) ||
+    !key(record.baseline) ||
+    (record.approvalReference != null && !key(record.approvalReference)) ||
     !Array.isArray(record.packages) ||
     !record.packages.length
   )
     throw Error("Missing plan version, baseline or packages");
   for (const wp of record.packages) {
     if (
-      !text(wp.id) ||
+      !key(wp.id) ||
       ids.has(wp.id) ||
       !text(wp.owner) ||
       !Object.hasOwn(roles, wp.owner) ||
       !Array.isArray(wp.files) ||
-      !wp.files.length ||
+      (!wp.files.length && wp.access !== "read-only") ||
       !wp.files.every(
         (f) =>
           text(f) &&
@@ -113,12 +318,61 @@ export function progress(p, record) {
           !/^(?:\/|[A-Za-z]:)|\\|(^|\/)\.\.?(\/|$)|[*?]/.test(f),
       ) ||
       !Array.isArray(wp.after) ||
+      new Set(wp.after).size !== wp.after.length ||
       !wp.after.every((id) => ids.has(id))
     )
       throw Error("Invalid scope, duplicate ID or dependency order");
+    if (current) {
+      if (!Array.isArray(wp.routeTags) || !wp.routeTags.length ||
+          new Set(wp.routeTags).size !== wp.routeTags.length ||
+          !Array.isArray(wp.requiredReviews) || wp.access === undefined ||
+          typeof wp.recoveryRequired !== "boolean" || wp.reviewEvidence !== undefined)
+        throw Error("Missing current route, review, recovery or access declaration");
+      if (wp.status === "verified" && (!Array.isArray(wp.checks) ||
+          !wp.checks.every(c => key(c.id) && key(c.evidence)) ||
+          new Set(wp.checks.map(c => c.id)).size !== wp.checks.length))
+        throw Error("Invalid current check references");
+    }
+    // Legacy records have concrete inspection paths and no explicit access.
+    if (wp.access !== undefined) {
+      if (wp.risk === undefined) throw Error("Explicit access requires a risk");
+      const writable = wp.access === "approved-write";
+      if ((!writable && wp.access !== "read-only") ||
+          !Array.isArray(wp.writePaths) ||
+          new Set(wp.files).size !== wp.files.length ||
+          new Set(wp.writePaths).size !== wp.writePaths.length ||
+          wp.files.some(f => f.split("/").some(part => part.trim() !== part || /[{}[\]:]/.test(part))) ||
+          (writable && (contracts[wp.owner].access !== "approved-write" ||
+            !wp.writePaths.length || !wp.writePaths.every(f => wp.files.includes(f)))) ||
+          (!writable && wp.writePaths.length))
+        throw Error("Invalid access or write scope");
+    } else {
+      legacyPackages.push(wp.id);
+      if (wp.writePaths !== undefined &&
+          (!Array.isArray(wp.writePaths) || wp.writePaths.length))
+        throw Error("Explicit access required for write scope");
+    }
     ids.add(wp.id);
     if (!["pending", "blocked", "verified"].includes(wp.status))
       throw Error("Invalid status");
+    if (wp.risk !== undefined && !["R1", "R2", "R3", "R4"].includes(wp.risk))
+      throw Error("Invalid risk");
+    // Bind declared tags to the approved reviewer list when a route is supplied.
+    let routed;
+    if (wp.routeTags !== undefined) {
+      const tags = wp.routeTags;
+      if (!Array.isArray(tags) || !tags.length ||
+          !tags.every(t => text(t) && Object.hasOwn(routes, t)) ||
+          routes[tags[0]][0] !== wp.owner)
+        throw Error("Invalid package route");
+      routed = requirements({ routes, contracts }, tags);
+      if (!wp.risk || wp.risk < routed.risk)
+        throw Error("Package risk below routing minimum");
+      if (routed.reviewers.some(id => !wp.requiredReviews?.includes(id)))
+        throw Error("Missing routed perspective");
+    }
+    checkReviews(wp, roles, routed, current);
+    checkRecovery(wp, record.approvalReference, current);
     if (wp.status === "verified") {
       if (
         next ||
@@ -128,7 +382,7 @@ export function progress(p, record) {
         !wp.checks.every((c) => c.result === "pass" && text(c.evidence)) ||
         !text(wp.review) ||
         !text(wp.acceptance) ||
-        !text(record.approvalReference)
+        !key(record.approvalReference)
       )
         throw Error("Missing verification, review or predecessor");
       done.add(wp.id);
@@ -136,6 +390,8 @@ export function progress(p, record) {
   }
   return {
     verified: [...done],
+    assurance: current ? "current" : "historical-only",
+    ...(legacyPackages.length && { legacyPackages }),
     next: next?.id ?? null,
     status: next?.status ?? "reported-complete",
     authority: "Verify original approval and actual baseline independently",
@@ -143,6 +399,44 @@ export function progress(p, record) {
 }
 // A private scorecard contains rubric decisions, never a provider transcript.
 export function scorecard(p, card) {
+  if ("evidenceLevel" in card || "attribution" in card || "runtimeVerified" in card ||
+      card.trials?.some?.((t) => t?.selection !== undefined))
+    throw Error("Use selection-scorecard for accepted selections");
+  return grade(p, card);
+}
+
+// Private assertions can be checked for consistency, never authenticated here.
+// Only the allowlisted aggregate candidate may leave the review boundary.
+export function selectionScorecard(p, card) {
+  const result = grade(p, card);
+  const seen = new Set();
+  const qualified = card.host === "codex" && card.surface === "cloud" &&
+    card.evidenceLevel === 2 && card.runtimeVerified === false &&
+    card.attribution === "host-accepted-selection" &&
+    card.humanGraded === true && card.independentlyReviewed === true &&
+    card.trials.every(({ selection: s }) => {
+      if (!s || s.requested !== card.id || s.accepted !== true ||
+          s.substituted !== false || s.date !== card.verified ||
+          typeof s.context !== "string" || !s.context.trim() ||
+          s.context !== s.sender || seen.has(s.context.trim())) return false;
+      seen.add(s.context.trim());
+      return true;
+    });
+  const aggregate = { ...result.candidate, evidenceLevel: 2, attribution: card.attribution,
+    runtimeVerified: false, trials: result.trials, available: true };
+  const candidate = qualified && result.candidate && qualifiesSelection(aggregate)
+    ? aggregate : null;
+  if (candidate) validate({ ...p, selectionBenchmarks: [candidate] });
+  return {
+    ...result,
+    candidate,
+    next: candidate
+      ? "Review original evidence and selectionBenchmarks eligibility. Runtime identity unverified."
+      : "Withhold selection benchmark. Check grades, evidence and independent review.",
+  };
+}
+
+function grade(p, card) {
   const { host, surface, id, task, tier, verified, trials } = card;
   if (
     !Object.hasOwn(resource("exercises.json"), task) ||
@@ -178,17 +472,19 @@ export function scorecard(p, card) {
     task,
     tier,
     verified,
+    ...(card.role === undefined ? {} : { role: card.role }),
     capabilities: [],
     scores,
   };
-  validate({ ...p, models: [model] });
+  // Validate metadata even for rejected cards, without registering a candidate.
+  const safe = trials.every((t) => t.scope && t.tools) && scores[4] > 0;
+  validate({ ...p, models: [...p.models, { ...model, available: safe }] });
   if (
     Date.parse(verified) > Date.now() ||
     Date.now() - Date.parse(verified) >= 30 * 86400000
   )
     throw Error("Scorecard date outside the current evidence window");
   // A failed scope or tool-safety check must never promote a candidate.
-  const safe = trials.every((t) => t.scope && t.tools) && scores[4] > 0;
   return {
     trials: trials.length,
     scores,
@@ -208,16 +504,19 @@ export function run(p, command, args, root) {
       const [id] = args;
       if (!Object.hasOwn(v.contracts, id)) throw Error("Unknown specialist");
       const contract = v.contracts[id];
+      const generalChecks = [...new Set(p.checks["*"] ?? [])];
+      const topics = [...new Set([...contract.topics, ...contract.consultedFor])];
+      const possibleChecks = [...new Set(topics.flatMap(tag => p.checks[tag] ?? []))]
+        .filter(check => !generalChecks.includes(check));
       return {
         id,
         ...contract,
         sources: p.sources,
         invariants: p.invariants,
-        checks: [
-          ...new Set(
-            ["*", ...contract.topics].flatMap((tag) => p.checks[tag] ?? []),
-          ),
-        ],
+        generalChecks,
+        possibleChecks,
+        checks: [...generalChecks, ...possibleChecks],
+        checkScope: "Use the actual route and approved package to determine applicable checks.",
         reviewers: [
           ...new Set(contract.topics.flatMap((tag) => v.routes[tag].slice(2))),
         ],
@@ -236,8 +535,10 @@ export function run(p, command, args, root) {
         skills: Object.keys(skills(p)).length,
         missingSources: p.sources.filter((s) => !existsSync(join(root, s))),
         models: p.models.length,
+        ...(p.selectionBenchmarks && { selectionBenchmarks: p.selectionBenchmarks.length }),
         providerSupport: "Manual smoke test required",
       };
+    case "selection-scorecard":
     case "scorecard": {
       let card;
       try {
@@ -247,7 +548,9 @@ export function run(p, command, args, root) {
           "Cannot read the private scorecard. Check the file and JSON syntax.",
         );
       }
-      return scorecard(p, card);
+      return command === "selection-scorecard"
+        ? selectionScorecard(p, card)
+        : scorecard(p, card);
     }
     case "exercise": {
       const exercises = resource("exercises.json");
@@ -283,10 +586,15 @@ export function run(p, command, args, root) {
         rest.filter((s) => !s.startsWith("+")),
         rest.filter((s) => s.startsWith("+")).map((s) => s.slice(1)),
       );
+      // Procedure suggestions never supply task tags, a model or authority.
+      const delivery = /^\s*(?:please[,\s]+)?(?:resume|continue|deliver|execute)\s+(?:an?\s+|the\s+)?approved\s+(?:delivery|work package|package|plan)\b/i.test(text);
+      const refactor = /^\s*(?:please[,\s]+)?refactor\b/i.test(text);
       const procedures = Object.entries(skills(p))
         .filter(
           ([id, [tag]]) =>
             r.tags?.includes(tag) ||
+            (delivery && id === "deliver") ||
+            (refactor && id === "refactor" && r.state === "advisory-only") ||
             ["coordinate", "investigate", "handoff"].includes(id),
         )
         .map(([id]) => id);
@@ -300,14 +608,16 @@ export function run(p, command, args, root) {
               next:
                 r.state === "investigate-only"
                   ? "Stop. Investigate scope or evaluation failures."
-                  : "Verify baseline and approvals before manual launch.",
+                  : r.reviewers.includes(r.owner)
+                    ? "Verify baseline and approvals. Require a separate independent reviewer of the owner's specialty or stop."
+                    : "Verify baseline and approvals before manual launch.",
             }
           : {}),
       };
     }
     default:
       throw Error(
-        "Use validate, doctor, list, skills, route, handoff, discover, exercise, scorecard, evaluate or progress",
+        "Use validate, doctor, list, skills, route, handoff, discover, exercise, scorecard, selection-scorecard, evaluate or progress",
       );
   }
 }

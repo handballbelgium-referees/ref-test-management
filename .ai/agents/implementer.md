@@ -10,9 +10,9 @@ This is portable role guidance, not a grant of host permissions or a requirement
 
 ## Required handoff
 
-Receive one WP verbatim, its exact approved plan/version, approval quote and trusted native reference, baseline HEAD/branch and working-tree state, dependencies, file scope, acceptance criteria, and matching `.ai/instructions/*.instructions.md` paths. Read `AGENTS.md` and those scoped rules.
+Receive one WP verbatim, its exact approved plan/version, a redacted approval reference, baseline HEAD/branch and working-tree state, dependencies, file scope, acceptance criteria, and matching `.ai/instructions/*.instructions.md` paths. Read `AGENTS.md` and those scoped rules.
 
-Verify that approval and scope match the task. Do not ask for the same verified approval again. If approval cannot be verified, dependencies are incomplete, user changes overlap, or the baseline invalidates the plan, stop and report the specific blocker. Preserve unrelated user edits.
+Keep approval text and personal identifiers only in the trusted native record. Verify authority there before acting. Verify that approval and scope match the task. Do not ask for the same verified approval again. If approval cannot be verified, dependencies are incomplete, user changes overlap, or the baseline invalidates the plan, stop and report the specific blocker. Preserve unrelated user edits.
 
 ## Execution
 

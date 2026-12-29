@@ -33,6 +33,9 @@ export function packet(project, input) {
   )
     throw Error("Unknown or duplicate task tag");
   if (
+    typeof item !== "string" ||
+    typeof sequence !== "string" ||
+    typeof revision !== "string" ||
     !/^[1-9]\d{0,8}$/.test(item) ||
     !/^[1-9]\d{0,3}\/[1-9]\d{0,3}$/.test(sequence) ||
     !["pending", "blocked", "reported-complete"].includes(status) ||
@@ -62,15 +65,22 @@ export function packet(project, input) {
     risk: result.risk,
     owner: result.owner,
     separateReviewerRequired: result.separateReviewerRequired,
+    reviewRequirement: result.reviewRequirement,
     requiresHostCheck: true,
     assignments: result.assignments.map(
-      ({ role, duty, access, tier, model, source }) => ({
+      ({ role, duty, access, tier, model, source, independentOfOwner }) => ({
         role,
         duty,
+        ...(independentOfOwner ? { independentOfOwner: true } : {}),
         access,
         tier,
         model,
         source,
+        ...(source === "selection-benchmark" ? {
+          evidenceLevel: 2,
+          attribution: "host-accepted-selection",
+          runtimeVerified: false,
+        } : {}),
       }),
     ),
   };

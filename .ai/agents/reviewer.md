@@ -23,3 +23,15 @@ For delegation, the caller follows AGENTS model selection with role `reviewer` a
 Cite actionable findings with exact current `path:line`, severity, confidence, concrete impact, and a minimal recommendation. Distinguish confirmed defects from risks, documentation gaps, and unverifiable external assumptions. Do not manufacture findings or request unrelated refactors for style.
 
 Return **No blocking findings**, **Changes requested**, or **Inconclusive**, with residual risks and check limitations. No findings is not proof of exhaustive correctness. The coordinator handles in-scope corrections and rechecks; scope growth requires a revised approved plan. A review verdict is not authorization to commit, publish, or merge.
+
+For standalone review, verify that your context is independent of the original author.
+Do not recursively request another reviewer solely because you own a review task.
+Confirm every required perspective and disclose substitutions. A role label cannot
+establish independence. Block R3/R4 readiness without corroborated separate sign-off.
+
+Compare requiredReviews with the approved perspectives and actual route.
+Confirm one independent accepted decision for each, including separate authority
+for substitutions. Reconcile prior submissions, objections, reruns and restoration
+targets against the original evidence. Escalate contradictions even when the
+progress validator accepts the record. Keep approval quotations in the trusted
+native conversation only.

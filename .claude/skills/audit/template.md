@@ -77,11 +77,14 @@ Historical reports are leads, never a substitute for current evidence.}
 
 ## Publication scope and approval
 
-- Complete draft and documentation-change reference: {native artifact/message, version}
+- Complete draft and documentation-change reference: {redacted artifact reference and version}
 - Exact proposed paths and changes: {report plus complete index/doc edits, or none}
 - Destination collision check: {discovered unused path and recheck result}
 - Status: {Pending / Approved; do not invent approval}
-- Approver / exact quote / trusted native reference: {verifiable record}
+- Redacted approval reference: {opaque reference and verified authority role only}
+
+Keep approval text and personal identifiers only in the trusted native record. Verify authority there before acting.
+
 - Publication result: {not published / approved content written and verified}
 
 Publication approval is for these documentation changes only. It does not authorize
