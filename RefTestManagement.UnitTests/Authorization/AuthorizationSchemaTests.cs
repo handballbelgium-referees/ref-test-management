@@ -13,6 +13,8 @@ using HotChocolate.Execution;
 using HotChocolate.Types;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
@@ -209,6 +211,40 @@ public class AuthorizationSchemaTests
                 .GetProperty("question").GetProperty("id").GetString());
     }
 
+    private static async Task<WebApplication> StartTestServerAsync(Action<IServiceCollection> configure)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.AddTaskBasedAuthorization();
+        configure(builder.Services);
+
+        var app = builder.Build();
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Headers.TryGetValue("X-Permissions", out var permissions))
+                context.User = new ClaimsPrincipal(new ClaimsIdentity(
+                    permissions.Select(permission => new Claim("permissions", permission!)), "test"));
+            await next();
+        });
+        app.MapGraphQL();
+        await app.StartAsync();
+        return app;
+    }
+
+    internal static Task<WebApplication> StartApiTestServerAsync(
+        SqliteTestDatabase database, params IInterceptor[] interceptors) =>
+        StartApiTestServerAsync(new TestDbContextFactory(database, interceptors));
+
+    internal static Task<WebApplication> StartApiTestServerAsync(
+        IDbContextFactory<RefTestManagementContext> factory, Action<IServiceCollection>? configure = null) =>
+        StartTestServerAsync(services =>
+        {
+            services.AddSingleton(factory);
+            configure?.Invoke(services);
+            AddApiGraphQl(services);
+        });
+
     private static ServiceProvider BuildSchemaProvider()
     {
         var services = new ServiceCollection();
@@ -229,43 +265,34 @@ public class AuthorizationSchemaTests
         return services.BuildServiceProvider();
     }
 
-    private static async Task<WebApplication> BuildQuestionAuthorizationTestServer(
+    private static Task<WebApplication> BuildQuestionAuthorizationTestServer(
         IIhfRulesQuestionsService questionsService)
     {
-        var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseTestServer();
-        builder.Services.AddHttpContextAccessor();
-        builder.Services.AddTaskBasedAuthorization();
-        builder.Services.AddSingleton(questionsService);
-        builder.Services
-            .AddGraphQLServer()
-            .AddQueryType<QuestionAuthorizationSchemaQuery>()
-            .AddType<RefTestType>()
-            .AddType<QuestionType>()
-            .AddType<AnswerType>()
-            .AddDefaultNodeIdSerializer(useUrlSafeBase64: true)
-            .AddGlobalObjectIdentification(false)
-            .AddAuthorization();
-
-        var app = builder.Build();
-        app.Use(async (context, next) =>
+        return StartTestServerAsync(services =>
         {
-            context.User = new ClaimsPrincipal(new ClaimsIdentity(
-                context.Request.Headers["X-Permissions"]
-                    .Select(permission => new Claim("permissions", permission!)),
-                "test"));
-            await next();
+            services.AddSingleton(questionsService);
+            services
+                .AddGraphQLServer()
+                .AddQueryType<QuestionAuthorizationSchemaQuery>()
+                .AddType<RefTestType>()
+                .AddType<QuestionType>()
+                .AddType<AnswerType>()
+                .AddDefaultNodeIdSerializer(useUrlSafeBase64: true)
+                .AddGlobalObjectIdentification(false)
+                .AddAuthorization();
         });
-        app.MapGraphQL();
-        await app.StartAsync();
-        return app;
     }
 
-    private static ServiceProvider BuildApiSchemaProvider()
+    internal static ServiceProvider BuildApiSchemaProvider()
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddAuthorization();
+        AddApiGraphQl(services);
+        return services.BuildServiceProvider();
+    }
+
+    private static void AddApiGraphQl(IServiceCollection services) =>
         services
             .AddGraphQLServer()
             .AddQueryType()
@@ -284,23 +311,29 @@ public class AuthorizationSchemaTests
             .AddGlobalObjectIdentification(false)
             .AddAuthorization();
 
-        return services.BuildServiceProvider();
-    }
-
-    private static async Task<JsonDocument> ExecuteGraphQlAsync(
+    internal static Task<JsonDocument> ExecuteGraphQlAsync(
         HttpClient client,
         string query,
+        CancellationToken cancellationToken,
+        params string[] permissions) =>
+        ExecuteGraphQlWithVariablesAsync(client, query, null, cancellationToken, permissions);
+
+    internal static async Task<JsonDocument> ExecuteGraphQlWithVariablesAsync(
+        HttpClient client,
+        string query,
+        object? variables,
         CancellationToken cancellationToken,
         params string[] permissions)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/graphql")
         {
             Content = new StringContent(
-                JsonSerializer.Serialize(new { query }),
+                JsonSerializer.Serialize(new { query, variables }),
                 Encoding.UTF8,
                 "application/json")
         };
-        request.Headers.Add("X-Permissions", permissions);
+        if (permissions.Length > 0)
+            request.Headers.Add("X-Permissions", permissions);
 
         using var response = await client.SendAsync(request, cancellationToken);
         response.EnsureSuccessStatusCode();
@@ -309,7 +342,7 @@ public class AuthorizationSchemaTests
             cancellationToken: cancellationToken);
     }
 
-    private static JsonElement[] GraphQlErrors(JsonDocument result) =>
+    internal static JsonElement[] GraphQlErrors(JsonDocument result) =>
         result.RootElement.TryGetProperty("errors", out var errors)
             ? [.. errors.EnumerateArray()]
             : [];
@@ -348,6 +381,12 @@ public class AuthorizationSchemaTests
             NestedQuestionId,
             new Dictionary<string, string>(),
             []);
+    }
+
+    private sealed class TestDbContextFactory(SqliteTestDatabase database, IInterceptor[] interceptors)
+        : IDbContextFactory<RefTestManagementContext>
+    {
+        public RefTestManagementContext CreateDbContext() => database.CreateContext(interceptors);
     }
 
     public class QuestionAuthorizationQuestionsService : DispatchProxy

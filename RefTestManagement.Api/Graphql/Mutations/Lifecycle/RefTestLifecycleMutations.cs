@@ -45,41 +45,34 @@ public static partial class RefTestLifecycleMutations
     {
         token = ParticipantInput.Token(token);
 
-        var refTest = await context.RefTests
-            .FindByParticipantCredentialAsync(token, sessionTokenService, cancellationToken);
-
-        if (refTest == null)
-            throw new RefTestNotFoundException();
-
-        if (refTest.Status == RefTestStatus.InProgress)
-            return refTest.ToParticipantDto();
-
-        if (refTest.IsExpired(configuration.ExpirationIfNotStarted, timeProvider?.GetUtcNow().UtcDateTime))
+        for (var pass = 0; ; pass++)
         {
-            refTest.Expire(timeProvider?.GetUtcNow().UtcDateTime);
-            await context.SaveChangesWithRetryAsync(cancellationToken);
-            
-            // Publish subscription event
-            await subscriptionService.PublishRefTestExpiredAsync(
-                refTest.Id,
-                refTest.Status,
-                DateTime.UtcNow,
-                cancellationToken);
-            
-            throw new RefTestExpiredException();
+            var refTest = await context.RefTests
+                .FindByParticipantCredentialAsync(token, sessionTokenService, cancellationToken)
+                ?? throw new RefTestNotFoundException();
+
+            if (refTest.Status == RefTestStatus.InProgress)
+                return refTest.ToParticipantDto();
+
+            var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+            if (refTest.IsExpired(configuration.ExpirationIfNotStarted, now))
+            {
+                refTest.Expire(now);
+                await context.SaveChangesWithRetryAsync(cancellationToken);
+                await subscriptionService.PublishRefTestExpiredAsync(
+                    refTest.Id, refTest.Status, now, cancellationToken);
+                throw new RefTestExpiredException();
+            }
+
+            if (!await ExamSessionLifecycle.TryStartAsync(
+                    context, refTest, privacyConfiguration.NoticeVersion, now, pass == 0, cancellationToken))
+                continue;
+
+            // Publish only the committed transition, never a rolled-back first-start attempt.
+            await subscriptionService.PublishRefTestStartedAsync(
+                refTest.Id, refTest.Status, refTest.StartedAt!.Value, cancellationToken);
+            return refTest.ToParticipantDto();
         }
-
-        refTest.Start(privacyConfiguration.NoticeVersion, timeProvider?.GetUtcNow().UtcDateTime);
-        await context.SaveChangesWithRetryAsync(cancellationToken);
-        
-        // Publish subscription event
-        await subscriptionService.PublishRefTestStartedAsync(
-            refTest.Id,
-            refTest.Status,
-            refTest.StartedAt!.Value,
-            cancellationToken);
-
-        return refTest.ToParticipantDto();
     }
 
     /// <summary>

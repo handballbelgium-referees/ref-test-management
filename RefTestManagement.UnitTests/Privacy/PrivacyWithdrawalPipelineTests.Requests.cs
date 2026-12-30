@@ -1,10 +1,13 @@
 using System.Reflection;
+using System.Security.Claims;
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Hosting.BackgroundServices;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Lifecycle;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
+using Handball.Belgium.RefTestManagement.Application.ExamSessions;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
@@ -23,6 +26,165 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 /// <summary>Challenges, participant-token and bulk confirmation, and challenge email delivery.</summary>
 public sealed partial class PrivacyWithdrawalPipelineTests
 {
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Verified_mailbox_erases_failed_entries_and_only_queues_real_attempts(int rowCount)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new ExamSessionFixture { FailInvitation = 1 };
+        var created = await fixture.Handler().HandleAsync(ExamSessionFixture.Create(rowCount), ct);
+        await using var context = fixture.CreateDbContext();
+        var failed = await context.ExamSessionEntries.SingleAsync(e => e.Failure != null, ct);
+        failed.RejectMatch(fixture.Now.AddMinutes(1).UtcDateTime, fixture.Now.UtcDateTime);
+        await context.SaveChangesAsync(ct);
+
+        var keys = new CapturingKeyProtection();
+        var service = NewRequestService(context, keys);
+        await service.RequestAsync($"  {ExamSessionFixture.Participant.Email.ToUpperInvariant()}  ", ct);
+        await service.RequestAsync(ExamSessionFixture.Participant.Email, ct);
+        var key = Assert.Single(keys.ProtectedKeys);
+        var issued = await context.AuditEvents.SingleAsync(e => e.Type == "PrivacyWithdrawalChallengeCreated", ct);
+        using var counts = JsonDocument.Parse(issued.Data!);
+        Assert.Equal(rowCount - 1, counts.RootElement.GetProperty("matchingRefTestCount").GetInt32());
+        Assert.Equal(1, counts.RootElement.GetProperty("matchingRetryCount").GetInt32());
+        Assert.DoesNotContain(ExamSessionFixture.Participant.Email, issued.Data!, StringComparison.OrdinalIgnoreCase);
+        Assert.False(await service.ConfirmAsync(ChallengeKey, ct));
+        Assert.False(await context.PrivacyWithdrawalBatches.AnyAsync(ct));
+        Assert.NotNull((await context.ExamSessionEntries.AsNoTracking().SingleAsync(e => e.Id == failed.Id, ct)).ProtectedMatch);
+
+        var accessor = new HttpContextAccessor
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(
+                    [new Claim(ClaimTypes.Name, "Staff"), new Claim(ClaimTypes.Email, "staff@example.invalid")], "fixture"))
+            }
+        };
+        try
+        {
+            Assert.True(await service.ConfirmAsync(key, ct));
+        }
+        finally
+        {
+            accessor.HttpContext = null;
+        }
+        Assert.False(await service.ConfirmAsync(key, ct));
+        await using var read = fixture.CreateDbContext();
+        var withdrawn = await read.ExamSessionEntries.SingleAsync(e => e.Id == failed.Id, ct);
+        Assert.Equal(ExamEntryDisposition.Withdrawn, withdrawn.Disposition);
+        Assert.Null(withdrawn.EmailLookupKey);
+        Assert.Null(withdrawn.ProtectedMatch);
+        Assert.Null(withdrawn.RetryExpiresAtUtc);
+        Assert.Null(withdrawn.RetryBlockedUntilUtc);
+        Assert.Equal(0, withdrawn.RejectedMatchCount);
+        Assert.Equal(rowCount - 1, await read.PrivacyWithdrawalBatches.CountAsync(ct));
+        Assert.Equal(rowCount - 1, await read.Jobs.CountAsync(j => j.JobType == JobType.PrivacyWithdrawalBatch, ct));
+        var targets = await read.PrivacyWithdrawalBatchTargets.Select(t => t.RefTestId).ToListAsync(ct);
+        Assert.Equal(await read.RefTests.Select(t => t.Id).ToListAsync(ct), targets);
+        var audit = await read.AuditEvents.SingleAsync(e => e.Type == "ExamSessionEntryWithdrawn", ct);
+        Assert.Equal("Verified participant", audit.ActorName);
+        Assert.Empty(audit.ActorEmail);
+        Assert.Empty((await read.PrivacyWithdrawalChallenges.SingleAsync(ct)).Email);
+        await ExamSessionFixture.Error(ExamSessionSubmissionError.RetryUnavailable,
+            () => fixture.Handler().HandleAsync(ExamSessionFixture.Retry(created, 0), ct));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Failed_confirmation_rolls_back_the_challenge_match_and_audit_together(bool failOnAttribution)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new ExamSessionFixture { FailInvitation = 1 };
+        await fixture.Handler().HandleAsync(ExamSessionFixture.Create(1), ct);
+        await using var context = fixture.CreateDbContext();
+        var keys = new CapturingKeyProtection();
+        var service = NewRequestService(context, keys);
+        await service.RequestAsync(ExamSessionFixture.Participant.Email, ct);
+        var key = Assert.Single(keys.ProtectedKeys);
+        static Task Fail() => throw new InvalidOperationException("Injected confirmation failure.");
+        fixture.BeforeSave = failOnAttribution ? () =>
+        {
+            fixture.BeforeSave = Fail;
+            return Task.CompletedTask;
+        } : Fail;
+        Assert.False(await service.ConfirmAsync(key, ct));
+
+        await using var read = fixture.CreateDbContext();
+        Assert.NotNull((await read.ExamSessionEntries.SingleAsync(ct)).ProtectedMatch);
+        Assert.Null((await read.PrivacyWithdrawalChallenges.SingleAsync(ct)).VerifiedAt);
+        Assert.False(await read.AuditEvents.AnyAsync(e => e.Type == "ExamSessionEntryWithdrawn", ct));
+        Assert.True(await service.ConfirmAsync(key, ct));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Withdrawal_and_retry_resolve_to_one_durable_outcome(bool withdrawalWins)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new ExamSessionFixture { FailInvitation = 1 };
+        var created = await fixture.Handler().HandleAsync(ExamSessionFixture.Create(1), ct);
+        await using var context = fixture.CreateDbContext();
+        var keys = new CapturingKeyProtection();
+        var service = NewRequestService(context, keys);
+        await service.RequestAsync(ExamSessionFixture.Participant.Email, ct);
+        var key = Assert.Single(keys.ProtectedKeys);
+        fixture.FailInvitation = 0;
+        var retry = ExamSessionFixture.Retry(created, 0);
+        if (withdrawalWins)
+        {
+            // The retry already passed its match check in a different context.
+            fixture.BeforeSave = async () => Assert.True(await service.ConfirmAsync(key, ct));
+            await ExamSessionFixture.Error(ExamSessionSubmissionError.RetryUnavailable,
+                () => fixture.Handler().HandleAsync(retry, ct));
+        }
+        else
+        {
+            await fixture.Handler().HandleAsync(retry, ct);
+            Assert.True(await service.ConfirmAsync(key, ct));
+        }
+
+        await using var read = fixture.CreateDbContext();
+        var entry = await read.ExamSessionEntries.SingleAsync(ct);
+        Assert.Null(entry.ProtectedMatch);
+        Assert.Null(entry.EmailLookupKey);
+        if (withdrawalWins)
+        {
+            Assert.Equal(ExamEntryDisposition.Withdrawn, entry.Disposition);
+            Assert.False(await read.RefTests.AnyAsync(ct));
+            Assert.False(await read.PrivacyWithdrawalBatchTargets.AnyAsync(ct));
+            Assert.False(await read.Jobs.AnyAsync(j => j.JobType == JobType.InvitationEmail, ct));
+        }
+        else
+        {
+            var attempt = await read.RefTests.SingleAsync(ct);
+            Assert.Equal(attempt.Id, (await read.PrivacyWithdrawalBatchTargets.SingleAsync(ct)).RefTestId);
+            Assert.Equal(ExamEntryDisposition.Active, entry.Disposition);
+        }
+    }
+
+    [Fact]
+    public async Task Expired_failed_entry_cannot_request_a_mailbox_challenge()
+    {
+        using var fixture = new ExamSessionFixture { FailInvitation = 1 };
+        var ct = TestContext.Current.CancellationToken;
+        fixture.Now = fixture.Now.AddDays(-8);
+        await fixture.Handler().HandleAsync(ExamSessionFixture.Create(1), ct);
+        await using var context = fixture.CreateDbContext();
+        var keys = new CapturingKeyProtection();
+        var service = NewRequestService(context, keys);
+        await service.RequestAsync(ExamSessionFixture.Participant.Email, ct);
+        Assert.Empty(keys.ProtectedKeys);
+        Assert.False(await context.PrivacyWithdrawalChallenges.AnyAsync(ct));
+        await PrivacyWithdrawalCleanupService.RunCleanupCycleAsync(context, service, DateTime.UtcNow,
+            NullLogger<PrivacyWithdrawalCleanupService>.Instance, ct);
+        var entry = await context.ExamSessionEntries.AsNoTracking().SingleAsync(ct);
+        Assert.Null(entry.ProtectedMatch);
+        Assert.Null(entry.EmailLookupKey);
+    }
+
     [Fact]
     public void ChallengeLifecycleHashesKeysAndClearsRecipientAndDeliveryState()
     {

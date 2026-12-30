@@ -10,6 +10,13 @@ export type AcceptPrivacyNoticeInput = {
   token: string;
 };
 
+export type AddExamSessionEntriesInput = {
+  expectedVersion: number;
+  requestId: string;
+  rows: Array<ExamSessionRowInput>;
+  sessionId: string;
+};
+
 export type ApproveRefTestsInput = {
   ids: Array<string | number>;
 };
@@ -63,6 +70,20 @@ export type ConfirmPrivacyWithdrawalInput = {
   key: string;
 };
 
+export type CreateExamSessionInput = {
+  maxTimeInMinutes: number;
+  name: string;
+  numberOfQuestions: number;
+  requestId: string;
+  rows: Array<ExamSessionRowInput>;
+  scheduledAt?: string | null | undefined;
+  selection: ExamQuestionSelection;
+  sendAutomatedInvitations?: boolean;
+  sendAutomatedResults?: boolean;
+  specificQuestionNumbers?: Array<string> | null | undefined;
+  title: TitleInput;
+};
+
 export type CreateRefTestSessionInput = {
   token: string;
 };
@@ -96,6 +117,31 @@ export type DateTimeOperationFilterInput = {
 
 export type DeleteRefTestsInput = {
   ids: Array<string | number>;
+};
+
+export type ExamEntryFailure =
+  | 'APPROVAL_NOTIFICATION'
+  | 'BUILD'
+  | 'INVITATION';
+
+export type ExamQuestionSelection =
+  | 'FIXED'
+  | 'RANDOM_PER_PARTICIPANT'
+  | 'SHARED_RANDOM';
+
+export type ExamSessionRetryRowInput = {
+  email: string;
+  entryId: string;
+  expectedVersion: number;
+  firstName: string;
+  lastName: string;
+};
+
+export type ExamSessionRowInput = {
+  email: string;
+  firstName: string;
+  lastName: string;
+  rowKey: string;
 };
 
 export type ExtendRefTestTimeInput = {
@@ -314,6 +360,12 @@ export type ResetRefTestsInput = {
   resetType: RefTestResetType;
 };
 
+export type RetryExamSessionEntriesInput = {
+  requestId: string;
+  rows: Array<ExamSessionRetryRowInput>;
+  sessionId: string;
+};
+
 export type ReviveRefTestsInput = {
   ids: Array<string | number>;
 };
@@ -422,6 +474,74 @@ export type GetAuditLogsQueryVariables = Exact<{
 
 
 export type GetAuditLogsQuery = { auditLogs: { totalCount: number, edges: Array<{ cursor: string, node: { seqId: number, id: string, streamId: string, version: number, data: string | null, type: string, timestamp: string, actorName: string, actorEmail: string, headers: string | null, nodeId: string | null } }> | null, pageInfo: { hasNextPage: boolean, endCursor: string | null } } | null };
+
+export type AddExamSessionEntriesMutationVariables = Exact<{
+  input: AddExamSessionEntriesInput;
+}>;
+
+
+export type AddExamSessionEntriesMutation = { addExamSessionEntries: { examSessionReceipt: { sessionId: string, version: number, accepted: number, failed: number, replayed: boolean, rows: Array<{ rowKey: string, entryId: string, failure: ExamEntryFailure | null }> } | null } };
+
+export type SubmissionReceiptFragment = { sessionId: string, version: number, accepted: number, failed: number, replayed: boolean, rows: Array<{ rowKey: string, entryId: string, failure: ExamEntryFailure | null }> };
+
+export type CreateExamSessionMutationVariables = Exact<{
+  input: CreateExamSessionInput;
+}>;
+
+
+export type CreateExamSessionMutation = { createExamSession: { examSessionReceipt: { sessionId: string, version: number, accepted: number, failed: number, replayed: boolean, rows: Array<{ rowKey: string, entryId: string, failure: ExamEntryFailure | null }> } | null } };
+
+export type SessionHeaderFragment = { id: string, name: string, title: string, createdAtUtc: string, rosterLockedAtUtc: string | null, version: number, settings: { numberOfQuestions: number, maxTimeInMinutes: number, selection: ExamQuestionSelection, scheduledAt: string | null, sendAutomatedInvitations: boolean, sendAutomatedResults: boolean } };
+
+export type SessionPageFragment = { totalCount: number, pageInfo: { hasNextPage: boolean, endCursor: string | null }, summary: { confirmedCount: number, rosterCount: number, removedCount: number, excludedCount: number, uncreatedCount: number, pendingApproval: number, rejected: number, pending: number, inProgress: number, completed: number, expired: number }, nodes: Array<{ id: string, position: number, submittedAtUtc: string, version: number | null, excluded: boolean, status: RefTestStatus | null, failure: ExamEntryFailure | null, retryExpiresAtUtc: string | null, retryBlockedUntilUtc: string | null, refTestId: string | null, name: string | null, email: string | null }> };
+
+export type GetExamSessionQueryVariables = Exact<{
+  id: string;
+  after?: string | null | undefined;
+}>;
+
+
+export type GetExamSessionQuery = { examSession: { id: string, name: string, title: string, createdAtUtc: string, rosterLockedAtUtc: string | null, version: number, roster: { totalCount: number, pageInfo: { hasNextPage: boolean, endCursor: string | null }, summary: { confirmedCount: number, rosterCount: number, removedCount: number, excludedCount: number, uncreatedCount: number, pendingApproval: number, rejected: number, pending: number, inProgress: number, completed: number, expired: number }, nodes: Array<{ id: string, position: number, submittedAtUtc: string, version: number | null, excluded: boolean, status: RefTestStatus | null, failure: ExamEntryFailure | null, retryExpiresAtUtc: string | null, retryBlockedUntilUtc: string | null, refTestId: string | null, name: string | null, email: string | null }> }, settings: { numberOfQuestions: number, maxTimeInMinutes: number, selection: ExamQuestionSelection, scheduledAt: string | null, sendAutomatedInvitations: boolean, sendAutomatedResults: boolean } } | null };
+
+export type GetExamSessionResultsQueryVariables = Exact<{
+  id: string;
+  after?: string | null | undefined;
+}>;
+
+
+export type GetExamSessionResultsQuery = { examSession: { id: string, name: string, title: string, createdAtUtc: string, rosterLockedAtUtc: string | null, version: number, roster: { totalCount: number, summary: { gradedCount: number | null, meanPercentage: number | null, withdrawnCount: number | null, anonymizedCount: number | null, confirmedCount: number, rosterCount: number, removedCount: number, excludedCount: number, uncreatedCount: number, pendingApproval: number, rejected: number, pending: number, inProgress: number, completed: number, expired: number }, nodes: Array<{ percentage: number | null, questionScore: number | null, answerScore: number | null, answerTotal: number | null, id: string, position: number, submittedAtUtc: string, version: number | null, excluded: boolean, status: RefTestStatus | null, failure: ExamEntryFailure | null, retryExpiresAtUtc: string | null, retryBlockedUntilUtc: string | null, refTestId: string | null, name: string | null, email: string | null }>, pageInfo: { hasNextPage: boolean, endCursor: string | null } }, settings: { numberOfQuestions: number, maxTimeInMinutes: number, selection: ExamQuestionSelection, scheduledAt: string | null, sendAutomatedInvitations: boolean, sendAutomatedResults: boolean } } | null };
+
+export type GetExamSessionsQueryVariables = Exact<{
+  after?: string | null | undefined;
+}>;
+
+
+export type GetExamSessionsQuery = { examSessions: { totalCount: number, nodes: Array<{ id: string, name: string, title: string, createdAtUtc: string, rosterLockedAtUtc: string | null }>, pageInfo: { hasNextPage: boolean, endCursor: string | null } } };
+
+export type ExamSessionsInvalidatedSubscriptionVariables = Exact<{ [key: string]: never; }>;
+
+
+export type ExamSessionsInvalidatedSubscription = { refTestsUpdated:
+    | { __typename: 'RefTestAnonymized' }
+    | { __typename: 'RefTestApproved' }
+    | { __typename: 'RefTestCompleted' }
+    | { __typename: 'RefTestCreated' }
+    | { __typename: 'RefTestDeleted' }
+    | { __typename: 'RefTestExpired' }
+    | { __typename: 'RefTestInvitationSent' }
+    | { __typename: 'RefTestRejected' }
+    | { __typename: 'RefTestReset' }
+    | { __typename: 'RefTestResultSent' }
+    | { __typename: 'RefTestRevived' }
+    | { __typename: 'RefTestStarted' }
+   };
+
+export type RetryExamSessionEntriesMutationVariables = Exact<{
+  input: RetryExamSessionEntriesInput;
+}>;
+
+
+export type RetryExamSessionEntriesMutation = { retryExamSessionEntries: { examSessionReceipt: { sessionId: string, version: number, accepted: number, failed: number, replayed: boolean, rows: Array<{ rowKey: string, entryId: string, failure: ExamEntryFailure | null }> } | null } };
 
 export type AcceptPrivacyNoticeMutationVariables = Exact<{
   input: AcceptPrivacyNoticeInput;
@@ -687,6 +807,16 @@ export type GetRefTestByIdQuery = { refTest:
     | { __typename: 'RefTestNotFoundError', message: string }
    };
 
+export type GetRefTestEditabilityQueryVariables = Exact<{
+  id: string | number;
+}>;
+
+
+export type GetRefTestEditabilityQuery = { refTest:
+    | { __typename: 'RefTest', id: string, canEditParticipantDetails: boolean }
+    | { __typename: 'RefTestNotFoundError' }
+   };
+
 export type GetRefTestsAllCountsQueryVariables = Exact<{
   allWhere?: RefTestFilterInput | null | undefined;
   pendingWhere?: RefTestFilterInput | null | undefined;
@@ -765,6 +895,74 @@ export type RefTestsUpdatedSubscription = { refTestsUpdated:
     | { __typename: 'RefTestStarted', id: string, status: RefTestStatus, startedAt: string }
    };
 
+export const SubmissionReceiptFragmentDoc = gql`
+    fragment SubmissionReceipt on ExamSessionReceipt {
+  sessionId
+  version
+  accepted
+  failed
+  replayed
+  rows {
+    rowKey
+    entryId
+    failure
+  }
+}
+    `;
+export const SessionHeaderFragmentDoc = gql`
+    fragment SessionHeader on ExamSession {
+  id
+  name
+  title
+  createdAtUtc
+  rosterLockedAtUtc
+  version
+  settings {
+    numberOfQuestions
+    maxTimeInMinutes
+    selection
+    scheduledAt
+    sendAutomatedInvitations
+    sendAutomatedResults
+  }
+}
+    `;
+export const SessionPageFragmentDoc = gql`
+    fragment SessionPage on ExamSessionRosterConnection {
+  totalCount
+  pageInfo {
+    hasNextPage
+    endCursor
+  }
+  summary {
+    confirmedCount
+    rosterCount
+    removedCount
+    excludedCount
+    uncreatedCount
+    pendingApproval
+    rejected
+    pending
+    inProgress
+    completed
+    expired
+  }
+  nodes {
+    id
+    position
+    submittedAtUtc
+    version
+    excluded
+    status
+    failure
+    retryExpiresAtUtc
+    retryBlockedUntilUtc
+    refTestId
+    name
+    email
+  }
+}
+    `;
 export const GetAuditLogsDocument = gql`
     query GetAuditLogs($first: Int, $after: String, $where: AuditLogDtoFilterInput, $order: [AuditLogDtoSortInput!]) {
   auditLogs(first: $first, after: $after, where: $where, order: $order) {
@@ -798,6 +996,169 @@ export const GetAuditLogsDocument = gql`
   })
   export class GetAuditLogsGQL extends Apollo.Query<GetAuditLogsQuery, GetAuditLogsQueryVariables> {
     override document = GetAuditLogsDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const AddExamSessionEntriesDocument = gql`
+    mutation AddExamSessionEntries($input: AddExamSessionEntriesInput!) {
+  addExamSessionEntries(input: $input) {
+    examSessionReceipt {
+      ...SubmissionReceipt
+    }
+  }
+}
+    ${SubmissionReceiptFragmentDoc}`;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class AddExamSessionEntriesGQL extends Apollo.Mutation<AddExamSessionEntriesMutation, AddExamSessionEntriesMutationVariables> {
+    override document = AddExamSessionEntriesDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const CreateExamSessionDocument = gql`
+    mutation CreateExamSession($input: CreateExamSessionInput!) {
+  createExamSession(input: $input) {
+    examSessionReceipt {
+      ...SubmissionReceipt
+    }
+  }
+}
+    ${SubmissionReceiptFragmentDoc}`;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class CreateExamSessionGQL extends Apollo.Mutation<CreateExamSessionMutation, CreateExamSessionMutationVariables> {
+    override document = CreateExamSessionDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const GetExamSessionDocument = gql`
+    query GetExamSession($id: UUID!, $after: String) {
+  examSession(id: $id) {
+    ...SessionHeader
+    roster(first: 20, after: $after) {
+      ...SessionPage
+    }
+  }
+}
+    ${SessionHeaderFragmentDoc}
+${SessionPageFragmentDoc}`;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class GetExamSessionGQL extends Apollo.Query<GetExamSessionQuery, GetExamSessionQueryVariables> {
+    override document = GetExamSessionDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const GetExamSessionResultsDocument = gql`
+    query GetExamSessionResults($id: UUID!, $after: String) {
+  examSession(id: $id) {
+    ...SessionHeader
+    roster(first: 20, after: $after) {
+      ...SessionPage
+      summary {
+        gradedCount
+        meanPercentage
+        withdrawnCount
+        anonymizedCount
+      }
+      nodes {
+        percentage
+        questionScore
+        answerScore
+        answerTotal
+      }
+    }
+  }
+}
+    ${SessionHeaderFragmentDoc}
+${SessionPageFragmentDoc}`;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class GetExamSessionResultsGQL extends Apollo.Query<GetExamSessionResultsQuery, GetExamSessionResultsQueryVariables> {
+    override document = GetExamSessionResultsDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const GetExamSessionsDocument = gql`
+    query GetExamSessions($after: String) {
+  examSessions(first: 20, after: $after) {
+    nodes {
+      id
+      name
+      title
+      createdAtUtc
+      rosterLockedAtUtc
+    }
+    totalCount
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class GetExamSessionsGQL extends Apollo.Query<GetExamSessionsQuery, GetExamSessionsQueryVariables> {
+    override document = GetExamSessionsDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const ExamSessionsInvalidatedDocument = gql`
+    subscription ExamSessionsInvalidated {
+  refTestsUpdated {
+    __typename
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class ExamSessionsInvalidatedGQL extends Apollo.Subscription<ExamSessionsInvalidatedSubscription, ExamSessionsInvalidatedSubscriptionVariables> {
+    override document = ExamSessionsInvalidatedDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const RetryExamSessionEntriesDocument = gql`
+    mutation RetryExamSessionEntries($input: RetryExamSessionEntriesInput!) {
+  retryExamSessionEntries(input: $input) {
+    examSessionReceipt {
+      ...SubmissionReceipt
+    }
+  }
+}
+    ${SubmissionReceiptFragmentDoc}`;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class RetryExamSessionEntriesGQL extends Apollo.Mutation<RetryExamSessionEntriesMutation, RetryExamSessionEntriesMutationVariables> {
+    override document = RetryExamSessionEntriesDocument;
     
     constructor(apollo: Apollo.Apollo) {
       super(apollo);
@@ -1766,6 +2127,28 @@ export const GetRefTestByIdDocument = gql`
   })
   export class GetRefTestByIdGQL extends Apollo.Query<GetRefTestByIdQuery, GetRefTestByIdQueryVariables> {
     override document = GetRefTestByIdDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const GetRefTestEditabilityDocument = gql`
+    query GetRefTestEditability($id: ID!) {
+  refTest(id: $id) {
+    __typename
+    ... on RefTest {
+      id
+      canEditParticipantDetails
+    }
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class GetRefTestEditabilityGQL extends Apollo.Query<GetRefTestEditabilityQuery, GetRefTestEditabilityQueryVariables> {
+    override document = GetRefTestEditabilityDocument;
     
     constructor(apollo: Apollo.Apollo) {
       super(apollo);

@@ -1,22 +1,37 @@
 import {
+  afterNextRender,
   Component,
   computed,
   DestroyRef,
+  effect,
   ElementRef,
   inject,
+  Injector,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { applyEach, disabled, email, form, FormField, min, required } from '@angular/forms/signals';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { catchError, map, of, tap } from 'rxjs';
 import {
+  CreateExamSessionInput,
   CreateRefTestsGQL,
   CreateRefTestsMutation,
   GetQuestionsByNumberGQL,
 } from '../../../../graphql/generated';
+import { ExamSessionAccess, Permissions } from '../../auth/models/permissions';
+import { PermissionsService } from '../../auth/services/permissions';
+import { ExamSessionData } from '../../exam-sessions/exam-session-data';
+import {
+  duplicateMailboxes,
+  ExamSessionReview,
+  SessionReview,
+  validParticipant,
+  validSessionText,
+} from '../../exam-sessions/exam-session-review';
 import { Banner } from '../../services/banner';
 import { DatetimePicker } from '../../shared/components/datetime-picker/datetime-picker';
 import { runMutation } from '../../shared/utils/apollo-utils';
@@ -56,6 +71,7 @@ interface IRefTestFormData {
     QuestionImportModal,
     TitleAutocomplete,
     DatetimePicker,
+    ExamSessionReview,
   ],
   templateUrl: './create-ref-tests.html',
   host: {
@@ -69,6 +85,33 @@ export class CreateRefTests {
   private readonly _router = inject(Router);
   private readonly _translate = inject(TranslateService);
   private readonly _bannerService = inject(Banner);
+  protected readonly sessionMode = inject(ActivatedRoute).snapshot.data['examSession'] === true;
+  private readonly _sessions = this.sessionMode ? inject(ExamSessionData) : null;
+  private readonly _permissions = this.sessionMode ? inject(PermissionsService) : null;
+  protected readonly offline = computed(() => this._sessions?.online() === false);
+  protected readonly sessionName = signal('');
+  protected readonly sessionNameField = form(this.sessionName);
+  protected readonly titlePending = signal(false);
+  protected readonly review = signal<SessionReview | null>(null);
+  protected readonly submissionError = signal('');
+  private readonly _denied = signal(false);
+  protected readonly canCreate = computed(() =>
+    !this._denied() && !!this._sessions?.accessKey() &&
+    ExamSessionAccess.create.every((p) => this._permissions?.hasPermission(p)),
+  );
+  protected readonly requiresApproval = computed(() =>
+    !this._permissions?.hasPermission(Permissions.RefTests.Approve),
+  );
+  protected readonly canSearchTitles = computed(() =>
+    !this.sessionMode || this._permissions?.hasPermission(Permissions.RefTests.ViewTitles),
+  );
+  protected readonly canChooseQuestions = computed(() =>
+    !this.sessionMode ||
+    (this._permissions?.hasPermission(Permissions.Questions.Search) &&
+      this._permissions.hasPermission(Permissions.Questions.View)),
+  );
+  private readonly _reviewButton = viewChild<ElementRef<HTMLButtonElement>>('reviewButton');
+  private readonly _injector = inject(Injector);
 
   protected readonly messagesContainer = viewChild<ElementRef>('messagesContainer');
 
@@ -148,6 +191,34 @@ export class CreateRefTests {
   // Computed signals
   protected readonly userCount = computed(() => this.refTestModel().users.length);
 
+  constructor() {
+    if (!this.sessionMode) return;
+    // Permission polls return new arrays even if the grants have not changed.
+    let previous: string | undefined;
+    effect(() => {
+      const current = this._sessions?.accessKey();
+      const changed = previous !== undefined && current !== previous;
+      previous = current;
+      if (!this.canCreate() || changed) untracked(() => this.clearDraft());
+    });
+  }
+
+  private clearDraft(): void {
+    this.review.set(null);
+    this.submissionError.set('');
+    this.sessionName.set('');
+    this.titlePending.set(false);
+    this.showImport.set(false);
+    this.onQuestionCancel();
+    this.selectedQuestions.set([]);
+    this.refTestModel.update((model) => ({
+      ...model,
+      users: [{ firstName: '', lastName: '', email: '' }],
+      title: null,
+      specificQuestionNumbers: '',
+    }));
+  }
+
   protected addUser(): void {
     const current = this.refTestModel();
     this.refTestModel.set({
@@ -179,7 +250,19 @@ export class CreateRefTests {
     this.showQuestionImport.update((v) => !v);
   }
 
+  protected onTitleInput(event: Event): void {
+    if (!this.sessionMode || !(event.target instanceof HTMLInputElement)) return;
+    const text = event.target.value;
+    if (text === this.refTestModel().title?.name) return;
+
+    // The autocomplete only emits after a selection or an exact lookup on blur.
+    // Discard the previous ID immediately, without accepting an unverified new title.
+    this.titlePending.set(!!text.trim());
+    this.refTestModel.update((model) => ({ ...model, title: null }));
+  }
+
   protected onTitleSelect(title: { id?: string; name: string }): void {
+    this.titlePending.set(false);
     const current = this.refTestModel();
     this.refTestModel.set({
       ...current,
@@ -232,7 +315,7 @@ export class CreateRefTests {
   }
 
   protected onQuestionImport(text: string): void {
-    if (this.loadingQuestions()) {
+    if (this.loadingQuestions() || !this.canChooseQuestions()) {
       return;
     }
 
@@ -276,7 +359,7 @@ export class CreateRefTests {
             .filter((q) => !this.selectedQuestions().some((sq) => sq.number === q.number));
         }),
         tap((validQuestions) => {
-          if (validQuestions.length > 0) {
+          if (validQuestions.length > 0 && this.canChooseQuestions() && (!this.sessionMode || this.canCreate())) {
             this.selectedQuestions.update((current) => [...current, ...validQuestions]);
             this.updateQuestionNumbersField();
           }
@@ -324,6 +407,9 @@ export class CreateRefTests {
 
       if (email) {
         users.push({ firstName, lastName, email });
+      } else if (this.sessionMode) {
+        // Keep malformed lines visible at their original position for review and correction.
+        users.push({ firstName: line, lastName: '', email: '' });
       }
     });
 
@@ -360,6 +446,13 @@ export class CreateRefTests {
 
   protected onSubmit(): void {
     if (this.loading()) {
+      return;
+    }
+
+    if (this.sessionMode) {
+      if (this.canCreate() && !this.review() && !this.loadingQuestions() && !this.titlePending()) {
+        this.reviewSession();
+      }
       return;
     }
 
@@ -463,7 +556,92 @@ export class CreateRefTests {
     );
   }
 
+  private reviewSession(): void {
+    const model = this.refTestModel();
+    const titleName = model.title?.name.trim() ?? '';
+    const numbers = model.specificQuestionNumbers.split(',').map((n) => n.trim()).filter(Boolean);
+    const when = model.sendInvitations && model.scheduledAt ? new Date(model.scheduledAt) : null;
+    const validDate = !when || Number.isFinite(when.getTime());
+    const validSettings =
+      validSessionText(this.sessionName()) && validSessionText(titleName) &&
+      Number.isInteger(model.numberOfQuestions) && model.numberOfQuestions > 0 &&
+      model.numberOfQuestions <= 200 &&
+      Number.isInteger(model.maxTimeInMinutes) && model.maxTimeInMinutes > 0 &&
+      model.maxTimeInMinutes <= 2147483647 && validDate &&
+      (!numbers.length || (numbers.length === model.numberOfQuestions &&
+        new Set(numbers).size === numbers.length && numbers.every(validSessionText)));
+    const invalidRows = model.users.map((user, i) =>
+      !validParticipant(user) || this.refTestForm.users[i]().invalid(),
+    );
+    const input: CreateExamSessionInput = {
+      requestId: crypto.randomUUID(),
+      name: this.sessionName().trim(),
+      title: model.title?.id ? { id: model.title.id } : { name: titleName },
+      numberOfQuestions: model.numberOfQuestions,
+      maxTimeInMinutes: model.maxTimeInMinutes,
+      selection: numbers.length ? 'FIXED'
+        : model.randomQuestionsForEachUser ? 'RANDOM_PER_PARTICIPANT' : 'SHARED_RANDOM',
+      specificQuestionNumbers: numbers.length ? numbers : undefined,
+      sendAutomatedInvitations: model.sendInvitations,
+      sendAutomatedResults: model.sendResults,
+      scheduledAt: validDate ? when?.toISOString() : undefined,
+      rows: model.users.map((user) => ({
+        rowKey: crypto.randomUUID(),
+        firstName: user.firstName.trim(),
+        lastName: user.lastName.trim(),
+        email: user.email.trim(),
+      })),
+    };
+    this.review.set({
+      input,
+      titleName,
+      validSettings,
+      invalidRows,
+      duplicates: duplicateMailboxes(input.rows),
+      canConfirm: validSettings && !invalidRows.includes(true) &&
+        input.rows.length > 0 && input.rows.length <= 200,
+    });
+  }
+
+  protected editSession(): void {
+    if (this.loading() || this.submissionError() === 'examReview.uncertain') return;
+    this.review.set(null);
+    this.submissionError.set('');
+    afterNextRender(() => this._reviewButton()?.nativeElement.focus(), { injector: this._injector });
+  }
+
+  protected async confirmSession(): Promise<void> {
+    const review = this.review();
+    if (!this._sessions || !this.canCreate() || !review?.canConfirm || this.loading() || this.offline()) {
+      return;
+    }
+
+    this.loading.set(true);
+    try {
+      // Reuse the exact reviewed snapshot on an uncertain outcome. A new review issues fresh keys.
+      const receipt = await this._sessions.create(review.input);
+      if (this._destroyRef.destroyed || this.review() !== review || !this.canCreate()) return;
+      const opened = await this._router.navigate(['/exam-sessions', receipt.sessionId]);
+      if (!opened && this.review() === review) this.submissionError.set('examReview.uncertain');
+    } catch (error) {
+      if (this._destroyRef.destroyed || this.review() !== review) return;
+      const code = error instanceof Error ? error.message : '';
+      if (code === 'EXAM_SESSION_DENIED') {
+        this._denied.set(true);
+        this.clearDraft();
+      } else {
+        this.submissionError.set(code === 'EXAM_SESSION_INVALID' || code === 'EXAM_SESSION_STALE'
+          ? 'examReview.revise'
+          : 'examReview.uncertain');
+      }
+    } finally {
+      this.loading.set(false);
+    }
+  }
+
   protected cancel(): void {
+    if (this.loading()) return;
+    if (this.sessionMode) this.clearDraft();
     this._router.navigate(['/']);
   }
 

@@ -13,6 +13,8 @@ public sealed class RefTestDto
     public required string FullName { get; init; }
 
     public required string Email { get; init; }
+    /// <summary>Whether the current record allows an identity edit, subject to staff permissions.</summary>
+    public bool CanEditParticipantDetails { get; init; }
     /// <summary>Plaintext token, available only in the response that issues or rotates it.</summary>
     public string? Token { get; init; }
 

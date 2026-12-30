@@ -1,7 +1,8 @@
 import { Component, computed, inject } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { HasPermission } from '../auth/directives/has-permission.directive';
-import { Permissions } from '../auth/models/permissions';
+import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
 import { LANGUAGE_NAMES } from '../services/language-config';
@@ -9,7 +10,7 @@ import { Banner } from '../shared/components/banner/banner';
 
 @Component({
   selector: 'app-home',
-  imports: [TranslatePipe, Banner, HasPermission],
+  imports: [TranslatePipe, Banner, HasPermission, RouterLink],
   templateUrl: './home.html',
   host: {
     class: 'block',
@@ -21,6 +22,12 @@ export class Home {
   private readonly _permissions = inject(PermissionsService);
 
   protected readonly Permissions = Permissions;
+  protected readonly canBrowseSessions = computed(() =>
+    ExamSessionAccess.directory.every((grant) => this._permissions.hasPermission(grant)),
+  );
+  protected readonly canCreateSession = computed(() =>
+    ExamSessionAccess.create.every((grant) => this._permissions.hasPermission(grant)),
+  );
 
   protected readonly hasQuickActions = computed(
     () =>

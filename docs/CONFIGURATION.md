@@ -306,10 +306,11 @@ tenant's own rate-limit signals and verify its operational limits before rollout
 | ------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------- |
 | `Identity:LivePermissionTimeoutSeconds`           | Timeout for the live identity-provider check on `live:` mutation policies. Must be positive. | `2`     |
 
-- **Mutations** (`live:` policies) check the provider directly when the cache grants the permission, so a
-  revocation takes effect on the next write, bounded by this timeout. A timeout or provider failure denies the write.
-  Each write therefore adds one Management API (Auth0) or Admin API (Keycloak) call per user; the cache
-  limits this to users who already hold the permission.
+- **Mutations** (`live:` policies) check each required permission directly with the provider after
+  the cache grants it. A timeout or provider failure on a required grant denies the write.
+  Allow for multiple lookups per session command, including replays. Creation checks two
+  required grants, additions and retries check four, and bypassing approval requires a
+  separate live check. The timeout applies to each check individually.
 - **Subscriptions** re-check the live permission every 30 seconds (fixed constant, not configurable) and before
   events that follow a check older than 30 seconds.
 - **Sign-in and token refresh** force a fresh permission snapshot, bypassing the cache. The authentication
@@ -403,7 +404,7 @@ rejects invalid configuration. Deployments must use the `PrivacyChallengeConfigu
 | `RateLimitWindowSeconds`              | Fixed-window duration for each public privacy request operation    | `60`    | Positive integer              |
 | `RequestRateLimitPermitLimit`         | Request challenges allowed per client address per window           | `5`     | Positive integer              |
 | `ConfirmationRateLimitPermitLimit`    | Confirmation attempts allowed per client address per window        | `10`    | Positive integer              |
-| `CleanupIntervalMinutes`              | Interval for clearing expired challenge data and completed targets  | `15`    | Positive integer              |
+| `CleanupIntervalMinutes`              | Cleanup interval for challenges, completed targets and expired roster retry checks | `15` | Positive integer |
 
 Expired, unverified challenges have their recipient and key data cleared by background cleanup;
 their rows remain as non-identifying lifecycle metadata. Completed withdrawal target rows are
@@ -606,6 +607,58 @@ dotnet ef migrations list \
 
 # Other providers — add the same env var pair as shown above
 ```
+
+### Exam sessions migration
+
+`AddExamSessions` follows `AddDataProtectionKeys` in the SQL Server, PostgreSQL, SQLite and MySQL
+migration projects. Use the migration built for the configured provider. It adds
+`ExamSessions`, `ExamSessionEntries` and `ExamSessionSubmissions`, plus a nullable
+`RefTests.ExamSessionEntryId`. Existing RefTests keep a null link even when they share a title.
+Each linked entry can have one attempt. On SQL Server a filtered unique index excludes null links.
+No new application setting or participant account is required.
+
+1. Check the target provider and database. For an empty installation apply the full migration
+   chain to the new database. No import or backfill is needed. For a populated installation,
+   back up the database and rehearse a restore and upgrade on a disposable copy first. Allow
+   for SQLite to rebuild `RefTests` when applying the foreign key.
+2. Apply the migration using the deployment procedure above. Verify the migration history,
+   unchanged legacy row count, null links on existing RefTests and the unique entry index.
+3. Keep session traffic paused while upgrading the API and worker together. Drain older
+   writers before allowing linked attempts. They cannot maintain the roster lock or the
+   entry's privacy state. Check that the upgraded processes use the same database, Data
+   Protection key ring and application name. Retain the keys needed for outstanding checks.
+4. Verify the [background service topology](#hosting-mode-and-shared-state). In split mode
+   the Worker runs permission synchronization and `PrivacyWithdrawalCleanupService`. An
+   API running alone in `Api` mode runs neither. Check for cleanup failures and a backlog
+   of expired entries. [Cleanup frequency](#privacychallengeconfiguration) affects physical
+   removal only. Eligibility ends seven days after original confirmation regardless of
+   worker availability.
+5. Verify the five [session permissions](SECURITY.md#reftests) in the configured provider
+   and confirm the intended [staff access](SECURITY.md#route-guards), including existing
+   wildcard grants. Startup synchronization registers permissions for assignment. Check
+   effective grants separately. Deploy the matching UI once the API exposes the new
+   operations, then enable staff access.
+
+**Rollback.** Before the first session is written, the previous binaries can run against the
+additive schema. Retain the schema when reverting binaries. Once there is session data, stop
+affected writes and workers, preserve the database and pending jobs, and correct the deployment
+before resuming. Downgrading to `AddDataProtectionKeys` discards session membership, settings
+and replay receipts. Rehearse that downgrade only on disposable databases.
+
+**Verification.** `ExamSessionPersistenceTests` exercises creation, downgrade, upgrade of
+populated data and repeat application. It runs on in-memory SQLite by default. For a disposable
+server, set `RTM895_TEST_PROVIDER` to `SqlServer`, `PostgreSQL` or `MySQL`, `RTM895_TEST_PORT`
+to the container's loopback port and `RTM895_TEST_PASSWORD` to its temporary alphanumeric
+administrator password in the test process environment. The test creates a uniquely named
+database using the container's default administrator. Discard the container and its temporary
+storage after the test. Never point it at a shared instance.
+
+For a release rehearsal, use synthetic records, test authorization and captured local jobs.
+Verify that an old invitation still works and that an existing report keeps its totals.
+Create two sessions for one title and check each roster by ID. Test pending approval,
+retry after first start and a failed entry past its deadline. Confirm cleanup removes
+the temporary values and a restricted reader receives no results. Keep real delivery
+and external permission synchronization disabled during these checks.
 
 ## Using User Secrets
 

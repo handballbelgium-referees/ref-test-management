@@ -1,0 +1,227 @@
+using System.ComponentModel.DataAnnotations;
+using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
+using Handball.Belgium.RefTestManagement.Domain.Privacy;
+using Handball.Belgium.RefTestManagement.Domain.Security;
+
+namespace Handball.Belgium.RefTestManagement.Application.ExamSessions;
+
+/// <summary>
+/// Confirm a reviewed roster or recover individual failed entries. The API supplies a trusted
+/// authorization callback and a fresh unit of work, never approval flags from the request.
+/// </summary>
+public sealed class ExamSessionCreationHandler(
+    IIhfRulesQuestionsService questions,
+    IRefTestSubscriptionService subscriptions,
+    IExamSessionRetryMatcher matcher,
+    TimeProvider clock,
+    AuthorizeExamSessionAsync authorize,
+    Func<IExamSessionUnitOfWork> openUnitOfWork)
+{
+    private readonly RefTestBatchBuilder _builder = new(questions, clock);
+    private sealed record Row(Guid Key, RefTestParticipant Participant, long? ExpectedVersion = null);
+
+    public Task<ExamSessionCreationOutcome> HandleAsync(CreateExamSessionCommand command, CancellationToken cancellationToken) =>
+        SubmitAsync(ExamSessionOperation.Create, null, command.RequestId, null, command.Setup,
+            command.Rows.Select(row => new Row(row.RowKey, row.Participant)), cancellationToken);
+
+    public Task<ExamSessionCreationOutcome> HandleAsync(AddExamSessionEntriesCommand command, CancellationToken cancellationToken) =>
+        SubmitAsync(ExamSessionOperation.Add, command.SessionId, command.RequestId, command.ExpectedVersion, null,
+            command.Rows.Select(row => new Row(row.RowKey, row.Participant)), cancellationToken);
+
+    public Task<ExamSessionCreationOutcome> HandleAsync(RetryExamSessionEntriesCommand command, CancellationToken cancellationToken) =>
+        SubmitAsync(ExamSessionOperation.Retry, command.SessionId, command.RequestId, null, null,
+            command.Rows.Select(row => new Row(row.EntryId, row.Participant, row.ExpectedVersion)), cancellationToken);
+
+    private async Task<ExamSessionCreationOutcome> SubmitAsync(
+        ExamSessionOperation operation, Guid? sessionId, Guid requestId, long? expectedVersion,
+        ExamSessionSetup? setup, IEnumerable<Row> input, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var organizer = await authorize(operation, cancellationToken) ?? throw new UnauthorizedAccessException();
+        var rows = input.Take(201).ToArray();
+        var keys = rows.Select(row => row.Key).ToArray();
+        if (requestId == Guid.Empty || sessionId == Guid.Empty || rows.Length is < 1 or > 200 ||
+            keys.Contains(Guid.Empty) || keys.Distinct().Count() != keys.Length)
+            throw new ExamSessionSubmissionException(ExamSessionSubmissionError.Invalid);
+
+        await using var work = openUnitOfWork();
+        var saved = await work.FindReceiptAsync(sessionId, requestId, cancellationToken);
+        if (saved != null)
+            return Replay(saved, operation, keys);
+
+        var participants = rows.Select(row => Validate(row.Participant)).ToArray();
+        ExamSession session;
+        CreateRefTestsCommand batchCommand;
+        ExamSessionEntry[] entries;
+        if (operation == ExamSessionOperation.Create)
+        {
+            ValidateSetup(setup!);
+            var title = await work.ResolveTitleAsync(setup!.TitleId, setup.TitleName?.Trim(), cancellationToken);
+            batchCommand = new CreateRefTestsCommand(
+                participants, title.Id, title.Value, setup.NumberOfQuestions, setup.MaxTimeInMinutes,
+                setup.Selection == ExamQuestionSelection.RandomPerParticipant,
+                setup.Selection == ExamQuestionSelection.Fixed ? setup.SpecificQuestionNumbers.ToArray() : null,
+                setup.SendAutomatedInvitations, setup.SendAutomatedResults, setup.ScheduledAt,
+                organizer.RequiresApproval, organizer.Name, organizer.Email);
+
+            var shared = await _builder.ResolveSharedQuestionIdsAsync(batchCommand, cancellationToken);
+            if (!batchCommand.RandomQuestionsForEachUser)
+                RefTestBatchBuilder.ValidateDraw(shared, setup.NumberOfQuestions);
+
+            var settings = new ExamSessionSettings(
+                setup.NumberOfQuestions, setup.MaxTimeInMinutes, setup.Selection,
+                batchCommand.SpecificQuestionNumbers ?? [], shared,
+                setup.SendAutomatedInvitations, setup.SendAutomatedResults, setup.ScheduledAt);
+            session = ExamSession.Create(requestId, setup.Name, title.Id, settings, UtcNow);
+            entries = AddEntries(session, requestId, keys, session.CreatedAtUtc);
+        }
+        else
+        {
+            session = await work.LoadSessionAsync(sessionId!.Value, cancellationToken)
+                ?? throw new ExamSessionSubmissionException(ExamSessionSubmissionError.Conflict);
+            try
+            {
+                if (operation == ExamSessionOperation.Add)
+                {
+                    if (session.RosterLockedAtUtc.HasValue)
+                        throw new ExamSessionSubmissionException(ExamSessionSubmissionError.Locked);
+                    if (session.Version != expectedVersion || await work.AnyRowExistsAsync(session.Id, keys, cancellationToken))
+                        throw new ExamSessionSubmissionException(ExamSessionSubmissionError.Conflict);
+                    entries = AddEntries(session, requestId, keys, UtcNow);
+                }
+                else
+                {
+                    entries = await ValidateRetriesAsync(work, session.Id, rows, keys, participants, cancellationToken);
+                }
+            }
+            catch (ExamSessionSubmissionException)
+            {
+                // A concurrent request may have committed between the first receipt read and validation.
+                var winner = await work.FindReceiptAsync(session.Id, requestId, cancellationToken);
+                if (winner != null)
+                    return Replay(winner, operation, keys);
+                throw;
+            }
+
+            var settings = session.Settings;
+            var title = await work.ResolveTitleAsync(session.TitleId, null, cancellationToken);
+            batchCommand = new CreateRefTestsCommand(
+                participants, title.Id, title.Value, settings.NumberOfQuestions, settings.MaxTimeInMinutes,
+                settings.Selection == ExamQuestionSelection.RandomPerParticipant, null,
+                settings.SendAutomatedInvitations, settings.SendAutomatedResults, settings.ScheduledAt,
+                organizer.RequiresApproval, organizer.Name, organizer.Email);
+        }
+
+        var batch = await _builder.PrepareAsync(
+            batchCommand, session.Settings.SharedQuestionIds, work.RefTests, cancellationToken, validateIndividualDraw: true);
+        cancellationToken.ThrowIfCancellationRequested();
+        var now = UtcNow;
+        if (operation == ExamSessionOperation.Retry && entries.Any(entry => !entry.CanRetry(now)))
+            throw new ExamSessionSubmissionException(ExamSessionSubmissionError.RetryUnavailable);
+
+        foreach (var (index, attempt) in batch.Created)
+            entries[index].LinkAttempt(attempt, now);
+        foreach (var (index, failure) in batch.Failures)
+        {
+            var reason = failure.Stage switch
+            {
+                CreateRefTestsFailureStage.Build => ExamEntryFailure.Build,
+                CreateRefTestsFailureStage.ApprovalNotification => ExamEntryFailure.ApprovalNotification,
+                CreateRefTestsFailureStage.Invitation => ExamEntryFailure.Invitation,
+                _ => throw new InvalidOperationException("Unsupported creation failure.")
+            };
+
+            var entry = entries[index];
+            if (operation == ExamSessionOperation.Retry)
+                entry.RecordRetryFailure(reason, now);
+            else
+                entry.RecordFailure(reason, matcher.Protect(entry, participants[index]),
+                    TokenService.HashBytes(PrivacyWithdrawalChallenge.NormalizeEmail(participants[index].Email)), now);
+        }
+
+        work.RefTests.AddRefTests(batch.Created.Select(row => row.Attempt));
+        var receipt = session.ConfirmSubmission(requestId, operation, entries, now);
+        var recovered = await work.CommitAsync(session, receipt, entries, cancellationToken);
+        if (recovered != null)
+            return Replay(recovered, operation, keys);
+
+        // A notification outage cannot undo a commit. Retrying this request reads the saved receipt.
+        await batch.PublishAsync(subscriptions, batchCommand.TitleValue, cancellationToken);
+        return new ExamSessionCreationOutcome(session.Id, receipt.CommittedVersion, receipt.Outcomes, false);
+    }
+
+    private DateTime UtcNow => clock.GetUtcNow().UtcDateTime;
+
+    private static ExamSessionEntry[] AddEntries(ExamSession session, Guid requestId, Guid[] keys, DateTime now) =>
+        keys.Select((key, index) => session.AddEntry(requestId, key, index + 1, now)).ToArray();
+
+    private static ExamSessionCreationOutcome Replay(ExamSessionSubmission saved, ExamSessionOperation operation, Guid[] keys)
+    {
+        var original = saved.Outcomes.Select(row => operation == ExamSessionOperation.Retry ? row.EntryId : row.RowKey);
+        if (saved.Operation != operation || !original.ToHashSet().SetEquals(keys))
+            throw new ExamSessionSubmissionException(ExamSessionSubmissionError.Conflict);
+
+        return new ExamSessionCreationOutcome(saved.SessionId, saved.CommittedVersion, saved.Outcomes, true);
+    }
+
+    private async Task<ExamSessionEntry[]> ValidateRetriesAsync(
+        IExamSessionUnitOfWork work, Guid sessionId, Row[] rows, Guid[] keys,
+        RefTestParticipant[] participants, CancellationToken cancellationToken)
+    {
+        var found = await work.LoadEntriesAsync(sessionId, keys, cancellationToken);
+        var now = UtcNow;
+        if (found.Count != rows.Length || found.Values.Any(entry => !entry.CanRetry(now)))
+            throw new ExamSessionSubmissionException(ExamSessionSubmissionError.RetryUnavailable);
+
+        var entries = keys.Select(key => found[key]).ToArray();
+        if (rows.Any(row => found[row.Key].Version != row.ExpectedVersion))
+            throw new ExamSessionSubmissionException(ExamSessionSubmissionError.Conflict);
+
+        var rejected = false;
+        for (var index = 0; index < entries.Length; index++)
+        {
+            var entry = entries[index];
+            if (matcher.Matches(entry, participants[index], now))
+                continue;
+
+            // Persist each cooldown under the entry concurrency token, shared across API instances.
+            var delay = TimeSpan.FromSeconds(Math.Min(300, 5 << Math.Min(entry.RejectedMatchCount, 6)));
+            var deadline = entry.RetryExpiresAtUtc!.Value;
+            entry.RejectMatch(now + delay < deadline ? now + delay : deadline, now);
+            rejected = true;
+        }
+
+        if (rejected)
+        {
+            await work.SaveRejectionsAsync(cancellationToken);
+            throw new ExamSessionSubmissionException(ExamSessionSubmissionError.RetryUnavailable);
+        }
+        return entries;
+    }
+
+    private static RefTestParticipant Validate(RefTestParticipant participant)
+    {
+        if (!ValidText(participant.FirstName) || !ValidText(participant.LastName) ||
+            !ValidText(participant.Email) || !new EmailAddressAttribute().IsValid(participant.Email.Trim()))
+            throw new ExamSessionSubmissionException(ExamSessionSubmissionError.Invalid);
+
+        return new RefTestParticipant(participant.FirstName.Trim(), participant.LastName.Trim(), participant.Email.Trim());
+    }
+
+    private static void ValidateSetup(ExamSessionSetup setup)
+    {
+        if (!ValidText(setup.Name) || setup.TitleId == Guid.Empty ||
+            (setup.TitleId.HasValue ? setup.TitleName != null : !ValidText(setup.TitleName)) ||
+            setup.NumberOfQuestions is < 1 or > 200 || setup.MaxTimeInMinutes <= 0 ||
+            !Enum.IsDefined(setup.Selection) ||
+            setup.SpecificQuestionNumbers.Count != (setup.Selection == ExamQuestionSelection.Fixed ? setup.NumberOfQuestions : 0) ||
+            setup.SpecificQuestionNumbers.Any(string.IsNullOrWhiteSpace) ||
+            setup.SpecificQuestionNumbers.Distinct(StringComparer.Ordinal).Count() != setup.SpecificQuestionNumbers.Count)
+            throw new ExamSessionSubmissionException(ExamSessionSubmissionError.Invalid);
+    }
+
+    private static bool ValidText(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && value.Trim().Length <= 256 && !value.Any(char.IsControl);
+}

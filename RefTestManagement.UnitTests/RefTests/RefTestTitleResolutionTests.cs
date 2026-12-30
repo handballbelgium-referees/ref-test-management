@@ -1,11 +1,29 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public sealed class RefTestTitleResolutionTests
 {
+    [Fact]
+    public async Task Session_title_is_staged_until_confirmation_and_can_be_reused_by_id()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var submission = database.CreateContext();
+        await using var reader = database.CreateContext();
+        var staged = await EfExamSessionUnitOfWork.ResolveOrStageTitleAsync(
+            submission, null, "Exam", cancellation);
+        Assert.False(await reader.RefTestTitles.AnyAsync(cancellation));
+        await submission.SaveChangesAsync(cancellation);
+        var reused = await EfExamSessionUnitOfWork.ResolveOrStageTitleAsync(
+            reader, staged.Id, null, cancellation);
+        Assert.Equal(staged.Id, reused.Id);
+        Assert.False(reader.ChangeTracker.HasChanges());
+    }
+
     [Fact]
     public async Task ResolveOrCreateAsync_ReusesExistingTitleWhenNameDiffersOnlyByCase()
     {

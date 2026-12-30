@@ -1,0 +1,167 @@
+import { signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { provideRouter, Router } from '@angular/router';
+import { CombinedGraphQLErrors } from '@apollo/client/errors';
+import { print } from 'graphql';
+import { NEVER, of, Subject, throwError } from 'rxjs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  AddExamSessionEntriesGQL,
+  CreateExamSessionGQL,
+  ExamSessionsInvalidatedDocument,
+  ExamSessionsInvalidatedGQL,
+  GetExamSessionDocument,
+  GetExamSessionGQL,
+  GetExamSessionResultsGQL,
+  GetExamSessionsGQL,
+  RetryExamSessionEntriesGQL,
+} from '../../../graphql/generated';
+import { Permissions } from '../auth/models/permissions';
+import { Auth } from '../auth/services/auth';
+import { PermissionsService } from '../auth/services/permissions';
+import { ExamSessionData } from './exam-session-data';
+
+const ref = Permissions.RefTests;
+const id = '10000000-0000-0000-0000-000000000001';
+const receipt = { sessionId: id, version: 1, accepted: 1, failed: 0, replayed: false, rows: [] };
+const input = {
+  requestId: crypto.randomUUID(), name: 'Spring', title: { name: 'Title' },
+  numberOfQuestions: 20, maxTimeInMinutes: 45, rows: [], selection: 'SHARED_RANDOM' as const,
+};
+
+function setup(...extra: string[]) {
+  const permissions = signal([ref.ViewList, ref.ViewExamSession, ...extra]);
+  const isAuthenticated = signal(true);
+  const user = signal({ sub: 'staff' });
+  const refresh = vi.fn();
+  const operational = vi.fn().mockReturnValue(of({ data: { examSession: { id } } }));
+  const results = vi.fn().mockReturnValue(of({ data: { examSession: { id, roster: {} } } }));
+  const directory = vi.fn().mockReturnValue(of({ data: { examSessions: { nodes: [] } } }));
+  const subscribe = vi.fn().mockReturnValue(NEVER);
+  const command = (operation: string) => vi.fn().mockReturnValue(of(
+    { loading: true, data: undefined },
+    { loading: false, data: { [operation]: { examSessionReceipt: receipt } } },
+  ));
+  const create = command('createExamSession');
+  const add = command('addExamSessionEntries');
+  const retry = command('retryExamSessionEntries');
+  TestBed.configureTestingModule({
+    providers: [
+      provideRouter([]),
+      { provide: Auth, useValue: { isAuthenticated, user } },
+      { provide: PermissionsService, useValue: {
+        permissions, refresh, hasPermission: (key: string) => permissions().includes(key),
+      } },
+      { provide: GetExamSessionGQL, useValue: { fetch: operational } },
+      { provide: GetExamSessionResultsGQL, useValue: { fetch: results } },
+      { provide: GetExamSessionsGQL, useValue: { fetch: directory } },
+      { provide: ExamSessionsInvalidatedGQL, useValue: { subscribe } },
+      { provide: CreateExamSessionGQL, useValue: { mutate: create } },
+      { provide: AddExamSessionEntriesGQL, useValue: { mutate: add } },
+      { provide: RetryExamSessionEntriesGQL, useValue: { mutate: retry } },
+    ],
+  });
+  return { data: TestBed.inject(ExamSessionData), permissions, isAuthenticated, user, refresh,
+    operational, results, directory, subscribe, create, add, retry };
+}
+
+describe('ExamSessionData', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('uses a distinct document without protected selections or score-bearing subscriptions', async () => {
+    const { data, results, operational, directory } = setup(ref.ViewExamSessions);
+    await data.detail(id, 'opaque==');
+    await data.directory(null);
+    expect(operational).toHaveBeenCalledWith({
+      variables: { id, after: 'opaque==' }, fetchPolicy: 'no-cache', context: { queryDeduplication: false },
+    });
+    expect(directory).toHaveBeenCalledWith(expect.objectContaining({ fetchPolicy: 'no-cache' }));
+    expect(results).not.toHaveBeenCalled();
+    expect(print(GetExamSessionDocument)).not.toMatch(
+      /percentage|score|answerTotal|gradedCount|withdrawnCount|anonymizedCount|sharedQuestionIds|specificQuestionNumbers/i,
+    );
+    expect(print(ExamSessionsInvalidatedDocument)).toMatch(/refTestsUpdated\s*\{\s*__typename\s*\}/);
+  });
+
+  it.each([ref.ViewDetail, ref.ViewDetailQuestions])('requires current result access via %s', async grant => {
+    const { data, results, permissions, operational } = setup(grant);
+    await data.detail(id, null);
+    expect(results).toHaveBeenCalledWith(expect.objectContaining({ fetchPolicy: 'no-cache' }));
+    permissions.set([ref.ViewList, ref.ViewExamSession]);
+    await data.detail(id, null);
+    expect(operational).toHaveBeenCalledOnce();
+    expect(results).toHaveBeenCalledOnce();
+  });
+
+  it('cancels a late result on sign-out and checks command grants before sending', async () => {
+    const { data, isAuthenticated, results, create, add, retry } = setup(ref.ViewDetail, ref.Create);
+    await expect(data.create(input)).rejects.toThrow('EXAM_SESSION_DENIED');
+    await expect(data.add({ ...input, sessionId: id, expectedVersion: 1 })).rejects.toThrow('EXAM_SESSION_DENIED');
+    await expect(data.retry({ ...input, sessionId: id })).rejects.toThrow('EXAM_SESSION_DENIED');
+    for (const send of [create, add, retry]) expect(send).not.toHaveBeenCalled();
+    results.mockReturnValue(NEVER);
+    const response = expect(data.detail(id, null)).rejects.toThrow('EXAM_SESSION_DENIED');
+    isAuthenticated.set(false);
+    TestBed.tick();
+    await response;
+    expect(data.accessKey()).toBe('');
+  });
+
+  it('transfers only the matching receipt once and clears it when the staff principal changes', async () => {
+    const { data, create, user, permissions } = setup(ref.Create, ref.CreateExamSession);
+    await data.create(input);
+    expect(create).toHaveBeenCalledWith({ variables: { input }, fetchPolicy: 'no-cache' });
+    permissions.update(p => [...p].reverse());
+    expect(data.takeReceipt(id)).toEqual(receipt);
+    expect(data.takeReceipt(id)).toBeNull();
+    await data.create(input);
+    user.set({ sub: 'another' });
+    expect(data.takeReceipt(id)).toBeNull();
+  });
+
+  it('skips the initial Apollo loading emission for each command', async () => {
+    const { data } = setup(ref.Create, ref.CreateExamSession, ref.AddExamSessionEntries, ref.RetryExamSessionEntries);
+    await expect(data.create(input)).resolves.toEqual(receipt);
+    await expect(data.add({ ...input, sessionId: id, expectedVersion: 1 })).resolves.toEqual(receipt);
+    await expect(data.retry({ ...input, sessionId: id })).resolves.toEqual(receipt);
+  });
+
+  it('never exposes error bodies, distinguishes conflicts and refreshes denied permissions', async () => {
+    const { data, add, retry, refresh } = setup(ref.Create, ref.AddExamSessionEntries, ref.RetryExamSessionEntries);
+    const variables = { requestId: input.requestId, sessionId: id, expectedVersion: 1, rows: [] };
+    const failure = (code: string) => throwError(() => new CombinedGraphQLErrors({
+      errors: [{ message: 'untrusted text', extensions: { code } }],
+    }));
+    add.mockReturnValueOnce(failure('EXAM_SESSION_STALE'));
+    await expect(data.add(variables)).rejects.toEqual(new Error('EXAM_SESSION_STALE'));
+    retry.mockReturnValueOnce(throwError(() => new Error('untrusted text')));
+    await expect(data.retry(variables)).rejects.toEqual(new Error('EXAM_SESSION_RETRYABLE'));
+    retry.mockReturnValueOnce(failure('AUTH_NOT_AUTHORIZED'));
+    await expect(data.retry(variables)).rejects.toEqual(new Error('EXAM_SESSION_DENIED'));
+    expect(refresh).toHaveBeenCalledOnce();
+    for (const send of [add, retry]) expect(send).toHaveBeenCalledWith({
+      variables: { input: variables }, fetchPolicy: 'no-cache',
+    });
+  });
+
+  it('coalesces updates on staff pages, reacts to focus and stops when permissions disappear', () => {
+    vi.useFakeTimers();
+    const { data, permissions, subscribe } = setup();
+    const events = new Subject<unknown>();
+    subscribe.mockReturnValue(events);
+    vi.spyOn(TestBed.inject(Router), 'url', 'get').mockReturnValue('/exam-sessions/' + id);
+    TestBed.tick();
+    expect(subscribe).toHaveBeenCalledWith({ fetchPolicy: 'no-cache' });
+    events.next({});
+    events.next({});
+    vi.advanceTimersByTime(499);
+    expect(data.invalidated()).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(data.invalidated()).toBe(1);
+    window.dispatchEvent(new Event('focus'));
+    expect(data.invalidated()).toBe(2);
+    permissions.set([]);
+    TestBed.tick();
+    expect(events.observed).toBe(false);
+  });
+});

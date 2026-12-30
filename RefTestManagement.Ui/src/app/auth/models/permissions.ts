@@ -2,6 +2,9 @@ export const Permissions = {
   Superadmin: 'superadmin',
   RefTests: {
     Create: 'ref-tests:create',
+    CreateExamSession: 'ref-tests:create-exam-session',
+    AddExamSessionEntries: 'ref-tests:add-exam-session-entries',
+    RetryExamSessionEntries: 'ref-tests:retry-exam-session-entries',
     Delete: 'ref-tests:delete',
     UpdateDetails: 'ref-tests:update-details',
     UpdateConfiguration: 'ref-tests:update-configuration',
@@ -15,6 +18,8 @@ export const Permissions = {
     SendResults: 'ref-tests:send-results',
     SendReport: 'ref-tests:send-report',
     ViewList: 'ref-tests:view-list',
+    ViewExamSessions: 'ref-tests:view-exam-sessions',
+    ViewExamSession: 'ref-tests:view-exam-session',
     ViewDetail: 'ref-tests:view-detail',
     ViewDetailQuestions: 'ref-tests:view-detail-questions',
     ViewTitles: 'ref-tests:view-titles',
@@ -29,4 +34,14 @@ export const Permissions = {
     View: 'audit-logs:view',
     All: 'audit-logs:*',
   },
+} as const;
+
+const refTests = Permissions.RefTests;
+const sessionDetail = [refTests.ViewList, refTests.ViewExamSession] as const;
+
+/** Match route access and visible actions. Confirmation opens the saved session directly. */
+export const ExamSessionAccess = {
+  directory: [refTests.ViewList, refTests.ViewExamSessions],
+  detail: sessionDetail,
+  create: [...sessionDetail, refTests.Create, refTests.CreateExamSession],
 } as const;

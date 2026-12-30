@@ -92,6 +92,18 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
     public Guid TitleId { get; private set; }
     public RefTestTitle? Title { get; init; }
+
+    /// <summary>Null for standalone and historical attempts. Sharing a title never establishes membership.</summary>
+    public Guid? ExamSessionEntryId { get; private set; }
+
+    internal void LinkExamSessionEntry(Guid entryId)
+    {
+        if (ExamSessionEntryId.HasValue || IsAnonymized || Status is not (RefTestStatus.Pending or RefTestStatus.PendingApproval))
+            throw new InvalidOperationException("The attempt cannot be assigned to this roster entry.");
+
+        ExamSessionEntryId = entryId;
+    }
+
     public string FirstName { get; private set; }
     public string LastName { get; private set; }
 

@@ -115,6 +115,9 @@ unauthorized.
 | Permission                        | Protects                                          | Type     |
 | --------------------------------- | ------------------------------------------------- | -------- |
 | `ref-tests:create`                | `createRefTests` mutation                         | Mutation |
+| `ref-tests:create-exam-session`   | `createExamSession` mutation, also requires `ref-tests:create` | Mutation |
+| `ref-tests:add-exam-session-entries` | `addExamSessionEntries` mutation, also requires creation and session read access | Mutation |
+| `ref-tests:retry-exam-session-entries` | `retryExamSessionEntries` mutation, also requires creation and session read access | Mutation |
 | `ref-tests:delete`                | `deleteRefTests` mutation                         | Mutation |
 | `ref-tests:update-details`        | `updateRefTestDetails` mutation                   | Mutation |
 | `ref-tests:update-configuration`  | `updateRefTestConfiguration` mutation             | Mutation |
@@ -128,10 +131,74 @@ unauthorized.
 | `ref-tests:send-results`          | `sendRefTestResults` mutation                     | Mutation |
 | `ref-tests:send-report`           | `sendRefTestReport` mutation                      | Mutation |
 | `ref-tests:view-list`             | `refTests` query + `refTestsUpdated` subscription | Query    |
+| `ref-tests:view-exam-sessions`    | `examSessions` query, also requires `ref-tests:view-list` | Query |
+| `ref-tests:view-exam-session`     | `examSession` query, also requires `ref-tests:view-list` | Query |
 | `ref-tests:view-detail`           | `refTest` query + `refTestUpdated` subscription   | Query    |
 | `ref-tests:view-detail-questions` | `questions` field on `RefTest` (detail page)      | Query    |
 | `ref-tests:view-titles`           | `refTestTitles` query                             | Query    |
 | `ref-tests:*`                     | Wildcard — grants all `ref-tests:*` permissions   | Wildcard |
+
+**Exam session commands.** Each mutation requires its own permission and `ref-tests:create`.
+Adding or retrying entries also requires both `ref-tests:view-exam-session` and
+`ref-tests:view-list`. Each required grant must pass the cached and live checks on every
+submission, including a replay. The existing namespace wildcard and superadmin rules apply.
+The directory permission alone cannot authorize an action on a session.
+
+The server derives the organizer from the staff principal. A session command can bypass the
+approval queue only when the caller also holds `ref-tests:approve` and the live permission
+check confirms it. Otherwise creation requires approval and stages no invitations. Each
+submission checks approval again. A replay returns the original receipt without changing
+the prior approval decision.
+
+Confirm at most 200 reviewed rows and 200 questions per request. Creation sets the shared
+defaults. An addition requires the current session version and an open roster. A retry requires
+the failed entry IDs, their current versions and the original participant details. It cannot
+replace a RefTest, change defaults or insert a new row. Incorrect matches trigger a shared
+per-entry cooldown capped at five minutes and at the original seven-day deadline.
+
+Use a fresh request ID for each new action. Save the original ID and row keys for transport
+replay. A committed `examSessionReceipt` contains the session ID, committed version, accepted
+and failed counts, replay flag, and each original row key, entry ID and optional failure code.
+It contains no participant details, scores, credentials or retry checks. The public participant
+credential exchange remains `createRefTestSession` and has no staff permissions.
+
+| Command error | Client behavior |
+| --- | --- |
+| `EXAM_SESSION_INVALID` | Correct the invalid inputs before submitting a new action. |
+| `EXAM_SESSION_LOCKED` | Stop adding rows and refresh the roster. |
+| `EXAM_SESSION_STALE` | Reload the session and review the current versions and request keys. |
+| `EXAM_SESSION_RETRY_UNAVAILABLE` | Refresh retry eligibility. This response does not distinguish an expired check, mismatch, cooldown or unavailable entry. |
+| `EXAM_SESSION_RETRYABLE` | Treat the outcome as unconfirmed, just as for a lost network response. Resubmit the same action with the same request ID and row keys. Never infer failed entries from a missing receipt. |
+
+**Exam session reads.** Both operations require an authenticated staff principal with the
+operation's own permission and `ref-tests:view-list`. Existing `ref-tests:*` and superadmin
+rules apply. Granting access to the directory does not grant access to individual sessions.
+The directory exposes only the sitting ID, name, title, creation time and roster lock.
+The detail query accepts a session UUID and includes settings and a paged roster. Participant
+credentials grant neither permission. Session types have no global node, participant or
+subscription lookup.
+
+The `roster` connection includes a `summary` over the entire session, independent of the page.
+It exposes operational status counts, uncreated entries and a combined excluded count. Removed
+entries are counted separately for reconciliation and omitted from the page. Erased entries
+have no name, address, RefTest link, retry details or scores. Both connections use fixed
+ordering, default to 20 items and accept at most 100. Their cursors use only creation or
+submission time, roster position where applicable, and an ID. Neither connection accepts
+client filters, grouping or sort keys.
+
+The page and its summary share one database transaction. If a first start, addition or retry
+changes the header version between the detail lookup and the roster read, the query returns
+`EXAM_SESSION_CHANGED`. Refresh the detail query before displaying the roster or acting on it.
+
+The existing RefTest detail policy requires `ref-tests:view-detail` or
+`ref-tests:view-detail-questions` for `percentage`, `questionScore`, `answerScore`,
+`answerTotal`, `gradedCount`, `meanPercentage`, `withdrawnCount` and `anonymizedCount`.
+Only eligible completed attempts with a recorded percentage contribute to the mean.
+`specificQuestionNumbers` and `sharedQuestionIds` require `ref-tests:view-detail-questions`.
+Session permissions confer no question, reporting, approval or update rights.
+`RefTest.canEditParticipantDetails` requires both `ref-tests:view-detail` and
+`ref-tests:update-details`. It is false for linked, anonymized, in-progress or completed
+attempts. The update handler independently enforces the identity restriction.
 
 The `RefTest.questions` field requires `ref-tests:view-detail-questions`; `ref-tests:view-detail`
 alone does not expose question content or its nested identifiers. The shared `Question.id` field
@@ -325,10 +392,12 @@ event callback. Revocation is therefore handled in two layers:
 - **Mutations marked `live:` check the identity provider at call time.** Policies that use the
   `live:` prefix (every GraphQL mutation that changes RefTest, approval, deletion, email, reset, or
   update state) first consult the cached snapshot. If the cache denies the permission, the request is
-  denied without an identity-provider call. If the cache grants it, the API performs one live
-  Management API (Auth0) or Admin API (Keycloak) lookup for that user, bounded by
-  `Identity:LivePermissionTimeoutSeconds` (default `2`). A revoked grant is therefore rejected on the
-  next write, not after the cache expires. A timeout, provider error, or missing subject fails closed.
+  denied without a live lookup for that permission. For each required grant that passes the
+  cache check, the API checks the Management API (Auth0) or Admin API (Keycloak) directly.
+  `Identity:LivePermissionTimeoutSeconds` (default `2`) applies to each check. A revoked
+  required grant, timeout, provider error or missing subject denies the write. A separate
+  check controls whether an exam session command can skip approval. If that check fails,
+  accepted attempts require approval.
 - **Reads and UI visibility use the cache.** Queries and the `/Account/Permissions` snapshot use the
   cached snapshot. A revocation there is observed at the next authentication validation after the
   cached snapshot expires, with a maximum four-minute snapshot age per API process. The UI can still
@@ -393,17 +462,38 @@ Protected routes use `permissionGuard` after `authGuard`. The guard waits for pe
 }
 ```
 
-| Route               | Required Permission     |
+| Route               | Required permissions    |
 | ------------------- | ----------------------- |
 | `/ref-tests`        | `ref-tests:view-list`   |
 | `/ref-tests/create` | `ref-tests:create`      |
 | `/ref-tests/:id`    | `ref-tests:view-detail` |
+| `/exam-sessions` | `ref-tests:view-list` and `ref-tests:view-exam-sessions` |
+| `/exam-sessions/:id` | `ref-tests:view-list` and `ref-tests:view-exam-session` |
+| `/exam-sessions/create` | Both session detail grants, `ref-tests:create` and `ref-tests:create-exam-session` |
+
+Creation in the UI opens the saved session, so it requires detail access in addition to
+the [creation mutation's permissions](#reftests). Grant directory access separately to let
+organizers browse sessions. For additions or retries, grant the corresponding command and
+`ref-tests:create` alongside detail access. Check existing wildcard assignments when rolling
+out new permissions. Session access applies across sittings, with no restriction to the creator.
+
+The session page requests operational data by default. It uses a separate results query
+only with `ref-tests:view-detail` or `ref-tests:view-detail-questions`. Opening the
+individual RefTest page still requires `ref-tests:view-detail`. Neither the UI guard nor
+the visibility of a button replaces the API checks.
 
 ### Cookie notice
 
 The app's only cookies are the ASP.NET Core authentication cookie and short-lived OIDC correlation and nonce cookies, all set by the API (see [PRIVACY.md](PRIVACY.md#cookies)). The Angular `CookieBanner` is notice-only: it links to `/cookies` and records acknowledgement in `localStorage` under `cookie-notice-acknowledged`. It does not gate any security-relevant behavior.
 
 ## The Participant Invitation Token
+
+An **exam session ID** identifies a sitting for authorized staff. A roster entry ID identifies
+one place in it. Neither grants access. An **invitation token** opens one participant's
+RefTest. The **browser session credential** lets the participant continue that same test
+after consent. Both participant credentials are private and neither grants roster access.
+Share only the individual invitation with its intended participant. Never use a staff
+session URL as a group invitation.
 
 A participant opens their test through a link containing an invitation token. The token is the
 initial credential: there is no sign-in on that flow, because participants are not Auth0 users.

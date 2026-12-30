@@ -1,10 +1,15 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { WritableSignal } from '@angular/core';
-import { provideRouter } from '@angular/router';
-import { provideTranslateService } from '@ngx-translate/core';
+import { signal, WritableSignal } from '@angular/core';
+import { By } from '@angular/platform-browser';
+import { ActivatedRoute, provideRouter, Router } from '@angular/router';
+import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { Subject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CreateRefTestsGQL, GetQuestionsByNumberGQL } from '../../../../graphql/generated';
+import { CreateRefTestsGQL, GetQuestionsByNumberGQL, GetRefTestTitlesGQL } from '../../../../graphql/generated';
+import { ExamSessionAccess, Permissions } from '../../auth/models/permissions';
+import { PermissionsService } from '../../auth/services/permissions';
+import { ExamSessionData } from '../../exam-sessions/exam-session-data';
+import { SessionReview } from '../../exam-sessions/exam-session-review';
 import { Banner } from '../../services/banner';
 import { CreateRefTests } from './create-ref-tests';
 
@@ -125,5 +130,204 @@ describe('CreateRefTests', () => {
 
     expect(component.questionImportError()).toBe(false);
     expect(component.showQuestionImport()).toBe(false);
+  });
+});
+
+describe('CreateRefTests in exam session mode', () => {
+  const first = { firstName: 'First', lastName: 'One', email: 'row1@example.test' };
+  const second = { firstName: 'Second', lastName: 'Two', email: 'row2@example.test' };
+
+  function render(withTitles = false) {
+    const create = vi.fn().mockResolvedValue({ sessionId: 'session' });
+    const accessKey = signal('staff');
+    const online = signal(true);
+    const mutate = vi.fn();
+    TestBed.configureTestingModule({
+      imports: [CreateRefTests],
+      providers: [
+        provideRouter([]),
+        provideTranslateService({ fallbackLang: 'en' }),
+        { provide: ActivatedRoute, useValue: { snapshot: { data: { examSession: true } } } },
+        { provide: ExamSessionData, useValue: { create, accessKey, online } },
+        { provide: PermissionsService, useValue: {
+          hasPermission: (key: string) => ExamSessionAccess.create.some((p) => p === key) ||
+            (withTitles && key === Permissions.RefTests.ViewTitles),
+        } },
+        { provide: CreateRefTestsGQL, useValue: { mutate } },
+        { provide: GetQuestionsByNumberGQL, useValue: {} },
+        { provide: GetRefTestTitlesGQL, useValue: {} },
+        { provide: Banner, useValue: {} },
+      ],
+    });
+    TestBed.inject(TranslateService).use('en');
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const fixture = TestBed.createComponent(CreateRefTests);
+    const element = fixture.nativeElement as HTMLElement;
+    const component = fixture.componentInstance as unknown as ICreateRefTestsHarness & {
+      sessionName: WritableSignal<string>;
+      review: () => SessionReview | null;
+      editSession(): void;
+      confirmSession(): Promise<void>;
+      cancel(): void;
+      onUserImport(text: string): void;
+    };
+    fixture.detectChanges();
+    component.sessionName.set(' Morning ');
+    component.refTestModel.update((model) => ({
+      ...model, title: { name: 'Training' }, users: [first, second],
+    }));
+    fixture.detectChanges();
+    return { fixture, element, component, create, navigate, mutate, accessKey, online };
+  }
+
+  it('reviews without writes, restores focus on back and discards old keys after edits', () => {
+    const { fixture, element, component, create, navigate, mutate } = render();
+    expect(element.querySelector('app-title-autocomplete')).toBeNull();
+    expect(element.querySelector('app-question-search-autocomplete')).toBeNull();
+    element.querySelector<HTMLButtonElement>('button[type=submit]')!.click();
+    fixture.detectChanges();
+    const original = component.review()!.input;
+    expect(original.name).toBe('Morning');
+    expect(original.rows.map((r) => r.email)).toEqual([first.email, second.email]);
+    expect(original.selection).toBe('SHARED_RANDOM');
+    expect(element.textContent).toContain('examReview.approval');
+    expect(document.activeElement?.id).toBe('review-heading');
+    element.querySelector<HTMLButtonElement>('app-exam-session-review button')!.click();
+    fixture.detectChanges();
+    expect(document.activeElement).toBe(element.querySelector('button[type=submit]'));
+    component.sessionName.set('Evening');
+    component.onSubmit();
+    const next = component.review()!.input;
+    expect(next.requestId).not.toBe(original.requestId);
+    expect(next.rows[0].rowKey).not.toBe(original.rows[0].rowKey);
+    component.cancel();
+    expect(navigate).toHaveBeenCalledWith(['/']);
+    expect(create).not.toHaveBeenCalled();
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it('discards the previous title ID immediately and waits for a verified replacement', () => {
+    const { fixture, element, component, create } = render(true);
+    component.refTestModel.update((m) => ({ ...m, title: { id: 'existing', name: 'Training' } }));
+    fixture.detectChanges();
+    const title = element.querySelector<HTMLInputElement>('#title-autocomplete-input')!;
+    const submit = element.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    title.value = 'New title';
+    title.dispatchEvent(new Event('input', { bubbles: true }));
+    submit.click();
+    fixture.detectChanges();
+    expect(component.review()).toBeNull();
+    expect(component.refTestModel().title).toBeNull();
+    expect(title.value).toBe('New title');
+    expect(submit.getAttribute('aria-disabled')).toBe('true');
+
+    fixture.debugElement.query(By.css('app-title-autocomplete'))
+      .triggerEventHandler('selectTitle', { name: 'New title' });
+    fixture.detectChanges();
+    submit.click();
+    expect(component.review()?.input.title).toEqual({ name: 'New title' });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('never restores a previous title after clearing the autocomplete manually', async () => {
+    const { element, component, create } = render(true);
+    const title = element.querySelector<HTMLInputElement>('#title-autocomplete-input')!;
+    title.value = '';
+    title.dispatchEvent(new Event('input', { bubbles: true }));
+    component.onSubmit();
+    expect(component.review()?.titleName).toBe('');
+    expect(component.review()?.canConfirm).toBe(false);
+    await component.confirmSession();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('ignores repeated confirmation and reconciles a lost response using the identical submission', async () => {
+    const { component, create, navigate, mutate, fixture, element } = render();
+    create.mockRejectedValueOnce(new Error('EXAM_SESSION_RETRYABLE'));
+    component.refTestModel.update((model) => ({
+      ...model, title: { name: 'Training', id: 'existing' }, randomQuestionsForEachUser: true,
+    }));
+    component.onSubmit();
+    const input = component.review()!.input;
+    expect(input.selection).toBe('RANDOM_PER_PARTICIPANT');
+    expect(input.title).toEqual({ id: 'existing' });
+    const pending = component.confirmSession();
+    await component.confirmSession();
+    await pending;
+    fixture.detectChanges();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(element.querySelector('[role=alert]')?.textContent).toContain('examReview.uncertain');
+    component.editSession();
+    await component.confirmSession();
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[0][0]).toBe(input);
+    expect(create.mock.calls[1][0]).toBe(input);
+    expect(navigate).toHaveBeenCalledWith(['/exam-sessions', 'session']);
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it('preserves fixed question order and converts local invitations to an instant', () => {
+    const { component } = render();
+    const local = '2030-01-03T11:25';
+    component.refTestModel.update((model) => ({
+      ...model, specificQuestionNumbers: '2.1, 1.4', numberOfQuestions: 2,
+      sendInvitations: true, scheduledAt: local, sendResults: true,
+    }));
+    component.onSubmit();
+    expect(component.review()?.input).toMatchObject({
+      selection: 'FIXED', specificQuestionNumbers: ['2.1', '1.4'],
+      sendAutomatedInvitations: true, sendAutomatedResults: true,
+      scheduledAt: new Date(local).toISOString(),
+    });
+  });
+
+  it('shows row validation in the review even when the browser considers an email invalid', async () => {
+    const { fixture, element, component, create } = render();
+    component.refTestModel.update((m) => ({
+      ...m, users: [{ ...first, email: 'invalid' }, second],
+    }));
+    fixture.detectChanges();
+    expect(element.querySelector('form')?.noValidate).toBe(true);
+    element.querySelector<HTMLButtonElement>('button[type=submit]')!.click();
+    fixture.detectChanges();
+    expect(component.review()?.invalidRows).toEqual([true, false]);
+    expect(element.querySelector('[role=alert]')?.textContent).toContain('examReview.rowError');
+    await component.confirmSession();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('keeps malformed imports visible and blocks invalid rows, settings and oversized rosters', async () => {
+    const { component, create, fixture, element } = render();
+    component.onUserImport('incomplete');
+    component.onSubmit();
+    fixture.detectChanges();
+    expect(component.review()?.invalidRows).toEqual([false, false, true]);
+    expect(element.querySelector('[role=alert]')?.textContent).toContain('examReview.rowError');
+    await component.confirmSession();
+    component.editSession();
+    component.sessionName.set('  ');
+    component.refTestModel.update((m) => ({
+      ...m, users: Array.from({ length: 201 }, () => first), numberOfQuestions: 201,
+    }));
+    component.onSubmit();
+    expect(component.review()?.canConfirm).toBe(false);
+    expect(component.review()?.validSettings).toBe(false);
+    await component.confirmSession();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('blocks offline writes and clears the review and personal details on access loss', async () => {
+    const { fixture, component, create, accessKey, online, element } = render();
+    component.onSubmit();
+    online.set(false);
+    fixture.detectChanges();
+    await component.confirmSession();
+    expect(create).not.toHaveBeenCalled();
+    accessKey.set('');
+    fixture.detectChanges();
+    expect(component.review()).toBeNull();
+    expect(component.refTestModel().users[0].email).toBe('');
+    expect(element.textContent).not.toContain(first.email);
+    expect(element.textContent).toContain('examReview.revoked');
   });
 });

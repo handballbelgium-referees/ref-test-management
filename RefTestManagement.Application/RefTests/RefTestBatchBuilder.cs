@@ -1,0 +1,136 @@
+using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
+
+namespace Handball.Belgium.RefTestManagement.Application.RefTests;
+
+/// <summary>Retain the original index across both build and staging failures, even for identical participants.</summary>
+internal sealed class PreparedRefTestBatch
+{
+    internal List<(int Index, RefTest Attempt)> Created { get; } = [];
+    internal List<(int Index, CreateRefTestsFailure Failure)> Failures { get; } = [];
+
+    /// <summary>Call only after the owner has committed both the tests and their outbox jobs.</summary>
+    internal async Task PublishAsync(
+        IRefTestSubscriptionService subscriptions, string? title, CancellationToken cancellationToken)
+    {
+        foreach (var (_, test) in Created)
+            await subscriptions.PublishRefTestCreatedAsync(
+                test.Id, test.FullName, test.Email, test.TitleId, title,
+                test.InvitationSentAt.HasValue, test.ResultsSentAt.HasValue,
+                test.SendInvitationsAutomatically, test.SendResultsAutomatically,
+                test.Status, test.NumberOfQuestions, test.MaxTimeInMinutes,
+                test.FirstName, test.LastName, test.CreatedAt, test.ScheduledAt, cancellationToken);
+    }
+}
+
+/// <summary>Prepare a batch without saving, sending email or publishing any events.</summary>
+internal sealed class RefTestBatchBuilder(IIhfRulesQuestionsService questionsService, TimeProvider timeProvider)
+{
+    /// <summary>Resolve the shared draw once. A session supplies the saved draw on subsequent submissions.</summary>
+    internal async Task<IReadOnlyList<string>> ResolveSharedQuestionIdsAsync(
+        CreateRefTestsCommand command, CancellationToken cancellationToken)
+    {
+        if (command.SpecificQuestionNumbers is not null)
+            return await questionsService.GetQuestionIdsByNumberAsync([.. command.SpecificQuestionNumbers], cancellationToken);
+
+        if (!command.RandomQuestionsForEachUser)
+            return await questionsService.GetRandomQuestionIdsAsync(command.NumberOfQuestions, cancellationToken);
+
+        return [];
+    }
+
+    internal async Task<PreparedRefTestBatch> PrepareAsync(
+        CreateRefTestsCommand command,
+        IReadOnlyList<string> sharedQuestionIds,
+        IRefTestUnitOfWork unitOfWork,
+        CancellationToken cancellationToken,
+        bool validateIndividualDraw = false)
+    {
+        var batch = new PreparedRefTestBatch();
+        var now = timeProvider.GetUtcNow().UtcDateTime;
+        for (var index = 0; index < command.Participants.Count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var participant = command.Participants[index];
+            try
+            {
+                var ids = command.RandomQuestionsForEachUser
+                    ? await questionsService.GetRandomQuestionIdsAsync(command.NumberOfQuestions, cancellationToken)
+                    : sharedQuestionIds;
+                if (validateIndividualDraw && command.RandomQuestionsForEachUser)
+                    ValidateDraw(ids, command.NumberOfQuestions);
+
+                var test = RefTest.Create(
+                    command.TitleId, participant.FirstName, participant.LastName, participant.Email,
+                    command.NumberOfQuestions, command.MaxTimeInMinutes, ids,
+                    command.SendAutomatedInvitations, command.SendAutomatedResults,
+                    requiresApproval: command.RequiresApproval, scheduledAt: command.ScheduledAt,
+                    creatorName: command.CreatorName, creatorEmail: command.CreatorEmail, now: now);
+                batch.Created.Add((index, test));
+            }
+            catch (Exception ex) when (IsFailure(ex, cancellationToken))
+            {
+                batch.Failures.Add((index, new(participant, CreateRefTestsFailureStage.Build, ex)));
+            }
+        }
+
+        if (batch.Created.Count == 0)
+            return batch;
+
+        if (command.RequiresApproval)
+        {
+            var discard = unitOfWork.BeginJobStaging();
+            try
+            {
+                var payload = new ApprovalNotificationEmailPayload(
+                    command.CreatorName, command.CreatorEmail, command.TitleValue,
+                    [.. batch.Created.Select(row => new ApprovalNotificationRefTestItem(
+                        row.Attempt.Id, row.Attempt.FirstName, row.Attempt.LastName,
+                        row.Attempt.Email, row.Attempt.ScheduledAt))]);
+                await unitOfWork.StageApprovalNotificationAsync(payload, cancellationToken);
+            }
+            catch (Exception ex) when (IsFailure(ex, cancellationToken))
+            {
+                discard();
+                foreach (var (index, _) in batch.Created)
+                    batch.Failures.Add((index, new(command.Participants[index],
+                        CreateRefTestsFailureStage.ApprovalNotification, ex)));
+                batch.Created.Clear();
+            }
+        }
+        else if (command.SendAutomatedInvitations)
+        {
+            // Discard only the affected attempt and any job it partly staged.
+            foreach (var row in batch.Created.ToArray())
+            {
+                var discard = unitOfWork.BeginJobStaging();
+                try
+                {
+                    await unitOfWork.StageInvitationEmailAsync(row.Attempt, row.Attempt.ScheduledAt, cancellationToken);
+                }
+                catch (Exception ex) when (IsFailure(ex, cancellationToken))
+                {
+                    discard();
+                    batch.Created.Remove(row);
+                    batch.Failures.Add((row.Index, new(command.Participants[row.Index],
+                        CreateRefTestsFailureStage.Invitation, ex, row.Attempt.Id)));
+                }
+            }
+        }
+
+        return batch;
+    }
+
+    internal static void ValidateDraw(IReadOnlyList<string> ids, int count)
+    {
+        // RefTest stores ordered identifiers in a 4000-character comma-separated column.
+        if (ids.Count != count || ids.Any(id => string.IsNullOrWhiteSpace(id) || id.Contains(','))
+            || ids.Distinct(StringComparer.Ordinal).Count() != count || string.Join(',', ids).Length > 4000)
+            throw new InvalidOperationException("The selected question IDs cannot be stored as a complete draw.");
+    }
+
+    /// <summary>A per-participant failure, as opposed to the caller cancelling the whole request.</summary>
+    private static bool IsFailure(Exception ex, CancellationToken cancellationToken) =>
+        ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested;
+}

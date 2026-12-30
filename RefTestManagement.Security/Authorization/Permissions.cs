@@ -14,6 +14,9 @@ public static class Permissions
     {
         // Mutations
         public const string Create = "ref-tests:create";
+        public const string CreateExamSession = "ref-tests:create-exam-session";
+        public const string AddExamSessionEntries = "ref-tests:add-exam-session-entries";
+        public const string RetryExamSessionEntries = "ref-tests:retry-exam-session-entries";
         public const string Approve = "ref-tests:approve";
         public const string Delete = "ref-tests:delete";
         public const string UpdateDetails = "ref-tests:update-details";
@@ -29,6 +32,8 @@ public static class Permissions
 
         // Queries & subscriptions
         public const string ViewList = "ref-tests:view-list";
+        public const string ViewExamSessions = "ref-tests:view-exam-sessions";
+        public const string ViewExamSession = "ref-tests:view-exam-session";
         public const string ViewDetail = "ref-tests:view-detail";
         public const string ViewDetailQuestions = "ref-tests:view-detail-questions";
         public const string ViewTitles = "ref-tests:view-titles";
@@ -60,6 +65,9 @@ public static class Permissions
     public static readonly IReadOnlyList<string> All =
     [
         RefTests.Create,
+        RefTests.CreateExamSession,
+        RefTests.AddExamSessionEntries,
+        RefTests.RetryExamSessionEntries,
         RefTests.Approve,
         RefTests.Delete,
         RefTests.UpdateDetails,
@@ -73,6 +81,8 @@ public static class Permissions
         RefTests.SendResults,
         RefTests.SendReport,
         RefTests.ViewList,
+        RefTests.ViewExamSessions,
+        RefTests.ViewExamSession,
         RefTests.ViewDetail,
         RefTests.ViewDetailQuestions,
         RefTests.ViewTitles,

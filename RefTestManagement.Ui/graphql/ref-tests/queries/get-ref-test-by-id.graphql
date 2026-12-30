@@ -49,3 +49,14 @@ query GetRefTestById($id: ID!, $skipQuestions: Boolean! = false) {
     }
   }
 }
+
+# The edit control requires an additional grant. Keep read-only detail requests unchanged.
+query GetRefTestEditability($id: ID!) {
+  refTest(id: $id) {
+    __typename
+    ... on RefTest {
+      id
+      canEditParticipantDetails
+    }
+  }
+}

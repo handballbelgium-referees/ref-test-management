@@ -3,11 +3,13 @@
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <!-- Participant Info -->
       <app-details-card
+        [refTestId]="test.id"
         [name]="test.name"
         [email]="test.email"
         [status]="test.status"
         [isAnonymized]="test.isAnonymized"
         (edit)="operationManager.updateRefTestDetailsDialog.initiate(test)"
+        (editUnavailable)="operationManager.updateRefTestDetailsDialog.cancel()"
         (reset)="operationManager.resetDialog.initiate()"
         (revive)="operationManager.reviveDialog.initiate()"
       />

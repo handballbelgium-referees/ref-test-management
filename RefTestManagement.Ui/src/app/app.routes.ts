@@ -1,7 +1,7 @@
 import { Routes } from '@angular/router';
 import { authGuard } from './auth/guards/auth-guard';
 import { permissionGuard } from './auth/guards/permission-guard';
-import { Permissions } from './auth/models/permissions';
+import { ExamSessionAccess, Permissions } from './auth/models/permissions';
 import { privacyConfirmationGuard } from './privacy/guards/privacy-confirmation.guard';
 import {
   refTestInvitationFragmentGuard,
@@ -56,6 +56,25 @@ export const routes: Routes = [
   {
     path: 'cookies',
     loadComponent: () => import('./cookie-policy/cookie-policy').then((m) => m.CookiePolicy),
+  },
+  {
+    path: 'exam-sessions',
+    loadComponent: () =>
+      import('./exam-sessions/exam-session-list').then((m) => m.ExamSessionList),
+    canActivate: [authGuard, ...ExamSessionAccess.directory.map(permissionGuard)],
+  },
+  {
+    path: 'exam-sessions/create',
+    loadComponent: () =>
+      import('./ref-tests/create/create-ref-tests').then((m) => m.CreateRefTests),
+    data: { examSession: true },
+    canActivate: [authGuard, ...ExamSessionAccess.create.map(permissionGuard)],
+  },
+  {
+    path: 'exam-sessions/:id',
+    loadComponent: () =>
+      import('./exam-sessions/exam-session-detail').then((m) => m.ExamSessionDetail),
+    canActivate: [authGuard, ...ExamSessionAccess.detail.map(permissionGuard)],
   },
   {
     path: 'ref-tests',

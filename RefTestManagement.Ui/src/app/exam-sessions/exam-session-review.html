@@ -1,0 +1,96 @@
+@let review = draft();
+@let session = review.input;
+<section aria-labelledby="review-heading" class="space-y-5 text-neutral-900">
+  <div class="rounded-xl border border-neutral-200 bg-white p-5 shadow-sm sm:p-6">
+    <h2 #heading id="review-heading" tabindex="-1" class="text-xl font-bold wrap-anywhere">
+      {{ 'examReview.heading' | translate }} · {{ session.name }}
+    </h2>
+    <dl class="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
+      <div>
+        <dt class="text-neutral-600">{{ 'ref_tests.create.form.title.label' | translate }}</dt>
+        <dd class="font-semibold wrap-anywhere">{{ review.titleName }}</dd>
+      </div>
+      <div>
+        <dt class="text-neutral-600">{{ 'ref_tests.create.form.number_of_questions.label' | translate }}</dt>
+        <dd class="font-semibold">{{ session.numberOfQuestions }} · {{ 'examReview.' + session.selection | translate }}</dd>
+        @if (session.specificQuestionNumbers?.length) {
+          <dd class="mt-1 wrap-anywhere">{{ session.specificQuestionNumbers.join(', ') }}</dd>
+        }
+      </div>
+      <div>
+        <dt class="text-neutral-600">{{ 'ref_tests.create.form.max_time_in_minutes.label' | translate }}</dt>
+        <dd class="font-semibold">{{ session.maxTimeInMinutes }}</dd>
+      </div>
+      <div>
+        <dt class="text-neutral-600">{{ 'ref_tests.create.form.send_invitations.label' | translate }}</dt>
+        <dd class="font-semibold">
+          {{ (session.sendAutomatedInvitations ? 'common.yes' : 'common.no') | translate }}
+          @if (session.scheduledAt) {
+            · {{ session.scheduledAt | localizedDate }} ({{ 'examReview.local' | translate }})
+          }
+        </dd>
+      </div>
+      <div>
+        <dt class="text-neutral-600">{{ 'ref_tests.create.form.send_results.label' | translate }}</dt>
+        <dd class="font-semibold">{{ (session.sendAutomatedResults ? 'common.yes' : 'common.no') | translate }}</dd>
+      </div>
+    </dl>
+    <div class="mt-5 space-y-1 rounded-lg bg-primary-50 p-4 text-sm text-primary-900">
+      <p>{{ (requiresApproval() ? 'examReview.approval' : 'examReview.direct') | translate }}</p>
+      <p>{{ 'examReview.lock' | translate }}</p>
+    </div>
+  </div>
+
+  @if (!review.canConfirm) {
+    <div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">
+      @if (!review.validSettings) { <p>{{ 'examReview.settingsError' | translate }}</p> }
+      @if (session.rows.length < 1 || session.rows.length > 200) { <p>{{ 'examReview.limit' | translate }}</p> }
+      @if (review.invalidRows.includes(true)) { <p>{{ 'examReview.rowError' | translate }}</p> }
+    </div>
+  }
+  <div class="rounded-xl border border-neutral-200 bg-white shadow-sm">
+    <h3 class="px-5 py-4 font-bold">{{ 'examReview.roster' | translate: { count: session.rows.length } }}</h3>
+    <ol class="divide-y divide-neutral-200 border-t border-neutral-200 text-sm">
+      @for (row of session.rows; track row.rowKey; let i = $index) {
+        <li class="flex items-start gap-3 px-5 py-3">
+          <span class="min-w-6 font-semibold text-neutral-600">{{ i + 1 }}.</span>
+          <div class="grid min-w-0 flex-1 gap-1 wrap-anywhere sm:grid-cols-3 sm:gap-4">
+            <span class="font-medium">{{ row.firstName }} {{ row.lastName }}</span>
+            <span>{{ row.email }}</span>
+            @if (review.invalidRows[i]) {
+              <span class="font-medium text-red-800">{{ 'examReview.invalid' | translate }}</span>
+            } @else if (review.duplicates.has(row.email.toLowerCase())) {
+              <span class="font-medium text-amber-900">{{ 'examReview.duplicate' | translate }}</span>
+            } @else {
+              <span class="text-green-800">{{ 'examReview.ready' | translate }}</span>
+            }
+          </div>
+        </li>
+      }
+    </ol>
+  </div>
+  @if (error()) {
+    <p role="alert" class="rounded-lg bg-red-50 p-4 text-red-800">{{ error() | translate }}</p>
+  }
+  @if (offline()) {
+    <p role="status" class="rounded-lg bg-amber-50 p-4 text-amber-900">{{ 'examReview.offline' | translate }}</p>
+  }
+  <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+    <button type="button" class="rounded-lg border border-neutral-300 bg-white px-5 py-3 font-semibold hover:bg-neutral-100 disabled:opacity-50"
+      [disabled]="loading() || error() === 'examReview.uncertain'" (click)="back.emit()">
+      {{ 'examReview.back' | translate }}
+    </button>
+    <button type="button" class="rounded-lg px-5 py-3 font-medium hover:bg-neutral-100 disabled:opacity-50"
+      [disabled]="loading()" (click)="cancel.emit()">
+      {{ 'common.cancel' | translate }}
+    </button>
+    <button type="button" class="rounded-lg bg-primary-700 px-5 py-3 font-semibold text-white hover:bg-primary-800 disabled:opacity-50 sm:ml-auto"
+      [disabled]="!review.canConfirm || loading() || offline()" (click)="confirm.emit()">
+      @if (loading()) {
+        {{ 'ref_tests.create.form.submitting' | translate }}
+      } @else {
+        {{ (error() === 'examReview.uncertain' ? 'common.retry' : 'examReview.confirm') | translate }}
+      }
+    </button>
+  </div>
+</section>

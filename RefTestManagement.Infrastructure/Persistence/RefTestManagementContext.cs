@@ -1,4 +1,5 @@
 ﻿using Handball.Belgium.RefTestManagement.AuditLog;
+using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
@@ -14,6 +15,9 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
 {
     public DbSet<RefTest> RefTests { get; set; } = null!;
     public DbSet<RefTestTitle> RefTestTitles { get; set; } = null!;
+    public DbSet<ExamSession> ExamSessions { get; set; } = null!;
+    public DbSet<ExamSessionEntry> ExamSessionEntries { get; set; } = null!;
+    public DbSet<ExamSessionSubmission> ExamSessionSubmissions { get; set; } = null!;
     public DbSet<Job> Jobs { get; set; } = null!;
     public DbSet<PersonalDataExportRequest> PersonalDataExportRequests { get; set; } = null!;
     public DbSet<PrivacyWithdrawalChallenge> PrivacyWithdrawalChallenges { get; set; } = null!;
@@ -26,6 +30,9 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
     {
         modelBuilder.ApplyConfiguration(new RefTestTitleConfiguration());
         modelBuilder.ApplyConfiguration(new RefTestConfiguration());
+        modelBuilder.ApplyConfiguration(new ExamSessionConfiguration());
+        modelBuilder.ApplyConfiguration(new ExamSessionEntryConfiguration());
+        modelBuilder.ApplyConfiguration(new ExamSessionSubmissionConfiguration());
         modelBuilder.ApplyConfiguration(new JobConfiguration());
         modelBuilder.ApplyConfiguration(new PersonalDataExportRequestConfiguration());
         modelBuilder.ApplyConfiguration(new PrivacyWithdrawalChallengeConfiguration());
@@ -37,6 +44,8 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
         // These comma-separated ID list columns are not indexed, so LONGTEXT is safe and necessary.
         if (Database.ProviderName == "MySql.EntityFrameworkCore")
         {
+            modelBuilder.Entity<ExamSession>().Property(x => x.Settings).HasColumnType("longtext");
+            modelBuilder.Entity<ExamSessionSubmission>().Property(x => x.Outcomes).HasColumnType("longtext");
             modelBuilder.Entity<RefTest>(b =>
             {
                 b.Property(x => x.QuestionIds).HasColumnType("longtext");
