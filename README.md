@@ -15,6 +15,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 ## Table of Contents
 
 - [Features](#features)
+- [Running an exam session](#running-an-exam-session)
 - [Tech Stack](#tech-stack)
 - [Architecture](#architecture)
 - [Getting Started](#getting-started)
@@ -30,6 +31,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 ### RefTest Lifecycle & Creation
 
 - Create multiple RefTests at once, pulling questions from an external IHF question bank
+- Group individual RefTests into an [exam session](#running-an-exam-session) with a reviewed roster and consolidated results
 - Optional randomized answer order per test, configurable time limits with auto-submit
 - Instant scoring with a configurable pass threshold and negative-marking strategy
 - PDF result reports (QuestPDF) and Excel/PDF system reports (ClosedXML)
@@ -60,7 +62,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 
 ### Authentication & Permissions
 
-- Auth0 or Keycloak OIDC (browser) + JWT Bearer (API), with a task-based permission model — one named permission per GraphQL operation
+- Auth0 or Keycloak OIDC (browser) + JWT Bearer (API), with task-based permissions on operations and protected fields
 - `superadmin` bypass and `namespace:*` wildcards; OR-semantics via a dynamic `anyof:` policy provider
 - Permissions are auto-synced on startup, so nothing needs manual registration: to the Auth0 API resource (Auth0) or as client roles on the API client (Keycloak)
 - Full reference: [docs/SECURITY.md](docs/SECURITY.md)
@@ -93,6 +95,60 @@ A web application for creating, distributing, and taking IHF (International Hand
 
 - Signal-based state management, standalone components, and multilingual participant/staff UX
 - Responsive card/table layouts, non-intrusive banner notifications, installable PWA
+
+## Running an exam session
+
+Use **Create session** for a sitting with a shared roster. **Create RefTests** still creates
+standalone attempts. A title can be reused across sittings. Existing tests and reports keep
+their original meaning, and a shared title never adds an older attempt to a session.
+
+1. From **Exam sessions** on the home page, select **Create session**. Enter a recognizable
+   name without personal details, choose a title and set up to 200 questions, a time limit and
+   notifications. A fixed or shared random selection also applies to later additions and
+   retries. Random selection per participant draws independently.
+2. Enter up to 200 rows per submission and select **Review session**. Check the original
+   order, shared email warnings, local invitation time and approval requirement. People can
+   share a mailbox. Use **Back to editing** to correct mistakes or cancel without saving.
+   **Confirm and create** saves the sitting. A linked participant's identity is then fixed.
+3. Check accepted and failed counts. An accepted row has its own RefTest and may still need
+   approval. Approvers use the existing RefTest list to approve or reject attempts. Each participant
+   uses an individual invitation link, accepts the privacy notice and starts a separate
+   timer without signing in.
+4. To reopen a sitting, select **Browse sessions** and check the date and short ID. Bookmark
+   the staff detail page if needed. **Add participants** is available until the first
+   participant successfully starts. That permanently locks additions. Approval, opening
+   a link and consent alone leave the roster open. Reset, revival, withdrawal and deletion
+   cannot reopen it.
+5. Use **Refresh** and the last update time to check progress. The summary covers all
+   roster pages. Open an individual attempt for details when permitted. A roster lock
+   neither ends other timers nor publishes results.
+
+### Recovering a submission
+
+| What happened | What to do |
+|---|---|
+| Confirmation was interrupted | Use **Retry** on the same review to check the original request. If the browser was closed, check the directory and roster before submitting anything again. |
+| The receipt reports failed rows | Find the batch time and row number in the roster. Select **Retry entry**, re-enter the original details from your source list, review and confirm. This also works after reopening the browser and after lock. Successful attempts stay unchanged. |
+| A retry is temporarily unavailable | Refresh the roster and check the cooldown and deadline. The seven days run from the original submission. Once expired, a new reviewed row is possible only while additions remain open. |
+| A RefTest exists but an email did not arrive | Check approval and delivery in the existing RefTest workflow. Retrying a failed roster entry cannot resend an invitation for an existing test. |
+
+### Reading the totals
+
+The six attempt counts are pending approval, rejected, pending, in progress, completed
+and expired. Add **Not created** and **Excluded** to their sum to get the current roster
+size. Add removed entries to recover the historical confirmed count. A failed row stays
+uncreated after its retry deadline passes. A successful retry moves that row into an
+attempt status without increasing the roster size.
+
+Staff with result access see the mean of recorded percentages for eligible completed
+attempts. The graded count is the denominator. A recorded zero counts. Missing scores
+are omitted. **No graded results** appears when no eligible attempt has a recorded
+percentage. Withdrawn and otherwise anonymized entries are excluded from all six
+statuses and grading.
+
+See [staff permissions](docs/SECURITY.md#route-guards),
+[failed-entry privacy](docs/PRIVACY.md#exam-sessions-and-failed-roster-entries) and
+[upgrade and rollback](docs/CONFIGURATION.md#exam-sessions-migration).
 
 ## Tech Stack
 
@@ -332,7 +388,7 @@ cd RefTestManagement.Ui && npm test             # frontend
 
 ## Background Services
 
-Five hosted services run in the API process in `All` mode, or in the separate Worker process in
+Background services run in the API process in `All` mode, or in the separate Worker process in
 split mode. The SQL job queue remains durable in either topology; split mode additionally requires
 shared Redis for subscriptions, participant session locks, and privacy challenge rate limits.
 
@@ -341,6 +397,7 @@ shared Redis for subscriptions, participant session locks, and privacy challenge
 | `BackgroundJobService`     | poll every 5s | Processes the async job queue: invitation/result/report/approval emails  |
 | `RefTestExpirationService` | every 5 min   | Auto-expires pending tests, auto-completes overdue in-progress tests     |
 | `PrivacyRetentionService`  | daily         | Anonymizes completed/expired RefTests past the retention period          |
+| `PrivacyWithdrawalCleanupService` | every 15 min by default | Reconciles withdrawals and clears expired verification and roster retry data |
 | `AuditLogCleanupService`   | every 24h     | Redacts personal data from audit events past the retention period        |
 | `PermissionSyncService`    | after startup | Syncs all permissions to the configured identity provider: Auth0 API resource or Keycloak API-client roles (additive, non-blocking) |
 

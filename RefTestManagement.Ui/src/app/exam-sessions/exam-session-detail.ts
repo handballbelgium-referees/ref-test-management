@@ -1,0 +1,288 @@
+import {
+  afterNextRender, Component, computed, effect, ElementRef, inject, Injector,
+  linkedSignal, resource, signal, untracked,
+} from '@angular/core';
+import { form, FormField } from '@angular/forms/signals';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { TranslatePipe, TranslateService } from '@ngx-translate/core';
+import { timer } from 'rxjs';
+import {
+  AddExamSessionEntriesInput, RefTestStatus, RetryExamSessionEntriesInput,
+} from '../../../graphql/generated';
+import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
+import { PermissionsService } from '../auth/services/permissions';
+import { LocalizedDate } from '../shared/pipes/localized-date';
+import {
+  ExamSessionData, RosterEntry, SessionDetail, SessionReceipt, SessionResults,
+} from './exam-session-data';
+import { duplicateMailboxes, validParticipant } from './exam-session-review';
+
+type Action = { kind: 'add'; input: AddExamSessionEntriesInput }
+  | { kind: 'retry'; input: RetryExamSessionEntriesInput };
+const blank = () => ({ firstName: '', lastName: '', email: '' });
+const grants = Permissions.RefTests;
+
+@Component({
+  imports: [FormField, LocalizedDate, RouterLink, TranslatePipe],
+  selector: 'app-exam-session-detail',
+  templateUrl: './exam-session-detail.html',
+})
+export class ExamSessionDetail {
+  private readonly data = inject(ExamSessionData);
+  private readonly permissions = inject(PermissionsService);
+  private readonly translate = inject(TranslateService);
+  private readonly injector = inject(Injector);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly params = toSignal(inject(ActivatedRoute).paramMap, { requireSync: true });
+  private readonly id = computed(() => this.params().get('id') ?? '');
+  private readonly now = toSignal(timer(0, 1000), { initialValue: 0 });
+  private readonly access = computed(() => ExamSessionAccess.detail.every(p => this.has(p))
+    ? this.data.accessKey() : '');
+  private readonly context = computed(() => ({ id: this.id(), access: this.access() }));
+  protected readonly online = this.data.online;
+  protected readonly canList = computed(() => this.has(grants.ViewExamSessions));
+  protected readonly canOpen = computed(() => this.has(grants.ViewDetail));
+  protected readonly canApprove = computed(() => this.has(grants.Approve));
+  protected readonly canAdd = computed(() => this.has(grants.Create) && this.has(grants.AddExamSessionEntries));
+  protected readonly canRetry = computed(() => this.has(grants.Create) && this.has(grants.RetryExamSessionEntries));
+  protected readonly cursors = linkedSignal({ source: this.context, computation: (): string[] => [] });
+  protected readonly page = resource({
+    params: () => {
+      const { id, access } = this.context();
+      return id && access && this.online() ? { id, access, after: this.cursors().at(-1) ?? null } : undefined;
+    },
+    loader: async ({ params, abortSignal }) => {
+      try {
+        return { session: await this.data.detail(params.id, params.after), updated: new Date(), changed: false };
+      } catch (error) {
+        if (abortSignal.aborted || !(error instanceof Error && error.message === 'EXAM_SESSION_CHANGED')) throw error;
+        // A start or submission raced the header read. Never join two different snapshots.
+        return { session: await this.data.detail(params.id, params.after), updated: new Date(), changed: true };
+      }
+    },
+  });
+  protected readonly denied = computed(() =>
+    !this.access() || this.page.error()?.message === 'EXAM_SESSION_DENIED');
+  protected readonly session = computed(() => this.page.hasValue() ? this.page.value().session : null);
+  protected readonly results = computed(() => {
+    const page = this.session()?.roster;
+    return page && 'gradedCount' in page.summary
+      && (this.has(grants.ViewDetail) || this.has(grants.ViewDetailQuestions))
+      ? page as SessionResults['roster'] : null;
+  });
+  protected readonly statuses: readonly [RefTestStatus, keyof SessionDetail['roster']['summary']][] = [
+    ['PENDING_APPROVAL', 'pendingApproval'], ['REJECTED', 'rejected'], ['PENDING', 'pending'],
+    ['IN_PROGRESS', 'inProgress'], ['COMPLETED', 'completed'], ['EXPIRED', 'expired'],
+  ];
+
+  protected readonly receipt = signal<SessionReceipt | null>(null);
+  protected readonly retryPosition = signal<number | null>(null);
+  private readonly refreshAfterWrite = signal(false);
+  protected readonly notice = signal('');
+  protected readonly editing = signal(false);
+  protected readonly target = signal<RosterEntry | null>(null);
+  protected readonly people = signal([blank()]);
+  protected readonly valid = validParticipant;
+  protected readonly fields = form(this.people);
+  protected readonly duplicates = computed(() => duplicateMailboxes(this.people()));
+  protected readonly invalid = computed(() => this.people().some(row => !validParticipant(row)));
+  protected readonly attempted = signal(false);
+  protected readonly reviewed = signal<Action | null>(null);
+  protected readonly sending = signal(false);
+  protected readonly uncertain = signal(false);
+  private origin?: HTMLElement;
+
+  constructor() {
+    effect(() => {
+      const { id, access } = this.context();
+      untracked(() => {
+        this.reset();
+        this.sending.set(false);
+        this.retryPosition.set(null);
+        this.refreshAfterWrite.set(false);
+        this.notice.set('');
+        this.receipt.set(access ? this.data.takeReceipt(id) : null);
+      });
+    });
+    let seen = this.data.invalidated();
+    let wasOnline = this.online();
+    effect(() => {
+      const event = this.data.invalidated();
+      if (wasOnline !== this.online()) {
+        wasOnline = this.online();
+        seen = event;
+      }
+      // Resource.reload() can decline during another read. Wait for any pre-write
+      // snapshot to finish and then fetch the committed page and summary together.
+      if ((!this.refreshAfterWrite() && event === seen) || !wasOnline ||
+          this.page.isLoading() || this.sending()) return;
+      seen = event;
+      this.refreshAfterWrite.set(false);
+      this.page.reload();
+    });
+    effect(() => {
+      if (this.denied()) {
+        this.reset();
+        this.receipt.set(null);
+        return;
+      }
+      const session = this.session();
+      if (!session || !this.editing() || this.sending() || this.uncertain()) return;
+      const target = this.target();
+      const action = this.reviewed();
+      if (target) {
+        const current = session.roster.nodes.find(row => row.id === target.id);
+        if (!current || current.version !== target.version || !this.eligible(current)) {
+          this.close('unavailable');
+        }
+      } else if (session.rosterLockedAtUtc) {
+        this.close('locked');
+      } else if (action?.kind === 'add' && action.input.expectedVersion !== session.version) {
+        this.back();
+        this.notice.set('changed');
+      }
+    });
+  }
+
+  private has(grant: string): boolean {
+    return this.permissions.hasPermission(grant);
+  }
+
+  protected percent(value: number | null): string {
+    return value == null ? '—' : new Intl.NumberFormat(this.translate.getCurrentLang() ?? 'en', {
+      style: 'percent', maximumFractionDigits: 2,
+    }).format(value / 100);
+  }
+
+  protected expired(row: RosterEntry): boolean {
+    this.now();
+    return !row.retryExpiresAtUtc || Date.parse(row.retryExpiresAtUtc) <= Date.now();
+  }
+
+  protected eligible(row: RosterEntry): boolean {
+    return !!row.failure && row.version != null && !this.expired(row)
+      && (!row.retryBlockedUntilUtc || Date.parse(row.retryBlockedUntilUtc) <= Date.now());
+  }
+
+  protected turnPage(cursor: string | null): void {
+    if (this.editing() || this.page.isLoading()) return;
+    this.cursors.update(history => cursor ? [...history, cursor] : history.slice(0, -1));
+    this.focus('h1');
+  }
+
+  protected begin(origin: HTMLElement, target: RosterEntry | null = null): void {
+    const session = this.session();
+    if (!session || this.editing() || (target ? !this.canRetry() || !this.eligible(target)
+      : !this.canAdd() || session.rosterLockedAtUtc)) return;
+    this.origin = origin;
+    this.target.set(target);
+    this.notice.set('');
+    this.editing.set(true);
+    this.focus('input');
+  }
+
+  protected addRow(): void {
+    if (this.people().length >= 200 || this.target()) return;
+    this.people.update(rows => [...rows, blank()]);
+    this.focus('fieldset:last-of-type input');
+  }
+
+  protected removeRow(index: number): void {
+    this.people.update(rows => rows.filter((_, i) => i !== index));
+    this.focus('input');
+  }
+
+  protected review(): void {
+    const session = this.session();
+    if (!session || this.reviewed() || this.sending()) return;
+    this.attempted.set(true);
+    if (this.invalid()) {
+      this.focus('[aria-invalid="true"]');
+      return;
+    }
+    const base = { sessionId: session.id, requestId: crypto.randomUUID() };
+    const target = this.target();
+    const rows = this.people().map(p => ({
+      firstName: p.firstName.trim(), lastName: p.lastName.trim(), email: p.email.trim(),
+    }));
+    if (target && this.canRetry() && target.version != null && this.eligible(target)) {
+      this.reviewed.set({ kind: 'retry', input: { ...base,
+        rows: [{ ...rows[0], entryId: target.id, expectedVersion: target.version }] } });
+    } else if (!target && this.canAdd() && !session.rosterLockedAtUtc) {
+      this.reviewed.set({ kind: 'add', input: { ...base, expectedVersion: session.version,
+        rows: rows.map(row => ({ ...row, rowKey: crypto.randomUUID() })) } });
+    }
+    this.notice.set('');
+    this.focus('[data-editor]');
+  }
+
+  protected back(): void {
+    this.reviewed.set(null);
+    this.focus('input');
+  }
+
+  protected async confirm(): Promise<void> {
+    const action = this.reviewed();
+    if (!action || this.sending() || !this.online() || this.denied()) return;
+    const context = this.context();
+    this.sending.set(true);
+    this.notice.set('');
+    try {
+      const receipt = await (action.kind === 'add' ? this.data.add(action.input) : this.data.retry(action.input));
+      if (context !== this.context() || this.denied()) return;
+      this.retryPosition.set(this.target()?.position ?? null);
+      this.receipt.set(receipt);
+      this.close();
+    } catch (error) {
+      if (context !== this.context()) return;
+      const code = error instanceof Error ? error.message : '';
+      switch (code) {
+        case 'EXAM_SESSION_DENIED': this.close('denied'); break;
+        case 'EXAM_SESSION_LOCKED': this.close('locked'); break;
+        case 'EXAM_SESSION_RETRY_UNAVAILABLE': this.close('unavailable'); break;
+        case 'EXAM_SESSION_INVALID':
+        case 'EXAM_SESSION_STALE':
+          this.uncertain.set(false);
+          this.back();
+          this.notice.set(code === 'EXAM_SESSION_STALE' ? 'changed' : 'invalid');
+          break;
+        default:
+          // Freeze exactly this review until the server confirms the original outcome.
+          this.uncertain.set(true);
+          this.notice.set('uncertain');
+          this.focus('[data-editor]');
+      }
+    } finally {
+      if (context === this.context()) {
+        this.sending.set(false);
+        this.refreshAfterWrite.set(true);
+      }
+    }
+  }
+
+  protected close(message = ''): void {
+    const origin = this.origin;
+    this.reset();
+    this.notice.set(message);
+    afterNextRender(() => {
+      if (origin?.isConnected && !origin.hasAttribute('disabled')) origin.focus();
+      else this.host.nativeElement.querySelector('h1')?.focus();
+    }, { injector: this.injector });
+  }
+
+  private reset(): void {
+    this.editing.set(false);
+    this.people.set([blank()]);
+    this.target.set(null);
+    this.reviewed.set(null);
+    this.attempted.set(false);
+    this.uncertain.set(false);
+    this.origin = undefined;
+  }
+
+  private focus(selector: string): void {
+    afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>(selector)?.focus(),
+      { injector: this.injector });
+  }
+}

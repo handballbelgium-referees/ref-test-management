@@ -1,0 +1,384 @@
+using System.Reflection;
+using System.Text.Json;
+using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.ExamSessions;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.AuditLog;
+using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
+using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Infrastructure;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
+using Handball.Belgium.RefTestManagement.Infrastructure.Privacy;
+using Handball.Belgium.RefTestManagement.Infrastructure.Services;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
+using static Handball.Belgium.RefTestManagement.UnitTests.ExamSessionFixture;
+
+namespace Handball.Belgium.RefTestManagement.UnitTests;
+
+public sealed class ExamSessionCreationTests
+{
+    [Fact]
+    public async Task Middle_invitation_failure_discards_only_its_job_and_preserves_input_order()
+    {
+        using var fixture = new ExamSessionFixture { FailInvitation = 2 };
+        var command = Create(3);
+        var outcome = await fixture.Handler().HandleAsync(command, Cancellation);
+
+        Assert.Equal(2, outcome.Accepted);
+        Assert.Equal(command.Rows.Select(row => row.RowKey), outcome.Rows.Select(row => row.RowKey));
+        Assert.Null(outcome.Rows[0].Failure);
+        Assert.Equal(ExamEntryFailure.Invitation, outcome.Rows[1].Failure);
+        Assert.Null(outcome.Rows[2].Failure);
+        Assert.DoesNotContain(command.Rows[1].Participant.Email, JsonSerializer.Serialize(outcome));
+        Assert.Equal(1, fixture.Draws);
+        Assert.Equal(2, fixture.Published);
+        await using var read = fixture.CreateDbContext();
+        var attempts = await read.RefTests.ToListAsync(Cancellation);
+        Assert.Equal(2, attempts.Count);
+        Assert.All(attempts, t => Assert.Equal(["draw-1-1", "draw-1-2"], t.QuestionIds));
+        Assert.DoesNotContain(attempts, t => t.ExamSessionEntryId == outcome.Rows[1].EntryId);
+        var jobs = await read.Jobs.ToListAsync(Cancellation);
+        Assert.Equal(2, jobs.Count);
+        Assert.All(jobs, job => Assert.Contains(attempts, t => t.Id == job.RefTestId));
+        Assert.Equal(3, await read.ExamSessionEntries.CountAsync(Cancellation));
+        Assert.Contains(await read.AuditEvents.ToListAsync(Cancellation), e => e.Type == "ExamSessionEntryFailed");
+    }
+
+    [Fact]
+    public async Task Failed_approval_notification_keeps_only_the_confirmed_failed_roster()
+    {
+        using var fixture = new ExamSessionFixture { RequiresApproval = true, FailApproval = true };
+        var created = await fixture.Handler().HandleAsync(Create(2), Cancellation);
+        Assert.Equal(0, created.Accepted);
+        Assert.All(created.Rows, r => Assert.Equal(ExamEntryFailure.ApprovalNotification, r.Failure));
+        Assert.Equal(0, fixture.Published);
+        await using var read = fixture.CreateDbContext();
+        Assert.Equal(0, await read.RefTests.CountAsync(Cancellation));
+        Assert.Equal(0, await read.Jobs.CountAsync(Cancellation));
+        Assert.Equal(2, await read.ExamSessionEntries.CountAsync(e => e.ProtectedMatch != null, Cancellation));
+
+        fixture.FailApproval = false;
+        var retry = Retry(created, 0);
+        var result = await fixture.Handler().HandleAsync(retry, Cancellation);
+        Assert.Equal(1, result.Accepted);
+        Assert.Equal(RefTestStatus.PendingApproval, (await read.RefTests.SingleAsync(Cancellation)).Status);
+        Assert.Equal(JobType.ApprovalNotificationEmail, (await read.Jobs.SingleAsync(Cancellation)).JobType);
+    }
+
+    [Fact]
+    public async Task Additions_reuse_fixed_draw_and_reauthorize_approval_but_replay_even_after_lock()
+    {
+        using var fixture = new ExamSessionFixture();
+        var command = Create(1, ExamQuestionSelection.Fixed);
+        var created = await fixture.Handler().HandleAsync(command, Cancellation);
+        fixture.RequiresApproval = true;
+        var add = new AddExamSessionEntriesCommand(created.SessionId, Guid.NewGuid(), created.CommittedVersion, [Row()]);
+        var added = await fixture.Handler().HandleAsync(add, Cancellation);
+
+        await using var context = fixture.CreateDbContext();
+        var session = await context.ExamSessions.SingleAsync(Cancellation);
+        session.LockRoster(fixture.Now.UtcDateTime);
+        await context.SaveChangesAsync(Cancellation);
+        var replay = await fixture.Handler().HandleAsync(add, Cancellation);
+        Assert.True(replay.Replayed);
+        Assert.Equal(added.Rows.Single().EntryId, replay.Rows.Single().EntryId);
+        Assert.Equal(1, fixture.Draws);
+        Assert.Equal(2, fixture.Published);
+        var attempts = await context.RefTests.ToListAsync(Cancellation);
+        Assert.Equal(2, attempts.Count);
+        Assert.All(attempts, a => Assert.Equal(["fixed-1", "fixed-2"], a.QuestionIds));
+        Assert.Single(attempts, a => a.Status == RefTestStatus.PendingApproval);
+        Assert.Equal(1, await context.Jobs.CountAsync(j => j.JobType == JobType.InvitationEmail, Cancellation));
+        Assert.Equal(1, await context.Jobs.CountAsync(j => j.JobType == JobType.ApprovalNotificationEmail, Cancellation));
+        await Error(ExamSessionSubmissionError.Locked, () =>
+            fixture.Handler().HandleAsync(add with { RequestId = Guid.NewGuid() }, Cancellation));
+    }
+
+    [Fact]
+    public async Task Replays_check_access_operation_and_keys_before_work_and_never_reapply_details()
+    {
+        using var fixture = new ExamSessionFixture();
+        var command = Create(2);
+        var first = await fixture.Handler().HandleAsync(command, Cancellation);
+        var changed = command.Rows[0] with { Participant = Participant with { FirstName = "Changed" } };
+        var replay = await fixture.Handler().HandleAsync(command with { Rows = [command.Rows[1], changed] }, Cancellation);
+        Assert.True(replay.Replayed);
+        Assert.Equal(first.SessionId, replay.SessionId);
+        Assert.Equal(first.Rows.ToArray(), replay.Rows.ToArray());
+
+        await Error(ExamSessionSubmissionError.Conflict, () =>
+            fixture.Handler().HandleAsync(command with { Rows = [Row()] }, Cancellation));
+        await Error(ExamSessionSubmissionError.Conflict, () => fixture.Handler().HandleAsync(
+            new AddExamSessionEntriesCommand(first.SessionId, command.RequestId, 1, command.Rows), Cancellation));
+        fixture.Authorized = false;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Handler().HandleAsync(command, Cancellation));
+        Assert.Equal(1, fixture.Draws);
+        Assert.Equal(2, fixture.Published);
+        await using var read = fixture.CreateDbContext();
+        Assert.Equal(1, await read.ExamSessionSubmissions.CountAsync(Cancellation));
+        Assert.Equal(2, await read.RefTests.CountAsync(t => t.FirstName == Participant.FirstName, Cancellation));
+    }
+
+    [Fact]
+    public async Task Invalid_request_and_unavailable_shared_draw_leave_no_persisted_title_or_jobs()
+    {
+        using var fixture = new ExamSessionFixture();
+        var command = Create(1);
+        var setup = command.Setup;
+        var row = Row();
+        foreach (var invalid in new[]
+        {
+            command with { Rows = [] },
+            command with { Rows = [row, row] },
+            command with { Rows = [row with { Participant = Participant with { Email = "invalid" } }] },
+            command with { Rows = Create(201).Rows },
+            command with { Setup = setup with { NumberOfQuestions = 201 } },
+            command with { Setup = setup with { Selection = ExamQuestionSelection.RandomPerParticipant, SpecificQuestionNumbers = ["1"] } },
+            command with { Setup = setup with { Selection = ExamQuestionSelection.Fixed, SpecificQuestionNumbers = new string[201] } },
+            command with { Setup = setup with { TitleId = Guid.NewGuid() } }
+        })
+            await Error(ExamSessionSubmissionError.Invalid, () => fixture.Handler().HandleAsync(invalid, Cancellation));
+
+        Assert.Equal(0, fixture.Draws);
+        fixture.FailDraw = 1;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Handler().HandleAsync(command, Cancellation));
+        await fixture.AssertEmptyAsync();
+    }
+
+    [Fact]
+    public async Task Failed_save_or_cancellation_discards_every_staged_change()
+    {
+        using var fixture = new ExamSessionFixture();
+        var command = Create(2);
+        fixture.BeforeSave = () => throw new DbUpdateException("Injected write failure.");
+        await Assert.ThrowsAsync<DbUpdateException>(() => fixture.Handler().HandleAsync(command, Cancellation));
+        await fixture.AssertEmptyAsync();
+
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+        fixture.BeforeSave = () => { cancel.Cancel(); return Task.CompletedTask; };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fixture.Handler().HandleAsync(command, cancel.Token));
+        await fixture.AssertEmptyAsync();
+    }
+
+    [Fact]
+    public async Task Lost_commit_acknowledgement_is_resolved_in_a_fresh_context()
+    {
+        using var fixture = new ExamSessionFixture { LoseCommitResponse = true };
+        var command = Create(2);
+        var recovered = await fixture.Handler().HandleAsync(command, Cancellation);
+        Assert.True(recovered.Replayed);
+        Assert.Equal(2, recovered.Accepted);
+        Assert.Equal(0, fixture.Published);
+        await fixture.AssertSingleSubmissionAsync(2);
+    }
+
+    [Fact]
+    public async Task Publication_failure_after_commit_is_recoverable_without_second_delivery()
+    {
+        using var fixture = new ExamSessionFixture { FailPublication = true };
+        var command = Create(1);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Handler().HandleAsync(command, Cancellation));
+        var replay = await fixture.Handler().HandleAsync(command, Cancellation);
+        Assert.True(replay.Replayed);
+        Assert.Equal(1, fixture.Draws);
+        Assert.Equal(1, fixture.Published);
+        await fixture.AssertSingleSubmissionAsync(1);
+    }
+
+    [Fact]
+    public async Task Overlapping_submissions_with_the_same_new_title_keep_distinct_sessions()
+    {
+        using var fixture = new ExamSessionFixture();
+        ExamSessionCreationOutcome? other = null;
+        fixture.BeforeSave = async () => other = await fixture.Handler().HandleAsync(Create(1), Cancellation);
+        var first = await fixture.Handler().HandleAsync(Create(1), Cancellation);
+        Assert.NotEqual(first.SessionId, other!.SessionId);
+        Assert.NotEqual(first.Rows.Single().EntryId, other.Rows.Single().EntryId);
+        await using var read = fixture.CreateDbContext();
+        Assert.Equal(2, await read.ExamSessions.CountAsync(Cancellation));
+        Assert.Equal(2, await read.RefTests.CountAsync(Cancellation));
+        Assert.Equal(2, await read.Jobs.CountAsync(Cancellation));
+    }
+
+    [Fact]
+    public async Task Losing_addition_rolls_back_its_entries_attempts_and_jobs_when_the_roster_locks()
+    {
+        using var fixture = new ExamSessionFixture();
+        var created = await fixture.Handler().HandleAsync(Create(1), Cancellation);
+        var add = new AddExamSessionEntriesCommand(created.SessionId, Guid.NewGuid(), created.CommittedVersion, [Row()]);
+        fixture.BeforeSave = async () =>
+        {
+            await using var other = fixture.CreateDbContext();
+            var session = await other.ExamSessions.SingleAsync(Cancellation);
+            session.LockRoster(fixture.Now.UtcDateTime);
+            await other.SaveChangesAsync(Cancellation);
+        };
+        await Error(ExamSessionSubmissionError.Conflict, () => fixture.Handler().HandleAsync(add, Cancellation));
+        Assert.Equal(1, fixture.Published);
+        await fixture.AssertSingleSubmissionAsync(1);
+    }
+
+    [Fact]
+    public async Task Competing_creations_return_the_same_winner_and_publish_once()
+    {
+        using var fixture = new ExamSessionFixture();
+        var command = Create(2);
+        ExamSessionCreationOutcome? winner = null;
+        // Interleave after both preflight reads, before the first transaction starts.
+        fixture.BeforeSave = async () => winner = await fixture.Handler().HandleAsync(command, Cancellation);
+        var loser = await fixture.Handler().HandleAsync(command, Cancellation);
+        Assert.True(loser.Replayed);
+        Assert.Equal(winner!.SessionId, loser.SessionId);
+        Assert.Equal(winner.Rows.ToArray(), loser.Rows.ToArray());
+        Assert.Equal(2, fixture.Published);
+        await fixture.AssertSingleSubmissionAsync(2);
+    }
+}
+
+/// <summary>Separate operation contexts sharing one disposable relational database and a controlled clock.</summary>
+internal sealed class ExamSessionFixture : TimeProvider, IDbContextFactory<RefTestManagementContext>, IDisposable
+{
+    private readonly SqliteTestDatabase _database = SqliteTestDatabase.Create();
+    private readonly IDataProtectionProvider _keys = new EphemeralDataProtectionProvider();
+    private readonly RefTestManagementContext _jobContext;
+
+    public ExamSessionFixture() => _jobContext = _database.CreateContext();
+
+    public static CancellationToken Cancellation => TestContext.Current.CancellationToken;
+    public static RefTestParticipant Participant => new("Test", "Fixture", "fixture@example.invalid");
+    public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+    public override DateTimeOffset GetUtcNow() => Now;
+    public int Draws { get; private set; }
+    public int Published { get; private set; }
+    public int FailDraw { get; set; }
+    public int FailInvitation { get; set; }
+    public bool RequiresApproval { get; set; }
+    public bool FailApproval { get; set; }
+    public bool FailPublication { get; set; }
+    public bool Authorized { get; set; } = true;
+    public bool LoseCommitResponse { get; set; }
+    public Func<Task>? BeforeSave { get; set; }
+
+    public static ExamSessionRow Row() => new(Guid.NewGuid(), Participant);
+
+    public static CreateExamSessionCommand Create(int count, ExamQuestionSelection mode = ExamQuestionSelection.SharedRandom) =>
+        new(Guid.NewGuid(), new ExamSessionSetup("Sitting", null, "Title", 2, 30, mode,
+                mode == ExamQuestionSelection.Fixed ? ["1", "2"] : [], true, false, null),
+            [.. Enumerable.Range(0, count).Select(_ => Row())]);
+
+    public static RetryExamSessionEntriesCommand Retry(ExamSessionCreationOutcome original, int index, long version = 1) =>
+        new(original.SessionId, Guid.NewGuid(), [new ExamSessionRetryRow(original.Rows[index].EntryId, version, Participant)]);
+
+    public static async Task Error(ExamSessionSubmissionError expected, Func<Task<ExamSessionCreationOutcome>> call)
+    {
+        var exception = await Assert.ThrowsAsync<ExamSessionSubmissionException>(call);
+        Assert.Equal(expected, exception.Error);
+    }
+
+    public RefTestManagementContext CreateDbContext() => _database.CreateContext(
+        new AuditSaveChangesInterceptor(new HttpContextAccessor(), new AuditLogOptions()), new SaveHook(this));
+
+    public ExamSessionCreationHandler Handler(IDataProtectionProvider? keys = null)
+    {
+        var questions = DispatchProxy.Create<IIhfRulesQuestionsService, ServiceProxy>();
+        ((ServiceProxy)(object)questions).Call = (method, args) =>
+        {
+            Draws++;
+            if (Draws == FailDraw)
+                throw new InvalidOperationException("Injected question service failure.");
+            return method switch
+            {
+                nameof(IIhfRulesQuestionsService.GetRandomQuestionIdsAsync) =>
+                    Task.FromResult(Enumerable.Range(1, (int)args[0]!).Select(i => $"draw-{Draws}-{i}").ToList()),
+                nameof(IIhfRulesQuestionsService.GetQuestionIdsByNumberAsync) =>
+                    Task.FromResult(((List<string>)args[0]!).Select(number => $"fixed-{number}").ToList()),
+                _ => throw new NotSupportedException(method)
+            };
+        };
+        var subscriptions = DispatchProxy.Create<IRefTestSubscriptionService, ServiceProxy>();
+        ((ServiceProxy)(object)subscriptions).Call = (_, _) =>
+        {
+            Published++;
+            return FailPublication ? Task.FromException(new InvalidOperationException("Publication failed.")) : Task.CompletedTask;
+        };
+
+        var jobs = new JobEnqueueService(_jobContext, new RefTestInvitationTokenProtection(_keys),
+            NullLogger<JobEnqueueService>.Instance, this);
+        var proxy = DispatchProxy.Create<IJobEnqueueService, RefTestAtomicMutationTests.JobEnqueueFailureProxy>();
+        var invitation = 0;
+        ((RefTestAtomicMutationTests.JobEnqueueFailureProxy)(object)proxy).Configure(jobs,
+            FailApproval ? nameof(IJobEnqueueService.EnqueueApprovalNotificationAsync) :
+                nameof(IJobEnqueueService.EnqueueInvitationEmailAsync),
+            _ => FailApproval || ++invitation == FailInvitation);
+
+        return new ExamSessionCreationHandler(questions, subscriptions, new ExamSessionRetryMatcher(keys ?? _keys), this,
+            (_, _) => Authorized
+                ? Task.FromResult(new ExamSessionOrganizer("Fixture", "organizer@example.invalid", RequiresApproval))
+                : throw new UnauthorizedAccessException(),
+            () => new EfExamSessionUnitOfWork(this, proxy));
+    }
+
+    public async Task AssertEmptyAsync()
+    {
+        await using var context = CreateDbContext();
+        Assert.Equal(0, Published);
+        Assert.False(await context.RefTestTitles.AnyAsync(Cancellation));
+        Assert.False(await context.ExamSessions.AnyAsync(Cancellation));
+        Assert.False(await context.ExamSessionSubmissions.AnyAsync(Cancellation));
+        Assert.False(await context.ExamSessionEntries.AnyAsync(Cancellation));
+        Assert.False(await context.RefTests.AnyAsync(Cancellation));
+        Assert.False(await context.Jobs.AnyAsync(Cancellation));
+        Assert.False(await context.AuditEvents.AnyAsync(Cancellation));
+    }
+
+    public async Task AssertSingleSubmissionAsync(int count)
+    {
+        await using var context = CreateDbContext();
+        Assert.Equal(1, await context.RefTestTitles.CountAsync(Cancellation));
+        Assert.Equal(1, await context.ExamSessions.CountAsync(Cancellation));
+        Assert.Equal(1, await context.ExamSessionSubmissions.CountAsync(Cancellation));
+        Assert.Equal(count, await context.ExamSessionEntries.CountAsync(Cancellation));
+        Assert.Equal(count, await context.RefTests.CountAsync(Cancellation));
+        Assert.Equal(count, await context.Jobs.CountAsync(Cancellation));
+    }
+
+    public void Dispose()
+    {
+        _jobContext.Dispose();
+        _database.Dispose();
+    }
+
+    public class ServiceProxy : DispatchProxy
+    {
+        public Func<string, object?[], object> Call { get; set; } = null!;
+        protected override object Invoke(MethodInfo? targetMethod, object?[]? args) => Call(targetMethod!.Name, args ?? []);
+    }
+
+    private sealed class SaveHook(ExamSessionFixture fixture) : SaveChangesInterceptor
+    {
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (fixture.BeforeSave is { } hook)
+            {
+                fixture.BeforeSave = null;
+                await hook();
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            return result;
+        }
+
+        public override ValueTask<int> SavedChangesAsync(
+            SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
+        {
+            if (fixture.LoseCommitResponse)
+                throw new InvalidOperationException("Commit response lost.");
+            return ValueTask.FromResult(result);
+        }
+    }
+}

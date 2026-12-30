@@ -11,6 +11,11 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.Types;
 /// </summary>
 public class RefTestType : ObjectType<RefTestDto>
 {
+    /// <summary>Individual and consolidated exam results require the same detail access.</summary>
+    internal static readonly string ViewDetailsPolicy = TaskAuthorizationPolicyProvider.AnyOf(
+        Permissions.RefTests.ViewDetail,
+        Permissions.RefTests.ViewDetailQuestions);
+
     protected override void Configure(IObjectTypeDescriptor<RefTestDto> descriptor)
     {
         descriptor.Name(nameof(RefTest));
@@ -26,9 +31,7 @@ public class RefTestType : ObjectType<RefTestDto>
         var viewRefTests = TaskAuthorizationPolicyProvider.AnyOf(
             Permissions.RefTests.ViewList,
             Permissions.RefTests.ViewDetail);
-        var viewDetails = TaskAuthorizationPolicyProvider.AnyOf(
-            Permissions.RefTests.ViewDetail,
-            Permissions.RefTests.ViewDetailQuestions);
+        var viewDetails = ViewDetailsPolicy;
 
         descriptor.Field(x => x.Title)
             .Description("Title of the RefTest")
@@ -47,6 +50,10 @@ public class RefTestType : ObjectType<RefTestDto>
         descriptor.Field(x => x.Email)
             .Description("Email of the user who started the RefTest")
             .Authorize(viewRefTests);
+        descriptor.Field(x => x.CanEditParticipantDetails)
+            .Description("Whether the identity can be edited on this individual RefTest.")
+            .Authorize(Permissions.RefTests.ViewDetail)
+            .Authorize(Permissions.RefTests.UpdateDetails);
         descriptor.Field(x => x.InvitationSent)
             .Description("Indication of invitation was sent")
             .Authorize(viewRefTests);

@@ -19,6 +19,10 @@ public static class RefTestUpdateHandler
         IRefTestUnitOfWork unitOfWork, CancellationToken cancellationToken)
     {
         var refTest = await LoadAsync(id, unitOfWork, cancellationToken);
+        // A staff edit must not substitute a different participant for a confirmed roster place.
+        if (refTest.ExamSessionEntryId.HasValue)
+            throw new InvalidRefTestStatusException("Participant details are fixed for an exam session.");
+
         var previousEmail = refTest.Email;
         var emailChanged = previousEmail != email;
         var invitationWasSent = refTest.InvitationSentAt.HasValue;

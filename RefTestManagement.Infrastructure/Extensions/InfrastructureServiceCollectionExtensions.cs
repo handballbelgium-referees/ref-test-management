@@ -55,6 +55,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<IRefTestSubscriptionService, RefTestSubscriptionService>();
         services.AddScoped<IIhfRulesQuestionsService, IhfRulesQuestionsService>();
         services.AddScoped<IRefTestUnitOfWork, EfRefTestUnitOfWork>();
+        services.AddExamSessionServices();
         services.AddScoped<IPrivacyNoticeAcceptanceUnitOfWork, EfPrivacyNoticeAcceptanceUnitOfWork>();
         services.AddScoped<IJobQueueStore, EfJobQueueStore>();
         services.AddScoped<IPersonalDataExportRequestCleanup, EfPersonalDataExportRequestCleanup>();
@@ -71,6 +72,14 @@ public static class InfrastructureServiceCollectionExtensions
         // TryAdd: a multi-replica host registers its distributed lock first.
         services.TryAddSingleton<IRefTestSessionService, RefTestSessionService>();
 
+        return services;
+    }
+
+    internal static IServiceCollection AddExamSessionServices(this IServiceCollection services)
+    {
+        services.AddSingleton<IExamSessionRetryMatcher, ExamSessionRetryMatcher>();
+        // A single GraphQL request can contain multiple submissions. Each needs its own context.
+        services.AddTransient<IExamSessionUnitOfWork, EfExamSessionUnitOfWork>();
         return services;
     }
 

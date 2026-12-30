@@ -1,4 +1,3 @@
-using Handball.Belgium.RefTestManagement.Api.Extensions;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
@@ -52,11 +51,7 @@ public static partial class RefTestCreationMutations
                 .Build());
 
         var logger = loggerFactory.CreateLogger(nameof(RefTestCreationMutations));
-        var currentUser = httpContextAccessor.HttpContext?.User;
-        var callerPermissions = currentUser?.GetPermissions() ?? [];
-        var requiresApproval = !callerPermissions.Contains(Permissions.RefTests.Approve) && !callerPermissions.Contains(Permissions.RefTests.All) && !callerPermissions.Contains(Permissions.Superadmin);
-        var creatorName = currentUser.GetDisplayName();
-        var creatorEmail = currentUser.GetEmail();
+        var creator = RefTestCreationPolicy.Resolve(httpContextAccessor.HttpContext?.User);
         var correlationId = MutationErrorHandling.GetCorrelationId(httpContextAccessor);
 
         var result = new CreateRefTestsResult { TotalRequested = input.Users.Count };
@@ -77,9 +72,9 @@ public static partial class RefTestCreationMutations
                 input.SendAutomatedInvitations,
                 input.SendAutomatedResults,
                 input.ScheduledAt,
-                requiresApproval,
-                creatorName,
-                creatorEmail),
+                creator.RequiresApproval,
+                creator.Name,
+                creator.Email),
             new EfRefTestUnitOfWork(context, jobEnqueueService),
             cancellationToken);
 

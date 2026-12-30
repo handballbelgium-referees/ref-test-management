@@ -1,0 +1,321 @@
+import { signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { provideRouter, Router } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { ApolloLink } from '@apollo/client';
+import { provideTranslateService, TranslateService } from '@ngx-translate/core';
+import { provideApollo } from 'apollo-angular';
+import { firstValueFrom, NEVER, of } from 'rxjs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CreateExamSessionInput, RetryExamSessionEntriesInput } from '../../../graphql/generated';
+import { createAppApolloCache } from '../app.config';
+import { routes } from '../app.routes';
+import { Permissions } from '../auth/models/permissions';
+import { Auth } from '../auth/services/auth';
+import { PermissionsService } from '../auth/services/permissions';
+
+const ref = Permissions.RefTests;
+const morning = '10000000-0000-0000-0000-000000000001';
+const evening = '20000000-0000-0000-0000-000000000002';
+const entry = '30000000-0000-0000-0000-000000000003';
+const session = {
+  __typename: 'ExamSession',
+  id: morning,
+  name: 'Morning',
+  title: 'Winter',
+  createdAtUtc: '2026-01-03T08:30:00Z',
+  rosterLockedAtUtc: null,
+  version: 1,
+  settings: {
+    numberOfQuestions: 30,
+    maxTimeInMinutes: 60,
+    selection: 'SHARED_RANDOM',
+    sendAutomatedInvitations: true,
+    sendAutomatedResults: false,
+    scheduledAt: null,
+  },
+};
+const row = {
+  __typename: 'ExamSessionRosterEntry',
+  id: '40000000-0000-0000-0000-000000000004',
+  position: 1,
+  submittedAtUtc: session.createdAtUtc,
+  excluded: false,
+  version: null,
+  status: 'PENDING',
+  failure: null,
+  retryExpiresAtUtc: null,
+  retryBlockedUntilUtc: null,
+  refTestId: 'ref-original',
+  name: 'First Row',
+  email: 'first@example.invalid',
+};
+const summary = {
+  confirmedCount: 2, rosterCount: 2, excludedCount: 0, removedCount: 0, uncreatedCount: 1,
+  pendingApproval: 0, rejected: 0, pending: 1, inProgress: 0, completed: 0, expired: 0,
+};
+const lastPage = { hasNextPage: false, endCursor: null };
+const failedEmail = 'second@example.invalid';
+
+type Transport = (operation: ApolloLink.Operation) => Record<string, unknown>;
+
+/** Use real guards, routed screens, signal forms and generated Apollo operations. Only the
+ * identity and transport are local substitutes. Each invocation gets a fresh client and cache. */
+async function open(url: string, respond: Transport, extra: string[] = []) {
+  const permissions = signal<string[]>([
+    ref.ViewList, ref.ViewExamSession, ref.ViewExamSessions, ref.Create, ref.CreateExamSession,
+    ref.AddExamSessionEntries, ref.RetryExamSessionEntries, ref.Approve, ...extra,
+  ]);
+  const cache = createAppApolloCache();
+  const link = new ApolloLink((op) =>
+    op.operationName === 'ExamSessionsInvalidated' ? NEVER : of({ data: respond(op) }),
+  );
+  TestBed.configureTestingModule({
+    providers: [
+      provideRouter(routes),
+      provideTranslateService({ fallbackLang: 'en' }),
+      provideApollo(() => ({ link, cache }), { useMutationLoading: true }),
+      {
+        provide: Auth,
+        useValue: {
+          authenticationState$: of({ status: 'authenticated' }),
+          authenticationState: signal({ status: 'authenticated' }),
+          isAuthenticated: signal(true),
+          user: signal({ sub: 'staff' }),
+        },
+      },
+      {
+        provide: PermissionsService,
+        useValue: { permissions, hasPermission: (key: string) => permissions().includes(key) },
+      },
+    ],
+  });
+  const translate = TestBed.inject(TranslateService);
+  translate.setTranslation('en', {
+    examDetail: {
+      receipt: 'Saved {{accepted}}, failed {{failed}}',
+      row: 'Row {{number}}',
+      mean: 'Mean {{mean}} of {{count}}',
+    },
+  });
+  await firstValueFrom(translate.use('en'));
+  const harness = await RouterTestingHarness.create(url);
+  const settle = () => harness.fixture.whenStable();
+  await settle();
+  const root = harness.fixture.nativeElement as HTMLElement;
+  const button = (key: string) =>
+    [...root.querySelectorAll('button')].find((item) => item.textContent.trim() === key);
+  async function click(key: string) {
+    const target = button(key);
+    expect(target?.disabled, key).toBe(false);
+    target!.click();
+    await settle();
+  }
+  function type(input: HTMLInputElement, value: string) {
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+  }
+  return { root, cache, button, click, type, settle, permissions, router: TestBed.inject(Router) };
+}
+
+async function review(browser: Awaited<ReturnType<typeof open>>) {
+  const { root, type, click } = browser;
+  await click('ref_tests.create.form.users.add_participant');
+  type(root.querySelector('#session-name')!, session.name);
+  type(root.querySelector('#session-title')!, session.title);
+  for (const [index, first] of ['First', 'Second'].entries()) {
+    type(root.querySelector('#firstName-' + index)!, first);
+    type(root.querySelector('#lastName-' + index)!, 'Row');
+    type(root.querySelector('#email-' + index)!, index ? failedEmail : row.email);
+  }
+  root.querySelector<HTMLInputElement>('#sendInvitations')!.click();
+  await browser.settle();
+  await click('examReview.heading');
+  expect(root.querySelector('app-exam-session-review')).not.toBeNull();
+}
+
+describe('Exam session workflow', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('cancels the reviewed submission without sending any operations or retaining a draft', async () => {
+    const operations: string[] = [];
+    const browser = await open('/exam-sessions/create', (op) => {
+      operations.push(op.operationName ?? '');
+      return {};
+    });
+    await review(browser);
+    await browser.click('common.cancel');
+    expect(browser.router.url).toBe('/');
+    expect(operations).toEqual([]);
+    expect(JSON.stringify(browser.cache.extract()).includes(failedEmail)).toBe(false);
+  });
+
+  it('reopens a partial submission after first start and retries only the original failed row', async () => {
+    vi.setSystemTime(new Date(session.createdAtUtc));
+    let locked = false;
+    const creates: CreateExamSessionInput[] = [];
+    const retries: RetryExamSessionEntriesInput[] = [];
+    const respond: Transport = ({ operationName, variables }) => {
+      if (operationName === 'CreateExamSession') {
+        const input = variables['input'] as CreateExamSessionInput;
+        creates.push(input);
+        return { createExamSession: { examSessionReceipt: {
+          __typename: 'ExamSessionReceipt',
+          sessionId: morning, version: 1, accepted: 1, failed: 1, replayed: false,
+          rows: input.rows.map((r, i) => ({
+            rowKey: r.rowKey, entryId: i ? entry : row.id, failure: i ? 'INVITATION' : null,
+          })),
+        } } };
+      }
+      if (operationName === 'RetryExamSessionEntries') {
+        retries.push(variables['input'] as RetryExamSessionEntriesInput);
+        return { retryExamSessionEntries: { examSessionReceipt: {
+          __typename: 'ExamSessionReceipt',
+          sessionId: morning, version: 3, accepted: 1, failed: 0, replayed: false,
+          rows: [{ rowKey: creates[0].rows[1].rowKey, entryId: entry, failure: null }],
+        } } };
+      }
+      if (operationName !== 'GetExamSession' || variables['id'] !== morning) {
+        throw new Error('Unexpected request in the recovery workflow.');
+      }
+      const recovered = retries.length === 1;
+      const second = { ...row, id: entry, position: 2 };
+      return { examSession: {
+        ...session,
+        version: recovered ? 3 : locked ? 2 : 1,
+        rosterLockedAtUtc: locked ? '2026-01-03T09:00:00Z' : null,
+        roster: {
+          __typename: 'ExamSessionRosterConnection', totalCount: 2, pageInfo: lastPage,
+          summary: { ...summary, inProgress: locked ? 1 : 0, uncreatedCount: recovered ? 0 : 1,
+            pending: locked && !recovered ? 0 : 1 },
+          nodes: [
+            { ...row, status: locked ? 'IN_PROGRESS' : 'PENDING' },
+            recovered
+              ? { ...second, name: 'Second Row', email: failedEmail, refTestId: 'ref-recovered' }
+              : { ...second, status: null, failure: 'INVITATION', version: 1,
+                  retryExpiresAtUtc: '2026-01-10T08:30:00Z', refTestId: null, name: null, email: null },
+          ],
+        },
+      } };
+    };
+
+    const creator = await open('/exam-sessions/create', respond);
+    await review(creator);
+    expect(creates.length).toBe(0);
+    await creator.click('examReview.confirm');
+    expect(creates.length).toBe(1);
+    expect(creates[0].sendAutomatedInvitations).toBe(true);
+    expect(creator.router.url).toBe('/exam-sessions/' + morning);
+    expect(creator.root.textContent).toContain('Saved 1, failed 1');
+    expect(creator.root.textContent).toContain('Row 2');
+    expect(creator.button('examDetail.add')).toBeDefined();
+    for (const store of [creator.cache.extract(), localStorage, sessionStorage]) {
+      expect(JSON.stringify(store).includes(failedEmail)).toBe(false);
+    }
+
+    // Drop the application injector, route state, in-memory receipt and GraphQL client.
+    TestBed.resetTestingModule();
+    locked = true;
+    vi.setSystemTime(new Date('2026-01-04T08:30:00Z'));
+    const reopened = await open('/exam-sessions/' + morning, respond);
+    const { click, root, type } = reopened;
+    expect(root.textContent).not.toContain('Saved 1');
+    expect(root.textContent?.includes(failedEmail)).toBe(false);
+    expect(root.textContent).toContain('examDetail.INVITATION');
+    expect(root.textContent).toContain('examDetail.deadline');
+    expect(reopened.button('examDetail.add')).toBeUndefined();
+    await click('examDetail.retry');
+    const inputs = root.querySelectorAll<HTMLInputElement>('fieldset input');
+    expect(inputs).toHaveLength(3);
+    expect([...inputs].every((field) => field.value === '')).toBe(true);
+    ['Second', 'Row', failedEmail].forEach((value, i) => type(inputs[i], value));
+    await reopened.settle();
+    await click('examDetail.review');
+    expect(retries.length).toBe(0);
+    await click('examDetail.confirm');
+    expect(retries.length).toBe(1);
+    expect(retries[0].sessionId).toBe(morning);
+    expect(retries[0].requestId).not.toBe(creates[0].requestId);
+    expect(retries[0].rows.length).toBe(1);
+    expect(retries[0].rows[0].entryId).toBe(entry);
+    expect(retries[0].rows[0].expectedVersion).toBe(1);
+    expect(retries[0].rows[0].email === failedEmail).toBe(true);
+    expect(root.textContent).toContain('Saved 1, failed 0');
+    expect(root.textContent).toContain('ref_tests.list.status.IN_PROGRESS');
+    expect(root.textContent).toContain('ref_tests.list.status.PENDING');
+    expect(reopened.button('examDetail.retry')).toBeUndefined();
+    expect(creates.length).toBe(1);
+  });
+
+  it('keeps same-title rosters separate and removes the entire result projection on revocation', async () => {
+    const later = {
+      ...session, id: evening, name: 'Evening', createdAtUtc: '2026-01-03T18:00:00Z',
+      settings: { ...session.settings, numberOfQuestions: 20, maxTimeInMinutes: 45 },
+    };
+    const queries: string[] = [];
+    const cursors: unknown[] = [];
+    const cursor = 'server-issued+/=';
+    const browser = await open('/exam-sessions', ({ operationName, variables }) => {
+      if (operationName === 'GetExamSessions') {
+        return { examSessions: { nodes: [session, later], totalCount: 2, pageInfo: lastPage } };
+      }
+      queries.push(operationName ?? '');
+      cursors.push(variables['after']);
+      const showResults = operationName === 'GetExamSessionResults';
+      const firstSession = variables['id'] === morning;
+      const firstPage = firstSession && variables['after'] == null;
+      const count = firstSession ? 21 : 1;
+      const nodes = Array.from({ length: firstPage ? 20 : 1 }, (_, index) => {
+        const position = firstPage ? index + 1 : count;
+        const key = (firstSession ? 'morning-' : 'evening-') + position;
+        return {
+          ...row, position, id: 'entry-' + key, refTestId: 'attempt-' + key,
+          submittedAtUtc: firstSession ? session.createdAtUtc : later.createdAtUtc,
+          name: firstSession ? 'Early ' + position : 'Late', status: 'COMPLETED',
+          ...(showResults && { percentage: 75, questionScore: 15, answerScore: 30, answerTotal: 40 }),
+        };
+      });
+      return { examSession: {
+        ...(firstSession ? session : later),
+        roster: {
+          __typename: 'ExamSessionRosterConnection', totalCount: count, nodes,
+          pageInfo: firstPage ? { hasNextPage: true, endCursor: cursor } : lastPage,
+          summary: { ...summary, pending: 0, uncreatedCount: 0, completed: count,
+            rosterCount: count, confirmedCount: count,
+            ...(showResults && { gradedCount: count, meanPercentage: 75, withdrawnCount: 0, anonymizedCount: 0 }) },
+        },
+      } };
+    }, [ref.ViewDetail]);
+    const { root, settle, permissions, click, router } = browser;
+    async function follow(path: string) {
+      root.querySelector<HTMLAnchorElement>(`a[href="${path}"]`)!.click();
+      await settle();
+      expect(router.url).toBe(path);
+    }
+
+    await follow('/exam-sessions/' + morning);
+    expect(root.textContent).toContain('Mean 75% of 21');
+    expect(root.textContent).not.toContain('Early 21');
+    await click('common.next');
+    expect(cursors).toEqual([null, cursor]);
+    expect(root.textContent).toContain('Early 21');
+    expect(root.textContent).toContain('Mean 75% of 21');
+    expect(root.querySelector('a[href^="/ref-tests/"]')).not.toBeNull();
+    permissions.update((p) => p.filter((grant) => grant !== ref.ViewDetail));
+    await settle();
+    expect(root.textContent).not.toContain('75%');
+    expect(root.querySelector('a[href^="/ref-tests/"]')).toBeNull();
+    expect(queries.at(-1)).toBe('GetExamSession');
+    await follow('/exam-sessions');
+    await follow('/exam-sessions/' + evening);
+    expect(root.textContent).toContain('Late');
+    expect(root.textContent).not.toContain('Early');
+    expect(root.querySelector('details')?.textContent).toContain('45');
+    expect(queries).toEqual(['GetExamSessionResults', 'GetExamSessionResults', 'GetExamSession', 'GetExamSession']);
+    permissions.set([]);
+    await settle();
+    expect(root.textContent).toContain('examDetail.denied');
+    expect(root.textContent).not.toContain('Late');
+    expect(JSON.stringify(browser.cache.extract())).not.toMatch(/percentage|gradedCount|meanPercentage/i);
+  });
+});

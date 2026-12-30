@@ -1,4 +1,5 @@
 ﻿using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -10,6 +11,13 @@ public class RefTestConfiguration : IEntityTypeConfiguration<RefTest>
     public void Configure(EntityTypeBuilder<RefTest> builder)
     {
         builder.HasKey(x => x.Id);
+
+        builder.HasOne<ExamSessionEntry>()
+            .WithMany()
+            .HasForeignKey(x => x.ExamSessionEntryId)
+            .OnDelete(DeleteBehavior.Restrict);
+        // SQL Server's nullable unique index convention adds IS NOT NULL for standalone tests.
+        builder.HasIndex(x => x.ExamSessionEntryId).IsUnique();
 
         // Optimistic concurrency. EF adds Version to the WHERE clause of every UPDATE and DELETE,
         // so a save built from a stale read affects zero rows and raises

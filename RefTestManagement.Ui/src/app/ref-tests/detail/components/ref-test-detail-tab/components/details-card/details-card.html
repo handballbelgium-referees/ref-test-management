@@ -18,9 +18,8 @@
       {{ 'ref_tests.detail.participant_info' | translate }}
     </h2>
     <div class="flex items-center gap-2">
-      @if (!isAnonymized() && status() !== 'IN_PROGRESS' && status() !== 'COMPLETED') {
+      @if (canEdit()) {
         <button
-          *hasPermission="Permissions.RefTests.UpdateDetails"
           type="button"
           (click)="edit.emit()"
           class="text-primary-600 hover:text-primary-700 transition-colors p-1"

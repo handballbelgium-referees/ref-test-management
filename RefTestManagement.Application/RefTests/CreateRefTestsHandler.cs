@@ -63,146 +63,19 @@ public sealed class CreateRefTestsHandler(
         IRefTestUnitOfWork unitOfWork,
         CancellationToken cancellationToken)
     {
-        var failures = new List<CreateRefTestsFailure>();
-        var sharedQuestionIds = await ResolveSharedQuestionIdsAsync(command, cancellationToken);
-        var refTests = await BuildRefTestsAsync(command, sharedQuestionIds, failures, cancellationToken);
-
-        if (refTests.Count == 0)
-            return new CreateRefTestsOutcome([], failures);
-
-        if (command.RequiresApproval)
-        {
-            var discard = unitOfWork.BeginJobStaging();
-            try
-            {
-                await unitOfWork.StageApprovalNotificationAsync(ApprovalPayload(command, refTests), cancellationToken);
-            }
-            catch (Exception ex) when (IsFailure(ex, cancellationToken))
-            {
-                discard();
-                failures.AddRange(refTests.Select(refTest =>
-                    new CreateRefTestsFailure(Participant(refTest), CreateRefTestsFailureStage.ApprovalNotification, ex)));
-                return new CreateRefTestsOutcome([], failures);
-            }
-        }
-        else if (command.SendAutomatedInvitations)
-        {
-            await StageInvitationsAsync(refTests, unitOfWork, failures, cancellationToken);
-            if (refTests.Count == 0)
-                return new CreateRefTestsOutcome([], failures);
-        }
+        var builder = new RefTestBatchBuilder(questionsService, timeProvider);
+        var shared = await builder.ResolveSharedQuestionIdsAsync(command, cancellationToken);
+        var batch = await builder.PrepareAsync(command, shared, unitOfWork, cancellationToken);
+        var outcome = new CreateRefTestsOutcome(
+            [.. batch.Created.Select(row => row.Attempt)],
+            [.. batch.Failures.Select(row => row.Failure)]);
+        if (outcome.Created.Count == 0)
+            return outcome;
 
         // Payloads were built before the save: RefTest ids are domain-generated, not database-generated.
-        unitOfWork.AddRefTests(refTests);
+        unitOfWork.AddRefTests(outcome.Created);
         await unitOfWork.SaveChangesAsync(cancellationToken);
-
-        foreach (var refTest in refTests)
-            await subscriptionService.PublishRefTestCreatedAsync(
-                refTest.Id, refTest.FullName, refTest.Email,
-                command.TitleId, command.TitleValue,
-                refTest.InvitationSentAt.HasValue, refTest.ResultsSentAt.HasValue,
-                refTest.SendInvitationsAutomatically, refTest.SendResultsAutomatically,
-                refTest.Status, refTest.NumberOfQuestions, refTest.MaxTimeInMinutes,
-                refTest.FirstName, refTest.LastName, refTest.CreatedAt, refTest.ScheduledAt,
-                cancellationToken);
-
-        return new CreateRefTestsOutcome(refTests, failures);
+        await batch.PublishAsync(subscriptionService, command.TitleValue, cancellationToken);
+        return outcome;
     }
-
-    /// <summary>
-    /// Question IDs shared by every RefTest. Specific question numbers take precedence over
-    /// <see cref="CreateRefTestsCommand.RandomQuestionsForEachUser"/>.
-    /// </summary>
-    private async Task<List<string>> ResolveSharedQuestionIdsAsync(
-        CreateRefTestsCommand command,
-        CancellationToken cancellationToken)
-    {
-        if (command.SpecificQuestionNumbers is not null)
-            return await questionsService.GetQuestionIdsByNumberAsync(
-                [.. command.SpecificQuestionNumbers], cancellationToken);
-
-        if (!command.RandomQuestionsForEachUser)
-            return await questionsService.GetRandomQuestionIdsAsync(command.NumberOfQuestions, cancellationToken);
-
-        return [];
-    }
-
-    private async Task<List<RefTest>> BuildRefTestsAsync(
-        CreateRefTestsCommand command,
-        List<string> sharedQuestionIds,
-        List<CreateRefTestsFailure> failures,
-        CancellationToken cancellationToken)
-    {
-        var now = timeProvider.GetUtcNow().UtcDateTime;
-        var created = new List<RefTest>();
-
-        foreach (var participant in command.Participants)
-        {
-            try
-            {
-                var questionIds = command.RandomQuestionsForEachUser
-                    ? await questionsService.GetRandomQuestionIdsAsync(command.NumberOfQuestions, cancellationToken)
-                    : sharedQuestionIds;
-
-                created.Add(RefTest.Create(
-                    command.TitleId,
-                    participant.FirstName, participant.LastName, participant.Email,
-                    command.NumberOfQuestions, command.MaxTimeInMinutes,
-                    questionIds,
-                    command.SendAutomatedInvitations, command.SendAutomatedResults,
-                    requiresApproval: command.RequiresApproval,
-                    scheduledAt: command.ScheduledAt,
-                    creatorName: command.CreatorName,
-                    creatorEmail: command.CreatorEmail,
-                    now: now));
-            }
-            catch (Exception ex) when (IsFailure(ex, cancellationToken))
-            {
-                failures.Add(new CreateRefTestsFailure(participant, CreateRefTestsFailureStage.Build, ex));
-            }
-        }
-
-        return created;
-    }
-
-    /// <summary>
-    /// Stages one invitation per RefTest. A RefTest whose invitation cannot be staged is dropped,
-    /// together with any job it partly staged, so it is not saved without its invitation.
-    /// </summary>
-    private static async Task StageInvitationsAsync(
-        List<RefTest> refTests,
-        IRefTestUnitOfWork unitOfWork,
-        List<CreateRefTestsFailure> failures,
-        CancellationToken cancellationToken)
-    {
-        foreach (var refTest in refTests.ToList())
-        {
-            var discard = unitOfWork.BeginJobStaging();
-            try
-            {
-                await unitOfWork.StageInvitationEmailAsync(refTest, refTest.ScheduledAt, cancellationToken);
-            }
-            catch (Exception ex) when (IsFailure(ex, cancellationToken))
-            {
-                discard();
-                refTests.Remove(refTest);
-                failures.Add(new CreateRefTestsFailure(
-                    Participant(refTest), CreateRefTestsFailureStage.Invitation, ex, refTest.Id));
-            }
-        }
-    }
-
-    private static ApprovalNotificationEmailPayload ApprovalPayload(
-        CreateRefTestsCommand command,
-        List<RefTest> refTests) =>
-        new(command.CreatorName, command.CreatorEmail, command.TitleValue,
-            [.. refTests.Select(rt => new ApprovalNotificationRefTestItem(
-                rt.Id, rt.FirstName, rt.LastName, rt.Email, rt.ScheduledAt))]);
-
-    private static RefTestParticipant Participant(RefTest refTest) =>
-        new(refTest.FirstName, refTest.LastName, refTest.Email);
-
-    /// <summary>A per-participant failure, as opposed to the caller cancelling the whole request.</summary>
-    private static bool IsFailure(Exception ex, CancellationToken cancellationToken) =>
-        ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested;
 }

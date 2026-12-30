@@ -20,6 +20,8 @@ public static class RefTestExtensions
             LastName = refTest.LastName,
             FullName = $"{refTest.FirstName} {refTest.LastName}",
             Email = refTest.Email,
+            CanEditParticipantDetails = refTest.ExamSessionEntryId == null && !refTest.IsAnonymized
+                && refTest.Status is not (RefTestStatus.InProgress or RefTestStatus.Completed),
             Token = refTest.IssuedToken,
             SendInvitationsAutomatically = refTest.SendInvitationsAutomatically,
             InvitationSent = refTest.InvitationSentAt.HasValue,

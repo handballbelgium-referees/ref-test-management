@@ -56,6 +56,7 @@ public sealed class PrivacyWithdrawalCleanupService(
 
         var expiredChallenges = await ClearExpiredChallengesAsync(context, now, cancellationToken);
         var completedTargets = await ClearCompletedBatchTargetsAsync(context, cancellationToken);
+        await ClearExpiredExamSessionMatchesAsync(context, now, cancellationToken);
 
         if (recoveredBatches > 0)
             logger.LogInformation(
@@ -65,6 +66,36 @@ public sealed class PrivacyWithdrawalCleanupService(
             logger.LogInformation("Cleared {Count} expired privacy-withdrawal challenges", expiredChallenges);
         if (completedTargets > 0)
             logger.LogInformation("Cleared {Count} completed privacy-withdrawal targets", completedTargets);
+    }
+
+    internal static async Task<int> ClearExpiredExamSessionMatchesAsync(
+        RefTestManagementContext context,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        for (var pass = 0; ; pass++)
+        {
+            var due = await ExamSessionRetryCleanupQueries.DueForCleanup(context.ExamSessionEntries, now)
+                .Take(BatchSize)
+                .ToListAsync(cancellationToken);
+            if (due.Count == 0)
+                return 0;
+
+            foreach (var entry in due)
+                entry.ClearExpiredMatch(now);
+
+            try
+            {
+                await context.SaveChangesWithRetryAsync(cancellationToken);
+                return due.Count;
+            }
+            catch (DbUpdateException) when (pass == 0 && !cancellationToken.IsCancellationRequested)
+            {
+                // A concurrent retry, withdrawal or sweep may win the row or audit version.
+                // This is the last step in the worker scope. Re-select one fresh bounded page.
+                context.ChangeTracker.Clear();
+            }
+        }
     }
 
     internal static async Task<int> ClearExpiredChallengesAsync(

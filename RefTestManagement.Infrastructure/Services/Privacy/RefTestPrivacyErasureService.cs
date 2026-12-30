@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.AuditLog;
+using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
@@ -35,30 +36,11 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
         DomainEvents.RefTestCompletedEvent.EventType
     ];
 
-    public async Task EraseAndDeleteAsync(
+    public Task EraseAndDeleteAsync(
         RefTest refTest,
         ErasureInitiator initiator,
-        CancellationToken cancellationToken = default)
-    {
-        var strategy = context.Database.CreateExecutionStrategy();
-
-        // One transaction for both halves. Run separately they commit independently, and a delete
-        // that fails after the erasure committed leaves behind an anonymized row nobody can
-        // identify or retry meaningfully.
-        await strategy.ExecuteAsync(cancellationToken, async ct =>
-        {
-            await using var transaction = await context.Database.BeginTransactionAsync(ct);
-
-            // See EraseAsync for why every attempt starts from a freshly loaded entity.
-            await context.Entry(refTest).ReloadAsync(ct);
-
-            await EraseCoreAsync(refTest, initiator, ct);
-
-            await DeleteCoreAsync(refTest, ct);
-
-            await transaction.CommitAsync(ct);
-        });
-    }
+        CancellationToken cancellationToken = default) =>
+        EraseInTransactionAsync(refTest.Id, initiator, cancellationToken, refTest, deleting: true);
 
     /// <summary>
     /// Removes the RefTest row and cancels any job still referencing it. Assumes an ambient
@@ -79,55 +61,69 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
         await context.SaveChangesAsync(ct);
     }
 
-    public async Task EraseAsync(
+    public Task EraseAsync(
         RefTest refTest,
         ErasureInitiator initiator,
-        CancellationToken cancellationToken = default)
-    {
-        var strategy = context.Database.CreateExecutionStrategy();
+        CancellationToken cancellationToken = default) =>
+        EraseInTransactionAsync(refTest.Id, initiator, cancellationToken, refTest);
 
-        // The retrying execution strategy must own the transaction as a single retriable unit.
-        // Each attempt reloads refTest fresh from the database first: a previous attempt may
-        // already have cleared its rejection reason in memory even though the transaction rolled
-        // back, so the retry must compare against the persisted state before doing the repair.
-        await strategy.ExecuteAsync(cancellationToken, async ct =>
-        {
-            await using var transaction = await context.Database.BeginTransactionAsync(ct);
-
-            await context.Entry(refTest).ReloadAsync(ct);
-
-            await EraseCoreAsync(refTest, initiator, ct);
-
-            await transaction.CommitAsync(ct);
-        });
-    }
-
-    public async Task<bool> EraseIfDueForRetentionAsync(
+    public Task<bool> EraseIfDueForRetentionAsync(
         Guid refTestId,
         DateTime cutoff,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        EraseInTransactionAsync(refTestId, ErasureInitiator.Operator, cancellationToken, cutoff: cutoff);
+
+    private Task<bool> EraseInTransactionAsync(
+        Guid id, ErasureInitiator initiator, CancellationToken cancellationToken,
+        RefTest? supplied = null, bool deleting = false, DateTime? cutoff = null)
     {
         var strategy = context.Database.CreateExecutionStrategy();
-
-        return await strategy.ExecuteAsync(cancellationToken, async ct =>
+        return strategy.ExecuteAsync(cancellationToken, async ct =>
         {
-            await using var transaction = await context.Database.BeginTransactionAsync(ct);
-            var refTest = await context.RefTests
-                .SingleOrDefaultAsync(candidate => candidate.Id == refTestId, ct);
-            if (refTest is null)
-                return false;
+            try
+            {
+                // Erasure and optional deletion commit together. A failed delete must never
+                // leave an anonymized test whose original participant cannot be identified.
+                await using var transaction = await context.Database.BeginTransactionAsync(ct);
+                var refTest = supplied ?? await context.RefTests.SingleOrDefaultAsync(t => t.Id == id, ct);
+                if (refTest is null)
+                    return false;
 
-            // The caller's candidate list may be stale, and this context may already track an
-            // older version. Refresh within the transaction before deciding whether erasure is
-            // still lawful; the concurrency token protects the subsequent write from a racing edit.
-            await context.Entry(refTest).ReloadAsync(ct);
-            if (context.Entry(refTest).State == EntityState.Detached
-                || !PrivacyRetentionQueries.IsDueForErasure(cutoff).Compile()(refTest))
-                return false;
+                // Both retention candidates and tracked entities may be stale. In particular a
+                // retry must compare against the original rejection reason after a rollback.
+                await context.Entry(refTest).ReloadAsync(ct);
+                if (context.Entry(refTest).State == EntityState.Detached)
+                {
+                    // A worker must never publish an unmodified caller snapshot as anonymized
+                    // when another writer has deleted the test since it was loaded.
+                    if (supplied != null)
+                        throw new RefTestNotFoundException(id);
+                    return false;
+                }
+                if (cutoff.HasValue && !PrivacyRetentionQueries.IsDueForErasure(cutoff.Value).Compile()(refTest))
+                    return false;
 
-            await EraseCoreAsync(refTest, ErasureInitiator.Operator, ct);
-            await transaction.CommitAsync(ct);
-            return true;
+                await EraseCoreAsync(refTest, initiator, ct, deleting);
+                if (deleting)
+                    await DeleteCoreAsync(refTest, ct);
+
+                await transaction.CommitAsync(ct);
+                return true;
+            }
+            catch
+            {
+                // A rollback does not undo tracked changes or pending events. Bulk deletion
+                // reuses this scope for the next ID, and the execution strategy can retry this ID.
+                // Keep the worker's independently saved withdrawal target tracked so it can
+                // record completion if the execution strategy retries this operation.
+                supplied?.ClearDomainEvents();
+                foreach (var entry in context.ChangeTracker.Entries().Where(e =>
+                    e.Entity is RefTest test && test.Id == id ||
+                    e.Entity is ExamSessionEntry or Job or AuditEvent or PersonalDataExportRequest
+                        or PrivacyWithdrawalChallenge).ToArray())
+                    entry.State = EntityState.Detached;
+                throw;
+            }
         });
     }
 
@@ -136,7 +132,8 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
     /// Also repairs legacy rejection copies when the RefTest is already anonymized. Assumes an
     /// ambient transaction owned by the caller.
     /// </summary>
-    private async Task EraseCoreAsync(RefTest refTest, ErasureInitiator initiator, CancellationToken ct)
+    private async Task EraseCoreAsync(
+        RefTest refTest, ErasureInitiator initiator, CancellationToken ct, bool deleting = false)
     {
         var wasAlreadyAnonymized = refTest.IsAnonymized;
         var erasedParticipantEmail = refTest.Email;
@@ -163,7 +160,21 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
             job.Cancel("RefTest personal data was erased", timeProvider?.GetUtcNow().UtcDateTime);
 
         // Redact personal data in place, keep the record and its audit trail for accountability.
-        refTest.Anonymize(timeProvider?.GetUtcNow().UtcDateTime);
+        var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        if (refTest.ExamSessionEntryId is { } entryId && (deleting || !wasAlreadyAnonymized))
+        {
+            // A retried transaction must not reuse the previous attempt's uncommitted disposition.
+            var tracked = context.ExamSessionEntries.Local.FirstOrDefault(e => e.Id == entryId);
+            if (tracked != null)
+                context.Entry(tracked).State = EntityState.Detached;
+            var entry = await context.ExamSessionEntries.SingleAsync(e => e.Id == entryId, ct);
+            var reason = initiator == ErasureInitiator.Participant
+                ? ExamEntryDisposition.Withdrawn
+                : deleting ? ExamEntryDisposition.Removed : ExamEntryDisposition.Anonymized;
+            entry.Exclude(reason, now);
+        }
+
+        refTest.Anonymize(now);
         await context.SaveChangesAsync(ct);
 
         // An already-anonymized row no longer has the participant's real address with which to

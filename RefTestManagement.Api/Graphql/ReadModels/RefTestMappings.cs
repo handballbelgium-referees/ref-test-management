@@ -20,6 +20,8 @@ public static class RefTestMappings
             LastName = refTest.LastName,
             FullName = $"{refTest.FirstName} {refTest.LastName}",
             Email = refTest.Email,
+            CanEditParticipantDetails = refTest.ExamSessionEntryId == null && !refTest.IsAnonymized
+                && refTest.Status != RefTestStatus.InProgress && refTest.Status != RefTestStatus.Completed,
             Token = null,
             SendInvitationsAutomatically = refTest.SendInvitationsAutomatically,
             InvitationSent = refTest.InvitationSentAt.HasValue,

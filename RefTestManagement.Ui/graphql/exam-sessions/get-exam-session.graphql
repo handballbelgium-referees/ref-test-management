@@ -1,0 +1,81 @@
+fragment SessionHeader on ExamSession {
+  id
+  name
+  title
+  createdAtUtc
+  rosterLockedAtUtc
+  version
+  settings {
+    numberOfQuestions
+    maxTimeInMinutes
+    selection
+    scheduledAt
+    sendAutomatedInvitations
+    sendAutomatedResults
+  }
+}
+
+fragment SessionPage on ExamSessionRosterConnection {
+  totalCount
+  pageInfo {
+    hasNextPage
+    endCursor
+  }
+  summary {
+    confirmedCount
+    rosterCount
+    removedCount
+    excludedCount
+    uncreatedCount
+    pendingApproval
+    rejected
+    pending
+    inProgress
+    completed
+    expired
+  }
+  nodes {
+    id
+    position
+    submittedAtUtc
+    version
+    excluded
+    status
+    failure
+    retryExpiresAtUtc
+    retryBlockedUntilUtc
+    refTestId
+    name
+    email
+  }
+}
+
+query GetExamSession($id: UUID!, $after: String) {
+  examSession(id: $id) {
+    ...SessionHeader
+    roster(first: 20, after: $after) {
+      ...SessionPage
+    }
+  }
+}
+
+query GetExamSessionResults($id: UUID!, $after: String) {
+  examSession(id: $id) {
+    ...SessionHeader
+    roster(first: 20, after: $after) {
+      ...SessionPage
+      summary {
+        gradedCount
+        meanPercentage
+        withdrawnCount
+        anonymizedCount
+      }
+      nodes {
+        percentage
+        questionScore
+        answerScore
+        answerTotal
+      }
+    }
+  }
+}
