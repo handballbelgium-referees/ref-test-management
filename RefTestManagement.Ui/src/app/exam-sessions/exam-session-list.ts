@@ -5,11 +5,12 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { ExamSessionAccess } from '../auth/models/permissions';
 import { PermissionsService } from '../auth/services/permissions';
 import { Banner } from '../shared/components/banner/banner';
+import { PullToRefresh } from '../shared/components/pull-to-refresh/pull-to-refresh';
 import { LocalizedDate } from '../shared/pipes/localized-date';
 import { ExamSessionData } from './exam-session-data';
 
 @Component({
-  imports: [NgTemplateOutlet, RouterLink, TranslatePipe, Banner, LocalizedDate],
+  imports: [NgTemplateOutlet, RouterLink, TranslatePipe, Banner, PullToRefresh, LocalizedDate],
   selector: 'app-exam-session-list',
   templateUrl: './exam-session-list.html',
 })
@@ -49,6 +50,12 @@ export class ExamSessionList {
     () => !this.access() || this.directory.error()?.message === 'EXAM_SESSION_DENIED',
   );
 
+  // Only a pull starts the indicator. Any subsequent status change ends it, including cancellation.
+  protected readonly isRefreshing = linkedSignal({
+    source: this.directory.status,
+    computation: () => false,
+  });
+
   constructor() {
     // Keep focus on the active row during background refreshes. If an event arrives during
     // a request, wait for that request to finish and revalidate the page once more.
@@ -66,6 +73,11 @@ export class ExamSessionList {
       seen = event;
       this.directory.reload();
     });
+  }
+
+  protected refresh(): void {
+    if (!this.online() || this.denied() || this.directory.isLoading()) return;
+    this.isRefreshing.set(this.directory.reload());
   }
 
   protected turnPage(cursor: string | null, heading: HTMLElement): void {
