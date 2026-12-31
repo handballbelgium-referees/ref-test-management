@@ -3,15 +3,19 @@ using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure;
+using Handball.Belgium.RefTestManagement.Infrastructure.Interceptors;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Privacy;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -34,7 +38,7 @@ public sealed class ParticipantPublicationTests : IAsyncLifetime
           answers { ... on ParticipantAnswer { id number phrase key: isCorrect } }
         }
         """;
-    private readonly ExamSessionFixture _fixture = new() { Now = Start };
+    private readonly ParticipantFixture _fixture = new() { Now = Start };
     private WebApplication _app = null!;
     private HttpClient _client = null!;
     private int _grades;
@@ -147,6 +151,17 @@ public sealed class ParticipantPublicationTests : IAsyncLifetime
         AssertReview(await ReadAsync(link));
         AssertReview(await ReadAsync(await ExchangeAsync(link)));
         Assert.Equal(1, _grades);
+    }
+
+    [Fact]
+    public async Task ConcurrentReadersUseDistinctConnectionsToTheSameDatabase()
+    {
+        var (id, _) = await SeedAsync();
+        await using var first = _fixture.CreateDbContext();
+        await using var second = _fixture.CreateDbContext();
+        Assert.NotSame(first.Database.GetDbConnection(), second.Database.GetDbConnection());
+        Assert.True(await first.RefTests.AnyAsync(t => t.Id == id, Cancellation));
+        Assert.True(await second.RefTests.AnyAsync(t => t.Id == id, Cancellation));
     }
 
     [Fact]
@@ -406,6 +421,35 @@ public sealed class ParticipantPublicationTests : IAsyncLifetime
             Assert.True(answers[$"{id}-right"]);
             Assert.False(answers[$"{id}-wrong"]);
         }
+    }
+
+    // Keep the database alive between requests, but never share a SqliteConnection
+    // across parallel GraphQL resolvers or simultaneous participant requests.
+    private sealed class ParticipantFixture : TimeProvider, IDbContextFactory<RefTestManagementContext>, IDisposable
+    {
+        private readonly string _connectionString =
+            $"Data Source=publication-{Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=False";
+        private readonly SqliteConnection _keeper;
+
+        public ParticipantFixture()
+        {
+            _keeper = new SqliteConnection(_connectionString);
+            _keeper.Open();
+            using var db = CreateDbContext();
+            db.Database.EnsureCreated();
+        }
+
+        public DateTimeOffset Now { get; set; }
+        public override DateTimeOffset GetUtcNow() => Now;
+
+        public RefTestManagementContext CreateDbContext() => new(
+            new DbContextOptionsBuilder<RefTestManagementContext>()
+                .UseSqlite(_connectionString)
+                .AddInterceptors(new ConcurrencyTokenInterceptor(),
+                    new AuditSaveChangesInterceptor(new HttpContextAccessor(), new AuditLogOptions()))
+                .Options);
+
+        public void Dispose() => _keeper.Dispose();
     }
 
     public async ValueTask DisposeAsync()
