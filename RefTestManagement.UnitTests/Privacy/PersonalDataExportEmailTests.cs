@@ -17,7 +17,7 @@ public sealed class PersonalDataExportEmailTests
     private static readonly RefTestWindow Window = new(
         new DateTime(2027, 3, 25, 8, 15, 23, DateTimeKind.Utc),
         new DateTime(2027, 4, 1, 16, 5, 47, DateTimeKind.Utc),
-        "Europe/Brussels");
+        "UTC"); // Legacy saved zone. The email should still show Brussels offsets.
 
     [Fact]
     public async Task ChallengeEmailContainsEveryEnabledLanguageAndLanguageSpecificConfirmationLinks()
@@ -687,6 +687,39 @@ public sealed class PersonalDataExportEmailTests
             jobExecution);
     }
 
+    [Theory]
+    [InlineData(12, 31, 23, "01-01-2027", "20270101_001523", "+01:00")]
+    [InlineData(6, 30, 22, "01-07-2026", "20260701_001523", "+02:00")]
+    public async Task ReportUsesOneBrusselsDateForTheSubjectBodyAndBothAttachments(
+        int month, int day, int hour, string date, string stamp, string offset)
+    {
+        var handler = new RecordingHttpMessageHandler(HttpStatusCode.Accepted);
+        using var client = new HttpClient(handler);
+        var job = new JobExecutionContext { CurrentJobId = Guid.NewGuid() };
+        var service = CreateService(client, NullLogger<EmailService>.Instance, job);
+        var instant = new DateTimeOffset(2026, month, day, hour, 15, 23, TimeSpan.Zero);
+
+        async Task<string?> SendAsync()
+        {
+            await service.SendReportEmailAsync(ParticipantEmail, [1], [2], instant, 1,
+                TestContext.Current.CancellationToken);
+            using var request = JsonDocument.Parse(handler.RequestBody!);
+            var email = request.RootElement;
+            Assert.Equal($"Referees Handball Belgium RefTest - Report - {date}", email.GetProperty("subject").GetString());
+            var expected = $"{date} 00:15 Europe/Brussels (UTC{offset})";
+            Assert.Contains(expected, email.GetProperty("htmlContent").GetString(), StringComparison.Ordinal);
+            Assert.Contains(expected, email.GetProperty("textContent").GetString(), StringComparison.Ordinal);
+            var files = email.GetProperty("attachment");
+            Assert.Equal($"RefTest_Report_{stamp}.xlsx", files[0].GetProperty("name").GetString());
+            Assert.Equal($"RefTest_Report_{stamp}.pdf", files[1].GetProperty("name").GetString());
+            return email.GetProperty("headers").GetProperty("idempotencyKey").GetString();
+        }
+
+        var first = await SendAsync();
+        Assert.True(Guid.TryParse(first, out _));
+        Assert.Equal(first, await SendAsync());
+    }
+
     [Fact]
     public async Task AJobSendCarriesAKeyThatIsStableAcrossRetriesAndDistinctPerRecipient()
     {
@@ -773,7 +806,7 @@ public sealed class PersonalDataExportEmailTests
         return emailType switch
         {
             "report" => service.SendReportEmailAsync(
-                ParticipantEmail, [], [], "20261006_2316", 1, cancellationToken),
+                ParticipantEmail, [], [], new DateTimeOffset(2026, 10, 6, 23, 16, 0, TimeSpan.Zero), 1, cancellationToken),
             "approval-notification" => service.SendApprovalNotificationAsync(
                 "Approver",
                 ParticipantEmail,

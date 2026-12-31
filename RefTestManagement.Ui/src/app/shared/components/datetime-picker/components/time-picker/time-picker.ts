@@ -13,6 +13,8 @@ import {
 import { TranslatePipe } from '@ngx-translate/core';
 import { Datepicker as DatepickerService } from '../../../datepicker/services/datepicker';
 
+let nextTimePickerId = 0;
+
 @Component({
   selector: 'app-time-picker',
   imports: [NgTemplateOutlet, TranslatePipe],
@@ -20,6 +22,7 @@ import { Datepicker as DatepickerService } from '../../../datepicker/services/da
   providers: [DatepickerService],
   host: {
     class: 'relative block',
+    '(keydown.escape)': 'onEscape($event)',
     '(document:keydown.escape)': 'close()',
   },
 })
@@ -35,6 +38,8 @@ export class TimePicker {
   readonly label = input<string>('');
   readonly valueChange = output<string>();
   readonly clear = output<void>();
+  protected readonly dialogId = 'time-picker-dialog-' + nextTimePickerId++;
+  protected readonly position = signal({ left: 0, top: 0, height: 0 });
 
   protected readonly isSmallTouchDevice = signal(this._dateService.detectSmallTouchDevice());
   protected readonly isOpen = signal(false);
@@ -113,12 +118,21 @@ export class TimePicker {
       this.isSmallTouchDevice.set(isMobile);
       if (this.isOpen()) {
         this.openMode.set(isMobile ? 'mobile' : 'desktop');
+        if (!isMobile) this.positionPanel();
       }
     };
     window.addEventListener('resize', this._resizeListener);
+    const onScroll = (event: Event) => {
+      if (this.isOpen() && this.openMode() === 'desktop' &&
+          !this._host.nativeElement.contains(event.target as Node)) {
+        this.isOpen.set(false);
+      }
+    };
+    document.addEventListener('scroll', onScroll, true);
 
     this._destroyRef.onDestroy(() => {
       document.removeEventListener('click', onDocClick, true);
+      document.removeEventListener('scroll', onScroll, true);
       if (this._resizeListener) window.removeEventListener('resize', this._resizeListener);
     });
   }
@@ -129,7 +143,31 @@ export class TimePicker {
     this.isOpen.set(true);
     if (this.openMode() === 'mobile') {
       window.setTimeout(() => this.focusSelectedOption(), 0);
+    } else {
+      this.positionPanel();
     }
+  }
+
+  // A fixed panel can extend beyond the scrolling body of an edit dialog.
+  private positionPanel(): void {
+    const rect = this._host.nativeElement.getBoundingClientRect();
+    const width = 256;
+    const above = rect.top - 12;
+    const below = window.innerHeight - rect.bottom - 12;
+    const upwards = below < 380 && above > below;
+    const height = Math.min(380, upwards ? above : below);
+    this.position.set({
+      left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
+      top: upwards ? rect.top - height - 4 : rect.bottom + 4,
+      height,
+    });
+  }
+
+  protected onEscape(event: Event): void {
+    if (!this.isOpen()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.close();
   }
 
   protected onInputFocus(): void {
@@ -200,13 +238,19 @@ export class TimePicker {
 
   /** Block non-time characters; allow only digits, colon, and control keys. */
   protected onKeydown(event: KeyboardEvent): void {
+    // Commit the typed time before the enclosing form can submit an older value.
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      this.onBlur(event);
+      this.close();
+      return;
+    }
     if (
       [
         'Backspace',
         'Delete',
         'Tab',
         'Escape',
-        'Enter',
         'ArrowLeft',
         'ArrowRight',
         'Home',
@@ -223,7 +267,10 @@ export class TimePicker {
     const raw = (event.target as HTMLInputElement).value.trim();
     // Accept "HH:mm" or "HHmm"
     const match = /^(\d{1,2}):?(\d{2})$/.exec(raw);
-    if (!match) return;
+    if (!match) {
+      (event.target as HTMLInputElement).value = this.displayValue();
+      return;
+    }
     const h = Math.min(23, Math.max(0, parseInt(match[1], 10)));
     const m = Math.min(59, Math.max(0, parseInt(match[2], 10)));
     this.emit(h, m);

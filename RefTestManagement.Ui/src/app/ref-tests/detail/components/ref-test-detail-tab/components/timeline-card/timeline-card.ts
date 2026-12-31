@@ -36,7 +36,7 @@ export class ScheduleSummary {
   readonly schedule = input.required<StaffSchedule>();
 
   protected time(instant: string): string {
-    return formatScheduleTime(instant, this.schedule().timeZoneId, this.translate.currentLang() ?? 'en');
+    return formatScheduleTime(instant, this.translate.currentLang() ?? 'en');
   }
 }
 

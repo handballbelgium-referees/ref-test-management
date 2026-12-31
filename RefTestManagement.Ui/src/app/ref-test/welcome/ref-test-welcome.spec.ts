@@ -267,6 +267,29 @@ describe('RefTestWelcome', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it('keeps focus on a single recheck while waiting and offers consent only once ready', () => {
+    show({ ...waiting, timeZoneId: 'UTC' });
+    const check = button('check-availability')!;
+    const response = new Subject();
+    fetchAttempt.mockReturnValueOnce(response);
+    expect(page().querySelector('[role=status]')?.textContent).toContain('examAccess.WAITING');
+    expect(page().querySelector('time')?.textContent).toContain('Europe/Brussels (UTC+01:00)');
+    check.focus();
+    check.click();
+    fixture.detectChanges();
+    expect(check.getAttribute('aria-disabled')).toBe('true');
+    check.click();
+    expect(fetchAttempt).toHaveBeenCalledTimes(2);
+    response.next(read({ ...ready, timeZoneId: 'UTC' }));
+    fixture.detectChanges();
+    expect(document.activeElement).toBe(check);
+    expect(check.getAttribute('aria-disabled')).toBe('false');
+    expect(page().querySelector('[role=status]')?.textContent).toContain('examAccess.READY');
+    expect(page().querySelector<HTMLInputElement>('input[type=checkbox]')?.checked).toBe(false);
+    expect(button('start-exam')?.disabled).toBe(true);
+    expect(createRefTestSessionMutation).not.toHaveBeenCalled();
+  });
+
   it('pauses boundary checks while hidden and revalidates on return and reconnect', () => {
     vi.useFakeTimers();
     show(waiting);
@@ -302,6 +325,9 @@ describe('RefTestWelcome', () => {
     fixture.detectChanges();
     expect(welcome.canStart()).toBe(false);
     expect(page().querySelector('[data-availability=CLOSED]')).not.toBeNull();
+    expect(page().querySelector('[role=status]')?.textContent).toContain('examAccess.contact');
+    expect(page().querySelector('input[type=checkbox]')).toBeNull();
+    expect(button('check-availability')?.disabled).toBe(false);
     expect(button('start-exam')).toBeNull();
   });
 

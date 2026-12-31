@@ -51,22 +51,30 @@ describe('ReviveRefTestDialog', () => {
     expect(confirmed).not.toHaveBeenCalled();
   });
 
+  function changeDeadline(): void {
+    const picker = fixture.nativeElement.querySelector('app-datetime-picker[data-field=startBefore]') as HTMLElement;
+    for (const [selector, value] of [['app-datepicker', '02/01/2099'], ['app-time-picker', '10:00']]) {
+      const input = picker.querySelector<HTMLInputElement>(selector + ' input')!;
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      input.dispatchEvent(new Event('blur'));
+      fixture.detectChanges();
+    }
+  }
+
   it('retains the original opening when an authorized organizer extends the deadline', () => {
     fixture.componentRef.setInput('closedWindow', closedWindow);
     fixture.detectChanges();
     expect(footer()[1].disabled).toBe(true);
-    const deadline = fixture.nativeElement.querySelector('[name="startBefore"]') as HTMLInputElement;
-    deadline.value = '2099-01-02T10:00';
-    deadline.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
+    changeDeadline();
     fixture.componentRef.setInput('closedWindow', { ...closedWindow });
     fixture.detectChanges();
     footer()[1].click();
     expect(confirmed).toHaveBeenCalledWith({
       expectedVersion: 4,
       replacementSchedule: {
-        mode: 'AT_OPENING', timeZoneId: 'UTC',
-        opensAt: '2000-01-01T10:00:00+00:00', startBefore: '2099-01-02T10:00:00+00:00',
+        mode: 'AT_OPENING', timeZoneId: 'Europe/Brussels',
+        opensAt: '2000-01-01T11:00:00+01:00', startBefore: '2099-01-02T10:00:00+01:00',
       },
     });
   });
@@ -80,10 +88,7 @@ describe('ReviveRefTestDialog', () => {
       },
     });
     fixture.detectChanges();
-    const deadline = fixture.nativeElement.querySelector('[name="startBefore"]') as HTMLInputElement;
-    deadline.value = '2099-01-02T10:00';
-    deadline.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
+    changeDeadline();
     footer()[1].click();
     expect(confirmed).toHaveBeenCalledWith({
       expectedVersion: 4,

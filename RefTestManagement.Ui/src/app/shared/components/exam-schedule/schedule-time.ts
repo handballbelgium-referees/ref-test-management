@@ -1,10 +1,10 @@
 import type { RefTestScheduleInput, StaffScheduleFragment } from '../../../../../graphql/generated';
+import { brusselsTimeZone, offsetAt, offsetsFor, parseTimestamp } from '../../utils/brussels-time';
 
 export type StaffSchedule = StaffScheduleFragment;
 
 export interface ScheduleDraft {
   mode: RefTestScheduleInput['mode'];
-  timeZoneId: string;
   immediate: boolean;
   fixed: boolean;
   opensAt: string;
@@ -21,27 +21,12 @@ export interface ScheduleDraft {
 
 export type ScheduleTimeField = 'opensAt' | 'startBefore' | 'invitationAt';
 type ScheduleError = {
-  field: ScheduleTimeField | 'timeZoneId' | 'validity';
-  reason: 'zone' | 'date' | 'gap' | 'fold' | 'past' | 'late' | 'closed' | 'interval';
+  field: ScheduleTimeField | 'validity';
+  reason: 'date' | 'gap' | 'fold' | 'past' | 'late' | 'closed' | 'interval';
 };
 
 const day = 86_400;
 const second = 1000;
-
-function zoneFormatter(timeZone: string) {
-  try {
-    // Intl also accepts numeric offsets on some platforms. Only named zones are valid here.
-    if (!/^[A-Za-z]/.test(timeZone) || timeZone.length > 128) return null;
-    return new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' });
-  } catch {
-    return null;
-  }
-}
-
-function offsetAt(instant: number, zone: Intl.DateTimeFormat): string {
-  const name = zone.formatToParts(instant).find(part => part.type === 'timeZoneName')?.value;
-  return name === 'GMT' ? '+00:00' : name?.replace(/^GMT/, '') ?? '';
-}
 
 // Legacy timestamps may have more precision than a JavaScript Date.
 function fractionOf(instant: string): string {
@@ -49,31 +34,28 @@ function fractionOf(instant: string): string {
   return digits && /[1-9]/.test(digits) ? digits : '';
 }
 
-function civil(instant: string | null | undefined, zone: Intl.DateTimeFormat | null) {
-  if (!instant || !zone || !Number.isFinite(Date.parse(instant))) return { time: '', offset: '' };
-  const utc = Date.parse(instant);
-  const offset = offsetAt(utc, zone);
+function civil(instant: string | null | undefined) {
+  const utc = instant ? parseTimestamp(instant) : NaN;
+  if (!Number.isFinite(utc)) return { time: '', offset: '' };
+  const offset = offsetAt(utc);
   if (!/^[+-]\d\d:\d\d$/.test(offset)) return { time: '', offset: '' };
   const [hours, minutes] = offset.slice(1).split(':').map(Number);
   const shift = (hours * 60 + minutes) * 60 * second * (offset.startsWith('-') ? -1 : 1);
   return { time: new Date(utc + shift).toISOString().slice(0, 19), offset };
 }
 
-/** Keep the original civil times and offset choices when editing a saved window. */
+/** Convert saved instants to Brussels local dates, retaining the correct occurrence of a repeated hour. */
 export function scheduleDraft(current?: StaffSchedule | null): ScheduleDraft {
-  const timeZoneId = current?.timeZoneId ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
-  const zone = zoneFormatter(timeZoneId);
-  const opening = civil(current?.opensAtUtc, zone);
+  const opening = civil(current?.opensAtUtc);
   // A legacy deadline must not get shorter when first edited at whole-second precision.
   const cutoff = current?.startBeforeUtc;
-  const deadline = civil(cutoff && Number.isFinite(Date.parse(cutoff)) && fractionOf(cutoff)
-    ? new Date((Math.floor(Date.parse(cutoff) / second) + 1) * second).toISOString()
-    : cutoff, zone);
-  const invitation = civil(current?.invitationAtUtc, zone);
+  const deadline = civil(cutoff && Number.isFinite(parseTimestamp(cutoff)) && fractionOf(cutoff)
+    ? new Date((Math.floor(parseTimestamp(cutoff) / second) + 1) * second).toISOString()
+    : cutoff);
+  const invitation = civil(current?.invitationAtUtc);
   const validity = current?.validitySeconds ?? 7 * day;
   return {
     mode: current?.mode ?? 'DISABLED',
-    timeZoneId,
     immediate: !current,
     fixed: !!current && current.validitySeconds == null,
     opensAt: opening.time,
@@ -90,13 +72,12 @@ export function scheduleDraft(current?: StaffSchedule | null): ScheduleDraft {
 }
 
 /** Render the offset at this instant, which can differ between opening and cutoff. */
-export function formatScheduleTime(instant: string | null | undefined, zone: string, locale: string): string {
-  if (!instant || !Number.isFinite(Date.parse(instant))) return '';
-  const formatter = zoneFormatter(zone);
-  if (!formatter) return instant;
-  const utc = Date.parse(instant);
+export function formatScheduleTime(instant: string | null | undefined, locale: string): string {
+  if (!instant) return '';
+  const utc = parseTimestamp(instant);
+  if (!Number.isFinite(utc)) return '';
   const display = new Intl.DateTimeFormat(locale || 'en', {
-    timeZone: zone, dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23',
+    timeZone: brusselsTimeZone, dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23',
   });
   const fraction = fractionOf(instant);
   let local = display.format(utc);
@@ -106,18 +87,7 @@ export function formatScheduleTime(instant: string | null | undefined, zone: str
     local = display.formatToParts(utc)
       .map(part => part.type === 'second' ? part.value + decimal + fraction : part.value).join('');
   }
-  return local + ' · ' + zone + ' (UTC' + offsetAt(utc, formatter) + ')';
-}
-
-/** Check both sides of a transition, then verify every candidate at its actual instant.
- * A missing hour has no valid offset. A repeated hour must never default to either side. */
-function offsetsFor(wall: string, zone: Intl.DateTimeFormat): string[] {
-  const naive = Date.parse(wall + 'Z');
-  const offsets = [-1, 0, 1].map(delta => offsetAt(naive + delta * day * second, zone));
-  return [...new Set(offsets)].filter(offset => {
-    const instant = Date.parse(wall + offset);
-    return Number.isFinite(instant) && offsetAt(instant, zone) === offset;
-  });
+  return local + ' · ' + brusselsTimeZone + ' (UTC' + offsetAt(utc) + ')';
 }
 
 /** Use the same validation for the preview and the submitted GraphQL input.
@@ -125,11 +95,8 @@ function offsetsFor(wall: string, zone: Intl.DateTimeFormat): string[] {
 export function schedulePreview(draft: ScheduleDraft, currentOpening?: string | null, now = Date.now()) {
   const errors: ScheduleError[] = [];
   const offsets: Record<ScheduleTimeField, string[]> = { opensAt: [], startBefore: [], invitationAt: [] };
-  const zone = zoneFormatter(draft.timeZoneId);
-  if (!zone) errors.push({ field: 'timeZoneId', reason: 'zone' });
 
   function resolve(field: ScheduleTimeField): string | undefined {
-    if (!zone) return;
     const value = draft[field];
     const wall = value.length === 16 ? value + ':00' : value;
     const naive = Date.parse(wall + 'Z');
@@ -137,7 +104,7 @@ export function schedulePreview(draft: ScheduleDraft, currentOpening?: string | 
       errors.push({ field, reason: 'date' });
       return;
     }
-    const choices = offsetsFor(wall, zone);
+    const choices = offsetsFor(wall);
     offsets[field] = choices;
     const offset = choices.length === 1 ? choices[0] : draft[`${field}Offset`];
     if (!choices.includes(offset)) {
@@ -156,7 +123,7 @@ export function schedulePreview(draft: ScheduleDraft, currentOpening?: string | 
   const clock = Math.floor(now / second) * second;
   const opensAt = draft.immediate ? undefined : resolve('opensAt');
   const chosen = draft.immediate ? clock : Date.parse(opensAt ?? '');
-  const retained = opensAt && currentOpening && chosen === Math.floor(Date.parse(currentOpening) / second) * second;
+  const retained = opensAt && currentOpening && chosen === Math.floor(parseTimestamp(currentOpening) / second) * second;
   const fraction = retained ? fractionOf(currentOpening) : '';
   const opening = fraction ? chosen + second : chosen;
   if (opening < clock && !retained) errors.push({ field: 'opensAt', reason: 'past' });
@@ -181,7 +148,7 @@ export function schedulePreview(draft: ScheduleDraft, currentOpening?: string | 
   // recognition of the unchanged opening, without accepting new fractional inputs.
   const input: RefTestScheduleInput | null = errors.length ? null : {
     mode: draft.mode,
-    timeZoneId: draft.timeZoneId,
+    timeZoneId: brusselsTimeZone,
     ...(opensAt && { opensAt: fraction ? opensAt.slice(0, 19) + '.' + fraction + opensAt.slice(19) : opensAt }),
     ...(invitationAt && { invitationAt }),
     ...(draft.fixed ? { startBefore } : { validity: 'PT' + validity + 'S' }),

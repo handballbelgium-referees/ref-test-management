@@ -1023,7 +1023,7 @@ public sealed class PersonalDataExportRequestTests
             string recipientEmail,
             byte[] excelReport,
             byte[] pdfReport,
-            string timestamp,
+            DateTimeOffset reportDate,
             int refTestCount,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 

@@ -18,6 +18,7 @@ import { Auth } from './auth/services/auth';
 import { CookieBanner } from './cookie-banner/cookie-banner';
 import { Language, LanguageConfig } from './services/language-config';
 import { PwaUpdate } from './services/pwa-update';
+import { brusselsToday } from './shared/utils/brussels-time';
 
 @Component({
   selector: 'app-root',
@@ -55,7 +56,7 @@ export class App {
   protected readonly showLanguageMenu = signal(false);
   private readonly _languageToggle = viewChild<ElementRef<HTMLButtonElement>>('languageToggle');
   protected readonly version = APP_VERSION;
-  protected readonly currentYear = computed(() => new Date().getFullYear());
+  protected readonly currentYear = computed(() => brusselsToday().getFullYear());
   protected readonly availableLanguages = toSignal(
     this._languageConfigService.getAvailableLanguages(),
     { initialValue: [] },

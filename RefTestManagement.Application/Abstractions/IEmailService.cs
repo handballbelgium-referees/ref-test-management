@@ -13,7 +13,7 @@ public interface IEmailService
         List<string> wrongAnswerIds, List<Question> questionsWithCorrectAnswers, bool scheduleEmail,
         CancellationToken cancellationToken);
 
-    Task SendReportEmailAsync(string recipientEmail, byte[] excelReport, byte[] pdfReport, string timestamp,
+    Task SendReportEmailAsync(string recipientEmail, byte[] excelReport, byte[] pdfReport, DateTimeOffset reportDate,
         int refTestCount, CancellationToken cancellationToken);
 
     Task<bool> SendApprovalNotificationAsync(

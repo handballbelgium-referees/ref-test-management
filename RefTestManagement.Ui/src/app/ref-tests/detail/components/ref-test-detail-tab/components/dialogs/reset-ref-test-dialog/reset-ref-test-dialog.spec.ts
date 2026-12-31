@@ -104,7 +104,7 @@ describe('ResetRefTestDialog', () => {
     footerButtons()[1].click();
     expect(confirmed).toHaveBeenCalledWith({
       resetType: 'SOFT', regenerateToken: false, expectedVersion: 3,
-      replacementSchedule: { mode: 'DISABLED', timeZoneId: 'UTC', validity: 'PT86400S' },
+      replacementSchedule: { mode: 'DISABLED', timeZoneId: 'Europe/Brussels', validity: 'PT86400S' },
     });
   });
 });

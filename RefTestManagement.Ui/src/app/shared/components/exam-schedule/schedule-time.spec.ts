@@ -10,7 +10,7 @@ import {
 
 describe('Exam schedule times', () => {
   const brussels: ScheduleDraft = {
-    ...scheduleDraft(), timeZoneId: 'Europe/Brussels', immediate: false, opensAt: '2027-02-11T09:00',
+    ...scheduleDraft(), immediate: false, opensAt: '2027-02-11T09:00',
   };
   const existing: StaffSchedule = {
     mode: 'AT_OPENING', timeZoneId: 'Europe/Brussels', opensAtUtc: '2027-01-30T08:00:00Z',
@@ -25,12 +25,11 @@ describe('Exam schedule times', () => {
 
   it('lets the server anchor immediate opening and omits dispatch when mail is disabled', () => {
     const draft = scheduleDraft();
-    expect(draft.timeZoneId).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
     expect(resolveSchedule(draft)).toEqual({
-      mode: 'DISABLED', timeZoneId: draft.timeZoneId, validity: 'PT604800S',
+      mode: 'DISABLED', timeZoneId: 'Europe/Brussels', validity: 'PT604800S',
     });
     expect(resolveSchedule({ ...brussels, invitationAt: 'invalid' })).toEqual({
-      mode: 'DISABLED', timeZoneId: brussels.timeZoneId,
+      mode: 'DISABLED', timeZoneId: 'Europe/Brussels',
       opensAt: '2027-02-11T09:00:00+01:00', validity: 'PT604800S',
     });
   });
@@ -50,13 +49,31 @@ describe('Exam schedule times', () => {
     expect(schedulePreview({ ...draft, mode: 'AT_OPENING' }).invitation).toBe('2027-02-11T08:00:00.000Z');
   });
 
-  it('rejects gaps, invalid calendar values, invalid zones and normalized browser dates', () => {
+  it('rejects gaps, invalid calendar values and normalized browser dates', () => {
     for (const opensAt of ['2027-03-28T02:30', '2027-02-29T15:15', '2027-05-01T24:00', '']) {
       expect(resolveSchedule({ ...brussels, opensAt })).toBeNull();
     }
-    for (const timeZoneId of ['Invalid/Zone', '', '+01:00']) {
-      expect(resolveSchedule({ ...brussels, timeZoneId })).toBeNull();
-    }
+  });
+
+  it('shows UTC schedules in Brussels without changing any saved instant across a DST change', () => {
+    const saved: StaffSchedule = {
+      ...existing, timeZoneId: 'UTC', mode: 'SCHEDULED',
+      invitationAtUtc: '2027-03-26T14:25:32Z',
+      opensAtUtc: '2027-03-27T09:10:17Z',
+      startBeforeUtc: '2027-03-29T11:03:05Z',
+    };
+    const draft = scheduleDraft(saved);
+    expect(draft).toMatchObject({
+      invitationAt: '2027-03-26T15:25:32',
+      opensAt: '2027-03-27T10:10:17',
+      startBefore: '2027-03-29T13:03:05',
+    });
+    expect(resolveSchedule(draft)).toEqual({
+      mode: 'SCHEDULED', timeZoneId: 'Europe/Brussels',
+      invitationAt: '2027-03-26T15:25:32+01:00',
+      opensAt: '2027-03-27T10:10:17+01:00',
+      startBefore: '2027-03-29T13:03:05+02:00',
+    });
   });
 
   it('requires an explicit offset for every repeated time and compares instants across the fold', () => {
@@ -88,7 +105,7 @@ describe('Exam schedule times', () => {
       const { opening, deadline } = schedulePreview(draft);
       expect(Date.parse(deadline!) - Date.parse(opening!)).toBe(168 * 3600_000);
       for (const locale of ['en', 'nl', 'de', 'fr']) {
-        const rendered = formatScheduleTime(deadline, brussels.timeZoneId, locale);
+        const rendered = formatScheduleTime(deadline, locale);
         expect(rendered).toContain(localTime);
         expect(rendered).toContain('Europe/Brussels (UTC' + offset + ')');
       }
@@ -114,8 +131,8 @@ describe('Exam schedule times', () => {
     expect(resolved.input?.opensAt).toBe('2027-01-30T09:00:00.3501234+01:00');
     expect(resolved.opening).toBe('2027-01-30T08:00:01.000Z');
     expect(resolved.input?.startBefore).toBe('2027-02-04T09:00:01+01:00');
-    expect(formatScheduleTime(legacy.opensAtUtc, 'UTC', 'fr')).toContain('08:00:00,3501234');
-    const saved = { ...existing, opensAtUtc: '2027-10-31T01:30:00Z', validitySeconds: 90061 };
+    expect(formatScheduleTime(legacy.opensAtUtc, 'fr')).toContain('09:00:00,3501234');
+    const saved = { ...existing, timeZoneId: 'UTC', opensAtUtc: '2027-10-31T01:30:00Z', validitySeconds: 90061 };
     const draft = scheduleDraft(saved);
     expect(draft).toMatchObject({ days: 1, hours: 1, minutes: 1, seconds: 1, opensAtOffset: '+01:00' });
     expect(resolveSchedule(draft)).toMatchObject({ opensAt: '2027-10-31T02:30:00+01:00', validity: 'PT90061S' });

@@ -25,7 +25,7 @@ describe('ExamSessionReview', () => {
     ];
     const schedule: ScheduleDraft = {
       ...scheduleDraft(), mode: 'AT_OPENING', immediate: false,
-      timeZoneId: 'Europe/Brussels', opensAt: '2030-03-29T11:25',
+      opensAt: '2030-03-29T11:25',
     };
     const draft: SessionReview = {
       schedule,
@@ -46,7 +46,7 @@ describe('ExamSessionReview', () => {
     return { fixture, element, buttons, draft };
   }
 
-  it('shows the chosen zone and both DST offsets, flags shared mailboxes and preserves row order', () => {
+  it('shows Brussels time and both DST offsets, flags shared mailboxes and preserves row order', () => {
     const { fixture, element, buttons, draft } = render();
     expect(element.querySelector('#review-heading')?.getAttribute('aria-describedby')).toBe('review-session-name');
     expect(element.querySelector('#review-session-name')?.textContent).toContain(draft.input.name);

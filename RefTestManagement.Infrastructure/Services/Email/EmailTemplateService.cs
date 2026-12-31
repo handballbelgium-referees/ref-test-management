@@ -1,4 +1,5 @@
-﻿using System.Text;
+﻿using System.Globalization;
+using System.Text;
 using Handball.Belgium.RefTestManagement.Application.Models;
 
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Services;
@@ -38,7 +39,7 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
     }
 
     public async Task<string> BuildCompleteReportEmailAsync(
-        List<LanguageContent> enabledLanguages, DateTime reportDate, int refTestCount)
+        List<LanguageContent> enabledLanguages, DateTimeOffset reportDate, int refTestCount)
     {
         var logoTag = await CreateLogoImageTag();
 
@@ -220,7 +221,7 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
         return languageSections.ToString();
     }
 
-    private static string BuildAllReportLanguageSections(List<LanguageContent> enabledLanguages, DateTime reportDate,
+    private static string BuildAllReportLanguageSections(List<LanguageContent> enabledLanguages, DateTimeOffset reportDate,
         int refTestCount)
     {
         var languageSections = new StringBuilder();
@@ -708,7 +709,7 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
             </div>{separator}";
     }
 
-    private static string BuildReportLanguageSection(LanguageContent langContent, DateTime reportDate, int refTestCount,
+    private static string BuildReportLanguageSection(LanguageContent langContent, DateTimeOffset reportDate, int refTestCount,
         bool isLast)
     {
         var t = langContent.Translations;
@@ -728,7 +729,7 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
                 
                 <div style='background-color: #fef2f2; border-left: 4px solid #e30613; padding: 20px; margin: 20px 0; border-radius: 4px;'>
                     <h3 style='color: #e30613; margin: 0 0 12px 0; font-size: 16px; font-weight: bold;'>📊 {t["reportDetails"]}</h3>
-                    <p style='margin: 8px 0; color: #404040; font-size: 15px;'><strong>{t["reportDate"]}:</strong> {reportDate:dd-MM-yyyy HH:mm}</p>
+                    <p style='margin: 8px 0; color: #404040; font-size: 15px;'><strong>{t["reportDate"]}:</strong> {BrusselsTime.Format(reportDate, CultureInfo.InvariantCulture, "dd-MM-yyyy HH:mm")}</p>
                     <p style='margin: 8px 0; color: #404040; font-size: 15px;'><strong>{t["numberOfRefTests"]}:</strong> {refTestCount}</p>
                 </div>
 

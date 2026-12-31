@@ -34,10 +34,14 @@ const second = {
   rosterLockedAtUtc: '2026-01-04T09:30:00Z',
 };
 
-function page(nodes = [first], endCursor: string | null = null) {
+const firstBatch = Array.from({ length: 20 }, (_, i) =>
+  i === 0 ? first : { ...first, id: 'batch-' + i, name: 'Sitting ' + i },
+);
+
+function page(nodes = [first], endCursor: string | null = null, totalCount = nodes.length + Number(!!endCursor)) {
   return {
     nodes,
-    totalCount: nodes.length,
+    totalCount,
     pageInfo: { hasNextPage: !!endCursor, endCursor },
   };
 }
@@ -136,28 +140,78 @@ describe('ExamSessionList', () => {
     expect(root.querySelectorAll('a[href="/exam-sessions/create"]')).toHaveLength(1);
   });
 
-  it('uses the returned cursor, refetches previous pages and moves focus to the heading', async () => {
-    directory.mockResolvedValueOnce(page([first], 'opaque+/=')).mockResolvedValueOnce(page([second]));
+  it('opens the whole card or row only with detail access and an unmodified click', async () => {
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     await fixture.whenStable();
-    expect(root.querySelectorAll('nav[aria-label="examDirectory.pages"]')).toHaveLength(1);
-    expect(button('common.previous').disabled).toBe(true);
-    button('common.next').click();
+    root.querySelector<HTMLElement>('tbody td')!.click();
+    expect(navigate).not.toHaveBeenCalled();
+    grants.update(current => [...current, ref.ViewExamSession]);
     await fixture.whenStable();
-    expect(document.activeElement).toBe(root.querySelector('h1'));
-    expect(root.textContent).toContain('20304050');
-    expect(button('common.next').disabled).toBe(true);
-    button('common.previous').click();
-    await fixture.whenStable();
-    expect(directory.mock.calls).toEqual([[null], ['opaque+/='], [null]]);
-    expect(root.textContent).toContain('10203040');
-    expect(root.querySelector('nav')).toBeNull();
+    for (const selector of ['ul[aria-label] dd', 'tbody td']) {
+      const field = root.querySelector<HTMLElement>(selector)!;
+      field.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      expect(navigate).not.toHaveBeenCalled();
+      field.click();
+      expect(navigate).toHaveBeenCalledWith(['/exam-sessions', first.id]);
+      navigate.mockClear();
+    }
   });
 
-  it('reloads the current page once for a full pull and clears the shared indicator', async () => {
-    directory.mockResolvedValueOnce(page([first], 'next')).mockResolvedValueOnce(page([second]));
+  it('only offers creation in the empty state when permitted', async () => {
+    directory.mockResolvedValue(page([]));
+    await fixture.whenStable();
+    const create = 'a[href="/exam-sessions/create"]';
+    expect(root.textContent).toContain('examDirectory.empty');
+    expect(root.querySelector(create)).toBeNull();
+    grants.update(current => [...current, ref.ViewExamSession, ref.Create, ref.CreateExamSession]);
+    await fixture.whenStable();
+    const empty = Array.from(root.querySelectorAll('[role=status]')).find(
+      panel => panel.textContent.includes('examDirectory.empty'),
+    );
+    expect(empty?.querySelector(create)).toBeTruthy();
+  });
+
+  it('appends the next batch once using its opaque cursor without jumping to the heading', async () => {
+    directory.mockResolvedValueOnce(page(firstBatch, 'opaque+/=')).mockResolvedValueOnce(page([second], null, 21));
+    await fixture.whenStable();
+    const more = button('examDirectory.loadMore');
+    more.focus();
+    more.click();
+    more.click();
+    await fixture.whenStable();
+    expect(directory.mock.calls).toEqual([[null], ['opaque+/=']]);
+    expect(document.activeElement).toBe(root.querySelector('app-session-paging [role=status]'));
+    for (const selector of ['ul[aria-label] > li', 'table tbody tr']) {
+      const rows = root.querySelectorAll(selector);
+      expect(rows).toHaveLength(21);
+      expect(rows[0].textContent).toContain('10203040');
+      expect(rows[20].textContent).toContain('20304050');
+    }
+    expect(root.textContent).not.toContain('examDirectory.loadMore');
+    expect(root.textContent).not.toContain('common.previous');
+  });
+
+  it('keeps already loaded sessions on append failure and retries the same cursor', async () => {
+    directory.mockResolvedValueOnce(page(firstBatch, 'cursor'))
+      .mockRejectedValueOnce(new Error('EXAM_SESSION_RETRYABLE'))
+      .mockResolvedValueOnce(page([second], null, 21));
+    await fixture.whenStable();
+    button('examDirectory.loadMore').click();
+    await fixture.whenStable();
+    expect(root.querySelectorAll('tbody tr')).toHaveLength(20);
+    const retry = button('common.retry');
+    retry.click();
+    await fixture.whenStable();
+    expect(directory.mock.calls).toEqual([[null], ['cursor'], ['cursor']]);
+    expect(root.querySelectorAll('tbody tr')).toHaveLength(21);
+    expect(root.textContent).not.toContain('common.retry');
+  });
+
+  it('revalidates every loaded batch with fresh cursors on a full pull and clears the indicator', async () => {
+    directory.mockResolvedValueOnce(page(firstBatch, 'next')).mockResolvedValueOnce(page([second], null, 21));
     await fixture.whenStable();
     expect(root.textContent).not.toContain('examDirectory.refresh');
-    button('common.next').click();
+    button('examDirectory.loadMore').click();
     await fixture.whenStable();
 
     pull(40);
@@ -165,21 +219,23 @@ describe('ExamSessionList', () => {
     expect(directory).toHaveBeenCalledTimes(2);
 
     let finish!: (value: ReturnType<typeof page>) => void;
-    directory.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    directory.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+      .mockResolvedValueOnce(page([{ ...second, title: 'Updated' }], null, 21));
     pull();
     TestBed.tick();
     expect(root.textContent).toContain('common.refreshing');
     expect(root.textContent).not.toContain('examDirectory.loading');
-    expect(button('common.previous').disabled).toBe(true);
+    expect(root.querySelectorAll('tbody tr')).toHaveLength(21);
     pull();
     TestBed.tick();
-    expect(directory.mock.calls).toEqual([[null], ['next'], ['next']]);
+    expect(directory.mock.calls).toEqual([[null], ['next'], [null]]);
 
-    finish(page([{ ...second, title: 'Updated' }]));
+    finish(page(firstBatch, 'fresh'));
     await fixture.whenStable();
+    expect(directory.mock.calls).toEqual([[null], ['next'], [null], ['fresh']]);
     expect(root.textContent).not.toContain('common.refreshing');
     expect(root.textContent).toContain('Updated');
-    expect(button('common.previous').disabled).toBe(false);
+    expect(root.querySelectorAll('tbody tr')).toHaveLength(21);
   });
 
   it.each(['ul[aria-label]', 'table'])(
@@ -200,14 +256,14 @@ describe('ExamSessionList', () => {
       TestBed.tick();
       expect(directory).toHaveBeenCalledTimes(2);
       expect(root.textContent).not.toContain('common.refreshing');
-      expect(button('common.next').disabled).toBe(true);
+      expect(button('examDirectory.loadMore').disabled).toBe(true);
       expect(document.activeElement).toBe(link);
 
       finish(page([{ ...first, title: 'Updated' }], 'next'));
       await fixture.whenStable();
       expect(root.querySelector(layout)?.textContent).toContain('Updated');
       expect(document.activeElement).toBe(link);
-      expect(button('common.next').disabled).toBe(false);
+      expect(button('examDirectory.loadMore').disabled).toBe(false);
     },
   );
 
@@ -234,7 +290,7 @@ describe('ExamSessionList', () => {
     expect(root.querySelector('a[href="/exam-sessions/create"]')).not.toBeNull();
   });
 
-  it('removes both layouts and the pager when directory access is revoked during refresh', async () => {
+  it('removes both layouts and the load more control when directory access is revoked during refresh', async () => {
     grants.update((current) => [...current, ref.ViewExamSession, ref.Create, ref.CreateExamSession]);
     directory.mockResolvedValueOnce(page([first], 'next'));
     await fixture.whenStable();
@@ -249,7 +305,8 @@ describe('ExamSessionList', () => {
     grants.update((current) => current.filter((grant) => grant !== ref.ViewExamSessions));
     TestBed.tick();
     expect(root.textContent).not.toContain('common.refreshing');
-    expect(root.querySelector('table, ul[aria-label], nav, a[href^="/exam-sessions"]')).toBeNull();
+    expect(root.querySelector('table, ul[aria-label], a[href^="/exam-sessions"]')).toBeNull();
+    expect(root.textContent).not.toContain('examDirectory.loadMore');
     expect(root.textContent).not.toContain(first.name);
     finish(page([second]));
     await fixture.whenStable();

@@ -2,6 +2,7 @@ import {
   GetRefTestsQuery,
   RefTestStatus,
 } from '../../../../graphql/generated';
+import { brusselsDateRange, parseTimestamp } from '../../shared/utils/brussels-time';
 import { PERCENTAGE_RANGES } from '../list/services/constants';
 import { IRefTestFilter } from '../list/services/types';
 
@@ -67,6 +68,13 @@ export function planRefTestCacheUpdate({
   filter,
   staleCreatedAt,
 }: RefTestCachePlanInput): RefTestCachePlan {
+  // Resolve the same bounds as the list query once for all status counts.
+  const countFilter = { ...filter };
+  for (const field of ['started', 'completed', 'scheduled'] as const) {
+    const range = brusselsDateRange(filter[`${field}After`], filter[`${field}Before`]);
+    countFilter[`${field}After`] = range?.gte;
+    countFilter[`${field}Before`] = range?.lt;
+  }
   const countDeltas = getListCountDeltas(
     id,
     before,
@@ -74,7 +82,7 @@ export function planRefTestCacheUpdate({
     beforeIsAbsent,
     afterIsAbsent,
     cachedLists,
-    filter,
+    countFilter,
   );
   if (beforeIsAbsent) {
     // A create event has no server edge cursor. Do not advertise a new total for a row
@@ -369,7 +377,7 @@ function matchesDateRange(
   if (value === undefined) return undefined;
   if (typeof value !== 'string') return false;
 
-  const valueTime = Date.parse(value);
+  const valueTime = parseTimestamp(value);
   const afterTime = after ? Date.parse(after) : undefined;
   const beforeTime = before ? Date.parse(before) : undefined;
   if (
@@ -382,7 +390,7 @@ function matchesDateRange(
 
   return (
     (afterTime === undefined || valueTime >= afterTime) &&
-    (beforeTime === undefined || valueTime <= beforeTime)
+    (beforeTime === undefined || valueTime < beforeTime)
   );
 }
 

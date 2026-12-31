@@ -70,6 +70,17 @@ describe('App language selector', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
+  it('shows the Brussels year in the footer at New Year', () => {
+    vi.setSystemTime(new Date('2027-12-31T23:15:00Z'));
+    try {
+      const current = TestBed.createComponent(App);
+      current.detectChanges();
+      expect(current.nativeElement.textContent).toContain('Copyright 2028');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('uses native disclosure buttons and restores focus after Escape or selection', async () => {
     const toggle = fixture.nativeElement.querySelector(
       'button[aria-label="Language"]',

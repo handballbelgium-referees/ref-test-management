@@ -1,6 +1,6 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { Component, computed, effect, inject, linkedSignal, resource } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Component, computed, effect, inject, linkedSignal } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ExamSessionAccess } from '../auth/models/permissions';
 import { PermissionsService } from '../auth/services/permissions';
@@ -8,13 +8,15 @@ import { Banner } from '../shared/components/banner/banner';
 import { PullToRefresh } from '../shared/components/pull-to-refresh/pull-to-refresh';
 import { LocalizedDate } from '../shared/pipes/localized-date';
 import { ExamSessionData } from './exam-session-data';
+import { SessionPaging, sessionPaging } from './exam-session-paging';
 
 @Component({
-  imports: [NgTemplateOutlet, RouterLink, TranslatePipe, Banner, PullToRefresh, LocalizedDate],
+  imports: [SessionPaging, NgTemplateOutlet, RouterLink, TranslatePipe, Banner, PullToRefresh, LocalizedDate],
   selector: 'app-exam-session-list',
   templateUrl: './exam-session-list.html',
 })
 export class ExamSessionList {
+  private readonly router = inject(Router);
   private readonly permissions = inject(PermissionsService);
   private readonly data = inject(ExamSessionData);
 
@@ -31,21 +33,11 @@ export class ExamSessionList {
       : '',
   );
 
-  // Only service-issued cursors are retained. A different principal or grant set starts on page one.
-  protected readonly cursors = linkedSignal({
-    source: this.access,
-    computation: (): string[] => [],
-  });
-  protected readonly directory = resource({
-    params: () => {
-      const access = this.access();
-      return access && this.online() ? { access, after: this.cursors().at(-1) ?? null } : undefined;
-    },
-    loader: async ({ params }) => ({
-      page: await this.data.directory(params.after),
-      updated: new Date(),
-    }),
-  });
+  protected readonly paging = sessionPaging(
+    computed(() => this.access() || undefined), this.online,
+    (_, after) => this.data.directory(after),
+  );
+  protected readonly directory = this.paging.pages;
   protected readonly denied = computed(
     () => !this.access() || this.directory.error()?.message === 'EXAM_SESSION_DENIED',
   );
@@ -80,9 +72,11 @@ export class ExamSessionList {
     this.isRefreshing.set(this.directory.reload());
   }
 
-  protected turnPage(cursor: string | null, heading: HTMLElement): void {
-    if (this.directory.isLoading() || !this.online()) return;
-    this.cursors.update((history) => (cursor ? [...history, cursor] : history.slice(0, -1)));
-    heading.focus();
+  protected openSession(event: MouseEvent, id: string): void {
+    // Let the real link handle keyboard navigation, new tabs and modifier clicks.
+    if (!this.canOpen() || this.denied() || !this.online() || event.button !== 0 ||
+        event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
+        (event.target instanceof Element && event.target.closest('a,button'))) return;
+    void this.router.navigate(['/exam-sessions', id]);
   }
 }

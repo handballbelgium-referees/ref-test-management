@@ -16,7 +16,7 @@ public interface IEmailTemplateService
         bool passed, string resultColor, string resultBgColor, string resultIcon, string enabledLanguagesDisplay);
 
     Task<string> BuildCompleteReportEmailAsync(List<LanguageContent> enabledLanguages,
-        DateTime reportDate, int refTestCount);
+        DateTimeOffset reportDate, int refTestCount);
 
     Task<string> BuildCompleteApprovalNotificationEmailAsync(
         List<LanguageContent> enabledLanguages,

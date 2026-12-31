@@ -1,13 +1,13 @@
 import { Service } from '@angular/core';
 import {
   BooleanOperationFilterInput,
-  DateTimeOperationFilterInput,
   FloatOperationFilterInput,
   IntOperationFilterInput,
   RefTestFilterInput,
   RefTestSortInput,
   StringOperationFilterInput,
 } from '../../../../../graphql/generated';
+import { brusselsDateRange } from '../../../shared/utils/brussels-time';
 import { PERCENTAGE_RANGES } from './constants';
 import { IRefTestFilter } from './types';
 
@@ -98,22 +98,10 @@ export class RefTestQueryBuilder {
       filter.maxMaxTimeInMinutes,
     );
 
-    // Date filters
-    this.applyDateRangeFilter(filters, 'startedAt', filter.startedAfter, filter.startedBefore);
-
-    this.applyDateRangeFilter(
-      filters,
-      'completedAt',
-      filter.completedAfter,
-      filter.completedBefore,
-    );
-
-    this.applyDateRangeFilter(
-      filters,
-      'scheduledAt',
-      filter.scheduledAfter,
-      filter.scheduledBefore,
-    );
+    for (const field of ['started', 'completed', 'scheduled'] as const) {
+      const range = brusselsDateRange(filter[`${field}After`], filter[`${field}Before`]);
+      if (range) filters[`${field}At`] = range;
+    }
 
     return Object.keys(filters).length > 0 ? filters : undefined;
   }
@@ -156,23 +144,6 @@ export class RefTestQueryBuilder {
     if (max !== undefined) rangeFilter.lte = max;
 
     filters[field] = rangeFilter;
-  }
-
-  private applyDateRangeFilter(
-    filters: RefTestFilterInput,
-    field: 'startedAt' | 'completedAt' | 'scheduledAt',
-    after?: string,
-    before?: string,
-  ): void {
-    if (!after && !before) {
-      return;
-    }
-
-    const dateFilter: DateTimeOperationFilterInput = {};
-    if (after) dateFilter.gte = after;
-    if (before) dateFilter.lte = before;
-
-    filters[field] = dateFilter;
   }
 
   private buildPercentageFilter(range: 'low' | 'medium' | 'high'): FloatOperationFilterInput {

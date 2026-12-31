@@ -91,7 +91,7 @@ describe('Home', () => {
     );
   }
 
-  it('renders each permitted session action as a single focusable card', async () => {
+  it('renders each permitted shortcut as a single focusable card', async () => {
     authenticationState.set({ status: 'authenticated' });
     await fixture.whenStable();
 
@@ -114,7 +114,7 @@ describe('Home', () => {
       'Review participants',
       'Check progress',
     ]);
-    for (const card of cards) {
+    for (const card of links) {
       expect(card.tabIndex).toBe(0);
       expect(card.querySelector('a, button, input, select, textarea, [tabindex]')).toBeNull();
     }

@@ -31,6 +31,18 @@ describe('AuditLogEntryData', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
+  it('renders the old and new audit timestamps in Brussels with seconds', async () => {
+    const fixture = TestBed.createComponent(AuditLogEntryData);
+    fixture.componentRef.setInput('data', JSON.stringify({
+      scheduledAt: { old: '2027-03-28T00:59:59', new: '2027-03-28T03:00:00+02:00' },
+    }));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const text = fixture.nativeElement.textContent;
+    expect(text).toContain('28/03/2027 01:59:59');
+    expect(text).toContain('28/03/2027 03:00:00');
+  });
+
   it('translates personal data export failure codes in audit details', async () => {
     const fixture: ComponentFixture<AuditLogEntryData> = TestBed.createComponent(AuditLogEntryData);
     fixture.componentRef.setInput('data', JSON.stringify({ failureCode: 'SizeLimitExceeded' }));

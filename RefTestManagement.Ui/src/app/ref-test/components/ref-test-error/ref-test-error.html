@@ -43,8 +43,12 @@
         }
       </p>
       @if (allowRetry()) {
-        <button type="button" (click)="retry.emit()" data-testid="check-availability"
-          class="rounded-lg bg-primary-700 px-5 py-3 font-semibold text-white hover:bg-primary-800 focus-visible:ring-2 focus-visible:ring-offset-2">
+        <button
+          type="button"
+          (click)="retry.emit()"
+          data-testid="check-availability"
+          class="rounded-lg bg-primary-600 px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-primary-700 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
+        >
           {{ 'examAccess.check' | translate }}
         </button>
       }

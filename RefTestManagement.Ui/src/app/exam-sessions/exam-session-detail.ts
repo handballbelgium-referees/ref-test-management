@@ -1,6 +1,6 @@
 import {
   afterNextRender, Component, computed, effect, ElementRef, inject, Injector,
-  linkedSignal, resource, signal, untracked,
+  signal, untracked,
 } from '@angular/core';
 import { form, FormField } from '@angular/forms/signals';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -20,6 +20,7 @@ import { LocalizedDate } from '../shared/pipes/localized-date';
 import {
   ExamSessionData, RosterEntry, SessionDetail, SessionReceipt, SessionResults,
 } from './exam-session-data';
+import { SessionPaging, sessionPaging } from './exam-session-paging';
 import { duplicateMailboxes, validParticipant, validSessionText } from './exam-session-review';
 
 type Action = { kind: 'add'; input: AddExamSessionEntriesInput }
@@ -28,7 +29,7 @@ const blank = () => ({ firstName: '', lastName: '', email: '' });
 const grants = Permissions.RefTests;
 
 @Component({
-  imports: [Banner, FormField, LocalizedDate, RescheduleDialog, RouterLink, ScheduleSummary, TranslatePipe],
+  imports: [SessionPaging, Banner, FormField, LocalizedDate, RescheduleDialog, RouterLink, ScheduleSummary, TranslatePipe],
   selector: 'app-exam-session-detail',
   templateUrl: './exam-session-detail.html',
 })
@@ -51,25 +52,14 @@ export class ExamSessionDetail {
   protected readonly canApprove = computed(() => this.has(grants.Approve));
   protected readonly canAdd = computed(() => this.has(grants.Create) && this.has(grants.AddExamSessionEntries));
   protected readonly canRetry = computed(() => this.has(grants.Create) && this.has(grants.RetryExamSessionEntries));
-  protected readonly cursors = linkedSignal({ source: this.context, computation: (): string[] => [] });
-  protected readonly page = resource({
-    params: () => {
-      const { id, access } = this.context();
-      return id && access && this.online() ? { id, access, after: this.cursors().at(-1) ?? null } : undefined;
-    },
-    loader: async ({ params, abortSignal }) => {
-      try {
-        return { session: await this.data.detail(params.id, params.after), updated: new Date(), changed: false };
-      } catch (error) {
-        if (abortSignal.aborted || !(error instanceof Error && error.message === 'EXAM_SESSION_CHANGED')) throw error;
-        // A start or submission raced the header read. Never join two different snapshots.
-        return { session: await this.data.detail(params.id, params.after), updated: new Date(), changed: true };
-      }
-    },
-  });
+  protected readonly paging = sessionPaging(
+    computed(() => this.access() && this.id() ? this.context() : undefined), this.online,
+    ({ id }, after) => this.data.detail(id, after),
+  );
+  protected readonly page = this.paging.pages;
   protected readonly denied = computed(() =>
     !this.access() || this.page.error()?.message === 'EXAM_SESSION_DENIED');
-  protected readonly session = computed(() => this.page.hasValue() ? this.page.value().session : null);
+  protected readonly session = computed(() => this.page.hasValue() ? this.page.value().page : null);
   protected readonly canReschedule = computed(() => this.has(grants.RescheduleExamSession)
     && this.session()?.canReschedule === true && !this.session()?.rosterLockedAtUtc);
   protected readonly scheduling = signal(false);
@@ -194,10 +184,9 @@ export class ExamSessionDetail {
       && (!row.retryBlockedUntilUtc || Date.parse(row.retryBlockedUntilUtc) <= Date.now());
   }
 
-  protected turnPage(cursor: string | null): void {
-    if (this.editing() || this.scheduling() || this.page.isLoading()) return;
-    this.cursors.update(history => cursor ? [...history, cursor] : history.slice(0, -1));
-    this.focus('h1');
+  protected loadMore(): void {
+    if (this.editing() || this.scheduling() || this.sending()) return;
+    this.paging.loadMore();
   }
 
   protected reschedule(): void {
@@ -219,7 +208,7 @@ export class ExamSessionDetail {
 
   protected begin(origin: HTMLElement, target: RosterEntry | null = null): void {
     const session = this.session();
-    if (!session || this.scheduling() || this.editing() || this.windowClosed()
+    if (!session || this.scheduling() || this.paging.appending() || this.editing() || this.windowClosed()
       || (target ? !this.canRetry() || !this.eligible(target)
       : !this.canAdd() || session.rosterLockedAtUtc)) return;
     this.origin = origin;

@@ -40,7 +40,7 @@ export class ApproveRefTestsDialog {
       if (!scheduledAt || !schedule) return { id, name, email, deadline: '', cutoff: Infinity };
       return {
         id, name, email,
-        deadline: formatScheduleTime(schedule.startBeforeUtc, schedule.timeZoneId, locale),
+        deadline: formatScheduleTime(schedule.startBeforeUtc, locale),
         cutoff: Date.parse(schedule.startBeforeUtc),
       };
     });
@@ -54,11 +54,12 @@ export class ApproveRefTestsDialog {
     effect((onCleanup) => {
       if (!this.show()) return;
       this.now.set(Date.now());
+      const overflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
       const ticker = setInterval(() => this.now.set(Date.now()), 1000);
       onCleanup(() => {
         clearInterval(ticker);
-        document.body.style.overflow = '';
+        document.body.style.overflow = overflow;
       });
     });
   }
