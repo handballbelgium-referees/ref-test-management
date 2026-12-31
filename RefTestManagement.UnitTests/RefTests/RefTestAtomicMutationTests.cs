@@ -369,20 +369,17 @@ public sealed class RefTestAtomicMutationTests
             titleId, "Ada", "Lovelace", "ada@example.org",
             numberOfQuestions: 2, maxTimeInMinutes: 30, questionIds: ["q1", "q2"],
             sendInvitationAutomatically: true, sendResultsAutomatically: true);
+        resetRefTest.AdoptScoringPolicy(new ScoringPolicy(new(80, 1, -1, 0, false, false), ScoringOrigin.Upgrade, DateTime.UtcNow, 1));
         resetRefTest.SendInvitation();
         resetRefTest.AcceptPrivacyNotice("v1");
         resetRefTest.Start("v1");
 
         var failedResultJob = Job.Create(
             JobType.ResultEmail,
-            JsonSerializer.Serialize(new ResultEmailPayload(
-                failedRefTest.Id, failedRefTest.FullName, failedRefTest.Email,
-                1, 1, 2, 2, 50, [], [], []), JobJsonOptions));
+            JsonSerializer.Serialize(new ResultEmailPayload(failedRefTest.Id, 1, Guid.NewGuid(), DateTime.UtcNow, 1, 1, 2, 2, 50), JobJsonOptions));
         var resetResultJob = Job.Create(
             JobType.ResultEmail,
-            JsonSerializer.Serialize(new ResultEmailPayload(
-                resetRefTest.Id, resetRefTest.FullName, resetRefTest.Email,
-                1, 1, 2, 2, 50, [], [], []), JobJsonOptions));
+            JsonSerializer.Serialize(new ResultEmailPayload(resetRefTest.Id, 1, Guid.NewGuid(), DateTime.UtcNow, 1, 1, 2, 2, 50), JobJsonOptions));
 
         await using (var seed = database.CreateContext())
         {

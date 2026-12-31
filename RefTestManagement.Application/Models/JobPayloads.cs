@@ -50,21 +50,12 @@ public sealed record RefTestWindow(DateTime OpensAtUtc, DateTime StartBeforeUtc,
 }
 
 /// <summary>
-/// Payload for result email jobs
+/// Bind a delivery to the saved completion. Resolve the current recipient, rules and answers
+/// only after the worker checks eligibility. Old, unversioned jobs lack a completion binding.
 /// </summary>
-public record ResultEmailPayload(
-    Guid RefTestId,
-    string Name,
-    string Email,
-    int QuestionScore,
-    int AnswerScore,
-    int TotalQuestions,
-    int AnswerTotal,
-    double Percentage,
-    List<string> SelectedAnswerIds,
-    List<string> WrongQuestionIds,
-    List<string> WrongAnswerIds
-) : IJobPayload;
+public sealed record ResultEmailPayload(
+    Guid RefTestId, int Version, Guid? CompletionId, DateTime CompletedAt,
+    int QuestionScore, int AnswerScore, int TotalQuestions, int AnswerTotal, double Percentage) : IJobPayload;
 
 /// <summary>
 /// Payload for report email jobs
@@ -72,7 +63,8 @@ public record ResultEmailPayload(
 public record ReportEmailPayload(
     string[] RecipientEmails,
     List<RefTestReportPayloadData> RefTests,
-    string Timestamp
+    string Timestamp,
+    int Version = 0
 ) : IJobPayload;
 
 /// <summary>
@@ -90,9 +82,12 @@ public record RefTestReportPayloadData(
     int? AnswerScore,
     int? AnswerTotal,
     double? Percentage,
-    bool Passed,
+    bool? Passed,
     string? Language,
-    TimeSpan? Duration
+    TimeSpan? Duration,
+    ScoringPolicy? ScoringPolicy = null,
+    Guid? CompletionId = null,
+    RefTestStatus? Status = null
 );
 
 /// <summary>

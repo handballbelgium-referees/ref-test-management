@@ -60,7 +60,11 @@ public sealed class RefTestQueriesTests
 
         await using var context = database.CreateContext();
         var sorting = new CapturingSortingContext();
-        var query = RefTestQueries.GetRefTests(context, sorting);
+        var authorization = System.Reflection.DispatchProxy.Create<Microsoft.AspNetCore.Authorization.IAuthorizationService,
+            ExamSessionFixture.ServiceProxy>();
+        ((ExamSessionFixture.ServiceProxy)(object)authorization).Call = (_, _) =>
+            Task.FromResult(Microsoft.AspNetCore.Authorization.AuthorizationResult.Failed());
+        var query = await RefTestQueries.GetRefTests(context, sorting, new(), authorization);
         var postSort = Assert.IsType<PostSortingAction<IQueryable<RefTestDto>>>(sorting.PostAction);
 
         // No client order: the default order is applied.

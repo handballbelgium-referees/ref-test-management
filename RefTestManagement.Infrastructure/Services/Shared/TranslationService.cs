@@ -5,7 +5,8 @@ public class TranslationService : ITranslationService
     // Cache translation dictionaries (allocated once)
     private readonly Dictionary<string, Dictionary<string, string>> _emailInvitationTranslations =
         WithWindowLabels(InitializeEmailInvitationTranslations());
-    private readonly Dictionary<string, Dictionary<string, string>> _emailResultsTranslations = InitializeEmailResultsTranslations();
+    private readonly Dictionary<string, Dictionary<string, string>> _emailResultsTranslations =
+        WithScoringLabels(InitializeEmailResultsTranslations());
     private readonly Dictionary<string, Dictionary<string, string>> _emailReportTranslations = InitializeEmailReportTranslations();
     private readonly Dictionary<string, Dictionary<string, string>> _emailApprovalNotificationTranslations =
         WithWindowLabels(InitializeEmailApprovalNotificationTranslations());
@@ -16,11 +17,14 @@ public class TranslationService : ITranslationService
     private readonly Dictionary<string, Dictionary<string, string>> _emailPersonalDataExportVerificationTranslations = InitializeEmailPersonalDataExportVerificationTranslations();
     private readonly Dictionary<string, Dictionary<string, string>> _emailPersonalDataExportDeliveryTranslations = InitializeEmailPersonalDataExportDeliveryTranslations();
     private readonly Dictionary<string, Dictionary<string, string>> _emailPrivacyWithdrawalVerificationTranslations = InitializeEmailPrivacyWithdrawalVerificationTranslations();
-    private readonly Dictionary<string, Dictionary<string, string>> _pdfResultsTranslations = InitializePdfResultsTranslations();
+    private readonly Dictionary<string, Dictionary<string, string>> _pdfResultsTranslations =
+        WithScoringLabels(InitializePdfResultsTranslations());
     private readonly Dictionary<string, Dictionary<string, string>> _pdfPersonalDataExportTranslations =
-        WithWindowLabels(InitializePdfPersonalDataExportTranslations());
-    private readonly Dictionary<string, Dictionary<string, string>> _pdfReportTranslations = InitializePdfReportTranslations();
-    private readonly Dictionary<string, Dictionary<string, string>> _reportColumnTranslations = InitializeReportColumnTranslations();
+        WithScoringLabels(WithWindowLabels(InitializePdfPersonalDataExportTranslations()));
+    private readonly Dictionary<string, Dictionary<string, string>> _pdfReportTranslations =
+        WithScoringLabels(InitializePdfReportTranslations());
+    private readonly Dictionary<string, Dictionary<string, string>> _reportColumnTranslations =
+        WithScoringLabels(InitializeReportColumnTranslations());
     private readonly Dictionary<string, string> _languageDisplayNames = InitializeLanguageDisplayNames();
 
     public IReadOnlyDictionary<string, string> GetEmailInvitationTranslations(string language)
@@ -147,6 +151,41 @@ public class TranslationService : ITranslationService
         };
     }
 
+    // Keep every result surface consistent, including reports regenerated in another language.
+    private static Dictionary<string, Dictionary<string, string>> WithScoringLabels(
+        Dictionary<string, Dictionary<string, string>> translations)
+    {
+        foreach (var (language, labels) in translations)
+        {
+            (labels["scoringOutcome"], labels["scoringThreshold"], labels["scoringPassed"],
+                labels["scoringFailed"], labels["scoringUngraded"], labels["scoringUnknown"]) = language switch
+            {
+                "nl" => ("Resultaat", "Slaaggrens", "Geslaagd", "Niet geslaagd", "Niet beoordeeld",
+                    "Resultaat niet beschikbaar omdat de oorspronkelijke beoordelingsregels onbekend zijn."),
+                "fr" => ("Résultat", "Seuil de réussite", "Réussi", "Échoué", "Non évalué",
+                    "Résultat indisponible car les règles de notation d’origine sont inconnues."),
+                "de" => ("Ergebnis", "Bestehensgrenze", "Bestanden", "Nicht bestanden", "Nicht bewertet",
+                    "Ergebnis nicht verfügbar, da die ursprünglichen Bewertungsregeln unbekannt sind."),
+                _ => ("Outcome", "Pass mark", "Passed", "Failed", "Ungraded",
+                    "Verdict unavailable because the original scoring rules are unknown.")
+            };
+            (labels["scoringCorrect"], labels["scoringWrong"], labels["scoringMissed"],
+                labels["scoringNegative"], labels["scoringSelectAll"], labels["scoringYes"], labels["scoringNo"]) = language switch
+            {
+                "nl" => ("Juist antwoord gekozen", "Fout antwoord gekozen", "Juist antwoord gemist",
+                    "Negatieve punten per vraag toegestaan", "Nul punten bij selectie van alle antwoorden", "Ja", "Nee"),
+                "fr" => ("Bonne réponse cochée", "Mauvaise réponse cochée", "Bonne réponse omise",
+                    "Points négatifs autorisés par question", "Zéro point si toutes les réponses sont cochées", "Oui", "Non"),
+                "de" => ("Richtige Antwort gewählt", "Falsche Antwort gewählt", "Richtige Antwort ausgelassen",
+                    "Minuspunkte pro Frage erlaubt", "Null Punkte bei Auswahl aller Antworten", "Ja", "Nein"),
+                _ => ("Correct selection", "Wrong selection", "Missed correct answer",
+                    "Negative points allowed per question", "Zero points when all answers are selected", "Yes", "No")
+            };
+        }
+
+        return translations;
+    }
+
     private static Dictionary<string, Dictionary<string, string>> WithWindowLabels(
         Dictionary<string, Dictionary<string, string>> translations)
     {
@@ -236,7 +275,7 @@ public class TranslationService : ITranslationService
                 ["failedMessage"] = "📚 Keep studying and good luck next time!",
                 ["greeting"] = "Dear",
                 ["passedText"] = "Congratulations! You have successfully passed the RefTest! Your knowledge of handball regulations is excellent.",
-                ["failedText"] = "Thank you for taking the RefTest. A score of 80% or higher is required to pass. Please review the rules and try again.",
+                ["failedText"] = "Thank you for taking the RefTest. Please review the rules and try again.",
                 ["pdfNote"] = "📎 <strong>Detailed results are available in the attached PDF documents</strong>"
             },
             ["nl"] = new()
@@ -252,7 +291,7 @@ public class TranslationService : ITranslationService
                 ["failedMessage"] = "📚 Blijf studeren en veel succes volgende keer!",
                 ["greeting"] = "Beste",
                 ["passedText"] = "Gefeliciteerd! Je bent geslaagd voor de RefTest! Je kennis van handbalregels is uitstekend.",
-                ["failedText"] = "Bedankt voor het deelnemen aan de RefTest. Een score van 80% of hoger is vereist om te slagen. Bekijk de regels en probeer het opnieuw.",
+                ["failedText"] = "Bedankt voor het deelnemen aan de RefTest. Bekijk de regels en probeer het opnieuw.",
                 ["pdfNote"] = "📎 <strong>Gedetailleerde resultaten zijn beschikbaar in de bijgevoegde PDF-documenten</strong>"
             },
             ["fr"] = new()
@@ -268,7 +307,7 @@ public class TranslationService : ITranslationService
                 ["failedMessage"] = "📚 Continuez à étudier et bonne chance la prochaine fois !",
                 ["greeting"] = "Bonjour",
                 ["passedText"] = "Félicitations! Vous avez réussi le RefTest ! Votre connaissance des règles de handball est excellente.",
-                ["failedText"] = "Merci d'avoir participé au RefTest. Un score de 80% ou plus est requis pour réussir. Veuillez réviser les règles et réessayer.",
+                ["failedText"] = "Merci d'avoir participé au RefTest. Veuillez réviser les règles et réessayer.",
                 ["pdfNote"] = "📎 <strong>Les résultats détaillés sont disponibles dans les documents PDF joints</strong>"
             },
             ["de"] = new()
@@ -284,7 +323,7 @@ public class TranslationService : ITranslationService
                 ["failedMessage"] = "📚 Lernen Sie weiter und viel Glück beim nächsten Mal!",
                 ["greeting"] = "Hallo",
                 ["passedText"] = "Herzlichen Glückwunsch! Sie haben das RefTest bestanden! Ihre Kenntnisse der Handballregeln sind ausgezeichnet.",
-                ["failedText"] = "Vielen Dank, dass Sie am RefTest teilgenommen haben. Eine Punktzahl von 80% oder höher ist erforderlich zum Bestehen. Bitte überprüfen Sie die Regeln und versuchen Sie es erneut.",
+                ["failedText"] = "Vielen Dank, dass Sie am RefTest teilgenommen haben. Bitte überprüfen Sie die Regeln und versuchen Sie es erneut.",
                 ["pdfNote"] = "📎 <strong>Detaillierte Ergebnisse sind in den beigefügten PDF-Dokumenten verfügbar</strong>"
             }
         };

@@ -47,6 +47,7 @@ internal sealed class RefTestBatchBuilder(IIhfRulesQuestionsService questionsSer
         CancellationToken cancellationToken,
         RefTestSchedule schedule,
         DateTime nowUtc,
+        ScoringPolicy policy,
         bool validateIndividualDraw = false)
     {
         var batch = new PreparedRefTestBatch();
@@ -67,7 +68,7 @@ internal sealed class RefTestBatchBuilder(IIhfRulesQuestionsService questionsSer
                     command.NumberOfQuestions, command.MaxTimeInMinutes, ids,
                     command.SendAutomatedInvitations, command.SendAutomatedResults,
                     requiresApproval: command.RequiresApproval, schedule: schedule,
-                    creatorName: command.CreatorName, creatorEmail: command.CreatorEmail, now: nowUtc);
+                    creatorName: command.CreatorName, creatorEmail: command.CreatorEmail, now: nowUtc, scoringPolicy: policy);
                 batch.Created.Add((index, test));
             }
             catch (Exception ex) when (IsFailure(ex, cancellationToken))

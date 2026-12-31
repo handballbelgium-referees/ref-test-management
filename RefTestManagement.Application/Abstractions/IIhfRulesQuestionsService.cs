@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Application.Abstractions;
 
@@ -25,5 +26,5 @@ public interface IIhfRulesQuestionsService
     Task<List<Question>> GetQuestionsByNumberAsync(List<string> numbers, CancellationToken cancellationToken = default);
 
     Task<ScoreCalculation> CalculateScoreAsync(IReadOnlyList<string> questionIds, IReadOnlyList<string> selectedAnswerIds,
-        CancellationToken cancellationToken = default);
+        ScoringPolicy policy, CancellationToken cancellationToken = default);
 }

@@ -56,30 +56,4 @@ export class RefTestUIHelpers {
 
     return `${hours} hr ${remainingMinutes} min`;
   }
-
-  /**
-   * Calculate percentage with optional decimal places
-   */
-  calculatePercentage(value: number, total: number, decimals: number = 0): number {
-    if (total === 0) return 0;
-    const percentage = (value / total) * 100;
-    return Number(percentage.toFixed(decimals));
-  }
-
-  /**
-   * Determine if a score meets the passing threshold
-   */
-  isPassing(score: number, totalQuestions: number, passingPercentage: number): boolean {
-    const percentage = this.calculatePercentage(score, totalQuestions);
-    return percentage >= passingPercentage;
-  }
-
-  /**
-   * Get CSS class for score display based on passing status
-   */
-  getScoreClass(score: number, totalQuestions: number, passingPercentage: number): string {
-    return this.isPassing(score, totalQuestions, passingPercentage)
-      ? 'text-success-600'
-      : 'text-red-600';
-  }
 }

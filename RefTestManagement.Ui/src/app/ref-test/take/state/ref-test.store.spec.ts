@@ -287,17 +287,18 @@ describe('RefTestStore', () => {
 
     it('records the result and closes the confirmation dialog', () => {
       store.showSubmitDialog.set(true);
-      store.complete({ percentage: 85.5, sendResultsAutomatically: true });
+      store.complete({ percentage: 85.5, scoringOutcome: 'FAILED', passingPercentage: 90, sendResultsAutomatically: true });
 
       expect(store.completed()).toBe(true);
-      expect(store.result()?.percentage).toBe(85.5);
-      expect(store.sendResultsAutomatically()).toBe(true);
+      expect(store.result()).toMatchObject({
+        percentage: 85.5, scoringOutcome: 'FAILED', passingPercentage: 90, sendResultsAutomatically: true,
+      });
       expect(store.showSubmitDialog()).toBe(false);
     });
 
     it('defaults to not emailing results when the flag is absent', () => {
       store.complete({ percentage: 40 });
-      expect(store.sendResultsAutomatically()).toBe(false);
+      expect(store.result()?.sendResultsAutomatically).toBe(false);
     });
 
     it('restores a completed result with the token needed for later participant actions', () => {
@@ -306,14 +307,31 @@ describe('RefTestStore', () => {
         questionTotal: 10,
         answerScore: 15,
         answerTotal: 20,
-        percentage: 80,
+        percentage: 75,
+        scoringOutcome: 'PASSED',
+        passingPercentage: 75,
         sendResultsAutomatically: true,
       });
 
       expect(store.token()).toBe('token-123');
       expect(store.completed()).toBe(true);
-      expect(store.result()?.percentage).toBe(80);
-      expect(store.sendResultsAutomatically()).toBe(true);
+      expect(store.result()).toMatchObject({
+        percentage: 75, scoringOutcome: 'PASSED', passingPercentage: 75, sendResultsAutomatically: true,
+      });
+    });
+
+    it('never restores the first verdict, points or email flags after reset and recompletion', () => {
+      store.complete({
+        percentage: -25, answerScore: -1, answerTotal: 4, scoringOutcome: 'FAILED', passingPercentage: 75,
+        sendResultsAutomatically: true, resultsSent: true,
+      });
+      store.reset();
+      expect(store.result()).toBeNull();
+      store.complete({ percentage: 0, answerScore: 0, answerTotal: 5, scoringOutcome: 'PASSED', passingPercentage: 0 });
+      expect(store.result()).toEqual({
+        percentage: 0, answerScore: 0, answerTotal: 5, scoringOutcome: 'PASSED', passingPercentage: 0,
+        sendResultsAutomatically: false,
+      });
     });
 
     /**

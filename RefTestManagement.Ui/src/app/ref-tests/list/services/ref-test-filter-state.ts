@@ -1,7 +1,7 @@
 import { Service, signal } from '@angular/core';
 import { RefTestStatus, SortEnumType } from '../../../../../graphql/generated';
 import { REF_TEST_CONFIG } from './constants';
-import { IRefTestFilter, SortField } from './types';
+import { authorizedListFilter, IRefTestFilter, PerformanceFilter, SortField } from './types';
 
 @Service()
 export class RefTestFilterState {
@@ -13,6 +13,10 @@ export class RefTestFilterState {
   });
 
   readonly filter = this._filter.asReadonly();
+
+  clearResultFilters(): void {
+    this._filter.update(filter => authorizedListFilter(filter, false));
+  }
 
   updateFilter(partial: Partial<IRefTestFilter>): void {
     this._filter.update((current) => ({ ...current, ...partial }));
@@ -85,17 +89,7 @@ export class RefTestFilterState {
     }
   }
 
-  setPerformanceFilters(performance: {
-    minQuestionScore?: number;
-    maxQuestionScore?: number;
-    minAnswerScore?: number;
-    maxAnswerScore?: number;
-    percentageRange?: 'low' | 'medium' | 'high';
-    minQuestions?: number;
-    maxQuestions?: number;
-    minMaxTimeInMinutes?: number;
-    maxMaxTimeInMinutes?: number;
-  }): void {
+  setPerformanceFilters(performance: PerformanceFilter): void {
     this.updateFilter(performance);
   }
 

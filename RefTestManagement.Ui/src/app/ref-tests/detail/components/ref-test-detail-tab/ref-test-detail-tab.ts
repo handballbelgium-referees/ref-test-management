@@ -6,12 +6,8 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { onlyCompleteData } from 'apollo-angular';
-import { map } from 'rxjs';
 import {
   ExtendRefTestTimeInput,
-  GetScoreConfigurationGQL,
   ResetRefTestsInput,
   UpdateRefTestConfigurationInput,
   UpdateRefTestDetailsInput,
@@ -114,29 +110,10 @@ export class RefTestDetailTab {
   protected readonly regenerateTokenDialog = viewChild(RegenerateTokenDialog);
   protected readonly showRegenerateTokenDialog = signal(false);
 
-  private readonly _passingPercentage = toSignal(
-    inject(GetScoreConfigurationGQL)
-      .watch()
-      .valueChanges.pipe(
-        onlyCompleteData(),
-        map((result) => result.data.scoreConfiguration.passingPercentage),
-      ),
-    { initialValue: 0 },
+  protected readonly canViewResults = computed(() =>
+    this.permissions.hasPermission(Permissions.RefTests.ViewDetail) ||
+    this.permissions.hasPermission(Permissions.RefTests.ViewDetailQuestions),
   );
-
-  protected readonly hasScore = computed(() => {
-    const refTest = this.refTest();
-    return refTest && refTest.questionScore !== null && refTest.questionScore !== undefined;
-  });
-
-  protected readonly isPassed = computed(() => {
-    const refTest = this.refTest();
-    if (!refTest) return false;
-    const percentage = refTest.percentage;
-    return (
-      percentage !== null && percentage !== undefined && percentage >= this._passingPercentage()
-    );
-  });
 
   protected confirmUpdateDetails(input: UpdateRefTestDetailsInput): void {
     this.operationManager.updateRefTestDetailsDialog.confirm(input);

@@ -1,5 +1,6 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
+using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
@@ -18,7 +19,7 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Reset;
 public static partial class RefTestResetMutations
 {
     /// <summary>
-    /// Reset one or more RefTests to allow retake. Soft reset preserves the audit trail, hard reset clears everything.
+    /// Reset one or more RefTests to allow retake. Both reset modes preserve known scoring rules and audit history.
     /// </summary>
     /// <param name="input">The input containing the IDs of the RefTests to reset and the reset type.</param>
     /// <param name="context">The database context for accessing RefTests and related entities.</param>
@@ -30,6 +31,7 @@ public static partial class RefTestResetMutations
     /// <param name="timeProvider">Server clock used to check the start deadline.</param>
     /// <param name="expiration">Legacy validity for attempts without a stored cutoff.</param>
     /// <param name="authorization">Additional live permission check when replacing a closed window.</param>
+    /// <param name="defaults">Validated deployment settings for standalone legacy attempts only.</param>
     /// <returns></returns>
     [Authorize(Policy = "live:" + Permissions.RefTests.Reset)]
     public static async Task<ResetRefTestsResult> ResetRefTestsAsync(
@@ -42,7 +44,8 @@ public static partial class RefTestResetMutations
         CancellationToken cancellationToken,
         [Service] TimeProvider? timeProvider = null,
         [Service] RefTestExpirationConfiguration? expiration = null,
-        [Service] IAuthorizationService? authorization = null)
+        [Service] IAuthorizationService? authorization = null,
+        [Service] ScoreConfiguration? defaults = null)
     {
         var logger = loggerFactory.CreateLogger(nameof(RefTestResetMutations));
         var correlationId = MutationErrorHandling.GetCorrelationId(httpContextAccessor);
@@ -56,10 +59,10 @@ public static partial class RefTestResetMutations
         var canReschedule = input.ReplacementSchedule is not null &&
             await CanRescheduleAsync(httpContextAccessor, authorization);
         var unitOfWork = new EfRefTestUnitOfWork(context, jobEnqueueService);
-        var outcome = await new ResetRefTestsHandler(subscriptionService, timeProvider ?? TimeProvider.System, expiration)
+        var outcome = await new ResetRefTestsHandler(subscriptionService, timeProvider ?? TimeProvider.System, expiration, defaults)
             .HandleAsync(input.Ids, input.ResetType, input.RegenerateToken, unitOfWork, cancellationToken,
                 input.ReplacementSchedule?.ToRequest(), input.ExpectedVersion, canReschedule,
-                unitOfWork.GetPendingInvitationIntentAsync);
+                unitOfWork.GetPendingInvitationIntentAsync, unitOfWork.GetSessionScoringPolicyAsync);
 
         var errors = new List<ResetRefTestsError>();
         foreach (var failure in outcome.Failures)

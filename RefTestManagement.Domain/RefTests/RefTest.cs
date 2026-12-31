@@ -144,6 +144,20 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
     public int QuestionTotal => QuestionIds.Count;
     public int? AnswerTotal { get; private set; }
     public double? Percentage { get; private set; }
+    public ScoringPolicy? ScoringPolicy { get; private set; }
+    public bool? Passed { get; private set; }
+    public Guid? CompletionId { get; private set; }
+
+    /// <summary>Bind verified rules to an outstanding legacy attempt without rewriting its history.</summary>
+    public void AdoptScoringPolicy(ScoringPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        if (IsAnonymized || ScoringPolicy != null || Status is RefTestStatus.Completed or RefTestStatus.InProgress)
+            throw new InvalidOperationException("This attempt cannot adopt a scoring policy.");
+        ScoringPolicy = policy;
+        RaiseDomainEvent(new ScoringPolicyAdoptedEvent(policy));
+    }
+
     public IReadOnlyList<string> SelectedAnswerIds { get; private set; } = [];
     public IReadOnlyList<string> WrongQuestionIds { get; private set; } = [];
     public IReadOnlyList<string> WrongAnswerIds { get; private set; } = [];
@@ -209,7 +223,8 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         string creatorName = "",
         string creatorEmail = "",
         DateTime? now = null,
-        RefTestSchedule? schedule = null)
+        RefTestSchedule? schedule = null,
+        ScoringPolicy? scoringPolicy = null)
     {
         if (string.IsNullOrWhiteSpace(firstName))
             throw new ArgumentException("First name is required", nameof(firstName));
@@ -237,6 +252,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
             ScheduledAt = scheduledAt,
             CreatorName = creatorName,
             CreatorEmail = creatorEmail,
+            ScoringPolicy = scoringPolicy,
             CreatedAt = Clock(now)
         };
 
@@ -248,7 +264,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
             TitleId: titleId,
             numberOfQuestions, maxTimeInMinutes,
             sendInvitationAutomatically, sendResultsAutomatically,
-            requiresApproval));
+            requiresApproval, scoringPolicy));
 
         return refTest;
     }
@@ -420,6 +436,16 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         if (source == RefTestCompletionSource.Participant && HasPassedDeadline(now))
             throw new InvalidRefTestStatusException("The time limit for this RefTest has passed");
 
+        // Legacy imports have no snapshot. Live completion requires one before contacting IHF.
+        // Validate the points before mutating anything so an integration failure remains retryable.
+        if (ScoringPolicy is { } policy)
+        {
+            var grade = policy.Grade(answerScore, answerTotal);
+            percentage = grade.Percentage;
+            Passed = grade.Passed;
+            CompletionId = Guid.NewGuid();
+        }
+
         Status = RefTestStatus.Completed;
         CompletedAt = Clock(now);
         QuestionScore = questionScore;
@@ -433,7 +459,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
         RaiseDomainEvent(new RefTestCompletedEvent(
             questionScore, answerScore, answerTotal, percentage,
-            FirstName, LastName, Email));
+            FirstName, LastName, Email, Passed, ScoringPolicy));
     }
 
     public void SendResults(DateTime? now = null)
@@ -647,6 +673,8 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         AnswerScore = null;
         AnswerTotal = null;
         Percentage = null;
+        Passed = null;
+        CompletionId = null;
         SelectedAnswerIds = [];
         WrongQuestionIds = [];
         WrongAnswerIds = [];
@@ -687,6 +715,8 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         AnswerScore = null;
         AnswerTotal = null;
         Percentage = null;
+        Passed = null;
+        CompletionId = null;
         SelectedAnswerIds = [];
         WrongQuestionIds = [];
         WrongAnswerIds = [];

@@ -74,7 +74,7 @@
         <button
           #add
           type="button"
-          [disabled]="editing() || paging.appending()"
+          [disabled]="editing() || paging.appending() || !policy()"
           (click)="begin(add)"
           class="inline-flex flex-1 items-center justify-center gap-2 px-4 py-2 text-sm sm:flex-none bg-primary-600 text-white rounded-lg hover:bg-primary-700 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed"
         >
@@ -119,9 +119,10 @@
     </p>
   } @else if (page.value(); as loaded) {
     @let warning = notice() || (loaded.changed ? 'changed' : '');
+    @let warningKey = warning.startsWith('scoring.') ? warning : 'examDetail.' + warning;
     @if (warning && (!editing() || !loaded.page)) {
       <p role="alert" class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-        {{ 'examDetail.' + warning | translate }}
+        {{ warningKey | translate }}
       </p>
     }
 
@@ -213,6 +214,18 @@
               <dd class="mt-1">{{ (sitting.settings.sendAutomatedResults ? 'common.yes' : 'common.no') | translate }}</dd>
             </div>
           </dl>
+          @if (!editing()) {
+            <details id="session-scoring" class="group mt-4 border-t border-neutral-200 pt-3">
+              <summary class="flex cursor-pointer list-none items-center gap-2 rounded py-1 text-sm font-semibold text-primary-800 hover:underline focus-visible:ring-2 focus-visible:ring-primary-500">
+                {{ 'scoring.breakdown' | translate }}
+                <svg class="size-4 shrink-0 transition-transform group-open:rotate-180"
+                  fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m6 9 6 6 6-6" />
+                </svg>
+              </summary>
+              <app-scoring-settings [policy]="policy()" [readOnly]="true" [sectionHeading]="true" class="mt-3 block" />
+            </details>
+          }
         </section>
 
         @if (sitting.settings.schedule; as schedule) {
@@ -298,10 +311,13 @@
 
           @if (warning) {
             <p role="alert" class="mx-4 mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 sm:mx-6">
-              {{ 'examDetail.' + warning | translate }}
+              {{ warningKey | translate }}
             </p>
           }
 
+          <div class="p-4 sm:p-6">
+            <app-scoring-settings [policy]="policy()" [readOnly]="true" />
+          </div>
           <form (submit)="$event.preventDefault(); review()" autocomplete="off" novalidate>
             @if (action) {
               <div class="space-y-2 border-b border-neutral-200 bg-primary-50 px-4 py-4 sm:px-6">
@@ -437,7 +453,7 @@
                 <button
                   type="button"
                   class="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-6 py-3 font-semibold text-white shadow-md hover:bg-primary-700 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed sm:ml-auto"
-                  [disabled]="sending() || !online() || (windowClosed() && !uncertain())"
+                  [disabled]="sending() || !online() || ((windowClosed() || !policy()) && !uncertain())"
                   (click)="confirm()"
                 >
                   @if (sending()) {
@@ -454,7 +470,7 @@
               } @else {
                 <button
                   type="submit"
-                  [disabled]="windowClosed()"
+                  [disabled]="windowClosed() || !policy()"
                   class="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-6 py-3 font-semibold text-white shadow-md transition-all hover:bg-primary-700 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed sm:ml-auto"
                 >
                   {{ 'examDetail.review' | translate }}
@@ -477,117 +493,57 @@
           {{ 'examReview.roster' | translate: { count: counts.rosterCount } }}
         </h2>
         @if (roster.nodes.length) {
-          <!-- One row per entry keeps the retry trigger and score attached when the table stacks into cards. -->
-          <div class="md:rounded-lg md:border md:border-neutral-200 md:bg-white md:shadow-sm md:overflow-hidden">
-            <table role="table" aria-labelledby="roster" class="block w-full table-fixed text-left text-sm wrap-anywhere md:table">
-              <thead role="rowgroup" class="sr-only md:not-sr-only md:table-header-group bg-neutral-100 text-xs font-semibold text-neutral-700 uppercase tracking-wide">
-                <tr role="row">
-                  <th scope="col" class="w-[30%] px-4 py-3">{{ 'ref_tests.list.table.participant' | translate }}</th>
-                  <th scope="col" class="px-4 py-3">{{ 'examDetail.submission' | translate }}</th>
-                  <th scope="col" class="px-4 py-3">{{ 'ref_tests.list.table.status' | translate }}</th>
-                  @if (graded) {
-                    <th scope="col" class="px-4 py-3">{{ 'ref_tests.list.table.results' | translate }}</th>
+          <ng-template #statusDetails let-index>
+            @let row = roster.nodes[index];
+            @if (!row.excluded && row.status) {
+              @if (row.invitationSent) {
+                <p class="mt-1 text-sm text-neutral-700">{{ 'scheduleSession.sent' | translate }}</p>
+              }
+              @if (row.isScheduleOverride && row.schedule) {
+                <div class="mt-2 rounded-md bg-primary-50 p-2 text-sm text-primary-950">
+                  <strong>{{ 'scheduleSession.override' | translate }}</strong>
+                  <app-schedule-summary [schedule]="row.schedule" />
+                </div>
+              }
+            } @else if (!row.excluded && row.failure) {
+              @if (expired(row)) {
+                <p>{{ 'examDetail.expired' | translate }}</p>
+              } @else {
+                <p>
+                  {{ 'examDetail.deadline' | translate }}
+                  <time [attr.datetime]="row.retryExpiresAtUtc">{{ row.retryExpiresAtUtc | localizedDate: 'short' }}</time>
+                </p>
+                @if (canRetry() && !windowClosed()) {
+                  @if (eligible(row)) {
+                    <button
+                      #retry
+                      [id]="'retry-' + row.id"
+                      type="button"
+                      [attr.aria-describedby]="'entry-' + row.id + ' submission-' + row.id"
+                      [disabled]="editing() || paging.appending() || !policy()"
+                      (click)="begin(retry, row)"
+                      class="relative rounded-lg border border-neutral-300 bg-white px-3 py-2 font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {{ 'examDetail.retry' | translate }}
+                    </button>
+                  } @else {
+                    <p>{{ 'examDetail.blocked' | translate }} {{ row.retryBlockedUntilUtc | localizedDate: 'mediumTime' }}</p>
                   }
-                </tr>
-              </thead>
-              <tbody role="rowgroup" class="grid gap-3 md:table-row-group md:border-t md:border-neutral-200">
-                @for (row of roster.nodes; track row.id; let i = $index) {
-                  <tr role="row" class="relative grid gap-3 rounded-lg border border-neutral-200 bg-white p-4 transition-colors has-[a]:hover:border-neutral-300 has-[a]:hover:shadow-md md:table-row md:rounded-none md:border-x-0 md:border-t-0 md:border-neutral-100 md:last:border-b-0 md:p-0 md:has-[a]:hover:bg-neutral-50 md:has-[a]:hover:shadow-none">
-                    <th role="rowheader" scope="row" [id]="'entry-' + i" class="border-b border-neutral-100 pb-3 text-left align-top font-normal md:border-0 md:px-4 md:py-3">
-                      @if (row.name && canOpen() && row.refTestId) {
-                        <a
-                          [routerLink]="['/ref-tests', row.refTestId]"
-                          class="font-semibold text-neutral-900 after:absolute after:inset-0 hover:text-primary-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-700"
-                        >{{ row.name }}</a>
-                      } @else if (row.name) {
-                        <span class="font-semibold">{{ row.name }}</span>
-                      }
-                      @if (row.email) {
-                        <p class="text-xs text-neutral-600 md:text-sm">{{ row.email }}</p>
-                      }
-                      <p class="mt-1 text-xs text-neutral-600">{{ 'examDetail.row' | translate: { number: row.position } }}</p>
-                    </th>
-                    <td role="cell" [id]="'submission-' + i" class="flex flex-wrap items-center justify-between gap-1 align-top text-xs text-neutral-700 tabular-nums md:table-cell md:px-4 md:py-3">
-                      <span aria-hidden="true" class="block text-xs font-medium text-neutral-600 md:hidden">
-                        {{ 'examDetail.batch' | translate }}
-                      </span>
-                      <time [attr.datetime]="row.submittedAtUtc">{{ row.submittedAtUtc | localizedDate: 'dd/MM/yyyy, HH:mm:ss' }}</time>
-                    </td>
-                    <td role="cell" class="space-y-2 align-top md:px-4 md:py-3">
-                      <span aria-hidden="true" class="block text-xs font-medium text-neutral-600 md:hidden">
-                        {{ 'ref_tests.list.table.status' | translate }}
-                      </span>
-                      @if (row.excluded) {
-                        <span class="inline-block rounded-md bg-neutral-100 px-2 py-1 text-xs font-medium text-neutral-800">
-                          {{ 'examDetail.excluded' | translate }}
-                        </span>
-                      } @else if (row.status) {
-                        <span class="inline-block rounded-md px-2 py-1 text-xs font-medium" [class]="uiHelpers.getStatusClass(row.status)">
-                          {{ 'ref_tests.list.status.' + row.status | translate }}
-                        </span>
-                        @if (row.invitationSent) {
-                          <p class="mt-1 text-sm text-neutral-700">{{ 'scheduleSession.sent' | translate }}</p>
-                        }
-                        @if (row.isScheduleOverride && row.schedule) {
-                          <div class="mt-2 rounded-md bg-primary-50 p-2 text-sm text-primary-950">
-                            <strong>{{ 'scheduleSession.override' | translate }}</strong>
-                            <app-schedule-summary [schedule]="row.schedule" />
-                          </div>
-                        }
-                      } @else if (row.failure) {
-                        <span class="inline-block rounded-md bg-amber-100 px-2 py-1 text-xs font-medium text-amber-900">
-                          {{ 'examDetail.' + row.failure | translate }}
-                        </span>
-                        @if (expired(row)) {
-                          <p>{{ 'examDetail.expired' | translate }}</p>
-                        } @else {
-                          <p>
-                            {{ 'examDetail.deadline' | translate }}
-                            <time [attr.datetime]="row.retryExpiresAtUtc">{{ row.retryExpiresAtUtc | localizedDate: 'short' }}</time>
-                          </p>
-                          @if (canRetry() && !windowClosed()) {
-                            @if (eligible(row)) {
-                              <button
-                                #retry
-                                type="button"
-                                [attr.aria-describedby]="'entry-' + i + ' submission-' + i"
-                                [disabled]="editing() || paging.appending()"
-                                (click)="begin(retry, row)"
-                                class="relative rounded-lg border border-neutral-300 bg-white px-3 py-2 font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
-                              >
-                                {{ 'examDetail.retry' | translate }}
-                              </button>
-                            } @else {
-                              <p>{{ 'examDetail.blocked' | translate }} {{ row.retryBlockedUntilUtc | localizedDate: 'mediumTime' }}</p>
-                            }
-                          }
-                        }
-                      }
-                    </td>
-                    @if (graded) {
-                      <td role="cell" class="align-top tabular-nums md:px-4 md:py-3">
-                        @if (!row.excluded && row.status === 'COMPLETED') {
-                          @let score = graded.nodes[i];
-                          <span aria-hidden="true" class="block border-t border-neutral-100 pt-3 text-xs font-medium text-neutral-600 md:hidden">
-                            {{ 'ref_tests.list.table.results' | translate }}
-                          </span>
-                          <strong>{{ score.percentage == null ? ('examDetail.notGraded' | translate) : percent(score.percentage) }}</strong>
-                          @if (score.questionScore != null) {
-                            <p>{{ 'examDetail.questions' | translate }} {{ score.questionScore }}</p>
-                          }
-                          @if (score.answerScore != null && score.answerTotal != null) {
-                            <p>{{ 'examDetail.answers' | translate }} {{ score.answerScore }}/{{ score.answerTotal }}</p>
-                          }
-                        } @else {
-                          <span class="sr-only md:not-sr-only">—</span>
-                        }
-                      </td>
-                    }
-                  </tr>
                 }
-              </tbody>
-            </table>
-          </div>
+              }
+            }
+          </ng-template>
+          @if (mobile()) {
+            <app-ref-test-mobile-list
+              labelledBy="roster" [autoHide]="false" [refTests]="entries()" [visibleColumns]="columns()"
+              [canViewResults]="!!graded" [canNavigate]="canOpen()" [statusDetails]="statusDetails"
+            />
+          } @else {
+            <app-ref-test-table
+              labelledBy="roster" [autoHide]="false" [refTests]="entries()" [visibleColumns]="columns()"
+              [canViewResults]="!!graded" [canNavigate]="canOpen()" [statusDetails]="statusDetails"
+            />
+          }
         } @else {
           <p role="status" class="rounded-xl border border-neutral-200 bg-white p-12 text-center text-neutral-600 shadow-sm">
             {{ 'examDetail.empty' | translate }}

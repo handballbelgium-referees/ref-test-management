@@ -1,7 +1,10 @@
 using System.Net;
 using System.Text.Json;
+using Handball.Belgium.RefTestManagement.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
 
@@ -19,7 +22,7 @@ public sealed class PrivacyWithdrawalGetRequestTests
     public async Task ProductionApiSetsSecurityHeadersAndRejectsGraphQlGetMutations()
     {
         using var testEnvironment = new TestApiEnvironment();
-        using var factory = new ProductionApiFactory(testEnvironment.WebRootPath);
+        using var factory = new ProductionApiFactory(testEnvironment);
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
         {
             BaseAddress = new Uri("https://security-test.example")
@@ -86,7 +89,7 @@ public sealed class PrivacyWithdrawalGetRequestTests
     public async Task ProductionApiRejectsIntrospection()
     {
         using var testEnvironment = new TestApiEnvironment();
-        using var factory = new ProductionApiFactory(testEnvironment.WebRootPath);
+        using var factory = new ProductionApiFactory(testEnvironment);
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
         {
             BaseAddress = new Uri("https://security-test.example")
@@ -109,24 +112,28 @@ public sealed class PrivacyWithdrawalGetRequestTests
                      && data.TryGetProperty("__schema", out _));
     }
 
-    private sealed class ProductionApiFactory(string webRootPath) : WebApplicationFactory<global::Program>
+    private sealed class ProductionApiFactory(TestApiEnvironment environment) : WebApplicationFactory<global::Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Testing");
-            builder.UseWebRoot(webRootPath);
+            builder.UseWebRoot(environment.WebRootPath);
             builder.UseSetting("Hosting:Mode", "Api");
             builder.UseSetting("Hosting:Provider", "Azure");
             builder.UseSetting(
                 "Azure:KeyVault:DataProtectionKeyIdentifier",
                 "https://vault.example/keys/test-key");
             builder.UseSetting("DatabaseProvider", "SQLite");
-            builder.UseSetting("ConnectionStrings:RefTestManagement", "Data Source=:memory:");
+            builder.UseSetting("ConnectionStrings:RefTestManagement", environment.ConnectionString);
         }
     }
 
     private sealed class TestApiEnvironment : IDisposable
     {
+        // Keep the initialized schema alive across the split API's startup and request scopes.
+        private readonly SqliteConnection _database = new($"Data Source=api-{Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=False");
+        public string ConnectionString => _database.ConnectionString;
+
         public string WebRootPath { get; } =
             Path.Combine(Path.GetTempPath(), $"ref-test-management-api-{Guid.NewGuid():N}");
 
@@ -145,6 +152,10 @@ public sealed class PrivacyWithdrawalGetRequestTests
 
         public TestApiEnvironment()
         {
+            _database.Open();
+            using var db = new RefTestManagementContext(new DbContextOptionsBuilder<RefTestManagementContext>()
+                .UseSqlite(_database).Options);
+            db.Database.EnsureCreated();
             Directory.CreateDirectory(WebRootPath);
             File.WriteAllText(
                 Path.Combine(WebRootPath, "index.html"),
@@ -153,7 +164,7 @@ public sealed class PrivacyWithdrawalGetRequestTests
             Environment.SetEnvironmentVariable("DatabaseProvider", "SQLite");
             Environment.SetEnvironmentVariable(
                 "ConnectionStrings__RefTestManagement",
-                "Data Source=:memory:");
+                ConnectionString);
             Environment.SetEnvironmentVariable(
                 "ForwardedHeadersConfiguration__KnownNetworks__0",
                 "127.0.0.1/32");
@@ -168,6 +179,7 @@ public sealed class PrivacyWithdrawalGetRequestTests
             foreach (var (name, value) in _previousValues)
                 Environment.SetEnvironmentVariable(name, value);
 
+            _database.Dispose();
             Directory.Delete(WebRootPath, recursive: true);
         }
     }

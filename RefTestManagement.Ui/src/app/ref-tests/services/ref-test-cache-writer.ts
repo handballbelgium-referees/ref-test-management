@@ -1,4 +1,4 @@
-import { inject, Service } from '@angular/core';
+import { computed, inject, Service } from '@angular/core';
 import { ApolloCache, gql } from '@apollo/client';
 import {
   GetRefTestsAllCountsGQL,
@@ -6,8 +6,11 @@ import {
   GetRefTestsGQL,
   GetRefTestsQuery,
 } from '../../../../graphql/generated';
+import { Permissions } from '../../auth/models/permissions';
+import { PermissionsService } from '../../auth/services/permissions';
 import { RefTestFilterState } from '../list/services/ref-test-filter-state';
 import { RefTestQueryBuilder } from '../list/services/ref-test-query-builder';
+import { authorizedListFilter } from '../list/services/types';
 import {
   CACHED_REF_TEST_LIST_STATUSES,
   RefTestCacheListStatus,
@@ -60,7 +63,7 @@ const REF_TEST_CREATED_CACHE_SNAPSHOT = gql`
       value
     }
     invitationSent
-    resultsSent
+    resultsSent @include(if: $includeResults)
     sendInvitationsAutomatically
     sendResultsAutomatically
     status
@@ -103,6 +106,10 @@ export class RefTestCacheWriter {
   private readonly _getRefTestsAllCountsGQL = inject(GetRefTestsAllCountsGQL);
   private readonly _filterState = inject(RefTestFilterState);
   private readonly _queryBuilder = inject(RefTestQueryBuilder);
+  private readonly _permissions = inject(PermissionsService);
+  readonly canViewResults = computed(() => this._permissions.hasPermission(Permissions.RefTests.ViewDetail)
+    || this._permissions.hasPermission(Permissions.RefTests.ViewDetailQuestions));
+  readonly listFilter = computed(() => authorizedListFilter(this._filterState.filter(), this.canViewResults()));
 
   /** An ID-only event cannot tell us which sessions, sort orders or filters changed. */
   public evictSchedules(cache: ApolloCache): void {
@@ -111,10 +118,15 @@ export class RefTestCacheWriter {
       cache.evict({ id: 'ROOT_QUERY', fieldName, broadcast: false });
     }
     cache.gc();
+    // A fragment, optimistic mutation or another root can retain an entity after GC.
+    // No such reference should carry a previous verdict into the next authorized read.
+    for (const [id, row] of Object.entries(cache.extract() as Record<string, { __typename?: string }>)) {
+      if (row?.__typename === 'RefTest') cache.evict({ id, broadcast: false });
+    }
   }
 
   public buildCountsVariables() {
-    const base = this._queryBuilder.buildWhereFilter(this._filterState.filter(), {
+    const base = this._queryBuilder.buildWhereFilter(this.listFilter(), {
       excludeStatus: true,
     });
 
@@ -221,11 +233,12 @@ export class RefTestCacheWriter {
   }
 
   private buildListVariables(status: RefTestCacheListStatus) {
-    const filter = this._filterState.filter();
+    const filter = this.listFilter();
     const base = this._queryBuilder.buildWhereFilter(filter, { excludeStatus: true });
     const where = status ? this._queryBuilder.mergeFilters(base, { status: { eq: status } }) : base;
     return {
       first: filter.pagingInfo.first,
+      includeResults: this.canViewResults(),
       where,
       order: this._queryBuilder.buildOrderClause(filter),
     };
@@ -268,6 +281,7 @@ export class RefTestCacheWriter {
         cache.writeFragment({
           id: entityId,
           fragment: REF_TEST_CREATED_CACHE_SNAPSHOT,
+          variables: { includeResults: this.canViewResults() && after['resultsSent'] !== undefined },
           data: after,
         });
       }

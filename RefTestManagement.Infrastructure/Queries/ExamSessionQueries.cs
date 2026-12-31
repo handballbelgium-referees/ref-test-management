@@ -89,7 +89,11 @@ public static class ExamSessionQueries
                 Percentage = includeResults && row.Status == RefTestStatus.Completed ? row.Attempt!.Percentage : null,
                 QuestionScore = includeResults && row.Status == RefTestStatus.Completed ? row.Attempt!.QuestionScore : null,
                 AnswerScore = includeResults && row.Status == RefTestStatus.Completed ? row.Attempt!.AnswerScore : null,
-                AnswerTotal = includeResults && row.Status == RefTestStatus.Completed ? row.Attempt!.AnswerTotal : null
+                AnswerTotal = includeResults && row.Status == RefTestStatus.Completed ? row.Attempt!.AnswerTotal : null,
+                IncludeResults = includeResults,
+                Policy = includeResults && row.Status == RefTestStatus.Completed ? row.Attempt!.ScoringPolicy : null,
+                Passed = includeResults && row.Status == RefTestStatus.Completed ? row.Attempt!.Passed : null,
+                CompletionId = includeResults && row.Status == RefTestStatus.Completed ? row.Attempt!.CompletionId : null
             })
             .OrderBy(row => row.SubmittedAtUtc).ThenBy(row => row.Position).ThenBy(row => row.Id);
 
@@ -151,4 +155,15 @@ public sealed class ExamSessionRosterEntry
     public int? AnswerScore { get; init; }
     public int? AnswerTotal { get; init; }
     public double? Percentage { get; init; }
+
+    // Keep the JSON conversion and consistency check outside SQL on the bounded, authorized page.
+    // The prospective session defaults never supply a missing historical threshold.
+    internal bool IncludeResults { get; init; }
+    internal ScoringPolicy? Policy { get; init; }
+    internal bool? Passed { get; init; }
+    internal Guid? CompletionId { get; init; }
+    public ScoringOutcome? ScoringOutcome => IncludeResults && Status.HasValue
+        ? ScoringResults.Verify(Status == RefTestStatus.Completed, Percentage, Policy, Passed, CompletionId, AnswerScore, AnswerTotal)
+        : null;
+    public int? PassingPercentage => ScoringOutcome.HasValue ? Policy?.Rules.PassingPercentage : null;
 }

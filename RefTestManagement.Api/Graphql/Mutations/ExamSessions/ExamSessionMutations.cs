@@ -2,7 +2,9 @@ using System.Security.Claims;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.ExamSessions;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
 using HotChocolate.Resolvers;
@@ -17,7 +19,8 @@ public static partial class ExamSessionMutations
     [Authorize(Policy = "live:" + Permissions.RefTests.Create)]
     public static Task<ExamSessionReceipt> CreateExamSessionAsync(
         CreateExamSessionInput input, ClaimsPrincipal user, IResolverContext context, CancellationToken cancellationToken) =>
-        SubmitAsync(context, user, handler => handler.HandleAsync(input.ToCommand(), cancellationToken), cancellationToken);
+        SubmitAsync(context, user, handler => handler.HandleAsync(input.ToCommand(), cancellationToken), cancellationToken,
+            input.ScoringOverride is not null);
 
     /// <summary>Add reviewed rows to the expected version of an open roster.</summary>
     [Authorize(Policy = "live:" + Permissions.RefTests.AddExamSessionEntries)]
@@ -39,7 +42,7 @@ public static partial class ExamSessionMutations
 
     private static async Task<ExamSessionReceipt> SubmitAsync(
         IResolverContext context, ClaimsPrincipal user, Func<ExamSessionCreationHandler, Task<ExamSessionCreationOutcome>> submit,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool customScoring = false)
     {
         // The operation policies run on every request. The use case obtains the current
         // organizer decision before looking for a saved receipt, even on transport replay.
@@ -48,14 +51,26 @@ public static partial class ExamSessionMutations
             context.Service<IRefTestSubscriptionService>(),
             context.Service<IExamSessionRetryMatcher>(),
             context.Service<TimeProvider>(),
-            (_, ct) => RefTestCreationPolicy.ResolveForSessionAsync(user, context.Service<ILivePermissionVerifier>(), ct),
+            async (_, ct) =>
+            {
+                var organizer = await RefTestCreationPolicy.ResolveForSessionAsync(user, context.Service<ILivePermissionVerifier>(), ct);
+                return organizer with
+                {
+                    CanOverrideScoring = customScoring && await RefTestCreationPolicy.CanOverrideScoringAsync(
+                        user, context.Service<Microsoft.AspNetCore.Authorization.IAuthorizationService>())
+                };
+            },
             () => context.Service<IExamSessionUnitOfWork>(),
-            context.Service<RefTestExpirationConfiguration>());
+            context.Service<RefTestExpirationConfiguration>(), context.Services.GetService<ScoreConfiguration>());
 
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             return ExamSessionReceipt.From(await submit(handler));
+        }
+        catch (ScoringException ex)
+        {
+            throw Error(MutationErrorHandling.GetErrorCode(ex), "Review the scoring rules and permissions.");
         }
         catch (ExamSessionSubmissionException ex)
         {

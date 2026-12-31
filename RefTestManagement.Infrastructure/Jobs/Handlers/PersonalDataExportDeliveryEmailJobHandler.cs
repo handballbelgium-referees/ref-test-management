@@ -4,6 +4,7 @@ using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.Privacy.Events;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -55,7 +56,7 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
 
         try
         {
-            var refTests = await LoadCurrentRefTestsAsync(recipientEmail, cancellationToken);
+            var (refTests, completions) = await LoadCurrentRefTestsAsync(recipientEmail, cancellationToken);
             if (refTests.Count == 0)
             {
                 await RecordFailureAsync(
@@ -97,14 +98,21 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
                     if (!requestIsValid)
                         return false;
 
-                    var stillOwnedRecordCount = await context.RefTests
+                    var current = await context.RefTests
                         .AsNoTracking()
-                        .CountAsync(
-                            refTest => exportedRefTestIds.Contains(refTest.Id)
-                                       && !refTest.IsAnonymized
-                                       && refTest.Email.ToUpper() == normalizedRecipientEmail,
-                            finalCheckCancellationToken);
-                    return stillOwnedRecordCount == exportedRefTestIds.Length;
+                        .Where(refTest => exportedRefTestIds.Contains(refTest.Id)
+                                          && !refTest.IsAnonymized
+                                          && refTest.Email.ToUpper() == normalizedRecipientEmail)
+                        .Select(refTest => new { refTest.Id, refTest.CompletionId, refTest.CompletedAt })
+                        .ToListAsync(finalCheckCancellationToken);
+                    if (current.Count != exportedRefTestIds.Length)
+                        return false;
+
+                    // A reset can preserve both the owner and the link. Retry with newly rendered
+                    // records if a grade changed during preparation, including legacy completions.
+                    if (current.Any(row => completions[row.Id] != (row.CompletionId, row.CompletedAt)))
+                        throw new PersonalDataExportDeliveryException();
+                    return true;
                 },
                 cancellationToken);
             if (!wasSent)
@@ -150,7 +158,8 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
             await context.SaveChangesWithRetryAsync(cancellationToken);
     }
 
-    private async Task<List<PersonalDataExportRefTestData>> LoadCurrentRefTestsAsync(
+    private async Task<(List<PersonalDataExportRefTestData> Records,
+        Dictionary<Guid, (Guid? CompletionId, DateTime? CompletedAt)> Completions)> LoadCurrentRefTestsAsync(
         string recipientEmail,
         CancellationToken cancellationToken)
     {
@@ -178,6 +187,10 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
                 refTest.AnswerScore,
                 refTest.AnswerTotal,
                 refTest.Percentage,
+                refTest.Status,
+                refTest.Passed,
+                refTest.ScoringPolicy,
+                refTest.CompletionId,
                 refTest.Language,
                 refTest.PrivacyNoticeVersion,
                 refTest.PrivacyNoticeAcceptedAt,
@@ -187,7 +200,7 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
             })
             .ToListAsync(cancellationToken);
 
-        return matches.Select(refTest => new PersonalDataExportRefTestData(
+        var records = matches.Select(refTest => new PersonalDataExportRefTestData(
             refTest.Id,
             refTest.FirstName,
             refTest.LastName,
@@ -206,7 +219,11 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
             refTest.PrivacyNoticeVersion,
             refTest.PrivacyNoticeAcceptedAt,
             RefTestWindow.From(refTest.CreatedAt, refTest.ScheduledAt, refTest.StartBeforeUtc,
-                refTest.ScheduleTimeZoneId, expiration.ExpirationIfNotStarted))).ToList();
+                refTest.ScheduleTimeZoneId, expiration.ExpirationIfNotStarted),
+            ScoringResults.Verify(refTest.Status == RefTestStatus.Completed, refTest.Percentage,
+                refTest.ScoringPolicy, refTest.Passed, refTest.CompletionId, refTest.AnswerScore, refTest.AnswerTotal),
+            refTest.Status == RefTestStatus.Completed ? refTest.ScoringPolicy?.Rules.PassingPercentage : null)).ToList();
+        return (records, matches.ToDictionary(row => row.Id, row => (row.CompletionId, row.CompletedAt)));
     }
 
     private async Task<List<PersonalDataExportAuditEventData>> LoadRetainedAuditEventsAsync(

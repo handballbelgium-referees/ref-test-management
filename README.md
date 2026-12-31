@@ -17,6 +17,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 - [Features](#features)
 - [Running an exam session](#running-an-exam-session)
 - [Scheduling an exam](#scheduling-an-exam)
+- [Scoring and results](#scoring-and-results)
 - [Tech Stack](#tech-stack)
 - [Architecture](#architecture)
 - [Getting Started](#getting-started)
@@ -34,7 +35,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 - Create multiple RefTests at once, pulling questions from an external IHF question bank
 - Group individual RefTests into an [exam session](#running-an-exam-session) with a reviewed roster and consolidated results
 - Optional randomized answer order per test, configurable time limits with auto-submit
-- Instant scoring with a configurable pass threshold and negative-marking strategy
+- Scoring rules fixed at creation, with a recorded pass mark and verdict for each graded exam
 - PDF result reports (QuestPDF) and Excel/PDF system reports (ClosedXML)
 
 ### Approval Workflow
@@ -123,7 +124,9 @@ their original meaning, and a shared title never adds an older attempt to a sess
 5. Use **Load more sessions** or **Load more participants** to see additional rows. Pull
    down to refresh the directory. On the session page, use **Refresh** and the last update
    time to check progress. The summary covers the whole roster, including rows you have
-   yet to load. Open an individual attempt for details when permitted. A roster lock
+   yet to load. The roster uses the same table and mobile cards as the RefTest list.
+   Entries stay in submission order, with the batch time and row number available for
+   retries. Open an individual attempt for details when permitted. A roster lock
    neither ends other timers nor publishes results.
 
 ### Recovering a submission
@@ -214,6 +217,31 @@ same timer, including when no answers have been saved.
 See [staff permissions](docs/SECURITY.md#suggested-roles),
 [deadlines and legacy settings](docs/CONFIGURATION.md#reftestexpirationconfiguration)
 and the [release checklist](docs/DEPLOYMENT.md#exam-scheduling-rollout).
+
+## Scoring and results
+
+Review the pass mark and marking rules before confirming a batch or exam session.
+Creators can use the [deployment defaults](docs/CONFIGURATION.md#scoreconfiguration).
+Staff with [scoring permission](docs/SECURITY.md#assigning-scoring-permissions) can
+change the pass mark, wrong and missed answer penalties, negative marking and the
+penalty for selecting every answer. A correct selection always earns one point.
+
+Confirmation fixes the rules for the exam, including later roster additions and
+failed-entry retries. A change to deployment defaults affects fresh drafts. If the
+defaults changed during review, reload and confirm the revised rules. If a response
+was lost, replay the identical session request with its original request ID. For a
+standalone batch, check the RefTest list before creating more tests.
+
+A score of 3 out of 4 passes at 70% or 75% and fails at 80%. The verdict uses the
+exact points before rounding. Tables and mobile cards show the score and totals together.
+The saved result determines the percentage color. Historical scores with unknown rules use a neutral color.
+On a RefTest's detail page, use the information button next to Test Scores to see
+the saved pass mark and rules. A historical score with unknown rules keeps its value and has no
+verdict. An ungraded attempt has no score. Result publication controls are tracked
+separately in [#903](https://github.com/handballbelgium-referees/ref-test-management/issues/903).
+
+For an existing installation, follow the [scoring cutover](docs/DEPLOYMENT.md#scoring-cutover)
+and [policy migration](docs/CONFIGURATION.md#scoring-policy-migration) before reopening exams.
 
 ## Tech Stack
 

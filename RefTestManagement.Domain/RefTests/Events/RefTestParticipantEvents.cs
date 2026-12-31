@@ -57,7 +57,9 @@ public sealed record RefTestCompletedEvent(
     double Percentage,
     string FirstName,
     string LastName,
-    string Email) : DomainEventBase
+    string Email,
+    bool? Passed = null,
+    ScoringPolicy? ScoringPolicy = null) : DomainEventBase
 {
     public const string EventType = "RefTestCompleted";
 
@@ -69,6 +71,8 @@ public sealed record RefTestCompletedEvent(
         answerScore = AnswerScore,
         answerTotal = AnswerTotal,
         percentage = Percentage,
+        passed = Passed,
+        scoringPolicy = ScoringPolicy,
         firstName = FirstName,
         lastName = LastName,
         email = Email

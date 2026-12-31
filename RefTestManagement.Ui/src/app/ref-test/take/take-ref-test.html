@@ -25,20 +25,13 @@
         </div>
       }
     </div>
-  } @else if (store.completed()) {
+  } @else if (store.result(); as result) {
     <app-ref-test-results
       [questions]="store.questions()"
-      [questionScore]="store.result()?.questionScore ?? 0"
-      [questionTotal]="store.result()?.questionTotal ?? 0"
-      [answerScore]="store.result()?.answerScore ?? 0"
-      [answerTotal]="store.result()?.answerTotal ?? 0"
-      [percentage]="store.result()?.percentage ?? 0"
-      [passingPercentage]="passingPercentage()"
+      [result]="result"
       [emailDelayMinutes]="emailDelayMinutes() ?? 0"
       [currentLanguage]="currentLanguage() ?? 'en'"
       [selectedAnswerIds]="store.getSelectedAnswerIds()"
-      [sendResultsAutomatically]="store.sendResultsAutomatically()"
-      [resultsSent]="store.result()?.resultsSent ?? false"
     />
     <div class="mt-4 text-center">
       <button

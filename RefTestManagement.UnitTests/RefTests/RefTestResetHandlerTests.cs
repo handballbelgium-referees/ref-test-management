@@ -1,12 +1,20 @@
 using System.Reflection;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTests.Events;
+using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
+using Handball.Belgium.RefTestManagement.Infrastructure.Privacy;
+using Handball.Belgium.RefTestManagement.Infrastructure.Services;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
 
-/// <summary>Reset and revive use cases against an in-memory unit of work.</summary>
+/// <summary>Reset and revive use cases, with SQLite for the linked legacy policy lookup.</summary>
 public sealed class RefTestResetHandlerTests
 {
     private static readonly DateTime Now = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
@@ -17,11 +25,15 @@ public sealed class RefTestResetHandlerTests
     private static RefTestScheduleRequest Replacement =>
         new(InvitationMode.Disabled, "UTC", Validity: TimeSpan.FromDays(2));
 
-    private static RefTest Completed(bool invitationSent = true, DateTime? legacyOpening = null, RefTestSchedule? schedule = null)
+    private static readonly ScoringPolicy OriginalPolicy = RefTestScoringPolicy.Confirm(new() { PassingPercentage = 50 }, Now.AddHours(-2));
+
+    private static RefTest Completed(bool invitationSent = true, DateTime? legacyOpening = null,
+        RefTestSchedule? schedule = null, bool legacyScoring = false)
     {
         var refTest = RefTest.Create(Guid.NewGuid(), "Ada", "Lovelace", $"{Guid.NewGuid():N}@example.org", 2, 30,
             ["q1", "q2"], sendInvitationAutomatically: false, sendResultsAutomatically: false,
-            scheduledAt: legacyOpening, now: Now.AddHours(-2), schedule: schedule);
+            scheduledAt: legacyOpening, now: Now.AddHours(-2), schedule: schedule,
+            scoringPolicy: legacyScoring ? null : OriginalPolicy);
         if (invitationSent)
             refTest.SendInvitation(Now.AddHours(-2));
         refTest.AcceptPrivacyNotice("v1", Now.AddHours(-1));
@@ -34,7 +46,7 @@ public sealed class RefTestResetHandlerTests
     {
         var refTest = RefTest.Create(Guid.NewGuid(), "Ada", "Lovelace", $"{Guid.NewGuid():N}@example.org", 2, 30,
             ["q1", "q2"], sendInvitationAutomatically: false, sendResultsAutomatically: false,
-            now: Now.AddDays(-10), schedule: schedule);
+            now: Now.AddDays(-10), schedule: schedule, scoringPolicy: OriginalPolicy);
         if (invitationSent)
             refTest.SendInvitation(Now.AddDays(-10));
         refTest.Expire(schedule?.StartBeforeUtc ?? Now.AddDays(-3));
@@ -42,6 +54,105 @@ public sealed class RefTestResetHandlerTests
     }
 
     private static (IRefTestSubscriptionService, EventCounter) Events() => EventCounter.Create();
+
+    [Theory]
+    [InlineData(RefTestResetType.Soft)]
+    [InlineData(RefTestResetType.Hard)]
+    public async Task ResetsClearOnlyTheGradeAndAdoptDefaultsOnlyForLegacyCompletions(RefTestResetType mode)
+    {
+        var known = Completed();
+        var legacy = Completed(legacyScoring: true);
+        Assert.True(known.Passed);
+        Assert.NotNull(known.CompletionId);
+        Assert.Null(legacy.Passed);
+        var (events, _) = Events();
+        var result = await new ResetRefTestsHandler(events, new FixedTime(Now), defaults: new() { PassingPercentage = 90 })
+            .HandleAsync([known.Id, legacy.Id], mode, false, new FakeUnitOfWork(known, legacy),
+                TestContext.Current.CancellationToken);
+
+        Assert.Empty(result.Failures);
+        Assert.Equal(2, result.Reset.Count);
+        Assert.All(result.Reset, item =>
+        {
+            Assert.Null(item.RefTest.Passed);
+            Assert.Null(item.RefTest.CompletionId);
+            Assert.Null(item.RefTest.Percentage);
+            Assert.Null(item.RefTest.AnswerScore);
+            Assert.Null(item.RefTest.AnswerTotal);
+            Assert.Null(item.RefTest.QuestionScore);
+        });
+        Assert.Same(OriginalPolicy, known.ScoringPolicy);
+        Assert.Empty(known.DomainEvents.OfType<ScoringPolicyAdoptedEvent>());
+        Assert.Equal(90, legacy.ScoringPolicy!.Rules.PassingPercentage);
+        Assert.Equal(Now, legacy.ScoringPolicy.FrozenAtUtc);
+        Assert.Equal(legacy.ScoringPolicy, Assert.Single(legacy.DomainEvents.OfType<ScoringPolicyAdoptedEvent>()).Policy);
+    }
+
+    [Fact]
+    public async Task UnavailableStandaloneDefaultsPreserveTheOriginalCompletionAndJobs()
+    {
+        var legacy = Completed(legacyScoring: true);
+        var token = legacy.Token;
+        var unit = new FakeUnitOfWork(legacy);
+        var (events, counter) = Events();
+        var result = await new ResetRefTestsHandler(events, new FixedTime(Now))
+            .HandleAsync([legacy.Id], RefTestResetType.Hard, true, unit, TestContext.Current.CancellationToken);
+        Assert.IsType<ScoringException>(Assert.Single(result.Failures).Exception);
+        Assert.Equal([$"discard:{legacy.Id}"], unit.Log);
+        Assert.Equal(0, counter.Count);
+        Assert.Equal(token, legacy.Token);
+        Assert.Equal(50d, legacy.Percentage);
+        Assert.Null(legacy.ScoringPolicy);
+        Assert.Equal(RefTestStatus.Completed, legacy.Status);
+    }
+
+    [Fact]
+    public async Task LinkedLegacyResetRequiresTheSessionPolicyAndAuditsItOnlyOnSuccess()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new ExamSessionFixture();
+        await using var db = fixture.CreateDbContext();
+        var title = RefTestTitle.Create("Reset");
+        var session = ExamSession.Create(Guid.NewGuid(), "Legacy", title.Id,
+            new ExamSessionSettings(1, 30, ExamQuestionSelection.SharedRandom, [], ["q"], false, false, null), Now);
+        var entry = session.AddEntry(session.CreationRequestId, Guid.NewGuid(), 1, Now);
+        var attempt = RefTest.Create(title.Id, "Synthetic", "Fixture", "fixture@example.invalid", 1, 30,
+            ["q"], false, false, now: Now);
+        entry.LinkAttempt(attempt, Now);
+        var receipt = session.ConfirmSubmission(session.CreationRequestId, ExamSessionOperation.Create, [entry], Now);
+        session.LockRoster(Now);
+        attempt.AcceptPrivacyNotice("v1", Now);
+        attempt.Start("v1", Now);
+        attempt.Complete(0, 0, 1, 0, [], ["q"], [], now: Now.AddMinutes(2));
+        db.AddRange(title, session, entry, receipt, attempt);
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+
+        var protection = new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider());
+        var jobs = new JobEnqueueService(db, protection, NullLogger<JobEnqueueService>.Instance);
+        var unit = new EfRefTestUnitOfWork(db, jobs);
+        var (events, counter) = Events();
+        var handler = new ResetRefTestsHandler(events, new FixedTime(Now.AddHours(1)), defaults: new() { PassingPercentage = 90 });
+        Task<ResetRefTestsOutcome> ResetAsync() => handler.HandleAsync([attempt.Id], RefTestResetType.Soft, false,
+            unit, ct, findSessionPolicy: unit.GetSessionScoringPolicyAsync);
+
+        var denied = await ResetAsync();
+        Assert.IsType<ScoringException>(Assert.Single(denied.Failures).Exception);
+        Assert.Equal(0d, (await db.RefTests.AsNoTracking().SingleAsync(ct)).Percentage);
+        Assert.False(await db.AuditEvents.AnyAsync(e => e.Type == "ScoringPolicyAdopted", ct));
+
+        var inherited = RefTestScoringPolicy.Adopt(new() { PassingPercentage = 65 }, Now.AddMinutes(30));
+        (await db.ExamSessions.SingleAsync(ct)).AdoptScoringPolicy(inherited);
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+        Assert.Empty((await ResetAsync()).Failures);
+        var saved = await db.RefTests.AsNoTracking().SingleAsync(ct);
+        Assert.Equal(inherited, saved.ScoringPolicy);
+        Assert.Equal(RefTestStatus.Pending, saved.Status);
+        Assert.Null(saved.Percentage);
+        Assert.Equal(1, counter.Count);
+        Assert.Equal(1, await db.AuditEvents.CountAsync(e => e.Type == "ScoringPolicyAdopted", ct));
+    }
 
     [Fact]
     public async Task HardResetCancelsAllJobsReinvitesAndSavesPerItem()
@@ -109,6 +220,7 @@ public sealed class RefTestResetHandlerTests
 
         var revived = Assert.Single(outcome.Revived);
         Assert.Equal(RefTestStatus.Pending, revived.Status);
+        Assert.Same(OriginalPolicy, revived.ScoringPolicy);
         Assert.Equal(Now, revived.CreatedAt);
         Assert.Collection(outcome.Failures,
             f => Assert.IsType<InvalidRefTestStatusException>(f.Exception),

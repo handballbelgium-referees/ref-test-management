@@ -1,6 +1,7 @@
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
 
@@ -50,6 +51,7 @@ public sealed class SendRefTestReportHandlerTests
         Assert.Equal(2, outcome.RefTestCount);
         Assert.Equal(1, outcome.RecipientCount);
         var payload = Assert.Single(queue.Payloads);
+        Assert.Equal(1, payload.Version);
         Assert.Equal(["staff@example.org"], payload.RecipientEmails);
         Assert.Equal("2026-10-10 10:11:12", payload.Timestamp);
         Assert.Collection(payload.RefTests,
@@ -57,6 +59,9 @@ public sealed class SendRefTestReportHandlerTests
             {
                 Assert.Equal(refTestId, first.RefTestId);
                 Assert.True(first.Passed);
+                Assert.Equal(80, first.ScoringPolicy!.Rules.PassingPercentage);
+                Assert.NotNull(first.CompletionId);
+                Assert.Equal(RefTestStatus.Completed, first.Status);
             },
             second => Assert.False(second.Passed));
     }
@@ -95,10 +100,9 @@ public sealed class SendRefTestReportHandlerTests
             new StaticDataSource(snapshots),
             queue,
             new ReportConfiguration { RecipientEmails = recipients },
-            new ScoreConfiguration { PassingPercentage = 80 },
             new FixedTimeProvider(Now));
 
-    private static RefTestReportSnapshot Snapshot(Guid id, double percentage) =>
+    private static RefTestReportSnapshot Snapshot(Guid id, int percentage) =>
         new(
             id,
             "Season 2026",
@@ -108,11 +112,15 @@ public sealed class SendRefTestReportHandlerTests
             Now,
             8,
             10,
-            9,
-            10,
+            percentage,
+            100,
             percentage,
             "en",
-            TimeSpan.FromMinutes(10));
+            TimeSpan.FromMinutes(10),
+            RefTestStatus.Completed,
+            new ScoringPolicy(new(80, 1, -1, 0, false, false), ScoringOrigin.Deployment, Now, 1),
+            percentage >= 80,
+            Guid.NewGuid());
 
     private sealed class StaticDataSource(IReadOnlyList<RefTestReportSnapshot> snapshots)
         : IRefTestReportDataSource

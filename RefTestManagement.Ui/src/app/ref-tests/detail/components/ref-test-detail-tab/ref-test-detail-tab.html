@@ -65,18 +65,7 @@
     }
 
     <!-- Scores Section -->
-    @if (hasScore()) {
-      <div class="mt-6">
-        <app-scores-card
-          [percentage]="test.percentage ?? 0"
-          [isPassed]="isPassed()"
-          [questionScore]="test.questionScore ?? 0"
-          [questionTotal]="test.questionTotal"
-          [answerScore]="test.answerScore ?? 0"
-          [answerTotal]="test.answerTotal ?? 0"
-        />
-      </div>
-    }
+    <app-scores-card class="mt-6" [refTest]="test" [allowed]="canViewResults()" />
   }
 
   <!-- Update Details Dialog -->

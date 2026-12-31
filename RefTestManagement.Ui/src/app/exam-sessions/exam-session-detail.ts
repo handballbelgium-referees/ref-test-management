@@ -6,15 +6,19 @@ import { form, FormField } from '@angular/forms/signals';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { timer } from 'rxjs';
+import { fromEvent, map, of, tap, timer } from 'rxjs';
 import {
   AddExamSessionEntriesInput, RefTestStatus, RetryExamSessionEntriesInput,
 } from '../../../graphql/generated';
 import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
 import { PermissionsService } from '../auth/services/permissions';
+import { ScoringSettings } from '../ref-tests/create/components/scoring-settings/scoring-settings';
+import { validScoringDefaults } from '../ref-tests/create/scoring-draft';
 import { RescheduleDialog } from '../ref-tests/detail/components/ref-test-detail-tab/components/dialogs/reschedule-dialog/reschedule-dialog';
 import { ScheduleSummary } from '../ref-tests/detail/components/ref-test-detail-tab/components/timeline-card/timeline-card';
-import { RefTestUIHelpers } from '../ref-tests/list/services/ref-test-ui-helpers';
+import type { RefTestDisplayItem } from '../ref-tests/list/components/ref-test-display/ref-test-display';
+import { RefTestMobileList } from '../ref-tests/list/components/ref-test-mobile-list/ref-test-mobile-list';
+import { RefTestTable } from '../ref-tests/list/components/ref-test-table/ref-test-table';
 import { Banner } from '../shared/components/banner/banner';
 import { LocalizedDate } from '../shared/pipes/localized-date';
 import {
@@ -29,7 +33,10 @@ const blank = () => ({ firstName: '', lastName: '', email: '' });
 const grants = Permissions.RefTests;
 
 @Component({
-  imports: [SessionPaging, Banner, FormField, LocalizedDate, RescheduleDialog, RouterLink, ScheduleSummary, TranslatePipe],
+  imports: [
+    SessionPaging, Banner, FormField, LocalizedDate, RescheduleDialog, RouterLink,
+    ScheduleSummary, RefTestTable, RefTestMobileList, ScoringSettings, TranslatePipe,
+  ],
   selector: 'app-exam-session-detail',
   templateUrl: './exam-session-detail.html',
 })
@@ -45,7 +52,6 @@ export class ExamSessionDetail {
   private readonly access = computed(() => ExamSessionAccess.detail.every(p => this.has(p))
     ? this.data.accessKey() : '');
   private readonly context = computed(() => ({ id: this.id(), access: this.access() }));
-  protected readonly uiHelpers = inject(RefTestUIHelpers);
   protected readonly online = this.data.online;
   protected readonly canList = computed(() => this.has(grants.ViewExamSessions));
   protected readonly canOpen = computed(() => this.has(grants.ViewDetail));
@@ -60,6 +66,11 @@ export class ExamSessionDetail {
   protected readonly denied = computed(() =>
     !this.access() || this.page.error()?.message === 'EXAM_SESSION_DENIED');
   protected readonly session = computed(() => this.page.hasValue() ? this.page.value().page : null);
+  protected readonly policy = computed(() => {
+    const policy = this.session()?.settings.scoringPolicy;
+    return validScoringDefaults(policy) && policy.origin && policy.frozenAtUtc && policy.version === 1
+      ? policy : null;
+  });
   protected readonly canReschedule = computed(() => this.has(grants.RescheduleExamSession)
     && this.session()?.canReschedule === true && !this.session()?.rosterLockedAtUtc);
   protected readonly scheduling = signal(false);
@@ -70,11 +81,46 @@ export class ExamSessionDetail {
     return !!deadline && (deadline === this.rejectedDeadline() || Date.parse(deadline) <= Date.now());
   });
   protected readonly results = computed(() => {
-    const page = this.session()?.roster;
+    // A reset or privacy event can invalidate a result while the page is refreshing.
+    const page = !this.page.isLoading() ? this.session()?.roster : null;
     return page && 'gradedCount' in page.summary
       && (this.has(grants.ViewDetail) || this.has(grants.ViewDetailQuestions))
       ? page as SessionResults['roster'] : null;
   });
+  // Match Tailwind md. One layout owns each retry button and its accessible description.
+  private readonly compact = this.host.nativeElement.ownerDocument.defaultView?.matchMedia?.('(width < 768px)');
+  protected readonly mobile = toSignal(this.compact
+    ? fromEvent<MediaQueryListEvent>(this.compact, 'change').pipe(
+        tap(() => this.retainRosterFocus()),
+        map(event => event.matches),
+      )
+    : of(false), { initialValue: this.compact?.matches ?? false });
+  protected readonly columns = computed(() => {
+    const columns = new Set(['participant', 'submission', 'status']);
+    if (this.results()) columns.add('score');
+    return columns;
+  });
+  protected readonly entries = computed(() => {
+    const grades = this.results();
+    return this.session()?.roster.nodes.map<RefTestDisplayItem>((entry, index) => {
+      const status = entry.excluded ? null : entry.status;
+      const score = status === 'COMPLETED' ? grades?.nodes[index] : null;
+      return {
+        id: entry.id, status,
+        name: entry.excluded ? null : entry.name,
+        email: entry.excluded ? null : entry.email,
+        submission: {
+          index, position: entry.position, submittedAtUtc: entry.submittedAtUtc,
+          refTestId: status && entry.name && this.canOpen() ? entry.refTestId : null,
+          excluded: entry.excluded,
+          statusKey: entry.excluded ? 'examDetail.excluded' : entry.failure ? 'examDetail.' + entry.failure : null,
+        },
+        percentage: score?.percentage, scoringOutcome: score?.scoringOutcome,
+        questionScore: score?.questionScore, answerScore: score?.answerScore, answerTotal: score?.answerTotal,
+      };
+    }) ?? [];
+  });
+
   protected readonly statuses: readonly [RefTestStatus, keyof SessionDetail['roster']['summary']][] = [
     ['PENDING_APPROVAL', 'pendingApproval'], ['REJECTED', 'rejected'], ['PENDING', 'pending'],
     ['IN_PROGRESS', 'inProgress'], ['COMPLETED', 'completed'], ['EXPIRED', 'expired'],
@@ -147,6 +193,10 @@ export class ExamSessionDetail {
       if (!session || !this.editing() || this.sending() || this.uncertain()) return;
       const target = this.target();
       const action = this.reviewed();
+      if (action && !this.policy()) {
+        this.back();
+        return;
+      }
       if (target) {
         const current = session.roster.nodes.find(row => row.id === target.id);
         if (!current || current.version !== target.version || !this.eligible(current)) {
@@ -208,7 +258,7 @@ export class ExamSessionDetail {
 
   protected begin(origin: HTMLElement, target: RosterEntry | null = null): void {
     const session = this.session();
-    if (!session || this.scheduling() || this.paging.appending() || this.editing() || this.windowClosed()
+    if (!session || !this.policy() || this.scheduling() || this.paging.appending() || this.editing() || this.windowClosed()
       || (target ? !this.canRetry() || !this.eligible(target)
       : !this.canAdd() || session.rosterLockedAtUtc)) return;
     this.origin = origin;
@@ -241,7 +291,7 @@ export class ExamSessionDetail {
 
   protected review(): void {
     const session = this.session();
-    if (!session || this.reviewed() || this.sending() || this.windowClosed()) return;
+    if (!session || !this.policy() || this.reviewed() || this.sending() || this.windowClosed()) return;
     this.attempted.set(true);
     if (this.invalid()) {
       this.focus('fieldset input[aria-invalid="true"]');
@@ -272,7 +322,7 @@ export class ExamSessionDetail {
     const action = this.reviewed();
     if (!action || this.sending() || !this.online() || this.denied()) return;
     // Unknown outcomes must still be replayable with the original keys after the cutoff.
-    if (!this.uncertain() && this.windowClosed()) return;
+    if (!this.uncertain() && (this.windowClosed() || !this.policy())) return;
     const context = this.context();
     const deadline = this.session()?.settings.schedule.startBeforeUtc ?? null;
     this.sending.set(true);
@@ -294,6 +344,14 @@ export class ExamSessionDetail {
           this.rejectedDeadline.set(deadline);
           this.uncertain.set(false);
           this.back();
+          break;
+        case 'REFTEST_SCORING_STALE':
+        case 'REFTEST_SCORING_FORBIDDEN':
+        case 'REFTEST_SCORING_INVALID':
+          this.uncertain.set(false);
+          this.back();
+          this.notice.set(code === 'REFTEST_SCORING_STALE' ? 'scoring.stale'
+            : code === 'REFTEST_SCORING_FORBIDDEN' ? 'scoring.forbidden' : 'scoring.invalid');
           break;
         case 'REFTEST_SCHEDULE_INVALID':
         case 'EXAM_SESSION_INVALID':
@@ -317,10 +375,13 @@ export class ExamSessionDetail {
   }
 
   protected close(message = ''): void {
-    const origin = this.origin;
+    const trigger = this.origin;
     this.reset();
     this.notice.set(message);
     afterNextRender(() => {
+      // A breakpoint change while editing can replace the original row with a card.
+      const origin = trigger?.id && !trigger.isConnected
+        ? this.host.nativeElement.ownerDocument.getElementById(trigger.id) : trigger;
       if (origin?.isConnected && !origin.matches(':disabled') && !origin.closest('[hidden], [inert], [aria-hidden="true"]')
           && origin.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) !== false) {
         origin.focus();
@@ -338,6 +399,20 @@ export class ExamSessionDetail {
     this.attempted.set(false);
     this.uncertain.set(false);
     this.origin = undefined;
+  }
+
+  private retainRosterFocus(): void {
+    const doc = this.host.nativeElement.ownerDocument;
+    const active = doc.activeElement;
+    if (!active?.id || !active.closest('section[aria-labelledby="roster"], section[aria-labelledby="editor"]')) return;
+    afterNextRender(() => {
+      if (!active.isConnected && doc.activeElement === doc.body) {
+        doc.getElementById(active.id)?.focus();
+      } else if (active === doc.activeElement) {
+        // The editor survives the switch, but its focused field may move below the fold.
+        active.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
+      }
+    }, { injector: this.injector });
   }
 
   private focus(selector: string): void {

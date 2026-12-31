@@ -5,7 +5,9 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 
 public static class RefTestMappings
 {
-    public static readonly Expression<Func<RefTest, RefTestDto>> ToDto =
+    public static readonly Expression<Func<RefTest, RefTestDto>> ToDto = ForList(true);
+
+    public static Expression<Func<RefTest, RefTestDto>> ForList(bool includeResults) =>
         refTest => new RefTestDto
         {
             Id = refTest.Id,
@@ -29,28 +31,30 @@ public static class RefTestMappings
             NumberOfQuestions = refTest.NumberOfQuestions,
             MaxTimeInMinutes = refTest.MaxTimeInMinutes,
             QuestionIds = refTest.QuestionIds,
-            QuestionTotal = refTest.QuestionIds.Count,
+            QuestionTotal = includeResults ? refTest.QuestionIds.Count : 0,
             CreatedAt = refTest.CreatedAt,
             StartedAt = refTest.StartedAt,
             CompletedAt = refTest.CompletedAt,
             Status = refTest.Status,
             CurrentQuestionIndex = refTest.CurrentQuestionIndex,
-            QuestionScore = refTest.QuestionScore,
-            AnswerScore = refTest.AnswerScore,
-            AnswerTotal = refTest.AnswerTotal,
-            Percentage = refTest.Percentage,
+            QuestionScore = includeResults ? refTest.QuestionScore : null,
+            AnswerScore = includeResults ? refTest.AnswerScore : null,
+            AnswerTotal = includeResults ? refTest.AnswerTotal : null,
+            Percentage = includeResults ? refTest.Percentage : null,
             SelectedAnswerIds = refTest.SelectedAnswerIds,
             WrongQuestionIds = refTest.WrongQuestionIds,
             WrongAnswerIds = refTest.WrongAnswerIds,
             SendResultsAutomatically = refTest.SendResultsAutomatically,
-            ResultsSent = refTest.ResultsSentAt.HasValue,
+            ResultsSent = includeResults && refTest.ResultsSentAt.HasValue,
             Language = refTest.Language,
-            Duration = refTest.CompletedAt != null && refTest.StartedAt != null
-                ? refTest.CompletedAt.Value - refTest.StartedAt.Value
-                : null,
+            Duration = Elapsed(refTest.StartedAt, refTest.CompletedAt),
             RejectionReason = refTest.RejectionReason,
             ScheduledAt = refTest.ScheduledAt,
             IsAnonymized = refTest.IsAnonymized,
             AnonymizedAt = refTest.AnonymizedAt
         };
+
+    // MySQL can return a number for timestamp subtraction. Project the two timestamps
+    // and calculate the nullable duration in .NET when materializing each result.
+    private static TimeSpan? Elapsed(DateTime? startedAt, DateTime? completedAt) => completedAt - startedAt;
 }

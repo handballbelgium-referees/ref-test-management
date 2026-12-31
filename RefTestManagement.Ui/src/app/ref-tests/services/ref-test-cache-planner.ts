@@ -14,6 +14,22 @@ export type RefTestCacheSnapshot = {
 
 export type RefTestCacheListStatus = RefTestStatus | undefined;
 
+/** Result transitions have no ordering key. A payload cannot distinguish an old completion
+ * from a repeat attempt, so both transitions require an authoritative read. */
+export function invalidatesResult(eventType: string): boolean {
+  return eventType === 'RefTestCompleted' || eventType === 'RefTestReset';
+}
+
+/** Relay connections share cache keys across projections. Reject a late result-bearing
+ * response when only the operational list is authorized. */
+export function hasResultFields(data: GetRefTestsQuery): boolean {
+  return data.refTests?.edges?.some(({ node }) =>
+    'scoringOutcome' in node || 'scoringPolicy' in node || 'percentage' in node ||
+    'questionScore' in node || 'answerScore' in node || 'answerTotal' in node || 'questionTotal' in node ||
+    'resultsSent' in node || 'language' in node || 'rejectionReason' in node || 'isAnonymized' in node,
+  ) ?? false;
+}
+
 type FilterMatch = boolean | undefined;
 /** Cached CreatedAt values (by RefTest id) the server replaced; they cannot place a row. */
 export type RefTestStaleCreatedAt = ReadonlyMap<string, unknown>;

@@ -1,17 +1,30 @@
-import { Component, input } from '@angular/core';
-import { TranslatePipe } from '@ngx-translate/core';
+import { Component, computed, inject, input } from '@angular/core';
+import { TranslatePipe, TranslateService } from '@ngx-translate/core';
+import { GetRefTestByIdQuery } from '../../../../../../../../graphql/generated';
+import { formatScorePercentage, scoringResult, ScoringResult } from '../../../../../../shared/scoring-result';
+
+type TestScore = Pick<Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>,
+  'percentage' | 'questionScore' | 'questionTotal' | 'answerScore' | 'answerTotal' | 'scoringOutcome' | 'scoringPolicy'>;
 
 @Component({
   selector: 'app-scores-card',
-  imports: [TranslatePipe],
+  imports: [TranslatePipe, ScoringResult],
   templateUrl: './scores-card.html',
   host: { class: 'block' },
 })
 export class ScoresCard {
-  readonly percentage = input.required<number>();
-  readonly isPassed = input.required<boolean>();
-  readonly questionScore = input.required<number>();
-  readonly questionTotal = input.required<number>();
-  readonly answerScore = input.required<number>();
-  readonly answerTotal = input.required<number>();
+  readonly refTest = input.required<TestScore>();
+  readonly allowed = input.required<boolean>();
+  private readonly language = inject(TranslateService).currentLang;
+  protected readonly score = computed(() => scoringResult(this.refTest(), this.allowed()));
+  protected readonly format = (value: number) => formatScorePercentage(value, this.language() || 'en');
+  protected readonly policy = computed(() => {
+    const state = this.score().state;
+    return state === 'POLICY_UNKNOWN' || state === 'DENIED' || state === 'LOADING'
+      ? null : this.refTest().scoringPolicy;
+  });
+
+  protected progress(points: number, total: number): number {
+    return total > 0 ? Math.min(100, Math.max(0, points / total * 100)) : 0;
+  }
 }

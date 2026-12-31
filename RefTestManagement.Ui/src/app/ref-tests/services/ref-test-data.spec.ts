@@ -1,4 +1,4 @@
-import { DestroyRef, signal } from '@angular/core';
+import { createEnvironmentInjector, DestroyRef, EnvironmentInjector, signal, WritableSignal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ApolloCache, ApolloClient, ApolloLink, gql } from '@apollo/client';
 import { Router } from '@angular/router';
@@ -22,6 +22,7 @@ import {
   RejectRefTestsGQL,
   ResetRefTestsDocument,
   ResetRefTestsGQL,
+  ScoringOutcome,
   ReviveRefTestsDocument,
   ReviveRefTestsGQL,
   SendRefTestInvitationsGQL,
@@ -214,6 +215,15 @@ const REF_TEST_SELECTIONS_FRAGMENT = gql`
   }
 `;
 
+const REF_TEST_GRADE_FRAGMENT = gql`
+  fragment RefTestGradeCacheTest on RefTest {
+    id
+    percentage
+    scoringOutcome
+    scoringPolicy { passingPercentage }
+  }
+`;
+
 const REF_TEST_CREATED_AT_FRAGMENT = gql`
   fragment RefTestCreatedAtCacheTest on RefTest {
     id
@@ -244,6 +254,8 @@ type TestRefTest = {
   questionTotal: number | null;
   answerTotal: number | null;
   percentage: number | null;
+  scoringOutcome?: ScoringOutcome | null;
+  scoringPolicy?: { passingPercentage: number } | null;
   language: string | null;
   rejectionReason: string | null;
   isAnonymized: boolean;
@@ -281,6 +293,7 @@ type ListSubscriptionResult = {
 type DetailSubscriptionResult = { data?: { refTestUpdated: TestSubscriptionEvent } };
 
 type TestHarness = {
+  permissions: WritableSignal<string[]>;
   cache: ReturnType<typeof createAppApolloCache>;
   cacheUpdater: RefTestCacheUpdater;
   data: RefTestData;
@@ -347,6 +360,7 @@ function createHarness(
   detailTest = makeRefTest('detail'),
 ): TestHarness {
   const cache = createAppApolloCache();
+  const permissions = signal<string[]>([Permissions.RefTests.ViewList, Permissions.RefTests.ViewDetail]);
   let networkRequestCount = 0;
   const client = new ApolloClient({
     cache,
@@ -443,7 +457,7 @@ function createHarness(
       { provide: ErrorReporter, useValue: { report: vi.fn() } },
       {
         provide: PermissionsService,
-        useValue: { hasPermission: (permission: string) => permission === Permissions.RefTests.ViewList },
+        useValue: { hasPermission: (permission: string) => permissions().includes(permission) },
       },
       { provide: Router, useValue: { navigate: vi.fn() } },
     ],
@@ -459,6 +473,7 @@ function createHarness(
   });
 
   return {
+    permissions,
     cache,
     cacheUpdater: TestBed.inject(RefTestCacheUpdater),
     data: TestBed.inject(RefTestData),
@@ -608,6 +623,7 @@ function readCounts(harness: TestHarness): TestCountsData | null {
 
 type MutationOperation = {
   variables: Record<string, unknown>;
+  fetchPolicy?: string;
   update: (cache: ApolloCache, result: { data?: unknown }) => void;
 };
 
@@ -627,12 +643,14 @@ function stubMutation(harness: TestHarness, mutationGql: unknown, document: Docu
 
   return {
     respond: (data: unknown) => {
-      harness.cache.write({
-        dataId: 'ROOT_MUTATION',
-        query: document,
-        variables: operation?.variables,
-        result: data,
-      });
+      if (operation?.fetchPolicy !== 'no-cache') {
+        harness.cache.write({
+          dataId: 'ROOT_MUTATION',
+          query: document,
+          variables: operation?.variables,
+          result: data,
+        });
+      }
       operation?.update(harness.cache, { data });
       response.next({ data, loading: false });
       response.complete();
@@ -876,6 +894,177 @@ function expectTransitionedOnce(harness: TestHarness, transition: TransitionCase
 describe('RefTestCacheUpdater subscription reconciliation', () => {
   afterEach(() => TestBed.resetTestingModule());
 
+  it('revalidates active list and detail watches after another staff grant changes', () => {
+    const row = makeRefTest('other-grant', { status: 'COMPLETED', percentage: 75, scoringOutcome: 'PASSED' });
+    const harness = createHarness({}, row);
+    const { data, detailData, cacheUpdater, permissions } = harness;
+    detailData.setRefTestId(row.id);
+    TestBed.tick();
+    seedDetail(harness, row);
+    const current = { edges: [{ cursor: 'old', node: row }], totalCount: 1,
+      pageInfo: { hasNextPage: false, endCursor: 'old' } };
+    harness.listQueryResults.next({ loading: false, data: { refTests: current } });
+    const watch = TestBed.inject(Apollo).client.watchQuery({
+      query: gql`query GetRefTestById($id: ID!) { refTest(id: $id) { id percentage } }`,
+      variables: { id: row.id },
+    });
+    const subscription = watch.subscribe({ next: vi.fn() });
+    const refetch = vi.spyOn(watch, 'refetch');
+    try {
+      expect(detailData.loading()).toBe(false);
+      expect(data.hasData()).toBe(true);
+      permissions.update(list => [...list, Permissions.RefTests.ConfigureScoring]);
+      TestBed.tick();
+      // The session service clears shared snapshots after any authenticated grant change.
+      cacheUpdater.clearSchedules(true);
+      expect(detailData.loading()).toBe(true);
+      expect(data.queryResult()).toBeUndefined();
+      expect(refetch).toHaveBeenCalledWith({ skipQuestions: true, includeScheduleAction: false });
+      expect(harness.listQueryRef.refetch).toHaveBeenCalledWith(expect.objectContaining({ includeResults: true }));
+      expect(harness.countsQueryRef.refetch).toHaveBeenCalledOnce();
+      harness.detailQueryResults.next({ data: { refTest: row }, loading: false });
+      harness.listQueryResults.next({ loading: false, data: { refTests: current } });
+      expect(detailData.refTestData().percentage).toBe(75);
+      expect(data.hasData()).toBe(true);
+      permissions.set([Permissions.RefTests.ViewDetail]);
+      TestBed.tick();
+      expect(data.queryResult()).toBeUndefined();
+      expect(refetch).toHaveBeenCalledTimes(2);
+      harness.detailQueryResults.next({ data: { refTest: row }, loading: false });
+      expect(detailData.refTestData().percentage).toBe(75);
+      permissions.set([]);
+      TestBed.tick();
+      cacheUpdater.clearSchedules(true);
+      expect(detailData.refTestData()).toBeUndefined();
+      expect(data.queryResult()).toBeUndefined();
+      expect(refetch).toHaveBeenCalledTimes(2);
+      expect(harness.listQueryRef.refetch).toHaveBeenCalledOnce();
+    } finally {
+      subscription.unsubscribe();
+    }
+  });
+
+  it('drops a missed completion on list re-entry without a duplicate refresh on first entry', () => {
+    const harness = createHarness();
+    const first = createEnvironmentInjector([], TestBed.inject(EnvironmentInjector));
+    harness.data.subscribeToRefTestUpdates(first.get(DestroyRef));
+    TestBed.tick();
+    expect(harness.listQueryRef.refetch).not.toHaveBeenCalled();
+    const previous = makeRefTest('reentry', { status: 'COMPLETED', percentage: 75, scoringOutcome: 'PASSED' });
+    const rows = (node: TestRefTest) => ({ refTests: { edges: [{ cursor: 'c', node }], totalCount: 1,
+      pageInfo: { hasNextPage: false, endCursor: 'c' } } });
+    harness.listQueryResults.next({ data: rows(previous), loading: false });
+    expect(harness.data.hasData()).toBe(true);
+    first.destroy();
+    expect(harness.listEvents.observed).toBe(false);
+    harness.listEvents.next({ data: { refTestsUpdated: RESET.event(previous.id) } });
+    harness.data.subscribeToRefTestUpdates(testDestroyRef());
+    expect(harness.data.queryResult()).toBeUndefined();
+    expect(harness.listQueryRef.refetch).toHaveBeenCalledOnce();
+    expect(harness.countsQueryRef.refetch).toHaveBeenCalledOnce();
+    const reset = makeRefTest(previous.id, { status: 'PENDING', scoringOutcome: 'UNGRADED' });
+    harness.listQueryResults.next({ data: rows(reset), loading: false });
+    expect(harness.data.queryResult()?.data?.refTests?.edges?.[0].node.scoringOutcome).toBe('UNGRADED');
+  });
+
+  it('switches projection, counts, filters, reset fields and subscriptions with current grants', () => {
+    const ref = Permissions.RefTests;
+    const harness = createHarness({ sortField: 'percentage', minAnswerScore: -1, maxQuestionScore: 0 });
+    const { data, listQueryRef, listQueryResults, cache, permissions } = harness;
+    data.subscribeToRefTestUpdates(testDestroyRef());
+    TestBed.tick();
+    expect(listQueryRef.setVariables).toHaveBeenLastCalledWith(expect.objectContaining({ includeResults: true }));
+    const row = makeRefTest('restricted', {
+      status: 'COMPLETED', percentage: 75, scoringOutcome: 'PASSED', scoringPolicy: { passingPercentage: 70 },
+    });
+    const connection = { edges: [{ cursor: 'old', node: row }], totalCount: 1,
+      pageInfo: { hasNextPage: false, endCursor: 'old' } };
+    const snapshot = { loading: false, data: { refTests: connection } };
+    listQueryResults.next(snapshot);
+    expect(data.queryResult()?.data?.refTests?.edges?.[0].node.scoringOutcome).toBe('PASSED');
+    const entityId = cache.identify(row)!;
+    cache.writeFragment({ id: entityId, fragment: REF_TEST_GRADE_FRAGMENT, data: row });
+    permissions.set([ref.ViewList]);
+    expect(data.queryResult()).toBeUndefined();
+    TestBed.tick();
+    expect(cache.extract()).not.toHaveProperty(entityId);
+    const variables = listQueryRef.setVariables.mock.lastCall?.[0];
+    expect(variables).toMatchObject({ includeResults: false });
+    expect(JSON.stringify(variables)).not.toMatch(/percentage|questionScore|answerScore/i);
+    expect(JSON.stringify(harness.countsQueryRef.setVariables.mock.lastCall)).not.toMatch(/percentage|questionScore|answerScore/i);
+    expect(TestBed.inject(RefTestsUpdatedGQL).subscribe).toHaveBeenLastCalledWith({
+      fetchPolicy: 'no-cache', variables: { includeResults: false },
+    });
+    // An already dispatched page must not be trusted under the reduced grant.
+    listQueryResults.next(snapshot);
+    expect(data.queryResult()).toBeUndefined();
+    const reset = TestBed.inject(ResetRefTestsGQL);
+    stubMutation(harness, reset, ResetRefTestsDocument);
+    data.resetRefTests({ ids: [row.id], resetType: 'SOFT', regenerateToken: false }, testDestroyRef());
+    expect(reset.mutate).toHaveBeenCalledWith(expect.objectContaining({
+      fetchPolicy: 'no-cache', variables: expect.objectContaining({ includeResults: false }),
+    }));
+    permissions.set([ref.ViewList, ref.ViewDetailQuestions]);
+    TestBed.tick();
+    expect(listQueryRef.setVariables).toHaveBeenLastCalledWith(expect.objectContaining({ includeResults: true }));
+    expect(data.queryResult()).toBeUndefined();
+    listQueryResults.next(snapshot);
+    expect(data.queryResult()?.data?.refTests?.edges?.[0].node.scoringPolicy?.passingPercentage).toBe(70);
+  });
+
+  it('rejects a protected fetchMore response even when it finishes after grant loss', async () => {
+    const harness = createHarness();
+    TestBed.tick();
+    let finish!: (value: ListQueryResult) => void;
+    harness.listQueryRef.fetchMore.mockReturnValue(new Promise<ListQueryResult>(resolve => { finish = resolve; }));
+    const response = firstValueFrom(harness.data.fetchMore());
+    harness.permissions.set([Permissions.RefTests.ViewList]);
+    TestBed.tick();
+    const row = makeRefTest('late', { status: 'COMPLETED', percentage: 100 });
+    seedList(harness, undefined, [{ cursor: 'late', node: row }]);
+    finish({ data: { refTests: readList(harness) } });
+    expect((await response).data).toBeUndefined();
+    expect(readList(harness)).toBeNull();
+    expect(harness.data.queryResult()).toBeUndefined();
+  });
+
+  it.each(['RefTestCompleted', 'RefTestReset'])('invalidates %s while a read is in flight and accepts only a fresh verdict',
+    eventType => {
+      const previous = makeRefTest('repeat', {
+        status: 'COMPLETED', percentage: 0, scoringOutcome: 'PASSED', scoringPolicy: { passingPercentage: 0 },
+      });
+      const harness = createHarness({}, previous);
+      const { data, detailData, listQueryResults, detailQueryResults, listEvents } = harness;
+      data.subscribeToRefTestUpdates(testDestroyRef());
+      detailData.setRefTestId(previous.id);
+      TestBed.tick();
+      const rows = (node: TestRefTest) => ({ refTests: { edges: [{ cursor: 'c', node }], totalCount: 1,
+        pageInfo: { hasNextPage: false, endCursor: 'c' } } });
+      listQueryResults.next({ loading: false, data: rows(previous) });
+      expect(detailData.refTestData().percentage).toBe(0);
+      expect(data.queryResult()?.data?.refTests?.edges?.[0].node.percentage).toBe(0);
+      listQueryResults.next({ loading: true, data: rows(previous) });
+      listEvents.next({ data: { refTestsUpdated: { __typename: eventType, id: previous.id } } });
+      expect(detailData.loading()).toBe(true);
+      expect(detailData.refTestData()).toBeUndefined();
+      expect(data.queryResult()).toBeUndefined();
+      expect(harness.listQueryRef.refetch).not.toHaveBeenCalled();
+      listQueryResults.next({ loading: false, data: rows(previous) });
+      expect(data.queryResult()).toBeUndefined();
+      expect(harness.listQueryRef.refetch).toHaveBeenCalledOnce();
+      const current = makeRefTest(previous.id, {
+        status: 'COMPLETED', percentage: -25, scoringOutcome: 'FAILED', scoringPolicy: { passingPercentage: 0 },
+      });
+      listQueryResults.next({ loading: false, data: rows(current) });
+      detailQueryResults.next({ loading: false, data: { refTest: current } });
+      expect(data.queryResult()?.data?.refTests?.edges?.[0].node.scoringOutcome).toBe('FAILED');
+      expect(detailData.refTestData().percentage).toBe(-25);
+      harness.permissions.set([Permissions.RefTests.ViewList]);
+      expect(detailData.refTestData()).toBeUndefined();
+      expect(data.queryResult()).toBeUndefined();
+    },
+  );
+
   it.each([
     { __typename: 'ExamSessionRescheduled' as const, sessionId: 'session' },
     { __typename: 'RefTestRescheduled' as const, id: 'attempt' },
@@ -945,17 +1134,13 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
 
   it('clears rows and cached details on access loss without starting another read', () => {
     const harness = createHarness();
-    const allowed = signal(true);
-    vi.spyOn(TestBed.inject(PermissionsService), 'hasPermission').mockImplementation(
-      permission => permission === Permissions.RefTests.ViewList && allowed(),
-    );
     TestBed.tick();
     const row = makeRefTest('row');
     seedList(harness, undefined, [{ cursor: 'row', node: row }]);
     seedDetail(harness, row);
     harness.listQueryResults.next({ loading: false, data: { refTests: readList(harness) } });
     expect(harness.data.hasData()).toBe(true);
-    allowed.set(false);
+    harness.permissions.set([]);
     TestBed.tick();
     harness.data.refreshSchedules();
     expect(harness.data.queryResult()).toBeUndefined();
@@ -1241,30 +1426,9 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
     expect(readList(harness, 'COMPLETED')).toBeNull();
     expect(readList(harness, 'PENDING')).toBeNull();
     const entityId = harness.cache.identify({ __typename: 'RefTest', id: resetTest.id });
-    expect(
-      harness.cache.readFragment<{
-        status: RefTestStatus;
-        invitationSent: boolean;
-        createdAt: string;
-        resultsSent: boolean;
-        questionTotal: number;
-        answerTotal: number | null;
-        percentage: number | null;
-        language: string | null;
-      }>({
-        id: entityId,
-        fragment: REF_TEST_RESET_FRAGMENT,
-      }),
-    ).toMatchObject({
-      status: 'PENDING',
-      invitationSent: false,
-      createdAt: '2026-10-03T10:00:00.000Z',
-      resultsSent: false,
-      questionTotal: 10,
-      answerTotal: null,
-      percentage: null,
-      language: null,
-    });
+    // Reset events have no completion identifier. A delayed delivery must not
+    // replace a later completion with an invented pending result or timestamp.
+    expect(harness.cache.extract()).not.toHaveProperty(entityId!);
     expect(readCounts(harness)).toBeNull();
     expect(harness.listQueryRef.refetch).toHaveBeenCalledTimes(1);
     expect(harness.countsQueryRef.refetch).toHaveBeenCalledTimes(1);
@@ -1990,34 +2154,33 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
         sortDirection: 'DESC',
       });
       const refTest = makeRefTest(id, {
-        status: 'COMPLETED',
+        status: 'REJECTED',
         firstName,
         lastName: 'Referee',
         name: `${firstName} Referee`,
         email: `${id}@example.test`,
       });
       seedList(harness, undefined, [{ cursor: `opaque-${id}`, node: refTest }]);
-      seedList(harness, 'COMPLETED', [{ cursor: `opaque-${id}`, node: refTest }]);
-      seedCounts(harness, { all: 1, completed: 1 });
+      seedList(harness, 'REJECTED', [{ cursor: `opaque-${id}`, node: refTest }]);
+      seedCounts(harness, { all: 1, rejected: 1 });
       harness.data.subscribeToRefTestUpdates(testDestroyRef());
 
       harness.listEvents.next({
         data: {
           refTestsUpdated: {
-            __typename: 'RefTestCompleted',
+            __typename: 'RefTestRejected',
             id,
-            status: 'COMPLETED',
-            questionTotal: 11,
-            answerTotal: 10,
+            status: 'REJECTED',
+            reason: 'Corrected reason',
           },
         },
       });
 
-      expect(readList(harness)?.edges[0].node.status).toBe('COMPLETED');
-      expect(readList(harness)?.edges[0].node.questionTotal).toBe(11);
+      expect(readList(harness)?.edges[0].node.status).toBe('REJECTED');
+      expect(readList(harness)?.edges[0].node.rejectionReason).toBe('Corrected reason');
       expect(readCounts(harness)).toMatchObject({
         all: { totalCount: 1 },
-        completed: { totalCount: 1 },
+        rejected: { totalCount: 1 },
       });
       expect(harness.networkRequests()).toBe(0);
       expect(harness.listQueryRef.refetch).not.toHaveBeenCalled();
@@ -2744,7 +2907,7 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
     expect(harness.networkRequests()).toBe(0);
   });
 
-  it('applies selected answer IDs from a detail completion event', () => {
+  it('discards legacy completion scores and selected answers until an authorized refresh', () => {
     const harness = createHarness();
     const completed = makeRefTest('completion-selections', { status: 'IN_PROGRESS' });
     seedList(harness, undefined, [{ cursor: 'opaque-completion-selections', node: completed }]);
@@ -2783,7 +2946,9 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
         id: entityId,
         fragment: REF_TEST_SELECTIONS_FRAGMENT,
       })?.selectedAnswerIds,
-    ).toEqual(selectedAnswerIds);
+    ).toBeUndefined();
+    expect(readList(harness)).toBeNull();
+    expect(harness.listQueryRef.refetch).toHaveBeenCalledOnce();
     expect(harness.networkRequests()).toBe(0);
   });
 
@@ -2811,7 +2976,8 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
         id: entityId,
         fragment: REF_TEST_SELECTIONS_FRAGMENT,
       })?.selectedAnswerIds,
-    ).toEqual([]);
+    ).toBeUndefined();
+    expect(harness.listQueryRef.refetch).toHaveBeenCalledOnce();
     expect(harness.networkRequests()).toBe(0);
   });
 

@@ -78,7 +78,6 @@ public class RefTestEmailMutationLoggingTests
             new ThrowingReportEmailJobQueue(
                 new InvalidOperationException("SMTP rejected john.doe@example.com")),
             new ReportConfiguration { RecipientEmails = ["staff@example.org"] },
-            new ScoreConfiguration(),
             loggerFactory,
             HttpContextAccessorWith("trace-report"),
             TestContext.Current.CancellationToken);

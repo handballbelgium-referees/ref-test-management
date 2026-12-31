@@ -12,6 +12,9 @@ public static class MutationErrorHandling
 
     public static string GetErrorCode(Exception exception) => exception switch
     {
+        ScoringException { Error: ScoringError.Stale } => "REFTEST_SCORING_STALE",
+        ScoringException { Error: ScoringError.Forbidden } => "REFTEST_SCORING_FORBIDDEN",
+        ScoringException => "REFTEST_SCORING_INVALID",
         RefTestExpiredException => "REFTEST_WINDOW_CLOSED",
         RefTestScheduleConflictException or DbUpdateConcurrencyException => "REFTEST_SCHEDULE_STALE",
         UnauthorizedAccessException => "REFTEST_FORBIDDEN",

@@ -1,5 +1,6 @@
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Microsoft.Extensions.Logging;
 
@@ -10,37 +11,84 @@ namespace Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 /// </summary>
 public sealed class ReportEmailJobHandler(
     IRefTestReportService reportService,
-    ILogger<ReportEmailJobHandler> logger) : IJobHandler
+    IRefTestReportDataSource reportDataSource,
+    ILogger<ReportEmailJobHandler> logger,
+    RefTestManagementContext context,
+    TimeProvider? clock = null) : IJobHandler
 {
     public async Task HandleAsync(Job job, CancellationToken cancellationToken)
     {
-        var payload = JobPayload.Deserialize<ReportEmailPayload>(job, logger);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (job.Status is not (JobStatus.Pending or JobStatus.Processing))
+            return;
 
-        if (payload.RefTests.Any(report => report.RefTestId == Guid.Empty))
+        ReportEmailPayload payload;
+        try
+        {
+            payload = JobPayload.Deserialize<ReportEmailPayload>(job, logger);
+        }
+        catch (ArgumentException)
+        {
+            // A malformed policy can fail its constructor before JSON deserialization completes.
+            throw Quarantine();
+        }
+
+        if (payload.Version is not (0 or 1) || payload.RefTests is not { Count: > 0 } ||
+            payload.RecipientEmails is not { Length: > 0 } || payload.RecipientEmails.Any(string.IsNullOrWhiteSpace))
+            throw Quarantine();
+
+        if (payload.RefTests.Any(report => report is null || report.RefTestId == Guid.Empty))
         {
             throw new LegacyReportPayloadException(
                 $"Report job {job.Id} has no per-RefTest association and was quarantined");
         }
 
-        ServiceLoggerMessages.LogSendingReportEmail(logger, payload.RecipientEmails.Length);
+        // Old reports compared against live configuration. Only an identifiable historical
+        // completion can be retained, and its old pass/fail flag is never evidence.
+        var captured = new Dictionary<Guid, RefTestReportPayloadData>();
+        foreach (var row in payload.RefTests)
+        {
+            if (payload.Version == 0 && (row.Status != null || row.CompletionId != null ||
+                row.ScoringPolicy != null || row.Percentage == null || row.CompletedAt == null))
+                throw Quarantine();
 
-        // Convert payload data to service data
-        var refTests = payload.RefTests.Select(r => new RefTestReportData(
-            r.TitleName,
-            r.FirstName,
-            r.LastName,
-            r.StartedAt,
-            r.CompletedAt,
-            r.QuestionScore,
-            r.QuestionTotal,
-            r.AnswerScore,
-            r.AnswerTotal,
-            r.Percentage,
-            r.Passed,
-            r.Language,
-            r.Duration)).ToList();
+            var snapshot = payload.Version == 0 ? row with { Passed = null, Status = RefTestStatus.Completed } : row;
+            if (snapshot.Status is null || (snapshot.Status == RefTestStatus.Completed && snapshot.CompletedAt == null)
+                || !captured.TryAdd(row.RefTestId, snapshot))
+                throw Quarantine();
+        }
+
+        var stale = false;
+        async Task<bool> IsCurrentAsync(CancellationToken token)
+        {
+            if (stale)
+                return false;
+            var current = await reportDataSource.GetAsync(captured.Keys, token);
+            // Losing the worker lease is retryable. A newer claim may still have a valid report.
+            if (job.Status == JobStatus.Processing)
+                await ResultEmailJobHandler.RequireCurrentClaimAsync(context, job,
+                    (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, token);
+            stale = current.Count != captured.Count ||
+                current.Any(row => !captured.TryGetValue(row.RefTestId, out var saved) || saved != row.Capture());
+            return !stale;
+        }
+
+        if (!await IsCurrentAsync(cancellationToken))
+            throw Quarantine();
+
+        ServiceLoggerMessages.LogSendingReportEmail(logger, payload.RecipientEmails.Length);
+        var refTests = captured.Values.Select(r => new RefTestReportData(
+            r.TitleName, r.FirstName, r.LastName, r.StartedAt, r.CompletedAt, r.QuestionScore, r.QuestionTotal,
+            r.AnswerScore, r.AnswerTotal, r.Percentage, ScoringResults.Verify(r.Status == RefTestStatus.Completed,
+                r.Percentage, r.ScoringPolicy, r.Passed, r.CompletionId, r.AnswerScore, r.AnswerTotal),
+            r.Language, r.Duration, r.ScoringPolicy?.Rules.PassingPercentage)).ToList();
 
         // Keep the report date and the subject used for delivery deduplication stable across retries.
-        await reportService.SendReportAsync(refTests, payload.RecipientEmails, job.CreatedAt, cancellationToken);
+        await reportService.SendReportAsync(refTests, payload.RecipientEmails, job.CreatedAt, cancellationToken, IsCurrentAsync);
+        if (stale)
+            throw Quarantine();
+
+        LegacyReportPayloadException Quarantine() =>
+            new($"Report job {job.Id} could not be verified and must be regenerated");
     }
 }

@@ -19,6 +19,7 @@ public static class ParticipantRefTestMappings
         };
         // All participant queries and mutations use this projection, including privacy acceptance.
         var showExam = availability is ParticipantAvailability.Running or ParticipantAvailability.Completed;
+        var showResult = availability == ParticipantAvailability.Completed;
         return new ParticipantRefTestDto
         {
             Id = refTest.Id,
@@ -37,10 +38,13 @@ public static class ParticipantRefTestMappings
             CurrentQuestionIndex = showExam ? refTest.CurrentQuestionIndex : null,
             SelectedAnswerIds = showExam ? refTest.SelectedAnswerIds : [],
             QuestionTotal = showExam ? refTest.QuestionTotal : 0,
-            QuestionScore = showExam ? refTest.QuestionScore : null,
-            AnswerScore = showExam ? refTest.AnswerScore : null,
-            AnswerTotal = showExam ? refTest.AnswerTotal : null,
-            Percentage = showExam ? refTest.Percentage : null,
+            QuestionScore = showResult ? refTest.QuestionScore : null,
+            AnswerScore = showResult ? refTest.AnswerScore : null,
+            AnswerTotal = showResult ? refTest.AnswerTotal : null,
+            Percentage = showResult ? refTest.Percentage : null,
+            PassingPercentage = showResult ? refTest.ScoringPolicy?.Rules.PassingPercentage : null,
+            ScoringOutcome = showResult ? ScoringResults.Verify(true, refTest.Percentage, refTest.ScoringPolicy,
+                refTest.Passed, refTest.CompletionId, refTest.AnswerScore, refTest.AnswerTotal) : null,
             SendResultsAutomatically = refTest.SendResultsAutomatically,
             ResultsSent = refTest.ResultsSentAt.HasValue
         };

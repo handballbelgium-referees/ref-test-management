@@ -1017,7 +1017,10 @@ public sealed class PersonalDataExportRequestTests
             List<string> wrongAnswerIds,
             List<Question> questionsWithCorrectAnswers,
             bool scheduleEmail,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            CancellationToken cancellationToken,
+            ScoringOutcome outcome,
+            ScoringPolicy? policy,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck) => throw new NotSupportedException();
 
         public Task SendReportEmailAsync(
             string recipientEmail,
@@ -1025,7 +1028,8 @@ public sealed class PersonalDataExportRequestTests
             byte[] pdfReport,
             DateTimeOffset reportDate,
             int refTestCount,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            CancellationToken cancellationToken,
+            Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null) => throw new NotSupportedException();
 
         public Task<bool> SendApprovalNotificationAsync(
             string approverName,

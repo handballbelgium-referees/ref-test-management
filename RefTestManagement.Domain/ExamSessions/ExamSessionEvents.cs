@@ -5,10 +5,10 @@ namespace Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 
 // Only project server-generated identifiers, operational dates and closed sets of codes.
 // Never put a session name, a request key, a settings snapshot or a verifier into audit data.
-public sealed record ExamSessionCreatedEvent(Guid TitleId) : DomainEventBase
+public sealed record ExamSessionCreatedEvent(Guid TitleId, ScoringPolicy? ScoringPolicy = null) : DomainEventBase
 {
     public override string ActionName => "ExamSessionCreated";
-    public override object GetChanges() => new { TitleId };
+    public override object GetChanges() => new { TitleId, ScoringPolicy };
 }
 
 /// <summary>Project only the changed schedule. The full settings include protected question IDs.</summary>
@@ -51,4 +51,10 @@ public sealed record ExamSessionEntryChangedEvent(
 {
     public override string ActionName => $"ExamSessionEntry{Action}";
     public override object GetChanges() => new { SessionId, RefTestId, Failure = Failure?.ToString() };
+}
+
+public sealed record ExamSessionScoringAdoptedEvent(ScoringPolicy Policy) : DomainEventBase
+{
+    public override string ActionName => "ExamSessionScoringAdopted";
+    public override object GetChanges() => Policy;
 }

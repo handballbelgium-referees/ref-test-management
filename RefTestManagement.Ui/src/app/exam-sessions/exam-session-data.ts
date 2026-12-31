@@ -49,7 +49,8 @@ function errorCode(error: unknown): string {
     if (codes.some(code => typeof code === 'string' && code.startsWith('AUTH_'))) return denied;
     for (const code of ['EXAM_SESSION_CHANGED', 'EXAM_SESSION_INVALID', 'EXAM_SESSION_LOCKED',
       'EXAM_SESSION_STALE', 'EXAM_SESSION_RETRY_UNAVAILABLE', 'EXAM_SESSION_WINDOW_CLOSED',
-      'REFTEST_SCHEDULE_INVALID']) {
+      'REFTEST_SCHEDULE_INVALID', 'REFTEST_SCORING_STALE', 'REFTEST_SCORING_FORBIDDEN',
+      'REFTEST_SCORING_INVALID']) {
       if (codes.includes(code)) return code;
     }
   }
@@ -75,9 +76,17 @@ export class ExamSessionData {
   private readonly view = inject(DOCUMENT).defaultView;
 
   // A routine refresh with unchanged grants must not destroy an in-progress review.
-  readonly accessKey = computed(() => this.auth.isAuthenticated()
-    ? JSON.stringify([this.auth.user()?.sub, [...(this.permissions.permissions() ?? [])].sort()])
-    : '');
+  readonly accessKey = computed(() => this.identityKey());
+  // Revoking custom scoring invalidates the choice and its review, but staff who still
+  // have creation access can keep correcting the roster in the same draft.
+  readonly creationAccessKey = computed(() => this.identityKey(grants.ConfigureScoring));
+
+  private identityKey(exclude?: string): string {
+    if (!this.auth.isAuthenticated()) return '';
+    const permissions = (this.permissions.permissions() ?? []).filter(grant => grant !== exclude);
+    return JSON.stringify([this.auth.user()?.sub, permissions.sort()]);
+  }
+
   private readonly access$ = toObservable(this.accessKey);
   private readonly pending = linkedSignal<string, SessionReceipt | null>({
     source: this.accessKey, computation: () => null,
@@ -110,9 +119,10 @@ export class ExamSessionData {
   );
   readonly invalidated = toSignal(merge(
     this.changes$,
-    // Access changes already replace the resource parameters. Clear cached data without a second reload.
+    // A permission change replaces session resources. Active RefTest watches can keep the
+    // same variables and need to revalidate their snapshots after the shared cache is cleared.
     this.access$.pipe(pairwise(), filter(([previous]) => !!previous),
-      tap(() => this.cache.clearSchedules()), ignoreElements()),
+      tap(([, current]) => this.cache.clearSchedules(!!current)), ignoreElements()),
     this.view ? merge(fromEvent(this.view, 'focus'), fromEvent(this.view, 'online')).pipe(
       filter(() => !!this.accessKey() && /^\/exam-sessions(?:[/?#]|$)/.test(this.router.url)),
       tap(() => this.invalidateSchedules()),
@@ -149,7 +159,7 @@ export class ExamSessionData {
     const receipt = await this.submit(ExamSessionAccess.create, () =>
       this.createMutation.mutate({ variables: { input }, fetchPolicy: 'no-cache' }).pipe(
         filter(r => !r.loading),
-        map(r => r.data?.createExamSession.examSessionReceipt ?? undefined)));
+        map(r => r.data?.createExamSession.examSessionReceipt ?? undefined)), this.creationAccessKey);
     this.pending.set(receipt);
     return receipt;
   }
@@ -171,22 +181,27 @@ export class ExamSessionData {
   private async submit(
     required: readonly string[],
     send: () => Observable<SessionReceipt | undefined>,
+    identity = this.accessKey,
   ): Promise<SessionReceipt> {
-    const receipt = await this.request(required, send);
+    const receipt = await this.request(required, send, identity);
     // The RefTests list is not subscribed while staff are working on a session.
     this.invalidateSchedules();
     return receipt;
   }
 
-  private async request<T>(required: readonly string[], send: () => Observable<T | undefined>): Promise<T> {
-    const key = this.accessKey();
+  private async request<T>(
+    required: readonly string[],
+    send: () => Observable<T | undefined>,
+    identity = this.accessKey,
+  ): Promise<T> {
+    const key = identity();
     if (!key || !required.every(p => this.permissions.hasPermission(p))) throw new Error(denied);
     try {
-      const result = await firstValueFrom(send().pipe(takeUntil(this.access$.pipe(filter(() => this.accessKey() !== key)))));
-      if (key !== this.accessKey() || result === undefined) throw new Error();
+      const result = await firstValueFrom(send().pipe(takeUntil(this.access$.pipe(filter(() => identity() !== key)))));
+      if (key !== identity() || result === undefined) throw new Error();
       return result;
     } catch (error) {
-      const code = key === this.accessKey() ? errorCode(error) : denied;
+      const code = key === identity() ? errorCode(error) : denied;
       if (code === denied) {
         this.pending.set(null);
         this.cache.clearSchedules();

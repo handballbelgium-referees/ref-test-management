@@ -34,7 +34,7 @@ public sealed class ParticipantScheduleTests : IAsyncLifetime
 
     private const string Fields = """
         availability serverTimeUtc opensAtUtc startBeforeUtc timeZoneId maxTimeInMinutes
-        startedAt currentQuestionIndex selectedAnswerIds questionScore
+        startedAt currentQuestionIndex selectedAnswerIds questionScore scoringOutcome passingPercentage percentage
         questions { id answers { id isCorrect } }
         """;
 
@@ -103,6 +103,7 @@ public sealed class ParticipantScheduleTests : IAsyncLifetime
 
         var started = (await StartAsync(link)).GetProperty("participantRefTest");
         Assert.Equal("RUNNING", started.GetProperty("availability").GetString());
+        AssertNoResult(started);
         Assert.Equal(Opening, started.GetProperty("startedAt").GetDateTimeOffset());
         Assert.Equal(2, started.GetProperty("questions").GetArrayLength());
         Assert.Equal(1, _questionCalls);
@@ -140,6 +141,7 @@ public sealed class ParticipantScheduleTests : IAsyncLifetime
         _fixture.Now = Cutoff.AddMinutes(1);
         var resume = (await StartAsync(link)).GetProperty("participantRefTest");
         Assert.Equal("RUNNING", resume.GetProperty("availability").GetString());
+        AssertNoResult(resume);
         Assert.Equal(start, resume.GetProperty("startedAt").GetDateTimeOffset());
         Assert.Empty(resume.GetProperty("selectedAnswerIds").EnumerateArray());
         Assert.Single(_published);
@@ -163,6 +165,7 @@ public sealed class ParticipantScheduleTests : IAsyncLifetime
         AssertError(await StartAsync(browser), "RefTestExpiredError");
         var timedOut = await WelcomeAsync(link);
         Assert.Equal("CLOSED", timedOut.GetProperty("availability").GetString());
+        AssertNoResult(timedOut);
         Assert.Empty(timedOut.GetProperty("questions").EnumerateArray());
         Assert.Equal(calls, _questionCalls);
         _fixture.Now = start.AddMinutes(40).AddSeconds(59);
@@ -172,6 +175,32 @@ public sealed class ParticipantScheduleTests : IAsyncLifetime
         Assert.Equal("COMPLETED", completed.GetProperty("availability").GetString());
         Assert.Equal(1, completed.GetProperty("questionScore").GetInt32());
         Assert.True(completed.GetProperty("questions")[0].GetProperty("answers")[0].GetProperty("isCorrect").GetBoolean());
+        foreach (var view in new[] { completed, await WelcomeAsync(link), await WelcomeAsync(browser) })
+        {
+            Assert.Equal(50d, view.GetProperty("percentage").GetDouble());
+            Assert.Equal(80, view.GetProperty("passingPercentage").GetInt32());
+            Assert.Equal("FAILED", view.GetProperty("scoringOutcome").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task Legacy_zero_score_has_an_unknown_verdict_on_revisit()
+    {
+        await using var db = _fixture.CreateDbContext();
+        var now = _fixture.Now.UtcDateTime;
+        var title = RefTestTitle.Create("Legacy scoring");
+        var attempt = RefTest.Create(title.Id, Participant.FirstName, Participant.LastName, Participant.Email,
+            1, 30, ["q"], false, false, now: now);
+        attempt.AcceptPrivacyNotice("v1", now);
+        attempt.Start("v1", now);
+        attempt.Complete(0, 0, 1, 0, [], ["q"], [], now: now);
+        db.AddRange(title, attempt);
+        await db.SaveChangesAsync(Cancellation);
+
+        var result = await WelcomeAsync(attempt.GetIssuedToken());
+        Assert.Equal(0d, result.GetProperty("percentage").GetDouble());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("passingPercentage").ValueKind);
+        Assert.Equal("POLICY_UNKNOWN", result.GetProperty("scoringOutcome").GetString());
     }
 
     [Fact]
@@ -296,6 +325,14 @@ public sealed class ParticipantScheduleTests : IAsyncLifetime
         Assert.Empty(view.GetProperty("questions").EnumerateArray());
         Assert.Empty(view.GetProperty("selectedAnswerIds").EnumerateArray());
         Assert.Equal(JsonValueKind.Null, view.GetProperty("questionScore").ValueKind);
+        AssertNoResult(view);
+    }
+
+    private static void AssertNoResult(JsonElement view)
+    {
+        Assert.Equal(JsonValueKind.Null, view.GetProperty("scoringOutcome").ValueKind);
+        Assert.Equal(JsonValueKind.Null, view.GetProperty("passingPercentage").ValueKind);
+        Assert.Equal(JsonValueKind.Null, view.GetProperty("percentage").ValueKind);
     }
 
     private async Task AssertNoStartAsync()

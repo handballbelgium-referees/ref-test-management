@@ -14,7 +14,8 @@ public sealed class CompleteRefTestHandlerTests
     private static RefTest InProgress(bool sendResults, DateTime startedAt)
     {
         var refTest = RefTest.Create(Guid.NewGuid(), "Ada", "Lovelace", "ada@example.org", 2, 30, ["q1", "q2"],
-            sendInvitationAutomatically: false, sendResultsAutomatically: sendResults, now: startedAt);
+            sendInvitationAutomatically: false, sendResultsAutomatically: sendResults, now: startedAt,
+            scoringPolicy: RefTestScoringPolicy.Confirm(new(), startedAt));
         refTest.AcceptPrivacyNotice("v1", startedAt);
         refTest.Start("v1", startedAt);
         return refTest;
@@ -87,7 +88,7 @@ public sealed class CompleteRefTestHandlerTests
     private sealed class FakeScoring : IIhfRulesQuestionsService
     {
         public Task<ScoreCalculation> CalculateScoreAsync(IReadOnlyList<string> questionIds,
-            IReadOnlyList<string> selectedAnswerIds, CancellationToken cancellationToken = default) =>
+            IReadOnlyList<string> selectedAnswerIds, ScoringPolicy policy, CancellationToken cancellationToken = default) =>
             Task.FromResult(new ScoreCalculation(1, 1, 2, 2, 50, ["q2"], ["a2"]));
 
         public Task<List<string>> GetRandomQuestionIdsAsync(int count, CancellationToken cancellationToken = default) => throw new NotSupportedException();

@@ -1,110 +1,119 @@
 <div class="bg-neutral-50 rounded-lg p-6 border border-neutral-200">
-  <h2 class="text-lg font-semibold text-neutral-900 mb-4 flex items-center gap-2">
-    <svg
-      class="w-5 h-5 text-primary-600"
-      fill="none"
-      stroke="currentColor"
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-    >
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-      />
-    </svg>
-    {{ 'ref_tests.detail.scores' | translate }}
-  </h2>
+  <div class="mb-4 flex items-center justify-between gap-2">
+    <h2 class="text-lg font-semibold text-neutral-900 flex items-center gap-2">
+      <svg
+        class="w-5 h-5 text-primary-600"
+        fill="none"
+        stroke="currentColor"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
+        <path
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-width="2"
+          d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
+        />
+      </svg>
+      {{ 'ref_tests.detail.scores' | translate }}
+    </h2>
+    @if (policy(); as rules) {
+      <button type="button" popovertarget="ref-test-scoring-rules"
+        [attr.aria-label]="'scoring.title' | translate"
+        class="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-primary-700 hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2">
+        <svg class="size-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"
+          stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 11v5m0-9v.25" />
+        </svg>
+      </button>
+      <section id="ref-test-scoring-rules" popover="auto" aria-labelledby="ref-test-scoring-heading"
+        class="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-80 max-w-[calc(100vw-2.5rem)] overflow-auto rounded-xl border border-neutral-200 bg-white p-4 text-sm text-neutral-700 shadow-lg wrap-anywhere supports-[position-area:bottom]:inset-auto supports-[position-area:bottom]:m-2 [position-area:bottom_span-left] [position-try-fallbacks:flip-block]">
+        <div class="mb-2 flex items-center justify-between gap-2">
+          <h3 id="ref-test-scoring-heading" class="font-semibold text-neutral-900">{{ 'scoring.title' | translate }}</h3>
+          <button type="button" popovertarget="ref-test-scoring-rules" popovertargetaction="hide"
+            [attr.aria-label]="'common.close' | translate"
+            class="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-neutral-600 hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-primary-500">
+            <svg class="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"
+              stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+        <p class="mb-3 text-xs text-neutral-600">
+          {{ (rules.origin === 'UPGRADE' ? 'scoring.upgrade' : rules.origin === 'OVERRIDE' ? 'scoring.override' : 'scoring.defaults') | translate }}
+        </p>
+        <dl class="space-y-2 [&>div]:flex [&>div]:justify-between [&>div]:gap-3 [&_dd]:shrink-0 [&_dd]:font-semibold [&_dd]:tabular-nums">
+          <div class="border-b border-neutral-200 pb-2 text-neutral-900">
+            <dt>{{ 'scoring.passMark' | translate }}</dt>
+            <dd>{{ format(rules.passingPercentage) }}</dd>
+          </div>
+          <div>
+            <dt>{{ 'scoring.correct' | translate }}</dt>
+            <dd>+{{ rules.correct }}</dd>
+          </div>
+          <div>
+            <dt>{{ 'scoring.wrong' | translate }}</dt>
+            <dd>{{ rules.inCorrect }}</dd>
+          </div>
+          <div>
+            <dt>{{ 'scoring.missed' | translate }}</dt>
+            <dd>{{ rules.notAnswered }}</dd>
+          </div>
+          <div>
+            <dt>{{ 'scoring.negative' | translate }}</dt>
+            <dd>{{ (rules.negativeScore ? 'scoring.yes' : 'scoring.no') | translate }}</dd>
+          </div>
+          <div>
+            <dt>{{ 'scoring.selectAll' | translate }}</dt>
+            <dd>{{ (rules.penalizeGuessingStrategy ? 'scoring.yes' : 'scoring.no') | translate }}</dd>
+          </div>
+        </dl>
+      </section>
+    }
+  </div>
 
-  <!-- Overall Score -->
-  <div class="mb-6">
-    <div class="flex items-center justify-between mb-2">
-      <span class="text-sm font-medium text-neutral-700">{{
-        'ref_tests.detail.overall_score' | translate
-      }}</span>
-      <span [class]="isPassed() ? 'text-success-700' : 'text-red-700'" class="text-2xl font-bold">
-        {{ percentage() }}%
-      </span>
-    </div>
-    <div class="w-full bg-neutral-200 rounded-full h-3 overflow-hidden">
-      <div
-        [class]="isPassed() ? 'bg-success-600' : 'bg-red-600'"
-        [style.width.%]="percentage()"
-        class="h-3 rounded-full transition-all duration-500"
-      ></div>
-    </div>
-    <div class="mt-2 flex items-center gap-2">
-      @if (isPassed()) {
-        <svg
-          class="w-5 h-5 text-success-600"
-          fill="currentColor"
-          viewBox="0 0 20 20"
-          aria-hidden="true"
-        >
-          <path
-            fill-rule="evenodd"
-            d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
-            clip-rule="evenodd"
-          />
-        </svg>
-        <span class="text-sm font-medium text-success-700">{{
-          'ref_tests.detail.passed' | translate
-        }}</span>
-      } @else {
-        <svg
-          class="w-5 h-5 text-red-600"
-          fill="currentColor"
-          viewBox="0 0 20 20"
-          aria-hidden="true"
-        >
-          <path
-            fill-rule="evenodd"
-            d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z"
-            clip-rule="evenodd"
-          />
-        </svg>
-        <span class="text-sm font-medium text-red-700">{{
-          'ref_tests.detail.failed' | translate
-        }}</span>
+  @let result = score();
+  @let test = refTest();
+  <div class="space-y-3">
+    @if (result.percentage !== null) {
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-sm font-medium text-neutral-700">{{ 'ref_tests.detail.overall_score' | translate }}</span>
+        <span class="text-2xl font-bold text-neutral-900 tabular-nums">{{ format(result.percentage) }}</span>
+      </div>
+      <div aria-hidden="true" class="h-3 overflow-hidden rounded-full bg-neutral-200">
+        <div class="h-full rounded-full motion-safe:transition-all"
+          [class]="result.passed === null ? 'bg-neutral-500' : result.passed ? 'bg-success-600' : 'bg-red-600'"
+          [style.width.%]="result.progress"></div>
+      </div>
+    }
+    <app-scoring-result class="block" [result]="test" [allowed]="allowed()" [showScore]="false" />
+  </div>
+
+  @if (result.percentage !== null) {
+    <dl class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
+      @if (test.answerScore !== null && test.answerTotal !== null) {
+        <div class="rounded-lg border border-neutral-200 bg-white p-4">
+          <dt class="text-sm font-medium text-neutral-600">{{ 'scoring.points' | translate }}</dt>
+          <dd class="text-lg font-bold text-neutral-900 tabular-nums">
+            {{ test.answerScore }}/{{ test.answerTotal }}
+            <div aria-hidden="true" class="mt-2 h-2 overflow-hidden rounded-full bg-neutral-200">
+              <div class="h-full rounded-full bg-primary-600" [style.width.%]="progress(test.answerScore, test.answerTotal)"></div>
+            </div>
+          </dd>
+        </div>
       }
-    </div>
-  </div>
-
-  <!-- Detailed Scores -->
-  <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-    <div class="bg-white rounded-lg p-4 border border-neutral-200">
-      <div class="flex items-center justify-between mb-2">
-        <span class="text-sm font-medium text-neutral-600">{{
-          'ref_tests.detail.question_score' | translate
-        }}</span>
-        <span class="text-lg font-bold text-neutral-900">
-          {{ questionScore() }}/{{ questionTotal() }}
-        </span>
-      </div>
-      <div class="w-full bg-neutral-200 rounded-full h-2 overflow-hidden">
-        <div
-          [style.width.%]="(questionScore()! / questionTotal()) * 100"
-          class="h-2 bg-primary-600 rounded-full transition-all duration-500"
-        ></div>
-      </div>
-    </div>
-
-    <div class="bg-white rounded-lg p-4 border border-neutral-200">
-      <div class="flex items-center justify-between mb-2">
-        <span class="text-sm font-medium text-neutral-600">{{
-          'ref_tests.detail.answer_score' | translate
-        }}</span>
-        <span class="text-lg font-bold text-neutral-900">
-          {{ answerScore() }}/{{ answerTotal() }}
-        </span>
-      </div>
-      <div class="w-full bg-neutral-200 rounded-full h-2 overflow-hidden">
-        <div
-          [style.width.%]="(answerScore()! / answerTotal()!) * 100"
-          class="h-2 bg-primary-600 rounded-full transition-all duration-500"
-        ></div>
-      </div>
-    </div>
-  </div>
+      @if (test.questionScore !== null) {
+        <div class="rounded-lg border border-neutral-200 bg-white p-4">
+          <dt class="text-sm font-medium text-neutral-600">{{ 'ref_tests.detail.question_score' | translate }}</dt>
+          <dd class="text-lg font-bold text-neutral-900 tabular-nums">
+            {{ test.questionScore }}/{{ test.questionTotal }}
+            <div aria-hidden="true" class="mt-2 h-2 overflow-hidden rounded-full bg-neutral-200">
+              <div class="h-full rounded-full bg-primary-600" [style.width.%]="progress(test.questionScore, test.questionTotal)"></div>
+            </div>
+          </dd>
+        </div>
+      }
+    </dl>
+  }
 </div>

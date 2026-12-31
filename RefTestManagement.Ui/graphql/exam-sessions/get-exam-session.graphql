@@ -16,6 +16,17 @@ fragment SessionHeader on ExamSession {
     }
     sendAutomatedInvitations
     sendAutomatedResults
+    scoringPolicy {
+      passingPercentage
+      correct
+      inCorrect
+      notAnswered
+      negativeScore
+      penalizeGuessingStrategy
+      origin
+      frozenAtUtc
+      version
+    }
   }
 }
 
@@ -82,6 +93,8 @@ query GetExamSessionResults($id: UUID!, $after: String, $includeScheduleAction: 
       }
       nodes {
         percentage
+        scoringOutcome
+        passingPercentage
         questionScore
         answerScore
         answerTotal

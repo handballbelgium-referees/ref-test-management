@@ -22,7 +22,8 @@ export const COLUMNS = {
 };
 
 export const PERCENTAGE_RANGES = {
-  LOW: { min: 0, max: 50 },
+  // Numeric ranges remain independent of the recorded verdict and include signed scores.
+  LOW: { max: 50 },
   MEDIUM: { min: 50, max: 75 },
-  HIGH: { min: 75, max: 100 },
+  HIGH: { min: 75 },
 };

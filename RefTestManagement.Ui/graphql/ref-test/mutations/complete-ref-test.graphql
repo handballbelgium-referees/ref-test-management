@@ -7,6 +7,8 @@ mutation CompleteRefTest($input: CompleteRefTestInput!) {
       answerScore
       answerTotal
       percentage
+      scoringOutcome
+      passingPercentage
       sendResultsAutomatically
       resultsSent
     }

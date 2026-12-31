@@ -190,6 +190,9 @@ public sealed class PersonalDataExportDeliveryTests
         Assert.Equal(8, completed.QuestionScore);
         Assert.Equal(9, completed.AnswerScore);
         Assert.Equal(10, completed.AnswerTotal);
+        Assert.Equal(ScoringOutcome.PolicyUnknown, completed.Outcome);
+        Assert.Null(completed.PassingPercentage);
+        Assert.Equal(ScoringOutcome.Ungraded, scheduled.Outcome);
         Assert.Equal("v2", completed.PrivacyNoticeVersion);
         Assert.NotNull(completed.PrivacyNoticeAcceptedAt);
 
@@ -1482,6 +1485,7 @@ public sealed class PersonalDataExportDeliveryTests
               "old":{"opensAtUtc":"2026-10-25T00:30:00.1234567Z","timeZoneId":"UTC"},
               "new":{"opensAtUtc":"2026-10-25T03:30:00+02:00","invitationAtUtc":null},
               "scheduledAt":{"old":"2026-07-01T22:30:00","new":"[REDACTED]"},
+              "scoringPolicy":{"FrozenAtUtc":"2026-12-31T23:15:00Z"},
               "startBeforeUtc":"2026-10-25",
               "unmapped":"2026-10-25T01:30:00Z"
             }
@@ -1493,6 +1497,7 @@ public sealed class PersonalDataExportDeliveryTests
         Assert.Contains("2026-10-25T02:30:00.1234567 Europe/Brussels (UTC+02:00)", values);
         Assert.Contains("2026-10-25T02:30:00 Europe/Brussels (UTC+01:00)", values);
         Assert.Contains("2026-07-02T00:30:00 Europe/Brussels (UTC+02:00)", values);
+        Assert.Contains("2027-01-01T00:15:00 Europe/Brussels (UTC+01:00)", values);
         Assert.Contains("UTC", values);
         Assert.Contains("null", values);
         Assert.Contains("[REDACTED]", values);
@@ -2146,7 +2151,10 @@ public sealed class PersonalDataExportDeliveryTests
             List<string> wrongAnswerIds,
             List<Question> questionsWithCorrectAnswers,
             bool scheduleEmail,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            CancellationToken cancellationToken,
+            ScoringOutcome outcome,
+            ScoringPolicy? policy,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck) => throw new NotSupportedException();
 
         public Task SendReportEmailAsync(
             string recipientEmail,
@@ -2154,7 +2162,8 @@ public sealed class PersonalDataExportDeliveryTests
             byte[] pdfReport,
             DateTimeOffset reportDate,
             int refTestCount,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            CancellationToken cancellationToken,
+            Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null) => throw new NotSupportedException();
 
         public Task<bool> SendApprovalNotificationAsync(
             string approverName,

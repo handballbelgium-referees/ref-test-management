@@ -1,8 +1,9 @@
 using System.ComponentModel.DataAnnotations;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Application.Configurations;
 
-public class ScoreConfiguration
+public class ScoreConfiguration : IValidatableObject
 {
     /// <summary>
     /// The percentage score required to pass the test.
@@ -15,13 +16,13 @@ public class ScoreConfiguration
     /// Points awarded for each correct answer that is selected by the user.
     /// </summary>
     /// <example>1</example>
-    public int Correct { get; init; }
+    public int Correct { get; init; } = 1;
     
     /// <summary>
     /// Points awarded (typically negative) for each incorrect answer that is selected by the user.
     /// </summary>
     /// <example>-1</example>
-    public int InCorrect { get; init; }
+    public int InCorrect { get; init; } = -1;
     
     /// <summary>
     /// Points awarded (typically 0 or negative) for each correct answer that is NOT selected by the user.
@@ -49,14 +50,22 @@ public class ScoreConfiguration
     /// Whether to apply a penalty when all answers for a question are selected (guessing strategy).
     /// </summary>
     /// <remarks>
-    /// When true (default):
+    /// When true:
     /// - If ALL answers for a question are selected, the score for that question is 0
     /// - This prevents users from gaming the system by selecting all answers
     /// 
-    /// When false:
+    /// When false (default):
     /// - Normal scoring logic applies even when all answers are selected
     /// - The score will be calculated based on Correct/InCorrect/NotAnswered points
     /// </remarks>
     /// <example>true</example>
-    public bool PenalizeGuessingStrategy { get; init; } = true;
+    public bool PenalizeGuessingStrategy { get; init; }
+
+    internal ScoringRules ToRules() => new(PassingPercentage, Correct, InCorrect, NotAnswered, NegativeScore, PenalizeGuessingStrategy);
+
+    IEnumerable<ValidationResult> IValidatableObject.Validate(ValidationContext validationContext)
+    {
+        if (ToRules().ValidationError() is { } field)
+            yield return new ValidationResult($"Invalid scoring settings for {field}.");
+    }
 }

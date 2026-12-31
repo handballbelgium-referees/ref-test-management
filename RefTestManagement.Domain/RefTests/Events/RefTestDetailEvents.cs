@@ -104,3 +104,9 @@ public sealed record RefTestSoftResetEvent(bool TokenRegenerated) : DomainEventB
     public override string ActionName => "RefTestSoftReset";
     public override object? GetChanges() => new { tokenRegenerated = TokenRegenerated };
 }
+
+public sealed record ScoringPolicyAdoptedEvent(ScoringPolicy Policy) : DomainEventBase
+{
+    public override string ActionName => "ScoringPolicyAdopted";
+    public override object GetChanges() => Policy;
+}

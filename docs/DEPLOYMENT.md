@@ -155,7 +155,9 @@ misinterpret the new invitation payload. An older API can ignore the start deadl
    destination before any write. Follow [migration setup](CONFIGURATION.md#exam-scheduling-migration)
    and the [disposable server settings](CONFIGURATION.md#exam-sessions-migration).
 2. Check for pending model changes and list migrations for the matching provider project.
-   Expect `AddExamSessions` followed by `AddExamScheduling`. Test an empty upgrade, then
+   Expect `AddExamSessions` followed by `AddExamScheduling`. For releases including
+   `AddRefTestScoring`, follow the [scoring cutover](#scoring-cutover) as well.
+   Test an empty upgrade, then
    upgrade a populated copy and repeat. Compare counts, settings, links, results and the
    index on `Status`, `IsAnonymized` and `StartBeforeUtc`. Rehearse downgrade to
    `AddExamSessions` and reapply only on a throwaway copy.
@@ -211,6 +213,72 @@ the binaries while retaining the additive schema is an option only after verifyi
 readers and writers against a restored copy. Once new data exists, reconcile accepted mail,
 preserve the queue and fix forward. A down migration discards timing data and cannot undo
 an accepted email. Never run that rehearsal against a shared or production database.
+
+## Scoring cutover
+
+Deploy matching UI, API, worker and migration binaries. Rehearse on isolated copies
+first. Verify the provider, database, migration history and a tested recovery copy.
+Check that the chosen provider's migrations include `AddRefTestScoring` immediately
+after `AddExamScheduling` in both the API and worker outputs.
+
+### Prepare and drain
+
+1. Inventory attempts by status, session links, missing policies where available and
+   pending result and report jobs. Compare the six effective [scoring settings](CONFIGURATION.md#scoreconfiguration)
+   on every old API and worker with the operator's record. Resolve any differences.
+   Keep the verified values available for the one-shot job, including zeros and false.
+2. Pause creation, new starts, staff changes and unrelated queue producers. Allow
+   participants to resume and submit. Keep expiration processing running until all
+   active timers, including extensions, finish on the old version. Resolve failed
+   completions there. Keep withdrawn records excluded.
+3. Drain eligible mail and reports where possible. Stop old workers and writers,
+   verify zero runnable exams in progress and take a consistent recovery copy.
+   Preserve the queue. Do not complete or delete exams to get past the check.
+
+### Apply and verify
+
+For a verified empty store, the ordinary [migration](CONFIGURATION.md#applying-migrations)
+is sufficient. For a populated store, set the verified provider, connection and
+all six scoring settings explicitly on the migration worker. Run the following from
+the new worker's published directory while the application is offline.
+
+```text
+dotnet RefTestManagement.Worker.dll --migrate --initialize-scoring
+```
+
+This applies the schema and then [adopts the verified rules](CONFIGURATION.md#scoring-policy-migration)
+in a separate serializable transaction. Check the aggregate `ScoringPolicyUpgrade`
+audit counts against the inventory and confirm all historical grades and queue
+counts are unchanged. Repeating the command with the same settings should produce
+no new adoption event. A running exam or conflicting session rules block adoption.
+Keep traffic closed and investigate any failure. A successful schema migration by
+itself does not prove readiness.
+
+Start the new API and worker with traffic still paused. A combined host applies
+schema migrations automatically. Both hosting modes check for missing policies
+before serving work. Keep old writers stopped. Test a cached client and a tab left
+open across the upgrade. Retire stale assets and require a reload because old
+screens can calculate a verdict using today's defaults. On the rehearsal copy,
+verify a fresh draft, a roster addition, a completed exam, a worker delivery to a
+test sink and regeneration of a historical report. Verify the
+[scoring grant](SECURITY.md#assigning-scoring-permissions) separately. Before
+release, validate the deployed IHF scoring contract and mail handoff in an
+authorized controlled environment.
+
+### Delayed jobs and recovery
+
+New result jobs identify the completion and look up the current recipient at
+delivery. The worker rechecks the claim and result before provider handoff.
+Review rejected legacy jobs individually. A legacy report needs identifiable
+historical completions matching the stored rows. Its old pass flags are ignored.
+A quarantined report must be regenerated from current authorized data. Reconcile
+any uncertain mail acceptance with the provider before authorizing a fresh send.
+A reset, withdrawal or deletion cannot recall mail already accepted by a provider.
+
+Before reopening, recover from a failed cutover by restoring the verified copy
+with the matching previous binaries. After new writes, pause and reconcile them,
+protect recorded grades and prefer a forward fix. Never drop live policy columns,
+overwrite new results with an older backup or replay delivered mail.
 
 ## Deployment gates
 

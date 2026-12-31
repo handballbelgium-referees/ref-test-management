@@ -40,7 +40,6 @@ export class RefTestStore {
 
   readonly completed = signal(false);
   readonly result = signal<RefTestResult | null>(null);
-  readonly sendResultsAutomatically = signal<boolean>(false);
   readonly autoSubmitAttempted = signal(false);
 
   readonly showSubmitDialog = signal(false);
@@ -191,8 +190,7 @@ export class RefTestStore {
     this.completed.set(true);
     this.startTime.set(null);
     this.timeRemainingSeconds.set(0);
-    this.result.set(result);
-    this.sendResultsAutomatically.set(result.sendResultsAutomatically ?? false);
+    this.result.set({ ...result, sendResultsAutomatically: result.sendResultsAutomatically ?? false });
     this.showSubmitDialog.set(false);
   }
 

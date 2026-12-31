@@ -132,10 +132,9 @@ public static partial class RefTestEmailMutations
     /// Send RefTest report email
     /// </summary>
     /// <param name="input">The input containing the IDs of the RefTests to send the report for.</param>
-    /// <param name="context">The database context for accessing RefTests and related entities.</param>
-    /// <param name="jobEnqueueService">Service for enqueuing job notifications.</param>
+    /// <param name="reportDataSource">Loads eligible attempts and their recorded grades.</param>
+    /// <param name="reportEmailJobQueue">Queues the captured report for delivery.</param>
     /// <param name="reportConfig">The configuration for the report email.</param>
-    /// <param name="scoreConfig">The configuration for scoring the RefTests.</param>
     /// <param name="loggerFactory">The logger factory for creating loggers.</param>
     /// <param name="httpContextAccessor">The HTTP context accessor for accessing the current HTTP context.</param>
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
@@ -146,7 +145,6 @@ public static partial class RefTestEmailMutations
         [Service] IRefTestReportDataSource reportDataSource,
         [Service] IReportEmailJobQueue reportEmailJobQueue,
         [Service] ReportConfiguration reportConfig,
-        [Service] ScoreConfiguration scoreConfig,
         [Service] ILoggerFactory loggerFactory,
         [Service] IHttpContextAccessor httpContextAccessor,
         CancellationToken cancellationToken,
@@ -158,7 +156,6 @@ public static partial class RefTestEmailMutations
                 reportDataSource,
                 reportEmailJobQueue,
                 reportConfig,
-                scoreConfig,
                 timeProvider ?? TimeProvider.System)
             .HandleAsync(input.Ids, cancellationToken);
 

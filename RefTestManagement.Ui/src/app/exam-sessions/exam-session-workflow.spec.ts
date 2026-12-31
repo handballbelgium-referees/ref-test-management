@@ -7,7 +7,7 @@ import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { provideApollo } from 'apollo-angular';
 import { firstValueFrom, NEVER, of } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CreateExamSessionInput, RetryExamSessionEntriesInput } from '../../../graphql/generated';
+import { CreateExamSessionInput, GetScoreConfigurationQuery, RetryExamSessionEntriesInput } from '../../../graphql/generated';
 import { createAppApolloCache } from '../app.config';
 import { routes } from '../app.routes';
 import { Permissions } from '../auth/models/permissions';
@@ -18,6 +18,10 @@ const ref = Permissions.RefTests;
 const morning = '10000000-0000-0000-0000-000000000001';
 const evening = '20000000-0000-0000-0000-000000000002';
 const entry = '30000000-0000-0000-0000-000000000003';
+const defaults: GetScoreConfigurationQuery['scoreConfiguration'] = {
+  passingPercentage: 70, correct: 1, inCorrect: -1, notAnswered: 0,
+  negativeScore: false, penalizeGuessingStrategy: true,
+};
 const session = {
   __typename: 'ExamSession',
   id: morning,
@@ -27,6 +31,7 @@ const session = {
   rosterLockedAtUtc: null,
   version: 1,
   settings: {
+    scoringPolicy: { ...defaults, origin: 'DEPLOYMENT', version: 1, frozenAtUtc: '2026-01-03T08:30:00Z' },
     numberOfQuestions: 30,
     maxTimeInMinutes: 60,
     selection: 'SHARED_RANDOM',
@@ -147,16 +152,16 @@ async function review(browser: Awaited<ReturnType<typeof open>>) {
 describe('Exam session workflow', () => {
   afterEach(() => vi.useRealTimers());
 
-  it('cancels the reviewed submission without sending any operations or retaining a draft', async () => {
+  it('cancels the reviewed submission after reading only fresh defaults, without retaining a draft', async () => {
     const operations: string[] = [];
     const browser = await open('/exam-sessions/create', (op) => {
       operations.push(op.operationName ?? '');
-      return {};
+      return { scoreConfiguration: defaults };
     });
     await review(browser);
     await browser.click('common.cancel');
     expect(browser.router.url).toBe('/');
-    expect(operations).toEqual([]);
+    expect(operations).toEqual(['GetScoreConfiguration']);
     expect(JSON.stringify(browser.cache.extract()).includes(failedEmail)).toBe(false);
   });
 
@@ -165,7 +170,12 @@ describe('Exam session workflow', () => {
     let locked = false;
     const creates: CreateExamSessionInput[] = [];
     const retries: RetryExamSessionEntriesInput[] = [];
+    let defaultsReads = 0;
     const respond: Transport = ({ operationName, variables }) => {
+      if (operationName === 'GetScoreConfiguration') {
+        defaultsReads++;
+        return { scoreConfiguration: defaults };
+      }
       if (operationName === 'CreateExamSession') {
         const input = variables['input'] as CreateExamSessionInput;
         creates.push(input);
@@ -218,6 +228,8 @@ describe('Exam session workflow', () => {
     await creator.click('examReview.confirm');
     expect(creates.length).toBe(1);
     expect(creates[0].sendAutomatedInvitations).toBe(true);
+    expect(creates[0].expectedScoringDefaults).toEqual(defaults);
+    expect(creates[0]).not.toHaveProperty('scoringOverride');
     expect(creates[0].schedule).toMatchObject({ mode: 'AS_SOON_AS_ELIGIBLE', validity: 'PT604800S' });
     expect(creates[0]).not.toHaveProperty('scheduledAt');
     expect(creator.router.url).toBe('/exam-sessions/' + morning);
@@ -260,6 +272,8 @@ describe('Exam session workflow', () => {
     expect(editor.querySelector('time')?.dateTime).toBe(session.createdAtUtc);
     expect(editor.textContent).toContain('examReview.ready');
     expect(root.textContent).toContain('scheduleSession.inherit');
+    expect(editor.querySelector('app-scoring-settings')?.textContent).toContain('scoring.inherited');
+    expect(editor.querySelector('app-scoring-settings')?.textContent).toContain('70%');
     expect(editor.textContent).toContain('09:30:00');
     expect(editor.textContent).toContain('Europe/Brussels (UTC+01:00)');
     expect(retries.length).toBe(0);
@@ -273,6 +287,9 @@ describe('Exam session workflow', () => {
     expect(retries[1]).toEqual(retries[0]);
     expect(retries[0].sessionId).toBe(morning);
     expect(retries[0]).not.toHaveProperty('schedule');
+    expect(retries[0]).not.toHaveProperty('scoringOverride');
+    expect(retries[0]).not.toHaveProperty('expectedScoringDefaults');
+    expect(defaultsReads).toBe(1);
     expect(retries[0].requestId).not.toBe(creates[0].requestId);
     expect(retries[0].rows.length).toBe(1);
     expect(retries[0].rows[0].entryId).toBe(entry);
@@ -310,7 +327,8 @@ describe('Exam session workflow', () => {
           ...row, position, id: 'entry-' + key, refTestId: 'attempt-' + key,
           submittedAtUtc: firstSession ? session.createdAtUtc : later.createdAtUtc,
           name: firstSession ? 'Early ' + position : 'Late', status: 'COMPLETED',
-          ...(showResults && { percentage: 75, questionScore: 15, answerScore: 30, answerTotal: 40 }),
+          ...(showResults && { scoringOutcome: position === 21 ? 'POLICY_UNKNOWN' : 'PASSED',
+            passingPercentage: position === 21 ? null : 70, percentage: 75, questionScore: 15, answerScore: 30, answerTotal: 40 }),
         };
       });
       return { examSession: {
@@ -335,20 +353,25 @@ describe('Exam session workflow', () => {
     expect(root.textContent).toContain('Mean 75% of 21');
     expect(root.textContent).not.toContain('Early 21');
     expect(root.querySelectorAll('tbody tr')).toHaveLength(20);
+    expect(root.querySelector('tbody app-scoring-result .text-success-700')).not.toBeNull();
     await click('examDetail.loadMore');
     expect(cursors).toEqual([null, cursor]);
     expect(root.textContent).toContain('Early 21');
     const rows = root.querySelectorAll('tbody tr');
     expect(rows).toHaveLength(21);
     expect(rows[0].querySelector('th')?.textContent).toContain('Row 1');
+    expect(rows[0].querySelector('app-scoring-result .text-success-700')).not.toBeNull();
     expect(rows[20].querySelector('th')?.textContent).toContain('Row 21');
     expect(rows[20].textContent).toContain('30/40');
+    expect(rows[20].querySelector('app-scoring-result .text-neutral-700')).not.toBeNull();
+    expect(root.querySelector('tbody app-scoring-result details')).toBeNull();
     expect(browser.button('examDetail.loadMore')).toBeUndefined();
     expect(root.textContent).toContain('Mean 75% of 21');
     expect(root.querySelector('a[href^="/ref-tests/"]')).not.toBeNull();
     permissions.update((p) => p.filter((grant) => grant !== ref.ViewDetail));
     await settle();
     expect(root.textContent).not.toContain('75%');
+    expect(root.querySelector('app-scoring-result')).toBeNull();
     expect(root.querySelector('#results')).toBeNull();
     expect(root.querySelectorAll('thead th')).toHaveLength(3);
     expect(root.querySelector('a[href^="/ref-tests/"]')).toBeNull();

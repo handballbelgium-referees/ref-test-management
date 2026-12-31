@@ -14,6 +14,7 @@ public static class Permissions
     {
         // Mutations
         public const string Create = "ref-tests:create";
+        public const string ConfigureScoring = "ref-tests:configure-scoring";
         public const string CreateExamSession = "ref-tests:create-exam-session";
         public const string AddExamSessionEntries = "ref-tests:add-exam-session-entries";
         public const string RetryExamSessionEntries = "ref-tests:retry-exam-session-entries";
@@ -67,6 +68,7 @@ public static class Permissions
     public static readonly IReadOnlyList<string> All =
     [
         RefTests.Create,
+        RefTests.ConfigureScoring,
         RefTests.CreateExamSession,
         RefTests.AddExamSessionEntries,
         RefTests.RetryExamSessionEntries,

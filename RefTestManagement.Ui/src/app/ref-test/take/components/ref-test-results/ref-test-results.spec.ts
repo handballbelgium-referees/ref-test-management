@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { RefTestResult } from '../../state/ref-test.models';
 import { RefTestResults } from './ref-test-results';
 
 describe('RefTestResults', () => {
@@ -25,13 +26,20 @@ describe('RefTestResults', () => {
     translate.setTranslation(
       'en',
       {
+        scoring: {
+          points: 'Points',
+          passMark: 'Pass mark',
+          passed: 'Passed',
+          failed: 'Failed',
+          unknown: 'Verdict unavailable because the original rules are unknown.',
+          ungraded: 'Ungraded',
+        },
         ref_test: {
           results: {
             title: 'Results',
             subtitle: 'Subtitle',
             percentage: 'Percentage',
             question_score: 'Question score',
-            answer_score: 'Answer score',
             email_info_shortly: 'Mail will be sent shortly',
             email_info: 'Mail will be sent in {{minutes}} minutes',
           },
@@ -40,8 +48,6 @@ describe('RefTestResults', () => {
           detail: {
             correct: 'Correct',
             incorrect: 'Incorrect',
-            passed: 'Passed',
-            failed: 'Failed',
             answers_summary: 'Answers summary',
             answers_selected: '{{selected}} of {{total}} answered',
           },
@@ -57,24 +63,17 @@ describe('RefTestResults', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
-  function createComponent(inputs?: Partial<Record<string, unknown>>) {
+  function createComponent(result: RefTestResult = {}) {
     const fixture = TestBed.createComponent(RefTestResults);
     fixture.componentRef.setInput('questions', questions);
-    fixture.componentRef.setInput('questionScore', 1);
-    fixture.componentRef.setInput('questionTotal', 1);
-    fixture.componentRef.setInput('answerScore', 1);
-    fixture.componentRef.setInput('answerTotal', 2);
-    fixture.componentRef.setInput('percentage', 100);
-    fixture.componentRef.setInput('passingPercentage', 80);
+    fixture.componentRef.setInput('result', {
+      questionScore: 1, questionTotal: 1, answerScore: 2, answerTotal: 2,
+      percentage: 100, scoringOutcome: 'PASSED', passingPercentage: 80,
+      sendResultsAutomatically: true, resultsSent: false, ...result,
+    });
     fixture.componentRef.setInput('emailDelayMinutes', 5);
     fixture.componentRef.setInput('currentLanguage', 'en');
     fixture.componentRef.setInput('selectedAnswerIds', ['a1']);
-    fixture.componentRef.setInput('sendResultsAutomatically', true);
-    fixture.componentRef.setInput('resultsSent', false);
-
-    for (const [key, value] of Object.entries(inputs ?? {})) {
-      fixture.componentRef.setInput(key, value);
-    }
 
     fixture.detectChanges();
     return fixture;
@@ -103,27 +102,55 @@ describe('RefTestResults', () => {
     expect(text).toContain('1 of 1 answered');
   });
 
-  it('keeps the result indeterminate when the passing threshold is unavailable or invalid', () => {
+  it('retains the historical score without a threshold or a guessed verdict', () => {
     for (const passingPercentage of [null, -1, 101, Number.NaN]) {
-      const fixture = createComponent({ passingPercentage });
-      expect(fixture.nativeElement.querySelector('.w-20')).toBeNull();
-      expect(
-        (fixture.nativeElement.querySelector('.text-5xl') as HTMLElement).classList,
-      ).toContain('text-neutral-900');
+      const fixture = createComponent({ percentage: 75, scoringOutcome: 'POLICY_UNKNOWN', passingPercentage });
+      const text = fixture.nativeElement.textContent;
+      expect(text).toContain('75%');
+      expect(text).toContain('Verdict unavailable because the original rules are unknown.');
+      expect(text).not.toMatch(/Passed|Failed|Pass mark/);
     }
   });
 
-  it('uses a configured zero passing threshold normally', () => {
-    const fixture = createComponent({ percentage: 0, passingPercentage: 0 });
-
-    expect(fixture.nativeElement.querySelector('.w-20')).not.toBeNull();
-    expect(fixture.nativeElement.querySelector('.w-20').classList).toContain('bg-success-100');
-    expect(fixture.nativeElement.textContent).toContain('Passed');
+  it('shows a real zero score, zero threshold and awarded pass', () => {
+    const fixture = createComponent({ percentage: 0, passingPercentage: 0, answerScore: 0, questionScore: 0 });
+    const text = fixture.nativeElement.textContent.replace(/\s+/g, ' ');
+    expect(text).toContain('Passed');
+    expect(text).toContain('Pass mark 0%');
+    expect(text).toContain('0/2');
   });
 
-  it('renders an explicit failed result when the score is below the threshold', () => {
-    const fixture = createComponent({ percentage: 79, passingPercentage: 80 });
+  it('renders signed points separately from the question count', () => {
+    const fixture = createComponent({
+      percentage: -50, scoringOutcome: 'FAILED', passingPercentage: 0, answerScore: -1, questionScore: 0,
+    });
+    const text = fixture.nativeElement.textContent;
+    expect(text).toContain('-50%');
+    expect(text).toContain('Failed');
+    expect(text).toContain('Points');
+    expect(text).toContain('-1/2');
+    expect(text).toContain('0/1');
+  });
 
-    expect(fixture.nativeElement.textContent).toContain('Failed');
+  it('keeps the recorded failure even when the displayed percentage rounds up to the pass mark', () => {
+    const fixture = createComponent({
+      percentage: 79.999, scoringOutcome: 'FAILED', passingPercentage: 80,
+      answerScore: 79999, answerTotal: 100000,
+    });
+    const text = fixture.nativeElement.textContent;
+    expect(text).toContain('80%');
+    expect(text).toContain('79999/100000');
+    expect(text).toContain('Failed');
+    expect(text).not.toContain('Passed');
+  });
+
+  it('shows an ungraded record without fabricated zero points or a threshold', () => {
+    const fixture = createComponent({
+      percentage: null, scoringOutcome: 'UNGRADED', passingPercentage: null,
+      answerScore: null, answerTotal: null, questionScore: null,
+    });
+    const text = fixture.nativeElement.textContent;
+    expect(text).toContain('Ungraded');
+    expect(text).not.toMatch(/0%|0\/|Passed|Failed|Pass mark/);
   });
 });

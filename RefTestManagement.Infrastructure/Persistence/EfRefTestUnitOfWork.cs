@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
@@ -20,6 +21,16 @@ public sealed class EfRefTestUnitOfWork(RefTestManagementContext context, IJobEn
         await context.RefTests.Where(refTest => ids.Contains(refTest.Id)).ToListAsync(cancellationToken);
 
     public void AddRefTests(IEnumerable<RefTest> refTests) => context.RefTests.AddRange(refTests);
+
+    /// <summary>Retrieve only the prospective defaults for a linked legacy reset.</summary>
+    public async Task<ScoringPolicy?> GetSessionScoringPolicyAsync(Guid entryId, CancellationToken cancellationToken)
+    {
+        var settings = await (from entry in context.ExamSessionEntries
+                              join session in context.ExamSessions on entry.SessionId equals session.Id
+                              where entry.Id == entryId && entry.Disposition == ExamEntryDisposition.Active
+                              select session.Settings).SingleOrDefaultAsync(cancellationToken);
+        return settings?.ScoringPolicy;
+    }
 
     /// <summary>Carry forward only an unsent request for the current link and schedule.</summary>
     public async Task<(InvitationIntent Intent, DateTime ExecuteAfter)?> GetPendingInvitationIntentAsync(

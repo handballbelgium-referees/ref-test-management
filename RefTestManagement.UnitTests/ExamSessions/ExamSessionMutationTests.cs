@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
@@ -414,6 +415,7 @@ internal sealed class ExamSessionMutationHost : IAsyncDisposable, ILivePermissio
     internal bool FailApproval { get; set; }
     internal bool FailPublication { get; set; }
     internal bool FailDraw { get; set; }
+    internal ScoreConfiguration Defaults { get; set; } = new();
 
     internal static async Task<ExamSessionMutationHost> StartAsync()
     {
@@ -436,6 +438,8 @@ internal sealed class ExamSessionMutationHost : IAsyncDisposable, ILivePermissio
         services.AddSingleton<ILivePermissionVerifier>(this);
         services.AddSingleton<TimeProvider>(Fixture);
         services.AddSingleton(new RefTestExpirationConfiguration());
+        // A fresh resolution simulates a different API replica after a settings change.
+        services.AddTransient(_ => Defaults);
         services.AddSingleton<IRefTestSessionTokenService>(new RefTestSessionTokenService(protection, Fixture));
         services.AddScoped(_ => Fixture.CreateDbContext());
         services.AddScoped<IJobEnqueueService>(sp =>

@@ -8,6 +8,7 @@ using Handball.Belgium.RefTestManagement.Hosting.BackgroundServices;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Privacy;
+using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -85,6 +86,14 @@ public sealed class ExamSessionPrivacyTests
         Assert.Equal(expected, entry.Disposition);
         Assert.Equal(entry.Id, erased.ExamSessionEntryId);
         AssertCleared(entry);
+        var excluded = await ExamSessionQueries.Roster(read, entry.SessionId, includeResults: true).SingleAsync(Cancellation);
+        Assert.True(excluded.Excluded);
+        Assert.Null(excluded.Percentage);
+        Assert.Null(excluded.PassingPercentage);
+        Assert.Null(excluded.ScoringOutcome);
+        var summary = await ExamSessionQueries.Summary(read, entry.SessionId, includeResults: true).SingleAsync(Cancellation);
+        Assert.Equal(0, summary.GradedCount);
+        Assert.Null(summary.MeanPercentage);
 
         await service.EraseAndDeleteAsync(attempt, ErasureInitiator.Operator, Cancellation);
         Assert.False(await read.RefTests.AnyAsync(Cancellation));

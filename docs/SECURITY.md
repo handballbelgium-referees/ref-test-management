@@ -4,7 +4,7 @@ This document describes the task-based permission system used by the RefTest Man
 
 ## Overview
 
-The application uses **Auth0** or **Keycloak** for authentication (selected by `Identity:Provider`) and a **task-based permission system** for authorization. Each protected GraphQL operation requires a named permission. Some changes within an operation require additional grants. Effective permissions are refreshed from the active provider (Auth0 Management API, or Keycloak client roles on `reftest-api`; see [KEYCLOAK.md](KEYCLOAK.md)) and supplied to authorization as `permissions` claims.
+The application uses **Auth0** or **Keycloak** for authentication (selected by `Identity:Provider`) and a **task-based permission system** for authorization. Each protected GraphQL operation requires a named permission. Some changes within an operation require additional grants. The active provider supplies effective permissions through the Auth0 Management API or [Keycloak client roles](KEYCLOAK.md) on the configured API audience. Authorization receives these as `permissions` claims.
 
 The backend enforcement lives in the `RefTestManagement.Security` class library. The Angular frontend uses a `PermissionsService` and a `HasPermission` structural directive for reactive, signal-based UI control.
 
@@ -94,7 +94,7 @@ tokens and scope the effective permissions resolved from Auth0.
 This section applies when `Identity:Provider` is `Keycloak`. Full setup is in [KEYCLOAK.md](KEYCLOAK.md).
 
 Each permission string in the [Permission Reference](#permission-reference) is a client role on the
-`reftest-api` client, with the same name as the permission (for example `ref-tests:view-list`).
+resource client identified by `Identity:Keycloak:Audience`, with the same name as the permission (for example `ref-tests:view-list`).
 Users receive permissions through direct client role mappings, through group client role mappings
 (including the roles of ancestor groups), or through composite roles. The API reads these from the
 Keycloak Admin API, expands composite roles transitively, and treats a disabled or missing user as
@@ -115,6 +115,7 @@ unauthorized.
 | Permission                        | Protects                                          | Type     |
 | --------------------------------- | ------------------------------------------------- | -------- |
 | `ref-tests:create`                | `createRefTests` mutation                         | Mutation |
+| `ref-tests:configure-scoring`     | Additional live grant for an explicit scoring override on `createRefTests` or `createExamSession` | Mutation input |
 | `ref-tests:create-exam-session`   | `createExamSession` mutation, also requires `ref-tests:create` | Mutation |
 | `ref-tests:add-exam-session-entries` | `addExamSessionEntries` mutation, also requires creation and session read access | Mutation |
 | `ref-tests:retry-exam-session-entries` | `retryExamSessionEntries` mutation, also requires creation and session read access | Mutation |
@@ -147,7 +148,7 @@ Adding or retrying entries also requires both `ref-tests:view-exam-session` and
 submission, including a replay. The existing namespace wildcard and superadmin rules apply.
 The directory permission alone cannot authorize an action on a session.
 
-The server derives the organizer from the staff principal. A session command can bypass the
+The server derives the organizer from the staff principal. A creation command can bypass the
 approval queue only when the caller also holds `ref-tests:approve` and the live permission
 check confirms it. Otherwise creation requires approval and stages no invitations. Each
 submission checks approval again. A replay returns the original receipt without changing
@@ -159,8 +160,13 @@ the failed entry IDs, their current versions and the original participant detail
 replace a RefTest, change defaults or insert a new row. Incorrect matches trigger a shared
 per-entry cooldown capped at five minutes and at the original seven-day deadline.
 
-Use a fresh request ID for each new action. Save the original ID and row keys for transport
-replay. A committed `examSessionReceipt` contains the session ID, committed version, accepted
+Use a fresh request ID for each new action. On a lost response, replay the identical
+session request, including the original ID, row keys, schedule and reviewed scoring
+inputs. Authorization runs before receipt lookup, including the override grant when
+applicable. If that grant was revoked, preserve the unconfirmed request and reconcile
+the original submission before creating anything else. An authorized replay of committed
+work returns the original receipt even after the deployment defaults change.
+A committed `examSessionReceipt` contains the session ID, committed version, accepted
 and failed counts, replay flag, and each original row key, entry ID and optional failure code.
 It contains no participant details, scores, credentials or retry checks. The public participant
 credential exchange remains `createRefTestSession` and has no staff permissions.
@@ -199,6 +205,17 @@ The existing RefTest detail policy requires `ref-tests:view-detail` or
 `ref-tests:view-detail-questions` for `percentage`, `questionScore`, `answerScore`,
 `answerTotal`, `gradedCount`, `meanPercentage`, `withdrawnCount` and `anonymizedCount`.
 Only eligible completed attempts with a recorded percentage contribute to the mean.
+The same detail policy protects `RefTest.scoringPolicy`, `RefTest.scoringOutcome` and the
+roster's per-attempt `passingPercentage` and `scoringOutcome`. Operational session viewers
+can see the session's configured rules. These defaults cannot establish a historical verdict.
+No global subscription, filter or sort exposes the stored policy or decision.
+
+The participant link and session-token checks also apply to `ParticipantRefTest.passingPercentage`
+and `scoringOutcome`. Both fields are null before an eligible completion. An unknown
+historical policy yields no threshold. No staff metadata or internal completion identifier
+is exposed. Email status never grants access to the result or to correct answers.
+Scoring records the grade. Result publication controls tracked in #903 remain separate.
+
 `specificQuestionNumbers` and `sharedQuestionIds` require `ref-tests:view-detail-questions`.
 Session permissions confer no question, reporting, approval or update rights.
 `RefTest.canEditParticipantDetails` requires both `ref-tests:view-detail` and
@@ -209,9 +226,12 @@ The `RefTest.questions` field requires `ref-tests:view-detail-questions`; `ref-t
 alone does not expose question content or its nested identifiers. The shared `Question.id` field
 also accepts the existing `questions:search` and `questions:view` permissions for their direct
 question queries. `wrongQuestionIds`, `wrongAnswerIds`, and `selectedAnswerIds` remain available
-to `ref-tests:view-detail` users as limited result metadata. Completion subscription events include
-`selectedAnswerIds` only on the per-RefTest `ViewDetail` subscription; the global `ViewList` event
-omits them.
+to `ref-tests:view-detail` users as limited result metadata. Only the per-RefTest
+`ViewDetail` completion event includes `selectedAnswerIds`. The existing global
+`ViewList` completion event still allows selection of numeric scores, totals,
+percentage and language. It carries no stored policy or verdict. The staff UI
+uses the event as a signal to refresh the authorized query. Review this distinction
+before granting list access.
 
 The `refTestTimeExtended` subscription is public for participants who need to see time
 extensions in real time. It requires the participant credential (`token`: the invitation or
@@ -271,6 +291,28 @@ An update to participant details, notification preferences or a token that queue
 an invitation also requires live `ref-tests:send-invitations` permission. A closed
 start window blocks invitation delivery. An authorized manual send rotates the link
 and respects any planned dispatch time, even if opening is later.
+
+**Scoring at creation.** Only a staff creator with both the cached and live
+[`ref-tests:configure-scoring` grant](#assigning-scoring-permissions) can
+set `scoringOverride`, even when it matches the defaults. This grant does not bypass exam
+approval. The API compares `expectedScoringDefaults` with verified server values before
+creating records. Confirmed policies are audited and immutable. Roster additions and
+failed-entry retries inherit the session policy under their existing permissions. They
+cannot submit overrides. A creator using defaults needs no additional grant.
+
+The public `scoreConfiguration` query returns only the six [deployment defaults](CONFIGURATION.md#scoreconfiguration).
+The UI fetches them afresh and sends all six as `expectedScoringDefaults` on both
+creation paths. A custom request also sends all five editable values in
+`scoringOverride`. The server fixes `correct` at +1 and supplies the policy origin,
+version and freeze time. Older clients that omit both inputs receive the current
+validated defaults. A client cannot supply a verdict.
+
+| Response | Staff action |
+| --- | --- |
+| `REFTEST_SCORING_STALE` | Reload the defaults, review the effective rules and confirm again. |
+| `REFTEST_SCORING_FORBIDDEN` | Check effective grants. For a rejected new request, remove the override and review defaults before confirming. For an unresolved replay, keep the original request intact. |
+| `REFTEST_SCORING_INVALID` | Correct the invalid or incomplete rules and review them again. |
+| Lost standalone response | Check which RefTests exist before creating more. Standalone batches have no session replay key. |
 
 `createRefTests` accepts at most 200 users and 200 questions per request. Larger requests fail
 with the GraphQL error code `REFTEST_BATCH_TOO_LARGE` before any database or question-bank work,
@@ -413,6 +455,27 @@ For OR-semantics (a field accessible with any one of several permissions), the `
 | `Manager`  | `ref-tests:view-list`, `ref-tests:view-detail`, `ref-tests:view-detail-questions`, `ref-tests:send-invitations`, `ref-tests:send-results`, `ref-tests:send-report` |
 | `Viewer`   | `ref-tests:view-list`, `ref-tests:view-detail`                                                                                                                     |
 
+### Assigning scoring permissions
+
+The suggested `Creator` role uses deployment defaults. To let selected creators change
+rules, grant `ref-tests:configure-scoring` separately. Startup sync registers the
+permission for assignment. It does not choose recipients. Check inherited roles first.
+Anyone holding `ref-tests:*` or `superadmin` already has this capability. Removing a
+direct grant leaves access intact if either broader grant still applies.
+
+- **Auth0.** Verify that the API identified by `Identity:Auth0:Audience` exposes
+  `ref-tests:configure-scoring`. Add it to a dedicated role on that API and assign
+  the role to the intended creators using the [Auth0 setup](#auth0-setup).
+- **Keycloak.** Verify the same client role on the resource client identified by
+  `Identity:Keycloak:Audience`. Map it to the intended users or a designated staff
+  group. Check ancestor groups and composite roles for inherited access.
+
+Verify effective grants after signing in again. A default-only creator should see
+read-only rules. An authorized creator can customize them. Test both with and without
+`ref-tests:approve`. Keep session creation, result access and answer access separate.
+
+### Assigning scheduling permissions
+
 For [scheduling](../README.md#scheduling-an-exam), choose the smallest applicable set below.
 These are suggested assignments of [existing permissions](#reftests). Check wildcard roles
 and inherited access when rolling out new grants.
@@ -470,7 +533,7 @@ event callback. Revocation is therefore handled in two layers:
   cache check, the API checks the Management API (Auth0) or Admin API (Keycloak) directly.
   `Identity:LivePermissionTimeoutSeconds` (default `2`) applies to each check. A revoked
   required grant, timeout, provider error or missing subject denies the write. A separate
-  check controls whether an exam session command can skip approval. If that check fails,
+  check controls whether a standalone or session creation command can skip approval. If that check fails,
   accepted attempts require approval.
 - **Reads and UI visibility use the cache.** Queries and the `/Account/Permissions` snapshot use the
   cached snapshot. A revocation there is observed at the next authentication validation after the

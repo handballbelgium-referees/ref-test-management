@@ -20,7 +20,9 @@ public sealed record CreateExamSessionInput(
     ExamQuestionSelection Selection, List<ExamSessionRowInput> Rows,
     List<string>? SpecificQuestionNumbers = null,
     bool SendAutomatedInvitations = false, bool SendAutomatedResults = false, DateTime? ScheduledAt = null,
-    RefTestScheduleInput? Schedule = null)
+    RefTestScheduleInput? Schedule = null,
+    ExpectedScoringDefaultsInput? ExpectedScoringDefaults = null,
+    RefTestScoringInput? ScoringOverride = null)
 {
     internal CreateExamSessionCommand ToCommand()
     {
@@ -38,7 +40,7 @@ public sealed record CreateExamSessionInput(
 
         var setup = new ExamSessionSetup(Name.Trim(), Title.Id, Title.Name?.Trim(), NumberOfQuestions,
             MaxTimeInMinutes, Selection, normalized, SendAutomatedInvitations, SendAutomatedResults, ScheduledAt,
-            Schedule?.ToRequest());
+            Schedule?.ToRequest(), new ScoringReview(ExpectedScoringDefaults?.ToRules(), ScoringOverride?.ToRules()));
         return new CreateExamSessionCommand(RequestId, setup, ReviewedRows(RequestId, Rows));
     }
 }

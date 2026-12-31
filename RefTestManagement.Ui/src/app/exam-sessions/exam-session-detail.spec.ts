@@ -1,7 +1,7 @@
 import { computed, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { firstValueFrom, of } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,12 +25,17 @@ const failed = {
   status: null, failure: 'BUILD' as const, retryExpiresAtUtc: '2099-01-10T08:30:00Z',
   retryBlockedUntilUtc: null, refTestId: null, name: null, email: null,
   schedule: null, invitationSent: null, isScheduleOverride: null,
+  scoringOutcome: null, passingPercentage: null,
   percentage: null, questionScore: null, answerScore: null, answerTotal: null,
 };
 const session: SessionResults = {
   id, version: 5, name: 'Spring', title: 'Weekend', createdAtUtc: submitted, rosterLockedAtUtc: null,
   settings: {
     schedule,
+    scoringPolicy: {
+      passingPercentage: 70, correct: 1, inCorrect: -1, notAnswered: 0, negativeScore: false,
+      penalizeGuessingStrategy: true, origin: 'OVERRIDE', frozenAtUtc: submitted, version: 1,
+    },
     numberOfQuestions: 20, maxTimeInMinutes: 45, selection: 'SHARED_RANDOM',
     sendAutomatedInvitations: true, sendAutomatedResults: false, scheduledAt: null,
   },
@@ -45,7 +50,7 @@ const session: SessionResults = {
     nodes: [
       { ...failed, id: 'completed', status: 'COMPLETED', name: 'Sample', refTestId: 'ref-id',
         schedule: { ...schedule, timeZoneId: 'UTC' }, invitationSent: true, isScheduleOverride: true,
-        failure: null, percentage: 0, questionScore: 0, answerScore: 0, answerTotal: 24 },
+        failure: null, scoringOutcome: 'FAILED', passingPercentage: 70, percentage: 0, questionScore: 0, answerScore: 0, answerTotal: 24 },
       failed,
     ],
   },
@@ -60,7 +65,7 @@ function rosterBatch(after: string | null, version = session.version): SessionRe
     return {
       ...session.roster.nodes[0], id: 'graded-' + position, position, name: 'Attempt ' + position,
       refTestId: 'ref-' + position, isScheduleOverride: false, percentage: 100,
-      questionScore: 20, answerScore: 24,
+      questionScore: 20, answerScore: 24, scoringOutcome: 'PASSED' as const,
     };
   });
   return {
@@ -77,6 +82,8 @@ const receipt = { sessionId: id, version: 6, accepted: 1, failed: 0, replayed: f
 describe('ExamSessionDetail', () => {
   let fixture: ComponentFixture<ExamSessionDetail>;
   let root: HTMLElement;
+  let viewport: EventTarget;
+  let matchMedia: ReturnType<typeof vi.fn>;
   const online = signal(true);
   const invalidated = signal(0);
   const permissions = signal<string[]>([]);
@@ -116,7 +123,14 @@ describe('ExamSessionDetail', () => {
       receipt: 'Saved {{accepted}}, failed {{failed}}',
     } });
     await firstValueFrom(translate.use('en'));
-    fixture = TestBed.createComponent(ExamSessionDetail);
+    viewport = Object.assign(new EventTarget(), { matches: false });
+    matchMedia = vi.fn(() => viewport);
+    vi.stubGlobal('matchMedia', matchMedia);
+    try {
+      fixture = TestBed.createComponent(ExamSessionDetail);
+    } finally {
+      vi.unstubAllGlobals();
+    }
     root = fixture.nativeElement;
   });
 
@@ -144,6 +158,63 @@ describe('ExamSessionDetail', () => {
     await fixture.whenStable();
     await click('examDetail.review');
   }
+
+  it.each(['examDetail.add', 'examDetail.retry'])('shows inherited rules through %s even with override access', async action => {
+    permissions.update(list => [...list, ref.ConfigureScoring]);
+    await fixture.whenStable();
+    const rules = () => root.querySelector('app-scoring-settings')!;
+    const disclosure = rules().closest('details')!;
+    expect(disclosure.open).toBe(false);
+    disclosure.querySelector('summary')!.click();
+    expect(disclosure.open).toBe(true);
+    expect(rules().textContent).toContain('scoring.override');
+    expect(rules().textContent).toContain('70%');
+    await click(action);
+    expect(rules().closest('section')?.getAttribute('aria-labelledby')).toBe('editor');
+    await fill();
+    expect(rules().textContent).toContain('scoring.inherited');
+    expect(rules().textContent).toContain('70%');
+    expect(rules().querySelector('button, input, select')).toBeNull();
+    await click('examDetail.confirm');
+    const [submission] = (action === 'examDetail.add' ? add : retry).mock.calls[0];
+    expect(submission).not.toHaveProperty('expectedScoringDefaults');
+    expect(submission).not.toHaveProperty('scoringOverride');
+  });
+
+  it('labels adopted rules prospectively and blocks a new confirmation after a partial refresh', async () => {
+    const adopted = { ...session.settings.scoringPolicy!, origin: 'UPGRADE' as const };
+    detail.mockResolvedValue({ ...session, settings: { ...session.settings, scoringPolicy: adopted } });
+    await fixture.whenStable();
+    expect(root.textContent).toContain('scoring.upgrade');
+    await click('examDetail.retry');
+    await fill();
+    expect(button('examDetail.confirm')).toBeDefined();
+    detail.mockResolvedValue({ ...session, settings: { ...session.settings, scoringPolicy: null } });
+    await click('examDirectory.refresh');
+    expect(root.textContent).toContain('scoring.unavailable');
+    expect(button('examDetail.confirm')).toBeUndefined();
+    expect(button('examDetail.review')?.disabled).toBe(true);
+    await click('common.cancel');
+    expect(button('examDetail.retry')?.disabled).toBe(true);
+    expect(button('examDetail.add')?.disabled).toBe(true);
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['REFTEST_SCORING_STALE', 'scoring.stale'],
+    ['REFTEST_SCORING_FORBIDDEN', 'scoring.forbidden'],
+    ['REFTEST_SCORING_INVALID', 'scoring.invalid'],
+  ])('announces %s and keeps the roster editable without blind retries', async (code, key) => {
+    add.mockRejectedValueOnce(new Error(code));
+    await fixture.whenStable();
+    await click('examDetail.add');
+    await fill();
+    await click('examDetail.confirm');
+    expect(root.querySelector('[role=alert]')?.textContent).toContain(key);
+    expect(button('common.retry')).toBeUndefined();
+    expect(root.querySelector<HTMLInputElement>('input[type=email]')?.value).toBe('row@example.invalid');
+    expect(add).toHaveBeenCalledOnce();
+  });
 
   it('uses the full summary, recorded zero and server cursor, never the default question denominator', async () => {
     detail.mockImplementation(async (_, after) => rosterBatch(after));
@@ -173,8 +244,10 @@ describe('ExamSessionDetail', () => {
     const rows = root.querySelectorAll('tbody tr');
     expect(rows).toHaveLength(40);
     expect(rows[0].textContent).toContain('0/24');
+    expect(rows[0].querySelector('app-scoring-result .text-error-700')?.textContent).toContain('0%');
     expect(rows[20].querySelector('button')).toBe(button('examDetail.retry'));
     expect(rows[21].textContent).toContain('24/24');
+    expect(rows[21].querySelector('app-scoring-result .text-success-700')?.textContent).toContain('100%');
     expect(root.textContent).toContain('Mean 98.81% of 84');
     expect(document.activeElement).toBe(root.querySelector('app-session-paging [role=status]'));
 
@@ -233,14 +306,89 @@ describe('ExamSessionDetail', () => {
     expect(root.querySelector('table, #results')).toBeNull();
   });
 
+  async function resize(matches: boolean) {
+    viewport.dispatchEvent(Object.assign(new Event('change'), { matches }));
+    await fixture.whenStable();
+  }
+
+  it('uses the shared rows and cards with one retry target and restores focus after resizing', async () => {
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    await fixture.whenStable();
+    const rows = root.querySelectorAll<HTMLElement>('app-ref-test-table tr[app-ref-test-table-row]');
+    expect(rows).toHaveLength(2);
+    expect(root.querySelector('thead button, tbody input, app-ref-test-mobile-list')).toBeNull();
+    rows[0].click();
+    expect(navigate).toHaveBeenCalledWith(['/ref-tests', 'ref-id']);
+    navigate.mockClear();
+    rows[1].click();
+    expect(matchMedia).toHaveBeenCalledWith('(width < 768px)');
+    rows[0].querySelector('a')!.focus();
+
+    await resize(true);
+    expect(root.querySelector('app-ref-test-table')).toBeNull();
+    const cards = root.querySelectorAll<HTMLElement>('app-ref-test-mobile-list app-ref-test-mobile-card');
+    expect(cards).toHaveLength(2);
+    expect(document.activeElement).toBe(cards[0].querySelector('a'));
+    expect(cards[0].querySelector('a')?.getAttribute('href')).toBe('/ref-tests/ref-id');
+    expect(cards[0].querySelector('app-schedule-summary')).not.toBeNull();
+    expect(cards[0].textContent).toContain('scheduleSession.sent');
+    expect(cards[0].querySelector('app-scoring-result .text-error-700')?.textContent).toContain('0%');
+    expect(cards[1].querySelector('a, input, app-scoring-result')).toBeNull();
+    expect(cards[1].querySelector('time')?.dateTime).toBe(submitted);
+    expect(root.querySelectorAll('app-ref-test-mobile-list button')).toHaveLength(1);
+    const trigger = button('examDetail.retry')!;
+    for (const id of trigger.getAttribute('aria-describedby')!.split(' ')) {
+      expect(cards[1].querySelectorAll('[id="' + id + '"]')).toHaveLength(1);
+    }
+    await click('examDetail.retry');
+    expect(navigate).not.toHaveBeenCalled();
+    await resize(false);
+    await click('common.cancel');
+    expect(document.activeElement).toBe(button('examDetail.retry'));
+    expect(detail).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps mobile failures and exclusions inert and drops mobile grades on grant loss', async () => {
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const completed = session.roster.nodes[0];
+    const nodes = [
+      { ...completed, excluded: true },
+      { ...failed, retryBlockedUntilUtc: '2099-01-05T00:00:00Z' },
+      { ...failed, id: 'expired', retryExpiresAtUtc: '2021-01-05T00:00:00Z' },
+      { ...completed, id: 'other' },
+    ];
+    detail.mockResolvedValue({ ...session, roster: { ...session.roster, nodes } });
+    await resize(true);
+    const cards = root.querySelectorAll<HTMLElement>('app-ref-test-mobile-card');
+    expect(cards[0].textContent).toContain('examDetail.excluded');
+    expect(cards[0].textContent).not.toContain('Sample');
+    expect(cards[0].querySelector('a, button, app-scoring-result, app-schedule-summary')).toBeNull();
+    expect(cards[1].textContent).toContain('examDetail.blocked');
+    expect(cards[2].textContent).toContain('examDetail.expired');
+    expect(button('examDetail.retry')).toBeUndefined();
+    cards[0].click();
+    cards[1].click();
+    expect(navigate).not.toHaveBeenCalled();
+    cards[3].click();
+    expect(navigate).toHaveBeenCalledWith(['/ref-tests', 'ref-id']);
+    expect(cards[3].textContent).toContain('0/24');
+
+    permissions.set([ref.ViewExamSession, ref.ViewList]);
+    await fixture.whenStable();
+    expect(root.querySelector('app-ref-test-mobile-list :is(a, app-scoring-result)')).toBeNull();
+    expect(root.textContent).not.toContain('0/24');
+    root.querySelectorAll<HTMLElement>('app-ref-test-mobile-card')[3].click();
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps ungraded, failed and excluded entries in order without moving scores between rows', async () => {
     const completed = session.roster.nodes[0];
     const nodes = [
-      { ...completed, id: 'ungraded', position: 11, percentage: null, questionScore: null, answerScore: null },
+      { ...completed, id: 'ungraded', position: 11, scoringOutcome: 'UNGRADED', passingPercentage: null, percentage: null, questionScore: null, answerScore: null },
       failed,
       { ...completed, id: 'excluded', position: 14, excluded: true, name: null, refTestId: null },
       { ...completed, position: 15 },
-      { ...completed, id: 'graded', position: 16, percentage: 75, questionScore: 15, answerScore: 18 },
+      { ...completed, id: 'graded', position: 16, scoringOutcome: 'PASSED', passingPercentage: 75, percentage: 75, questionScore: 15, answerScore: 18 },
     ];
     detail.mockResolvedValue({ ...session, roster: { ...session.roster, nodes } });
     await fixture.whenStable();
@@ -264,8 +412,31 @@ describe('ExamSessionDetail', () => {
     expect(rows[3].cells[3].textContent).toContain('0%');
     expect(rows[3].cells[3].textContent).toContain('0/24');
     expect(rows[4].cells[3].textContent).toContain('75%');
+    expect(rows[3].cells[3].querySelector('.text-error-700')).not.toBeNull();
+    expect(rows[4].cells[3].querySelector('.text-success-700')).not.toBeNull();
+    expect(rows[4].cells[3].textContent).toContain('ref_test.results.question_score_short: 15');
+    expect(table.querySelector('app-scoring-result :is(details, summary, button, svg)')).toBeNull();
     expect(rows[4].cells[3].textContent).toContain('18/24');
     expect(root.querySelectorAll('tbody button')).toHaveLength(1);
+  });
+
+  it('keeps historical and signed results independent of a session’s adopted rules', async () => {
+    const row = session.roster.nodes[0];
+    const nodes = [
+      { ...row, percentage: 75, scoringOutcome: 'POLICY_UNKNOWN', passingPercentage: null },
+      { ...row, id: 'later', position: 2, percentage: -12.5, scoringOutcome: 'FAILED',
+        passingPercentage: 0, answerScore: -3 },
+    ];
+    detail.mockResolvedValue({ ...session, roster: { ...session.roster, nodes } });
+    await fixture.whenStable();
+    const [legacy, signed] = root.querySelectorAll('tbody app-scoring-result');
+    expect(legacy.querySelector('.text-neutral-700')?.textContent).toContain('75%');
+    expect(legacy.querySelector('.sr-only')?.textContent).toContain('scoring.unknownShort');
+    expect(legacy.textContent).not.toContain('70%');
+    expect(signed.textContent).toContain('-12.5%');
+    expect(signed.querySelector('.text-error-700')).not.toBeNull();
+    expect(signed.textContent).not.toMatch(/0%|scoring\.passMark/);
+    expect(signed.textContent).toContain('-3/24');
   });
 
   it('allows questions-only results without attempt links and removes all score cells on revocation', async () => {

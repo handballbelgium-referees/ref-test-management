@@ -1,3 +1,5 @@
+import type { ScoringOutcome } from '../../../../../graphql/generated';
+
 export interface Answer {
   id: string;
   number?: string | null;
@@ -18,6 +20,8 @@ export interface RefTestResult {
   answerScore?: number | null;
   answerTotal?: number | null;
   percentage?: number | null;
+  scoringOutcome?: ScoringOutcome | null;
+  passingPercentage?: number | null;
   sendResultsAutomatically?: boolean | null;
   resultsSent?: boolean | null;
 }

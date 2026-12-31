@@ -1,4 +1,4 @@
-mutation ResetRefTests($input: ResetRefTestsInput!) {
+mutation ResetRefTests($input: ResetRefTestsInput!, $includeResults: Boolean! = false) {
   resetRefTests(input: $input) {
     resetRefTestsResult {
       totalRequested
@@ -9,15 +9,15 @@ mutation ResetRefTests($input: ResetRefTestsInput!) {
         status
         createdAt
         invitationSent
-        resultsSent
+        resultsSent @include(if: $includeResults)
         startedAt
         completedAt
-        questionScore
-        answerScore
-        questionTotal
-        answerTotal
-        percentage
-        selectedAnswerIds
+        questionScore @include(if: $includeResults)
+        answerScore @include(if: $includeResults)
+        questionTotal @include(if: $includeResults)
+        answerTotal @include(if: $includeResults)
+        percentage @include(if: $includeResults)
+        selectedAnswerIds @include(if: $includeResults)
       }
       errors {
         refTestId

@@ -38,7 +38,7 @@ import {
 } from '../../../../../graphql/generated';
 import { runMutation } from '../../../shared/utils/apollo-utils';
 import { hasRefTestStartIntent, returnToRefTestWelcome } from '../../ref-test-token-state';
-import { Question as QuestionModel } from './ref-test.models';
+import { Question as QuestionModel, RefTestResult } from './ref-test.models';
 import { RefTestStore } from './ref-test.store';
 
 type StartRefTestPayload = StartRefTestMutation['startRefTest'];
@@ -48,6 +48,22 @@ type ParticipantRefTestByToken = Extract<
   { __typename: 'ParticipantRefTest' }
 >;
 type WithdrawConsentPayload = WithdrawConsentMutation['withdrawConsent'];
+
+// Keep completion and a later token lookup identical without retaining the token response's
+// participant data or questions in the score snapshot.
+function participantResult(refTest: NonNullable<CompleteRefTestPayload>): RefTestResult {
+  return {
+    questionScore: refTest.questionScore,
+    questionTotal: refTest.questionTotal,
+    answerScore: refTest.answerScore,
+    answerTotal: refTest.answerTotal,
+    percentage: refTest.percentage,
+    scoringOutcome: refTest.scoringOutcome,
+    passingPercentage: refTest.passingPercentage,
+    sendResultsAutomatically: refTest.sendResultsAutomatically,
+    resultsSent: refTest.resultsSent,
+  };
+}
 
 type SaveProgressRequest = {
   immediate: boolean;
@@ -363,7 +379,7 @@ export class RefTestFacade {
           // spinner stop and no change at all.
           if (refTest) {
             this._releaseSession.next();
-            this._store.complete(refTest);
+            this._store.complete(participantResult(refTest));
             this._submission = undefined;
           } else this.reconcileSubmission(token);
         },
@@ -398,15 +414,7 @@ export class RefTestFacade {
         ) ?? [];
 
     this._store.restoreCompletedReview(questions, refTest.selectedAnswerIds ?? []);
-    this._store.restoreCompletedResult(token, {
-      questionScore: refTest.questionScore,
-      questionTotal: refTest.questionTotal,
-      answerScore: refTest.answerScore,
-      answerTotal: refTest.answerTotal,
-      percentage: refTest.percentage,
-      sendResultsAutomatically: refTest.sendResultsAutomatically,
-      resultsSent: refTest.resultsSent,
-    });
+    this._store.restoreCompletedResult(token, participantResult(refTest));
     this._store.loading.set(false);
     this._store.error.set(null);
     this._submission = undefined;

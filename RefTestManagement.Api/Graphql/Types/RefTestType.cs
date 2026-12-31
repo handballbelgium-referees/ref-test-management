@@ -80,8 +80,14 @@ public class RefTestType : ObjectType<RefTestDto>
         descriptor.Field(x => x.CompletedAt)
             .Description("Completion date and time of the RefTest")
             .Authorize(viewRefTests);
+        descriptor.Field("scoringPolicy")
+            .Authorize(viewDetails)
+            .Resolve(async (ctx, ct) => (await ReadScoringAsync(ctx, ct))?.Policy);
+        descriptor.Field("scoringOutcome")
+            .Authorize(viewDetails)
+            .Resolve(async (ctx, ct) => (await ReadScoringAsync(ctx, ct))?.Outcome);
         descriptor.Field(x => x.Percentage)
-            .Description("Percentage of correct answers")
+            .Description("Percentage of available points earned")
             .Authorize(viewDetails);
         descriptor.Field(x => x.QuestionScore)
             .Description("Score based on fully correct questions")
@@ -160,6 +166,16 @@ public class RefTestType : ObjectType<RefTestDto>
         descriptor.Field(x => x.AnonymizedAt)
             .Description("Date/time when the RefTest was anonymized (privacy erasure/consent withdrawal)")
             .Authorize(viewDetails);
+    }
+
+    private static async Task<StaffScoringRead?> ReadScoringAsync(IResolverContext context, CancellationToken ct)
+    {
+        var parent = context.Parent<RefTestDto>();
+        var row = await context.DataLoader<StaffScoringByIdDataLoader>().LoadAsync(parent.Id, ct);
+        if (row != null && row.Version != parent.Version)
+            throw new GraphQLException(ErrorBuilder.New().SetCode("REFTEST_SCORING_STALE")
+                .SetMessage("The RefTest changed. Refresh its results.").Build());
+        return row;
     }
 
     private static async Task<StaffScheduleRead?> ReadScheduleAsync(IResolverContext context, CancellationToken ct)

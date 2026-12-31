@@ -90,6 +90,8 @@ public sealed class ExamSessionSettingsType : ObjectType<ExamSessionSettingsDto>
         descriptor.Field(x => x.SendAutomatedResults);
         descriptor.Field(x => x.ScheduledAt);
         descriptor.Field(x => x.Schedule);
+        descriptor.Field(x => x.ScoringPolicy)
+            .Description("Rules for future entries. Historical attempts may have no recorded scoring policy.");
         descriptor.Field(x => x.SpecificQuestionNumbers).Authorize(Permissions.RefTests.ViewDetailQuestions);
         descriptor.Field(x => x.SharedQuestionIds).Authorize(Permissions.RefTests.ViewDetailQuestions);
     }
@@ -134,6 +136,8 @@ public sealed class ExamSessionRosterEntryType : ObjectType<ExamSessionRosterEnt
         descriptor.Field(x => x.Name);
         descriptor.Field(x => x.Email);
         descriptor.Field(x => x.Percentage).Authorize(RefTestType.ViewDetailsPolicy);
+        descriptor.Field(x => x.ScoringOutcome).Authorize(RefTestType.ViewDetailsPolicy);
+        descriptor.Field(x => x.PassingPercentage).Authorize(RefTestType.ViewDetailsPolicy);
         descriptor.Field(x => x.QuestionScore).Authorize(RefTestType.ViewDetailsPolicy);
         descriptor.Field(x => x.AnswerScore).Authorize(RefTestType.ViewDetailsPolicy);
         descriptor.Field(x => x.AnswerTotal).Authorize(RefTestType.ViewDetailsPolicy);

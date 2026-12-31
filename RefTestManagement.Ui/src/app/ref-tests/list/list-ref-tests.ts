@@ -6,14 +6,13 @@ import {
   ErrorHandler,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
-import { onlyCompleteData } from 'apollo-angular';
 import { catchError, exhaustMap, map, of, startWith, Subject, tap } from 'rxjs';
 import {
-  GetScoreConfigurationGQL,
   RefTestStatus,
   SortEnumType,
 } from '../../../../graphql/generated';
@@ -48,7 +47,7 @@ import { RefTestOperationManager } from './services/ref-test-operation-manager';
 import { RefTestQueryBuilder } from './services/ref-test-query-builder';
 import { RefTestSelectionManager } from './services/ref-test-selection-manager';
 import { RefTestUIHelpers } from './services/ref-test-ui-helpers';
-import { IResetOptions, RefTestNode, SortField } from './services/types';
+import { IResetOptions, RefTestNode, PerformanceFilter, SortField } from './services/types';
 
 /**
  * Main component for listing and managing reference tests.
@@ -92,7 +91,6 @@ export class ListRefTests {
   // ========================================================================
   private readonly _router = inject(Router);
   private readonly _route = inject(ActivatedRoute);
-  private readonly _scoreConfigGQL = inject(GetScoreConfigurationGQL);
   private readonly _destroyRef = inject(DestroyRef);
   private readonly _errorHandler = inject(ErrorHandler);
 
@@ -124,7 +122,7 @@ export class ListRefTests {
       exhaustMap(() =>
         this.dataService.fetchMore().pipe(
           tap((result) => {
-            if (result.data?.refTests && !this.dataService.accessLost()) {
+            if (result.data?.refTests && this._queryData() && !this.dataService.accessLost()) {
               const baseIds = new Set(
                 (this._queryData()?.edges ?? [])
                   .map((e) => e?.node?.id)
@@ -182,17 +180,12 @@ export class ListRefTests {
   // ========================================================================
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // ========================================================================
-  // COMPUTED VALUES - Configuration
-  // ========================================================================
-
-  protected readonly passingPercentage = toSignal(
-    this._scoreConfigGQL.watch().valueChanges.pipe(
-      onlyCompleteData(),
-      map((result) => result.data.scoreConfiguration.passingPercentage),
-    ),
-    { initialValue: 0 },
-  );
+  protected readonly canViewResults = this.dataService.canViewResults;
+  // Confirmation distinguishes a first send from a resend using the protected resultsSent field.
+  protected readonly canSendResults = computed(() => this.canViewResults() &&
+    this._permissions.hasPermission(Permissions.RefTests.SendResults));
+  protected readonly missingResultAccess = computed(() => !this.canViewResults() &&
+    this._permissions.hasPermission(Permissions.RefTests.SendResults) && this.hasCompletedRefTestsSelected());
 
   // ========================================================================
   // COMPUTED VALUES - Data
@@ -337,7 +330,7 @@ export class ListRefTests {
   // COMPUTED VALUES - Apollo Query Results
   // ========================================================================
 
-  protected readonly allLoadedRefTests = this.localStateManager.createApplyLocalStateComputed(
+  private readonly _loadedRows = this.localStateManager.createApplyLocalStateComputed(
     () => {
       const queryData = this._queryData();
       if (!queryData) return [];
@@ -350,6 +343,7 @@ export class ListRefTests {
         .map((edge) => edge.node);
     },
   );
+  protected readonly allLoadedRefTests = computed(() => this._queryData() ? this._loadedRows() : []);
 
   // ========================================================================
   // LIFECYCLE
@@ -359,6 +353,18 @@ export class ListRefTests {
     // Subscribe to real-time updates
     this.dataService.subscribeToRefTestUpdates(this._destroyRef);
 
+    // Paged rows live outside Apollo. Clear them when a new set of results replaces the current one.
+    effect(() => {
+      if (!this._queryData()) untracked(() => this.resetPagination());
+    });
+    effect(() => {
+      const allowed = this.canViewResults();
+      untracked(() => {
+        this.resetPagination();
+        if (!allowed) this.filterState.clearResultFilters();
+      });
+    });
+
     effect(() => {
       if (this.dataService.accessLost()) {
         this.selectionManager.clearSelection();
@@ -367,6 +373,10 @@ export class ListRefTests {
       } else if (!this.loading() && !this.queryError()) {
         this.operationManager.reconcileSelection(this.allLoadedRefTests());
       }
+    });
+
+    effect(() => {
+      if (!this.canSendResults()) untracked(() => this.operationManager.sendResultsDialog.cancel());
     });
 
     // Set callback for filter changes to reset pagination
@@ -507,17 +517,7 @@ export class ListRefTests {
     this.filterActions.setSorting(sortField, sortDirection);
   }
 
-  protected setPerformanceFilters(performance: {
-    minQuestionScore?: number;
-    maxQuestionScore?: number;
-    minAnswerScore?: number;
-    maxAnswerScore?: number;
-    percentageRange?: 'low' | 'medium' | 'high';
-    minQuestions?: number;
-    maxQuestions?: number;
-    minMaxTimeInMinutes?: number;
-    maxMaxTimeInMinutes?: number;
-  }): void {
+  protected setPerformanceFilters(performance: PerformanceFilter): void {
     this.filterActions.setPerformanceFilters(performance);
   }
 
@@ -607,6 +607,7 @@ export class ListRefTests {
   // ========================================================================
 
   protected confirmSendResults(): void {
+    if (!this.canSendResults()) return;
     this.operationManager.sendResultsDialog.confirm(this.allLoadedRefTests());
   }
 

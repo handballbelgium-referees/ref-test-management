@@ -140,7 +140,8 @@ public sealed class RefTestExpirationJobHandlerTests
         var title = RefTestTitle.Create("Fixture");
         var attempt = RefTest.Create(title.Id, Participant.FirstName, Participant.LastName, Participant.Email,
             1, 30, ["q"], false, true, scheduledAt: legacy ? Opening : null, now: Opening.AddDays(-10),
-            schedule: legacy ? null : new RefTestSchedule(InvitationMode.Disabled, null, Opening, Opening.AddMinutes(2), "UTC"));
+            schedule: legacy ? null : new RefTestSchedule(InvitationMode.Disabled, null, Opening, Opening.AddMinutes(2), "UTC"),
+            scoringPolicy: new ScoringPolicy(new(80, 1, -1, 0, false, false), ScoringOrigin.Deployment, Opening.AddDays(-10), 1));
         db.AddRange(title, attempt);
         await db.SaveChangesAsync(Cancellation);
         return attempt;

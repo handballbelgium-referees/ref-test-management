@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
@@ -96,7 +97,7 @@ internal readonly record struct RetakeWindow(RefTestSchedule? Original, RefTestS
 /// back only that RefTest's changes, including the jobs cancelled or staged for it.
 /// </summary>
 public sealed class ResetRefTestsHandler(IRefTestSubscriptionService subscriptionService, TimeProvider timeProvider,
-    RefTestExpirationConfiguration? expiration = null)
+    RefTestExpirationConfiguration? expiration = null, ScoreConfiguration? defaults = null)
 {
     public async Task<ResetRefTestsOutcome> HandleAsync(
         IReadOnlyList<Guid> ids,
@@ -107,7 +108,8 @@ public sealed class ResetRefTestsHandler(IRefTestSubscriptionService subscriptio
         RefTestScheduleRequest? replacementSchedule = null,
         long? expectedVersion = null,
         bool canReschedule = false,
-        FindRetakeInvitationAsync? findPending = null)
+        FindRetakeInvitationAsync? findPending = null,
+        Func<Guid, CancellationToken, Task<ScoringPolicy?>>? findSessionPolicy = null)
     {
         var refTests = (await unitOfWork.GetRefTestsAsync([.. ids], cancellationToken)).ToList();
         var reset = new List<ResetRefTest>();
@@ -136,6 +138,12 @@ public sealed class ResetRefTestsHandler(IRefTestSubscriptionService subscriptio
                     && RefTestExpirationRules.IsPendingDue(refTest.CreatedAt, validity, now))
                     throw new RefTestExpiredException();
 
+                // Resolve before touching any outstanding jobs. The old result never acquires the
+                // prospective rules, even if a later item in the batch fails.
+                var adopt = refTest.ScoringPolicy is null
+                    ? await ResolveLegacyPolicyAsync(refTest, now, findSessionPolicy, cancellationToken)
+                    : null;
+
                 // Results are cleared by both kinds of reset, so result emails always go. Invitation
                 // and expiration jobs only go when the token they carry is replaced.
                 if (willRegenerateToken)
@@ -150,6 +158,8 @@ public sealed class ResetRefTestsHandler(IRefTestSubscriptionService subscriptio
                 else
                     refTest.HardReset(now);
 
+                if (adopt is not null)
+                    refTest.AdoptScoringPolicy(adopt);
                 window.Apply(refTest, now);
                 if (invitation is { } send)
                 {
@@ -174,6 +184,20 @@ public sealed class ResetRefTestsHandler(IRefTestSubscriptionService subscriptio
                 item.RefTest.InvitationSentAt.HasValue, cancellationToken);
 
         return new ResetRefTestsOutcome(reset, failures);
+    }
+
+    private async Task<ScoringPolicy> ResolveLegacyPolicyAsync(RefTest attempt, DateTime now,
+        Func<Guid, CancellationToken, Task<ScoringPolicy?>>? findSessionPolicy, CancellationToken cancellationToken)
+    {
+        if (attempt.Status != RefTestStatus.Completed)
+            throw new ScoringException(ScoringError.Invalid);
+        if (attempt.ExamSessionEntryId is not { } entryId)
+            return RefTestScoringPolicy.Confirm(defaults ?? throw new ScoringException(ScoringError.Invalid), now);
+
+        // A linked legacy row must inherit the same prospective policy as a newly added entry.
+        if (findSessionPolicy is null)
+            throw new ScoringException(ScoringError.Invalid);
+        return await findSessionPolicy(entryId, cancellationToken) ?? throw new ScoringException(ScoringError.Invalid);
     }
 
     /// <summary>Rolls back a failed item and swaps in its persisted state for any later duplicate id.</summary>

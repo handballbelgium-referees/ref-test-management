@@ -39,6 +39,8 @@ public sealed class ParticipantRefTestDto
     public int? AnswerScore { get; init; }
     public int? AnswerTotal { get; init; }
     public double? Percentage { get; init; }
+    public int? PassingPercentage { get; init; }
+    public ScoringOutcome? ScoringOutcome { get; init; }
 
     public bool SendResultsAutomatically { get; init; }
     public bool ResultsSent { get; init; }

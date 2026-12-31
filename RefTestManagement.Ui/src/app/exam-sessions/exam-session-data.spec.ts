@@ -82,10 +82,51 @@ describe('ExamSessionData', () => {
     });
     expect(directory).toHaveBeenCalledWith(expect.objectContaining({ fetchPolicy: 'no-cache' }));
     expect(results).not.toHaveBeenCalled();
-    expect(print(GetExamSessionDocument)).not.toMatch(
-      /percentage|score|answerTotal|gradedCount|withdrawnCount|anonymizedCount|sharedQuestionIds|specificQuestionNumbers/i,
+    const operation = print(GetExamSessionDocument);
+    // Staff may see the rules in the shared settings, never a participant's grade.
+    expect(operation).toMatch(/settings\s*\{[\s\S]*scoringPolicy\s*\{\s*passingPercentage/);
+    expect(operation.replace(/scoringPolicy\s*\{[^}]*\}/, '')).not.toMatch(
+      /percentage|score|scoringOutcome|scoringPolicy|answerTotal|gradedCount|withdrawnCount|anonymizedCount|sharedQuestionIds|specificQuestionNumbers/i,
     );
     expect(print(ExamSessionsInvalidatedDocument)).toMatch(/refTestsUpdated\s*\{\s*__typename\s*\}/);
+  });
+
+  it('preserves the creation draft only when the custom scoring grant alone changes', () => {
+    const { data, permissions, user } = setup(ref.Create, ref.CreateExamSession, ref.ConfigureScoring);
+    const access = data.accessKey();
+    const draft = data.creationAccessKey();
+    permissions.update(list => list.filter(grant => grant !== ref.ConfigureScoring));
+    expect(data.accessKey()).not.toBe(access);
+    expect(data.creationAccessKey()).toBe(draft);
+    user.set({ sub: 'other' });
+    expect(data.creationAccessKey()).not.toBe(draft);
+    user.set({ sub: 'staff' });
+    permissions.update(list => list.filter(grant => grant !== ref.Create));
+    expect(data.creationAccessKey()).not.toBe(draft);
+  });
+
+  it.each(['REFTEST_SCORING_STALE', 'REFTEST_SCORING_INVALID', 'REFTEST_SCORING_FORBIDDEN'])(
+    'keeps the fixed code %s separate from an unknown transport outcome', async code => {
+      const { data, create, invalidateSchedules } = setup(ref.Create, ref.CreateExamSession);
+      create.mockReturnValueOnce(throwError(() => new CombinedGraphQLErrors({
+        errors: [{ message: 'untrusted text', extensions: { code } }],
+      })));
+      await expect(data.create(input)).rejects.toEqual(new Error(code));
+      expect(data.takeReceipt(id)).toBeNull();
+      expect(invalidateSchedules).not.toHaveBeenCalled();
+    },
+  );
+
+  it('accepts a confirmed receipt if only the scoring grant changed in flight', async () => {
+    const { data, permissions, create } = setup(ref.Create, ref.CreateExamSession, ref.ConfigureScoring);
+    const response = new Subject<unknown>();
+    create.mockReturnValueOnce(response);
+    const pending = data.create(input);
+    permissions.update(list => list.filter(grant => grant !== ref.ConfigureScoring));
+    TestBed.tick();
+    response.next({ data: { createExamSession: { examSessionReceipt: receipt } } });
+    await expect(pending).resolves.toEqual(receipt);
+    expect(data.takeReceipt(id)).toEqual(receipt);
   });
 
   it('only asks for the protected action with the separate live session grant', async () => {
@@ -166,6 +207,17 @@ describe('ExamSessionData', () => {
     for (const send of [add, retry]) expect(send).toHaveBeenCalledWith({
       variables: { input: variables }, fetchPolicy: 'no-cache',
     });
+  });
+
+  it('revalidates active staff queries on a scoring grant change and clears without refetch on sign-out', () => {
+    const { permissions, isAuthenticated, clearSchedules } = setup(ref.ViewDetail);
+    TestBed.tick();
+    permissions.update(list => [...list, ref.ConfigureScoring]);
+    TestBed.tick();
+    expect(clearSchedules).toHaveBeenLastCalledWith(true);
+    isAuthenticated.set(false);
+    TestBed.tick();
+    expect(clearSchedules).toHaveBeenLastCalledWith(false);
   });
 
   it('coalesces updates on staff pages, reacts to focus and stops when permissions disappear', () => {
