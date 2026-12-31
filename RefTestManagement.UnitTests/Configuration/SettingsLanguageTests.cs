@@ -12,6 +12,7 @@ using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
+using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
@@ -25,7 +26,7 @@ public sealed class SettingsLanguageTests
     [Fact]
     public async Task ResultMessagePinsLanguagesAndAChangedSubjectDoesNotRescheduleOrDuplicateTheSameJob()
     {
-        var store = new Store();
+        var store = new Store { DisableStaffReports = true };
         var sink = new MailSink();
         using var client = new HttpClient(sink);
         var job = Guid.NewGuid();
@@ -66,7 +67,7 @@ public sealed class SettingsLanguageTests
     public async Task DocumentAndMailUseTheSameSnapshotEvenIfTheEnabledListChangesWhileFetchingTheLogo(bool personal)
     {
         QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
-        var store = new Store();
+        var store = new Store { DisableStaffReports = personal };
         var reader = new EffectiveSettingsReader(store);
         var sink = new MailSink();
         using var client = new HttpClient(sink);
@@ -114,6 +115,81 @@ public sealed class SettingsLanguageTests
     }
 
     [Fact]
+    public async Task StaffReportsWithoutAttachmentsStopBeforeLanguageOrProviderAccess()
+    {
+        var store = new Store();
+        var sink = new MailSink();
+        using var client = new HttpClient(sink);
+        var mail = Mail(client, new EffectiveSettingsReader(store), new Logo(store), Guid.NewGuid());
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            mail.SendReportEmailAsync(Recipient, null, null, DateTimeOffset.UnixEpoch, 0, Cancellation));
+        Assert.Equal(0, store.Reads);
+        Assert.Empty(sink.Messages);
+    }
+
+    [Theory]
+    [InlineData(ReportFormats.Pdf, "pdfAttachmentText")]
+    [InlineData(ReportFormats.Excel, "excelAttachmentText")]
+    [InlineData(ReportFormats.Both, "attachmentText")]
+    public async Task StaffReportMailDescribesOnlyRenderedAttachmentsInEveryLocale(ReportFormats formats, string key)
+    {
+        QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+        var store = new Store { Languages = ["en", "nl", "fr", "de"] };
+        var locales = store.Languages;
+        var reader = new EffectiveSettingsReader(store);
+        var logo = new Logo(store);
+        var sink = new MailSink();
+        using var client = new HttpClient(sink);
+        var translations = DispatchProxy.Create<ITranslationService, TranslationProbe>();
+        var probe = (TranslationProbe)translations;
+        var mail = Mail(client, reader, logo, Guid.NewGuid(), translations);
+        var service = new RefTestReportService(NullLogger<RefTestReportService>.Instance, mail,
+            LanguageConfiguration.CreateDefault(), logo, translations, reader);
+        var instant = new DateTime(2026, 12, 31, 23, 30, 0, DateTimeKind.Utc);
+        Assert.True(await service.SendReportAsync(
+            [new("Fixture", "", "", null, null, null, 10, null, null, null, ScoringOutcome.Ungraded, null, null, null)],
+            [Recipient], instant, Cancellation, static _ => Task.FromResult(true), formats));
+
+        var pdf = formats.HasFlag(ReportFormats.Pdf);
+        var excel = formats.HasFlag(ReportFormats.Excel);
+        Assert.Equal(1, store.Reads);
+        Assert.Equal(pdf, logo.Reads > 0);
+        Assert.Equal(pdf, probe.PdfLanguages.Count > 0);
+        Assert.Equal(excel, probe.WorkbookRendered);
+        var message = Assert.Single(sink.Messages);
+        foreach (var field in new[] { "htmlContent", "textContent" })
+        {
+            var body = message.GetProperty(field).GetString();
+            Assert.NotNull(body);
+            foreach (var language in locales)
+                Assert.Contains(translations.GetEmailReportTranslations(language)[key], body, StringComparison.Ordinal);
+            Assert.Equal(pdf, body.Contains("PDF", StringComparison.OrdinalIgnoreCase));
+            Assert.Equal(excel, body.Contains(".xlsx", StringComparison.OrdinalIgnoreCase));
+        }
+
+        var files = message.GetProperty("attachment").EnumerateArray().ToArray();
+        Assert.Equal(formats == ReportFormats.Both ? 2 : 1, files.Length);
+        var types = new FileExtensionContentTypeProvider();
+        if (excel)
+        {
+            var name = files[0].GetProperty("name").GetString();
+            Assert.Equal("RefTest_Report_20270101_003000.xlsx", name);
+            Assert.True(types.TryGetContentType(name!, out var mime));
+            Assert.Equal("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", mime);
+            using var workbook = new XLWorkbook(new MemoryStream(files[0].GetProperty("content").GetBytesFromBase64()));
+            Assert.NotNull(workbook.Worksheet("Translations"));
+        }
+        if (pdf)
+        {
+            var name = files[^1].GetProperty("name").GetString();
+            Assert.Equal("RefTest_Report_20270101_003000.pdf", name);
+            Assert.True(types.TryGetContentType(name!, out var mime));
+            Assert.Equal("application/pdf", mime);
+            Assert.True(files[^1].GetProperty("content").GetBytesFromBase64().AsSpan().StartsWith("%PDF-"u8));
+        }
+    }
+
+    [Fact]
     public async Task AFailedLanguageReadStopsBeforeProviderHandoff()
     {
         var store = new Store { Unavailable = true };
@@ -128,13 +204,14 @@ public sealed class SettingsLanguageTests
         Assert.Empty(sink.Messages);
     }
 
-    private static EmailService Mail(HttpClient client, ISettingsReader reader, ILogoService logo, Guid job) =>
+    private static EmailService Mail(HttpClient client, ISettingsReader reader, ILogoService logo, Guid job,
+        ITranslationService? translations = null) =>
         new(NullLogger<EmailService>.Instance, new EmailConfiguration
             {
                 BrevoApiKey = "synthetic-marker", BrevoApiUrl = "https://sink.invalid", ScheduledDelayMinutes = int.MaxValue
             },
             LanguageConfiguration.CreateDefault(), new ResultsPdf(), new EmailTemplateService(logo),
-            new TranslationService(), client, new JobExecutionContext { CurrentJobId = job }, reader);
+            translations ?? new TranslationService(), client, new JobExecutionContext { CurrentJobId = job }, reader);
 
     private sealed class MailSink : HttpMessageHandler
     {
@@ -151,6 +228,7 @@ public sealed class SettingsLanguageTests
     {
         internal int Reads { get; private set; }
         internal bool Unavailable { get; init; }
+        internal bool DisableStaffReports { get; init; }
         internal ImmutableArray<string> Languages { get; set; } = ["de", "fr"];
 
         public Task<SettingsSnapshot> ReadAsync(CancellationToken ct)
@@ -159,7 +237,14 @@ public sealed class SettingsLanguageTests
                 throw new InvalidOperationException("synthetic-provider-canary");
             var baseline = SettingsBaseline.Default with
             {
-                Values = SettingsBaseline.Default.Values with { EnabledLanguages = ["en", "de", "fr"] },
+                Values = SettingsBaseline.Default.Values with
+                {
+                    EnabledLanguages = ["en", "de", "fr"],
+                    Features = DisableStaffReports
+                        ? FeatureSelection.Defaults.With(SettingId.FeatureRequestReports, false)
+                            .With(SettingId.FeatureReportExcel, false).With(SettingId.FeatureReportPdf, false)
+                        : FeatureSelection.Defaults
+                },
                 PhraseLanguage = "fr"
             };
             return Task.FromResult(SettingsResolver.Resolve(baseline, ++Reads,
@@ -173,14 +258,18 @@ public sealed class SettingsLanguageTests
     // Both template and document renderers fetch a logo after selecting their languages.
     private sealed class Logo(Store store) : ILogoService
     {
+        internal int Reads { get; private set; }
+
         public Task<byte[]?> GetLogoBytesAsync(CancellationToken cancellationToken = default)
         {
+            Reads++;
             store.Languages = ["fr"];
             return Task.FromResult<byte[]?>(null);
         }
 
         public Task<string> GetLogoAsBase64Async(CancellationToken cancellationToken = default)
         {
+            Reads++;
             store.Languages = ["fr"];
             return Task.FromResult(string.Empty);
         }
@@ -199,12 +288,15 @@ public sealed class SettingsLanguageTests
     {
         private readonly TranslationService _translations = new();
         internal List<string> PdfLanguages { get; } = [];
+        internal bool WorkbookRendered { get; private set; }
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
             if (targetMethod!.Name is nameof(ITranslationService.GetPdfReportTranslations)
                 or nameof(ITranslationService.GetPdfPersonalDataExportTranslations))
                 PdfLanguages.Add((string)args![0]!);
+            if (targetMethod.Name == nameof(ITranslationService.GetReportColumnTranslations))
+                WorkbookRendered = true;
             return targetMethod.Invoke(_translations, args);
         }
     }

@@ -7,6 +7,8 @@ import {
   PublishExamSessionResultsGQL, PublishRefTestResultsGQL,
 } from '../../../../graphql/generated';
 import { PublicationData } from './publication-data';
+import { Permissions } from '../../auth/models/permissions';
+import { PermissionsService } from '../../auth/services/permissions';
 
 describe('PublicationData', () => {
   const scope = { id: 'target', session: false, action: 'SCORE' } as const;
@@ -15,11 +17,14 @@ describe('PublicationData', () => {
   const publishTest = vi.fn();
   const publishSession = vi.fn();
   let data: PublicationData;
+  const hasPermission = vi.fn<(grant: string) => boolean>();
 
   beforeEach(() => {
     vi.resetAllMocks();
+    hasPermission.mockReturnValue(true);
     TestBed.configureTestingModule({
       providers: [
+        { provide: PermissionsService, useValue: { hasPermission } },
         { provide: PreviewRefTestPublicationGQL, useValue: { fetch: previewTest } },
         { provide: PreviewExamSessionPublicationGQL, useValue: { fetch: previewSession } },
         { provide: PublishRefTestResultsGQL, useValue: { mutate: publishTest } },
@@ -27,6 +32,17 @@ describe('PublicationData', () => {
       ],
     });
     data = TestBed.inject(PublicationData);
+  });
+
+  it('rejects direct review calls and an implicit review without the answer grant', async () => {
+    hasPermission.mockImplementation(grant => grant !== Permissions.RefTests.ViewDetailQuestions);
+    const review = { ...scope, action: 'REVIEW' } as const;
+    await expect(firstValueFrom(data.preview(review, 0))).rejects.toThrow('denied');
+    await expect(firstValueFrom(data.publish(review, 'review', 'request'))).rejects.toThrow('denied');
+    expect(previewTest).not.toHaveBeenCalled();
+    expect(publishTest).not.toHaveBeenCalled();
+    previewSession.mockReturnValue(of({ data: { previewExamSessionPublication: { fingerprint: 'review', implicitReview: true } } }));
+    await expect(firstValueFrom(data.preview({ ...scope, session: true }, 0))).rejects.toThrow('denied');
   });
 
   it('pages only within the reviewed cohort without caching identities or merging requests', async () => {

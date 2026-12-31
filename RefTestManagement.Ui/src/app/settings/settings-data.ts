@@ -46,7 +46,15 @@ export class SettingsData {
   private readonly request$ = toObservable(this.request);
   private readonly response = toSignal(this.request$.pipe(
     switchMap(request => request ? defer(() => this.query.fetch(requestOptions)).pipe(
-      map(result => result.error ? null : result.data?.applicationSettings ?? null),
+      map(result => {
+        const data = result.data?.applicationSettings;
+        if (result.error || !data) return null;
+        // A missing feature projection cannot be treated as an ordinary editable Boolean.
+        // Queue estimates, on the other hand, are optional and must not prevent recovery.
+        return data.entries.some(entry => entry.impact === 'FEATURE'
+          ? !entry.feature || !entry.id || entry.access !== 'LIVE' || entry.kind !== 'BOOLEAN'
+          : !!entry.feature) ? null : data;
+      }),
       defaultIfEmpty(null),
       // Discard the complete error, including any partial result or server diagnostics.
       catchError(() => of(null)),

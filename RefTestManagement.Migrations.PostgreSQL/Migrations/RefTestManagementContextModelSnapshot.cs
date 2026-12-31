@@ -16,7 +16,7 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261231094211_AddApplicationSettings";
+    public override string LastMigrationId => "20261231113750_AddFeatureDeliveryControls";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -294,10 +294,20 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime>("CreatedAt")
                     .HasColumnType("timestamp with time zone");
 
+                b.Property<string>("Disposition")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)")
+                    .HasDefaultValue("None");
+
                 b.Property<string>("ErrorMessage")
                     .HasColumnType("text");
 
                 b.Property<DateTime>("ExecuteAfter")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTime?>("HeldUntil")
                     .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("JobType")
@@ -313,6 +323,10 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
 
                 b.Property<Guid?>("PrivacyWithdrawalBatchId")
                     .HasColumnType("uuid");
+
+                b.Property<string>("ProtectedRecipientKey")
+                    .HasMaxLength(1024)
+                    .HasColumnType("character varying(1024)");
 
                 b.Property<Guid?>("RefTestId")
                     .HasColumnType("uuid");
@@ -340,6 +354,36 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("IX_Jobs_Status_ExecuteAfter_LockedUntil");
 
                 b.ToTable("Jobs");
+            });
+
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.Jobs.MailDispatchReceipt", b =>
+            {
+                b.Property<Guid>("JobId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Slot")
+                    .HasMaxLength(64)
+                    .IsUnicode(false)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("State")
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .HasColumnType("character varying(16)");
+
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<long>("Version")
+                    .IsConcurrencyToken()
+                    .HasColumnType("bigint");
+
+                b.HasKey("JobId", "Slot");
+
+                b.ToTable("MailDispatchReceipts");
             });
 
         modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.Privacy.PersonalDataExportRequest", b =>
@@ -907,10 +951,15 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<int>("FormatVersion")
                     .HasColumnType("integer");
 
+                b.Property<long>("LastReportPauseRevision")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint")
+                    .HasDefaultValue(0L);
+
                 b.Property<string>("Payload")
                     .IsRequired()
-                    .HasMaxLength(4000)
-                    .HasColumnType("character varying(4000)");
+                    .HasMaxLength(8192)
+                    .HasColumnType("character varying(8192)");
 
                 b.Property<long>("Revision")
                     .IsConcurrencyToken()
@@ -1020,6 +1069,15 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .WithMany()
                     .HasForeignKey("SessionId")
                     .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.Jobs.MailDispatchReceipt", b =>
+            {
+                b.HasOne("Handball.Belgium.RefTestManagement.Domain.Jobs.Job", null)
+                    .WithMany()
+                    .HasForeignKey("JobId")
+                    .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });
 

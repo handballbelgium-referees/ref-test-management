@@ -70,5 +70,11 @@ export function draftIssues(entries: SettingEntry[], changes: Draft, requiredLan
     issues.set('STANDALONE_SCORE', 'settingsEdit.publication');
     issues.set('STANDALONE_REVIEW', 'settingsEdit.publication');
   }
+  // Dispatch may be paused, but accepting reports still needs a configured attachment.
+  if (value('FEATURE_REQUEST_REPORTS')?.flag && !value('FEATURE_REPORT_PDF')?.flag && !value('FEATURE_REPORT_EXCEL')?.flag) {
+    for (const id of ['FEATURE_REQUEST_REPORTS', 'FEATURE_REPORT_PDF', 'FEATURE_REPORT_EXCEL'] as const) {
+      issues.set(id, 'settingsFeatures.reportFormatRequired');
+    }
+  }
   return issues;
 }

@@ -1,6 +1,7 @@
 using System.Reflection;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
@@ -14,6 +15,9 @@ public sealed class RefTestUpdateHandlerTests
         new(new FixedTime(Now), TimeSpan.FromDays(7), () => Task.FromResult(allow),
             (_, _) => Task.FromResult<(InvitationIntent, DateTime)?>(pending is { } intent
                 ? (intent, Now.AddHours(1)) : null));
+
+    private static FeatureAccess Disabled(SettingId feature) =>
+        FeatureCreationTests.Access(SettingsBaseline.Default.Values with { Features = FeatureSelection.Defaults.With(feature, false) });
 
     private static RefTest Pending(bool invitationSent = false, bool sendInvitations = false)
     {
@@ -33,6 +37,77 @@ public sealed class RefTestUpdateHandlerTests
         refTest.AdoptPublication(RefTestPublicationDefaults.Adopt(false, true, Now),
             new(Guid.NewGuid(), new(Now, PublicationTrigger.Adoption, null)), false);
         return refTest;
+    }
+
+    [Fact]
+    public async Task OptOutAndBasicCorrectionsRemainAvailableWithoutSettings()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var attempt = Pending(sendInvitations: true);
+        var work = new FakeUnitOfWork(attempt);
+        await RefTestUpdateHandler.UpdateDetailsAsync(attempt.Id, "Test", "Correction", attempt.Email, false, work, ct);
+        await RefTestUpdateHandler.UpdateNotificationSettingsAsync(attempt.Id, false, false, work, ct, Policy());
+        Assert.False(attempt.SendInvitationsAutomatically);
+        Assert.Equal(["save", "save"], work.Log);
+        var missing = await Assert.ThrowsAsync<SettingsValidationException>(() =>
+            RefTestUpdateHandler.UpdateNotificationSettingsAsync(attempt.Id, false, true, work, ct, Policy()));
+        Assert.Equal(FeatureAccess.Unavailable, missing.Code);
+        Assert.False(attempt.SendResultsAutomatically);
+    }
+
+    [Theory]
+    [InlineData(SettingId.FeatureChangeNotifications)]
+    [InlineData(SettingId.FeatureNewAutoInvitations)]
+    [InlineData(SettingId.FeatureNewAutoResults)]
+    public async Task EnablingBothNotificationsRefusesTheWholeChangeWhenOneIsDisabled(SettingId feature)
+    {
+        var attempt = Pending();
+        var work = new FakeUnitOfWork(attempt);
+        var token = attempt.Token;
+        var refusal = await Assert.ThrowsAsync<SettingsValidationException>(() =>
+            RefTestUpdateHandler.UpdateNotificationSettingsAsync(attempt.Id, true, true, work,
+                TestContext.Current.CancellationToken, Policy(), Disabled(feature)));
+        Assert.Equal(feature, refusal.Id);
+        Assert.Equal(token, attempt.Token);
+        Assert.False(attempt.SendInvitationsAutomatically);
+        Assert.False(attempt.SendResultsAutomatically);
+        Assert.Empty(work.Log);
+    }
+
+    [Theory]
+    [InlineData(SettingId.FeatureRequestInvitations, false)]
+    [InlineData(SettingId.FeatureDispatchInvitations, false)]
+    [InlineData(SettingId.FeatureRotateLink, true)]
+    [InlineData(SettingId.FeatureRequestInvitations, true)]
+    [InlineData(SettingId.FeatureDispatchInvitations, true)]
+    public async Task ABlockedReplacementLeavesTheDeliveredCredentialAddressAndExportsUntouched(
+        SettingId feature, bool rotation)
+    {
+        var attempt = Pending(invitationSent: true);
+        var original = (attempt.Token, attempt.Email, attempt.InvitationSentAt);
+        var work = new FakeUnitOfWork(attempt);
+        var ct = TestContext.Current.CancellationToken;
+        var refusal = await Assert.ThrowsAsync<SettingsValidationException>(() => rotation
+            ? RefTestUpdateHandler.RegenerateTokenAsync(attempt.Id, work, ct, Policy(), Disabled(feature))
+            : RefTestUpdateHandler.UpdateDetailsAsync(attempt.Id, "Test", "Changed", "changed@example.invalid",
+                true, work, ct, Policy(), Disabled(feature)));
+        Assert.Equal(feature, refusal.Id);
+        Assert.Equal(original, (attempt.Token, attempt.Email, attempt.InvitationSentAt));
+        Assert.Empty(work.Log);
+    }
+
+    [Fact]
+    public async Task AnExistingManualRequestCannotBeRotatedDuringADispatchPause()
+    {
+        var attempt = Pending();
+        var original = attempt.Token;
+        var work = new FakeUnitOfWork(attempt);
+        var refusal = await Assert.ThrowsAsync<SettingsValidationException>(() =>
+            RefTestUpdateHandler.RegenerateTokenAsync(attempt.Id, work, TestContext.Current.CancellationToken,
+                Policy(pending: InvitationIntent.Manual), Disabled(SettingId.FeatureDispatchInvitations)));
+        Assert.Equal(SettingId.FeatureDispatchInvitations, refusal.Id);
+        Assert.Equal(original, attempt.Token);
+        Assert.Empty(work.Log);
     }
 
     [Fact]
@@ -78,7 +153,7 @@ public sealed class RefTestUpdateHandlerTests
         var work = new FakeUnitOfWork(attempt);
 
         await RefTestUpdateHandler.RegenerateTokenAsync(attempt.Id, work, TestContext.Current.CancellationToken,
-            Policy(pending: intent));
+            Policy(pending: intent), Disabled(SettingId.FeatureRequestInvitations));
 
         Assert.NotEqual(token, attempt.Token);
         Assert.Equal((intent, Now.AddHours(1)), work.Invitation);
@@ -105,9 +180,10 @@ public sealed class RefTestUpdateHandlerTests
         Task<RefTest> Change() => operation switch
         {
             "details" => RefTestUpdateHandler.UpdateDetailsAsync(attempt.Id, "Test", "Changed",
-                "changed@example.invalid", true, work, ct, policy),
-            "enable" => RefTestUpdateHandler.UpdateNotificationSettingsAsync(attempt.Id, true, null, work, ct, policy),
-            _ => RefTestUpdateHandler.RegenerateTokenAsync(attempt.Id, work, ct, policy)
+                "changed@example.invalid", true, work, ct, policy, FeatureCreationTests.Access()),
+            "enable" => RefTestUpdateHandler.UpdateNotificationSettingsAsync(attempt.Id, true, null, work, ct,
+                policy, FeatureCreationTests.Access()),
+            _ => RefTestUpdateHandler.RegenerateTokenAsync(attempt.Id, work, ct, policy, FeatureCreationTests.Access())
         };
         if (closed)
             await Assert.ThrowsAsync<RefTestExpiredException>(Change);
@@ -126,7 +202,7 @@ public sealed class RefTestUpdateHandlerTests
         var unitOfWork = new FakeUnitOfWork(refTest);
 
         await RefTestUpdateHandler.UpdateDetailsAsync(refTest.Id, "Ada", "Byron", "new@example.org",
-            resendInvitation: true, unitOfWork, CancellationToken.None, Policy());
+            resendInvitation: true, unitOfWork, CancellationToken.None, Policy(), FeatureCreationTests.Access());
 
         Assert.Equal("new@example.org", refTest.Email);
         Assert.Equal(["clear-exports:ada@example.org", $"invitation:{refTest.Id}", "save"], unitOfWork.Log);
@@ -203,7 +279,8 @@ public sealed class RefTestUpdateHandlerTests
         var refTest = Pending();
         var unitOfWork = new FakeUnitOfWork(refTest);
 
-        await RefTestUpdateHandler.UpdateNotificationSettingsAsync(refTest.Id, true, null, unitOfWork, CancellationToken.None, Policy());
+        await RefTestUpdateHandler.UpdateNotificationSettingsAsync(refTest.Id, true, null, unitOfWork,
+            CancellationToken.None, Policy(), FeatureCreationTests.Access());
 
         Assert.True(refTest.SendInvitationsAutomatically);
         Assert.Equal([$"invitation:{refTest.Id}", "save"], unitOfWork.Log);
@@ -215,7 +292,8 @@ public sealed class RefTestUpdateHandlerTests
         var refTest = Completed();
         var unitOfWork = new FakeUnitOfWork(refTest);
 
-        await RefTestUpdateHandler.UpdateNotificationSettingsAsync(refTest.Id, null, true, unitOfWork, CancellationToken.None);
+        await RefTestUpdateHandler.UpdateNotificationSettingsAsync(refTest.Id, null, true, unitOfWork,
+            CancellationToken.None, features: FeatureCreationTests.Access());
 
         Assert.Equal([$"result:{refTest.Id}:a1:q2:a2", "save"], unitOfWork.Log);
     }
@@ -227,8 +305,10 @@ public sealed class RefTestUpdateHandlerTests
         var notInvited = Pending();
         var unitOfWork = new FakeUnitOfWork(invited, notInvited);
 
-        await RefTestUpdateHandler.RegenerateTokenAsync(invited.Id, unitOfWork, CancellationToken.None, Policy());
-        await RefTestUpdateHandler.RegenerateTokenAsync(notInvited.Id, unitOfWork, CancellationToken.None, Policy(allow: false));
+        await RefTestUpdateHandler.RegenerateTokenAsync(invited.Id, unitOfWork, CancellationToken.None, Policy(),
+            FeatureCreationTests.Access());
+        await RefTestUpdateHandler.RegenerateTokenAsync(notInvited.Id, unitOfWork, CancellationToken.None,
+            Policy(allow: false), FeatureCreationTests.Access());
 
         Assert.Equal([$"invitation:{invited.Id}", "save", "save"], unitOfWork.Log);
     }

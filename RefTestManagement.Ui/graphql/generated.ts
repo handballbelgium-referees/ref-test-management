@@ -171,6 +171,13 @@ export type ExamSessionRowInput = {
   rowKey: string;
 };
 
+export type ExistingExamEffect =
+  | 'KEEP_ACCESS'
+  | 'KEEP_APPROVALS'
+  | 'KEEP_COMMITMENTS'
+  | 'KEEP_POLICIES'
+  | 'KEEP_RELEASES';
+
 export type ExpectedPublicationDefaultsInput = {
   review: PublicationMode;
   revision: number;
@@ -190,6 +197,15 @@ export type ExtendRefTestTimeInput = {
   additionalMinutes: number;
   id: string | number;
 };
+
+export type FeatureImpactKind =
+  | 'ADMISSION'
+  | 'ATTACHMENT'
+  | 'BROWSER'
+  | 'CREATION'
+  | 'DISPATCH'
+  | 'READ'
+  | 'STAFF_ACTION';
 
 export type FloatOperationFilterInput = {
   eq?: number | null | undefined;
@@ -312,6 +328,13 @@ export type PublishRefTestResultsInput = {
   id: string | number;
   requestId: string;
 };
+
+export type QueueEffect =
+  | 'HOLD_AND_REVALIDATE'
+  | 'KEEP_QUEUED'
+  | 'RECHECK_FORMATS'
+  | 'REQUIRE_NEW_REPORT'
+  | 'UNCHANGED';
 
 /** Filter RefTests based on Id, Email or Status */
 export type RefTestFilterInput = {
@@ -555,6 +578,7 @@ export type SendInvitationsInput = {
 };
 
 export type SendReportInput = {
+  expectedFormats?: Array<string> | null | undefined;
   ids: Array<string | number>;
 };
 
@@ -581,6 +605,51 @@ export type SettingId =
   | 'BATCH_SIZE'
   | 'ENABLED_LANGUAGES'
   | 'EXPIRATION_IF_NOT_STARTED'
+  | 'FEATURE_ADD_SESSION_ENTRIES'
+  | 'FEATURE_AUDIT_BROWSER'
+  | 'FEATURE_BULK_ACTIONS'
+  | 'FEATURE_CHANGE_CONFIGURATION'
+  | 'FEATURE_CHANGE_NOTIFICATIONS'
+  | 'FEATURE_CHOOSE_QUESTIONS'
+  | 'FEATURE_COLUMN_PREFERENCES'
+  | 'FEATURE_CREATE_BATCH'
+  | 'FEATURE_CREATE_SESSIONS'
+  | 'FEATURE_CREATE_STANDALONE'
+  | 'FEATURE_CUSTOM_PUBLICATION'
+  | 'FEATURE_CUSTOM_SCORING'
+  | 'FEATURE_CUSTOM_WINDOWS'
+  | 'FEATURE_DELETE_TESTS'
+  | 'FEATURE_DISPATCH_APPROVER_NOTICES'
+  | 'FEATURE_DISPATCH_DECISION_NOTICES'
+  | 'FEATURE_DISPATCH_INVITATIONS'
+  | 'FEATURE_DISPATCH_REPORTS'
+  | 'FEATURE_DISPATCH_RESULTS'
+  | 'FEATURE_GRANT_EXTRA_TIME'
+  | 'FEATURE_HARD_RESET'
+  | 'FEATURE_INDIVIDUAL_DRAW'
+  | 'FEATURE_LOOKUP_QUESTIONS'
+  | 'FEATURE_MOVE_ATTEMPT_WINDOW'
+  | 'FEATURE_MOVE_SESSION_WINDOW'
+  | 'FEATURE_NEW_AUTO_INVITATIONS'
+  | 'FEATURE_NEW_AUTO_RESULTS'
+  | 'FEATURE_NOTIFY_APPROVERS'
+  | 'FEATURE_NOTIFY_DECISIONS'
+  | 'FEATURE_PASTE_PARTICIPANTS'
+  | 'FEATURE_PASTE_QUESTIONS'
+  | 'FEATURE_REDRAW_QUESTIONS'
+  | 'FEATURE_REPORT_EXCEL'
+  | 'FEATURE_REPORT_PDF'
+  | 'FEATURE_REQUEST_INVITATIONS'
+  | 'FEATURE_REQUEST_REPORTS'
+  | 'FEATURE_REQUEST_RESULTS'
+  | 'FEATURE_REVIVE'
+  | 'FEATURE_ROTATE_LINK'
+  | 'FEATURE_SEARCH_QUESTIONS'
+  | 'FEATURE_SOFT_RESET'
+  | 'FEATURE_STAFF_LIVE_UPDATES'
+  | 'FEATURE_STAFF_QUESTION_REVIEW'
+  | 'FEATURE_SUBMIT_FOR_APPROVAL'
+  | 'FEATURE_SUGGEST_TITLES'
   | 'IN_CORRECT'
   | 'NEGATIVE_SCORE'
   | 'NOT_ANSWERED'
@@ -595,6 +664,7 @@ export type SettingId =
 
 export type SettingImpact =
   | 'EXTERNAL'
+  | 'FEATURE'
   | 'NEW_DELIVERIES'
   | 'NEW_EXAMS'
   | 'NEXT_LOAD'
@@ -1017,7 +1087,7 @@ export type ResetRefTestsMutationVariables = Exact<{
 }>;
 
 
-export type ResetRefTestsMutation = { resetRefTests: { resetRefTestsResult: { totalRequested: number, successfullyReset: number, failed: number, resetRefTests: Array<{ id: string, status: RefTestStatus, createdAt: string, invitationSent: boolean, resultsSent?: boolean, startedAt: string | null, completedAt: string | null, questionScore?: number | null, answerScore?: number | null, questionTotal?: number, answerTotal?: number | null, percentage?: number | null, selectedAnswerIds?: Array<string> }>, errors: Array<{ refTestId: string, errorCode: string, reopeningFingerprint: string | null, answerKeyExposed: boolean, errorMessage: string }> } | null } };
+export type ResetRefTestsMutation = { resetRefTests: { resetRefTestsResult: { totalRequested: number, successfullyReset: number, failed: number, resetRefTests: Array<{ id: string, status: RefTestStatus, createdAt: string, invitationSent: boolean, resultsSent?: boolean, startedAt: string | null, completedAt: string | null, questionScore?: number | null, answerScore?: number | null, questionTotal?: number, answerTotal?: number | null, percentage?: number | null }>, errors: Array<{ refTestId: string, errorCode: string, reopeningFingerprint: string | null, answerKeyExposed: boolean, errorMessage: string }> } | null } };
 
 export type ReviveRefTestsMutationVariables = Exact<{
   input: ReviveRefTestsInput;
@@ -1031,7 +1101,7 @@ export type SendRefTestInvitationsMutationVariables = Exact<{
 }>;
 
 
-export type SendRefTestInvitationsMutation = { sendInvitations: { sendInvitationsResult: { totalRequested: number, successfullySent: number, failed: number, sentRefTests: Array<{ id: string, invitationSent: boolean }>, errors: Array<{ refTestId: string, errorMessage: string, user: { firstName: string, lastName: string, email: string } | null }> } | null } };
+export type SendRefTestInvitationsMutation = { sendInvitations: { sendInvitationsResult: { totalRequested: number, successfullySent: number, failed: number, sentRefTests: Array<{ id: string, invitationSent: boolean }>, errors: Array<{ refTestId: string, errorMessage: string, errorCode: string | null, user: { firstName: string, lastName: string, email: string } | null }> } | null } };
 
 export type SendReportMutationVariables = Exact<{
   input: SendReportInput;
@@ -1052,7 +1122,7 @@ export type UpdateRefTestConfigurationMutationVariables = Exact<{
 }>;
 
 
-export type UpdateRefTestConfigurationMutation = { updateRefTestConfiguration: { refTest: { id: string, numberOfQuestions: number, maxTimeInMinutes: number, title: { id: string, value: string } | null, questions: Array<{ id: string, number: string, phrase: unknown, answers: Array<{ id: string, number: string | null, phrase: unknown, isCorrect: boolean }> } | null> | null } | null, errors: Array<
+export type UpdateRefTestConfigurationMutation = { updateRefTestConfiguration: { refTest: { id: string, numberOfQuestions: number, maxTimeInMinutes: number, title: { id: string, value: string } | null } | null, errors: Array<
       | { message: string }
       | { message: string }
     > | null } };
@@ -1118,7 +1188,7 @@ export type GetRefTestByIdQueryVariables = Exact<{
 
 
 export type GetRefTestByIdQuery = { refTest:
-    | { __typename: 'RefTest', id: string, firstName: string, lastName: string, name: string, email: string, invitationSent: boolean, resultsSent: boolean, sendInvitationsAutomatically: boolean, sendResultsAutomatically: boolean, status: RefTestStatus, numberOfQuestions: number, maxTimeInMinutes: number, scheduledAt: string | null, version: number, canReschedule?: boolean, startedAt: string | null, completedAt: string | null, questionScore: number | null, answerScore: number | null, questionTotal: number, answerTotal: number | null, percentage: number | null, scoringOutcome: ScoringOutcome | null, selectedAnswerIds: Array<string>, rejectionReason: string | null, isAnonymized: boolean, anonymizedAt: string | null, language: string | null, title: { id: string, value: string } | null, publication: { examSessionId: string | null, cycle: number | null, closedAtUtc: string | null, nextCheckUtc: string | null, answerKeyExposed: boolean, scorePublishedAtUtc: string | null, reviewPublishedAtUtc: string | null, scoreTrigger: PublicationTrigger | null, reviewTrigger: PublicationTrigger | null, scoreCycle: number | null, reviewCycle: number | null, scoreBlock: StaffPublicationBlock | null, reviewBlock: StaffPublicationBlock | null, needsReview: boolean, policy: { score: PublicationMode, review: PublicationMode, origin: PublicationOrigin, frozenAtUtc: string, revision: number } } | null, schedule: { mode: InvitationMode, invitationAtUtc: string | null, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, validitySeconds: number | null } | null, scoringPolicy: { passingPercentage: number, correct: number, inCorrect: number, notAnswered: number, negativeScore: boolean, penalizeGuessingStrategy: boolean, origin: ScoringOrigin, frozenAtUtc: string, version: number } | null, questions?: Array<{ id: string, number: string, phrase: unknown, answers: Array<{ id: string, number: string | null, phrase: unknown, isCorrect: boolean }> } | null> | null }
+    | { __typename: 'RefTest', id: string, firstName: string, lastName: string, name: string, email: string, invitationSent: boolean, resultsSent: boolean, sendInvitationsAutomatically: boolean, sendResultsAutomatically: boolean, status: RefTestStatus, numberOfQuestions: number, maxTimeInMinutes: number, scheduledAt: string | null, version: number, canReschedule?: boolean, startedAt: string | null, completedAt: string | null, questionScore: number | null, answerScore: number | null, questionTotal: number, answerTotal: number | null, percentage: number | null, scoringOutcome: ScoringOutcome | null, selectedAnswerIds?: Array<string>, rejectionReason: string | null, isAnonymized: boolean, anonymizedAt: string | null, language: string | null, title: { id: string, value: string } | null, publication: { examSessionId: string | null, cycle: number | null, closedAtUtc: string | null, nextCheckUtc: string | null, answerKeyExposed: boolean, scorePublishedAtUtc: string | null, reviewPublishedAtUtc: string | null, scoreTrigger: PublicationTrigger | null, reviewTrigger: PublicationTrigger | null, scoreCycle: number | null, reviewCycle: number | null, scoreBlock: StaffPublicationBlock | null, reviewBlock: StaffPublicationBlock | null, needsReview: boolean, policy: { score: PublicationMode, review: PublicationMode, origin: PublicationOrigin, frozenAtUtc: string, revision: number } } | null, schedule: { mode: InvitationMode, invitationAtUtc: string | null, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, validitySeconds: number | null } | null, scoringPolicy: { passingPercentage: number, correct: number, inCorrect: number, notAnswered: number, negativeScore: boolean, penalizeGuessingStrategy: boolean, origin: ScoringOrigin, frozenAtUtc: string, version: number } | null, questions?: Array<{ id: string, number: string, phrase: unknown, answers: Array<{ id: string, number: string | null, phrase: unknown, isCorrect: boolean }> } | null> | null }
     | { __typename: 'RefTestNotFoundError', message: string }
    };
 
@@ -1242,14 +1312,14 @@ export type ApplyApplicationSettingsMutation = { applyApplicationSettings: { rev
 export type GetApplicationSettingsQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type GetApplicationSettingsQuery = { applicationSettings: { revision: string, requiredLanguage: string, entries: Array<{ key: string, group: string, access: SettingAccess, consumer: SettingConsumer, id: SettingId | null, kind: SettingKind, minimum: number | null, maximum: number | null, unit: string | null, impact: SettingImpact, source: SettingSource | null, inheritedSource: SettingSource | null, hasOverride: boolean, effective: { number: number | null, flag: boolean | null, mode: PublicationMode | null, languages: Array<string> | null } | null, inherited: { number: number | null, flag: boolean | null, mode: PublicationMode | null, languages: Array<string> | null } | null }>, hosts: { canEdit: boolean, drift: boolean, expected: number, reporting: number, workers: number, appliedWorkers: number, activeBatchSize: number | null, activePollingIntervalSeconds: number | null, pendingRestart: boolean } } };
+export type GetApplicationSettingsQuery = { applicationSettings: { revision: string, requiredLanguage: string, queues: { observedAtUtc: string, categories: Array<{ id: SettingId, pending: number, held: number, processing: number }> } | null, entries: Array<{ key: string, group: string, access: SettingAccess, consumer: SettingConsumer, id: SettingId | null, kind: SettingKind, minimum: number | null, maximum: number | null, unit: string | null, impact: SettingImpact, source: SettingSource | null, inheritedSource: SettingSource | null, hasOverride: boolean, feature: { subgroup: string, configured: boolean, available: boolean, requires: Array<SettingId>, anyOf: Array<SettingId>, blockedBy: Array<SettingId>, timing: FeatureImpactKind, existing: ExistingExamEffect, queue: QueueEffect, queueId: SettingId | null } | null, effective: { number: number | null, flag: boolean | null, mode: PublicationMode | null, languages: Array<string> | null } | null, inherited: { number: number | null, flag: boolean | null, mode: PublicationMode | null, languages: Array<string> | null } | null }>, hosts: { canEdit: boolean, drift: boolean, expected: number, reporting: number, workers: number, appliedWorkers: number, activeBatchSize: number | null, activePollingIntervalSeconds: number | null, pendingRestart: boolean } } };
 
 export type PreviewApplicationSettingsMutationVariables = Exact<{
   input: PreviewApplicationSettingsInput;
 }>;
 
 
-export type PreviewApplicationSettingsMutation = { previewApplicationSettings: { confirmation: string | null, expiresAtUtc: string | null, errorCode: string | null, errorId: SettingId | null, changes: Array<{ id: SettingId, operation: SettingOperation, source: SettingSource, impact: SettingImpact, consumer: SettingConsumer, pinsInheritedValue: boolean, current: { number: number | null, flag: boolean | null, mode: PublicationMode | null, languages: Array<string> | null }, requested: { number: number | null, flag: boolean | null, mode: PublicationMode | null, languages: Array<string> | null } | null, projected: { number: number | null, flag: boolean | null, mode: PublicationMode | null, languages: Array<string> | null } }> } };
+export type PreviewApplicationSettingsMutation = { previewApplicationSettings: { confirmation: string | null, expiresAtUtc: string | null, errorCode: string | null, errorId: SettingId | null, queues: { observedAtUtc: string, categories: Array<{ id: SettingId, pending: number, held: number, processing: number }> } | null, featureChanges: Array<{ id: SettingId, direct: boolean, before: { subgroup: string, configured: boolean, available: boolean, requires: Array<SettingId>, anyOf: Array<SettingId>, blockedBy: Array<SettingId>, timing: FeatureImpactKind, existing: ExistingExamEffect, queue: QueueEffect, queueId: SettingId | null }, after: { subgroup: string, configured: boolean, available: boolean, requires: Array<SettingId>, anyOf: Array<SettingId>, blockedBy: Array<SettingId>, timing: FeatureImpactKind, existing: ExistingExamEffect, queue: QueueEffect, queueId: SettingId | null } }>, changes: Array<{ id: SettingId, operation: SettingOperation, source: SettingSource, impact: SettingImpact, consumer: SettingConsumer, pinsInheritedValue: boolean, current: { number: number | null, flag: boolean | null, mode: PublicationMode | null, languages: Array<string> | null }, requested: { number: number | null, flag: boolean | null, mode: PublicationMode | null, languages: Array<string> | null } | null, projected: { number: number | null, flag: boolean | null, mode: PublicationMode | null, languages: Array<string> | null } }> } };
 
 export const SubmissionReceiptFragmentDoc = gql`
     fragment SubmissionReceipt on ExamSessionReceipt {
@@ -2367,7 +2437,6 @@ export const ResetRefTestsDocument = gql`
         questionTotal @include(if: $includeResults)
         answerTotal @include(if: $includeResults)
         percentage @include(if: $includeResults)
-        selectedAnswerIds @include(if: $includeResults)
       }
       errors {
         refTestId
@@ -2445,6 +2514,7 @@ export const SendRefTestInvitationsDocument = gql`
           email
         }
         errorMessage
+        errorCode
       }
     }
   }
@@ -2531,17 +2601,6 @@ export const UpdateRefTestConfigurationDocument = gql`
       }
       numberOfQuestions
       maxTimeInMinutes
-      questions(includeNumber: true, includeIsCorrect: true, randomAnswerOrder: false) {
-        id
-        number
-        phrase
-        answers {
-          id
-          number
-          phrase
-          isCorrect
-        }
-      }
     }
     errors {
       ... on RefTestNotFoundError {
@@ -2801,7 +2860,7 @@ export const GetRefTestByIdDocument = gql`
         frozenAtUtc
         version
       }
-      selectedAnswerIds
+      selectedAnswerIds @skip(if: $skipQuestions)
       rejectionReason
       isAnonymized
       anonymizedAt
@@ -3260,6 +3319,15 @@ export const GetApplicationSettingsDocument = gql`
   applicationSettings {
     revision
     requiredLanguage
+    queues {
+      observedAtUtc
+      categories {
+        id
+        pending
+        held
+        processing
+      }
+    }
     entries {
       key
       group
@@ -3274,6 +3342,18 @@ export const GetApplicationSettingsDocument = gql`
       source
       inheritedSource
       hasOverride
+      feature {
+        subgroup
+        configured
+        available
+        requires
+        anyOf
+        blockedBy
+        timing
+        existing
+        queue
+        queueId
+      }
       effective {
         number
         flag
@@ -3319,6 +3399,43 @@ export const PreviewApplicationSettingsDocument = gql`
     expiresAtUtc
     errorCode
     errorId
+    queues {
+      observedAtUtc
+      categories {
+        id
+        pending
+        held
+        processing
+      }
+    }
+    featureChanges {
+      id
+      direct
+      before {
+        subgroup
+        configured
+        available
+        requires
+        anyOf
+        blockedBy
+        timing
+        existing
+        queue
+        queueId
+      }
+      after {
+        subgroup
+        configured
+        available
+        requires
+        anyOf
+        blockedBy
+        timing
+        existing
+        queue
+        queueId
+      }
+    }
     changes {
       id
       operation

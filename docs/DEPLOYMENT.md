@@ -357,7 +357,7 @@ restore can re-expose withheld content or resend accepted mail.
 Follow the [settings runbook](APPLICATION-SETTINGS.md#rollout-and-verification)
 before enabling edits. For a clean installation, run the existing
 [migration-only command](CONFIGURATION.md#applying-migrations) once to apply
-`AddApplicationSettings`. Start matching versions with the same inherited
+`AddApplicationSettings` and `AddFeatureDeliveryControls`. Start matching versions with the same inherited
 editable defaults, locks and expected role list. The API's checked-in example
 does not provision the separate Worker. Verify the Worker environment independently.
 
@@ -371,6 +371,65 @@ If the page is unavailable, see [recovery and binary rollback](APPLICATION-SETTI
 An explicit deployment lock can enforce a verified default on every host when
 the store is readable. Drain version 3 planning jobs before moving to an older
 binary. Keep the additive tables and audit history.
+
+## Feature toggle cutover
+
+1. Rehearse on isolated data with synthetic exams and captured mail. Verify a restore
+   of the database and protection key ring. Record the version, settings revision,
+   override and lock counts, host roles, due work and outstanding claims. Keep sensitive
+   values and individual identifiers out of deployment evidence.
+2. Withhold edit access, stop new optional requests and drain old producers and
+   senders, including combined hosts. Keep essential exams, privacy and publication
+   processing available. If this is infeasible, arrange a quiet cutover window first.
+   An older consumer can ignore a pause, reject a new override or mishandle a new job.
+3. Run the [provider migration](CONFIGURATION.md#feature-delivery-controls-migration)
+   once. Check history for the selected provider and preservation of ordinary overrides,
+   existing jobs, attempts and due times. Use matching migration, API, worker and UI
+   versions. Initially omit the new keys so existing capabilities stay enabled.
+4. Verify identical inherited controls, locks, expected roles and shared protection
+   keys. Check [staff report destinations](CONFIGURATION.md#reportconfiguration)
+   independently on each process. Confirm fresh, compatible observations and no drift.
+   A combined installation normally reports one `All`. With two APIs and two Workers
+   in Shared mode expect four matching observations. Wait for
+   [stable reports](APPLICATION-SETTINGS.md#worker-activation) before enabling edits
+   or optional delivery.
+5. Check viewer and editor grants separately. With an authorized operator, save
+   a low-impact choice such as hiding column preferences. Verify both fresh staff
+   capabilities and the audit event, then restore inheritance. Check every replica.
+   In rehearsal also pause and resume each delivery category against a local test
+   sink. Exercise a short report pause between polls, a changed format, worker
+   restart, an uncertain handoff and erasure. Confirm held work cannot starve expiry
+   or privacy jobs.
+6. Reopen intake and delivery when all producers and consumers are compatible.
+   Monitor aggregate queue age, held and invalidated work, acceptance and
+   [unresolved deliveries](FEATURE-TOGGLES.md#resolve-a-partial-or-uncertain-send).
+   Verify issued attempts can finish and authorized staff can still release results.
+
+### Feature recovery and rollback
+
+Prefer a reviewed reset or the last approved choices on compatible hosts. If the
+editor is unavailable and the store is readable, quiesce optional handoff, apply
+verified deployment values and explicit locks on every host and restart together.
+Wait for stable observation and compare direct endpoints. Inspect saved values
+masked by locks before unlocking. For a corrupt or unavailable store use the
+[settings recovery procedure](APPLICATION-SETTINGS.md#recovery).
+
+**Emergency report pause.** Stop report intake and drain in-flight admissions
+on all replicas first. Quiesce handoff, enforce the deployment pause consistently,
+then allow compatible workers to process invalidation under that pause. Verify all
+unsent earlier requests are invalidated and no older producer can commit late.
+Keep intake closed until this is proven. A short environment change can escape
+observation. Only a committed settings transition records the durable pause revision.
+
+**Before returning to an older binary**, pause optional intake and handoff.
+Reconcile accepted, uncertain and partial sends. Settle incompatible queued work,
+including version 2 staff reports and any version 3 planning jobs the target cannot
+read. On compatible binaries restore every feature override to inheritance. Check
+that the stored format, IDs, payload length and lock list fit the target reader.
+Remove unsupported deployment keys and locks from the older deployment. Keep the
+additive schema, pause revision, receipts, key ring and audit history. Never run a
+live down migration. If any restriction, report invalidation or outstanding
+commitment would be lost, keep compatible binaries running and repair forward.
 
 ## Deployment gates
 

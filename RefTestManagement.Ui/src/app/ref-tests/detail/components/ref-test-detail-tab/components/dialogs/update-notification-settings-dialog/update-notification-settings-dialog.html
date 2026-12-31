@@ -27,6 +27,11 @@
       <!-- Form Content -->
       <div class="px-6 py-6 overflow-y-auto flex-1 scrollbar-hide">
         <div class="space-y-6">
+          @if (blocked() && !loading()) {
+            <p role="status" class="text-sm text-yellow-900">{{ 'featureAccess.unavailable' | translate }}</p>
+          } @else if (paused()) {
+            <p role="status" class="text-sm text-yellow-900">{{ 'featureAccess.paused' | translate }}</p>
+          }
           <!-- Send Invitations Automatically -->
           <div class="flex items-start gap-3">
             <input
@@ -84,7 +89,7 @@
           type="button"
           (click)="onSave()"
           class="flex items-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-lg text-sm font-medium hover:bg-primary-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          [disabled]="loading()"
+          [disabled]="blocked()"
         >
           @if (loading()) {
             <div class="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>

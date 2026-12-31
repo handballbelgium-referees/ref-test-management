@@ -12,6 +12,7 @@ public sealed class ApplicationSettingsConfiguration : IEntityTypeConfiguration<
         builder.Property(x => x.Id).ValueGeneratedNever();
         builder.Ignore(x => x.DomainEvents);
         builder.Property(x => x.Revision).IsConcurrencyToken();
-        builder.Property(x => x.Payload).HasMaxLength(4000).IsRequired();
+        builder.Property(x => x.LastReportPauseRevision).HasDefaultValue(0L);
+        builder.Property(x => x.Payload).HasMaxLength(ApplicationSettings.MaximumPayloadLength).IsRequired();
     }
 }

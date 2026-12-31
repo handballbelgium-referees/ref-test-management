@@ -5,6 +5,11 @@ namespace Handball.Belgium.RefTestManagement.Application.Settings;
 
 public static class SettingsCommit
 {
+    /// <summary>Pinning a value has no delivery effect. A reset to a disabled inherited value does.</summary>
+    public static bool PausesReports(SettingsSnapshot before, SettingsSnapshot after) =>
+        before.Values.Features[SettingId.FeatureDispatchReports] &&
+        !after.Values.Features[SettingId.FeatureDispatchReports];
+
     /// <summary>Pinning the inherited value changes ownership even when the value is identical.</summary>
     public static IReadOnlyList<SettingDifference> Differences(SettingsSnapshot before, SettingsSnapshot after)
     {

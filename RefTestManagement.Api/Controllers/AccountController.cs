@@ -2,6 +2,7 @@
 using Handball.Belgium.RefTestManagement.Api.Extensions;
 using Handball.Belgium.RefTestManagement.Api.Identity;
 using Handball.Belgium.RefTestManagement.Api.Services;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
@@ -47,6 +48,28 @@ public class AccountController(
             return StatusCode(StatusCodes.Status503ServiceUnavailable);
 
         return Ok(permissions.OrderBy(permission => permission, StringComparer.OrdinalIgnoreCase).ToArray());
+    }
+
+    /// <summary>Optional staff actions for this caller. The owning operation performs its own authorization.</summary>
+    [Authorize]
+    [HttpGet("Capabilities")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> GetCapabilities([FromServices] FeatureAccess access,
+        CancellationToken cancellationToken)
+    {
+        Response.Headers.CacheControl = "private, no-store";
+        if (User.Identity?.IsAuthenticated != true)
+            return Unauthorized();
+
+        var permissions = await permissionSnapshotService.GetCurrentPermissionsAsync(User, cancellationToken);
+        if (permissions is null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        var snapshot = await access.TryReadAsync(cancellationToken);
+        if (snapshot is null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        return Ok(await StaffCapabilities.ForAsync(permissions, snapshot.Values.Features));
     }
 
     [Authorize]

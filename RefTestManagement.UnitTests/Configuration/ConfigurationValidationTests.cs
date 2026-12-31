@@ -134,11 +134,59 @@ public sealed class ConfigurationValidationTests
         Assert.Equal(RefTestPublicationDefaults.Rules(true), baseline.Values.Session);
         Assert.Empty(baseline.Locks);
         Assert.Equal("All", Assert.Single(baseline.ExpectedHosts));
-        Assert.Equal(14, baseline.Sources.Count);
+        Assert.Equal(59, baseline.Sources.Count);
+        Assert.All(FeatureCatalog.All, feature => Assert.True(baseline.Values.Features[feature.Id]));
         Assert.All(baseline.Sources.Values, source => Assert.Equal(SettingSource.Code, source));
         Assert.Equal("unknown", baseline.Statuses["EmailConfiguration:BrevoApiKey"]);
         Assert.Equal("external", baseline.Statuses["ReportConfiguration:RecipientEmails"]);
         Assert.DoesNotContain("synthetic-marker", System.Text.Json.JsonSerializer.Serialize(baseline));
+    }
+
+    [Fact]
+    public void SplitHostsInheritTheSameFeaturesAndLockTheSameKey()
+    {
+        var configuration = Config(("features:createSessions", "FALSE"),
+            ("Features:RequestReports", "true"),
+            ("ApplicationSettings:LockedKeys:0", "Features:CreateSessions"));
+        var api = DeploymentSettings.Create(configuration, HostingMode.Api, new ServiceCollection());
+        var worker = DeploymentSettings.Create(configuration, HostingMode.Worker, new ServiceCollection());
+        Assert.Equal(SettingsHostStatus.Marker(api), SettingsHostStatus.Marker(worker));
+        Assert.False(api.Values.Features[SettingId.FeatureCreateSessions]);
+        Assert.True(api.Values.Features[SettingId.FeatureAddSessionEntries]);
+        Assert.Equal(SettingId.FeatureCreateSessions, Assert.Single(api.Locks));
+        Assert.Equal(SettingSource.Deployment, api.Sources[SettingId.FeatureCreateSessions]);
+        Assert.Equal(SettingSource.Deployment, api.Sources[SettingId.FeatureRequestReports]);
+        Assert.Equal(SettingSource.Code, api.Sources[SettingId.FeatureAddSessionEntries]);
+    }
+
+    [Theory]
+    [InlineData("Features", "true")]
+    [InlineData("Features:CreateSesions", "false")]
+    [InlineData("Features:CreateSessions", "")]
+    [InlineData("Features:CreateSessions", " ")]
+    [InlineData("Features:CreateSessions", "0")]
+    [InlineData("Features:CreateSessions", "synthetic-marker")]
+    [InlineData("Features:CreateSessions:child", "true")]
+    [InlineData("Features:0", "true")]
+    public void DeploymentRejectsMalformedFeaturesWithoutEchoingInput(string path, string value)
+    {
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            DeploymentSettings.Create(Config((path, value)), HostingMode.All, new ServiceCollection()));
+        Assert.StartsWith("Features", error.Message);
+        Assert.DoesNotContain("synthetic-marker", error.Message);
+        Assert.DoesNotContain("CreateSesions", error.Message);
+    }
+
+    [Fact]
+    public void DeploymentRejectsConflictingReportSettingsAndMixedScalarAndChildren()
+    {
+        var invalid = Config(("Features:ReportPdf", "false"), ("Features:ReportExcel", "false"));
+        Assert.Throws<SettingsValidationException>(() =>
+            DeploymentSettings.Create(invalid, HostingMode.Worker, new ServiceCollection()));
+        var mixed = new ConfigurationBuilder().AddConfiguration(Config(("Features:ReportPdf:0", "true")))
+            .AddCommandLine(["--Features:ReportPdf=false"]).Build();
+        Assert.Throws<InvalidOperationException>(() =>
+            DeploymentSettings.Create(mixed, HostingMode.Api, new ServiceCollection()));
     }
 
     [Fact]
@@ -189,6 +237,8 @@ public sealed class ConfigurationValidationTests
         Assert.Equal(new[] { "fr", "en" }, baseline.Values.EnabledLanguages);
         Assert.Equal(SettingSource.Mixed, baseline.Sources[SettingId.EnabledLanguages]);
         Assert.Equal(SettingSource.Environment, baseline.Sources[SettingId.PassingPercentage]);
+        Assert.Equal(SettingSource.Environment, baseline.Sources[SettingId.FeatureCustomScoring]);
+        Assert.False(baseline.Values.Features[SettingId.FeatureCustomScoring]);
         Assert.Equal(SettingSource.CommandLine, baseline.Sources[SettingId.ScheduledDelayMinutes]);
         Assert.Equal(SettingSource.Deployment, baseline.Sources[SettingId.BatchSize]);
         Assert.Equal(SettingSource.Code, baseline.Sources[SettingId.StandaloneReview]);
@@ -203,6 +253,7 @@ public sealed class ConfigurationValidationTests
         public override void Load()
         {
             Set("ScoreConfiguration:PassingPercentage", "65");
+            Set("Features:CustomScoring", "false");
             Set("LanguageConfiguration:EnabledLanguages:0", "fr");
             Set("EmailConfiguration:ScheduledDelayMinutes", "11");
         }

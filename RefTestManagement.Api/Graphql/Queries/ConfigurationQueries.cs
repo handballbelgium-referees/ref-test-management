@@ -7,7 +7,6 @@ using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
-using HotChocolate.Resolvers;
 using HotChocolate.Caching;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
@@ -26,9 +25,11 @@ public static partial class ConfigurationQueries
     [Authorize(Policy = "live:" + Permissions.RefTests.Create)]
     [CacheControl(MaxAge = 0)]
     public static async Task<ExamCreationDefaultsDto> GetExamCreationDefaultsAsync(bool inSession,
-        [Service] ISettingsReader reader, CancellationToken ct, IResolverContext resolver)
+        [Service] FeatureAccess reader, CancellationToken ct)
     {
-        var current = await ReadSettingsAsync(ForCreation(reader, resolver.Services.GetService<SettingsHostStore>())!, ct);
+        // Creators can review both sets of defaults. This grant alone does not authorize
+        // session creation, so the preview must not reveal that action's availability.
+        var current = await ReadSettingsAsync(reader, ct);
         var draft = ExamCreationDefaults.From(current.Values, inSession);
         return new(draft.ValiditySeconds, draft.Marker, draft.Scoring, Modes(inSession, draft.Publication));
     }

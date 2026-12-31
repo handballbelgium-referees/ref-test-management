@@ -1,5 +1,5 @@
-import { computed, inject, Service, signal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { computed, inject, Service, signal, untracked } from '@angular/core';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { catchError, map, of, startWith, Subject, switchMap } from 'rxjs';
 import {
   AuditLogDtoFilterInput,
@@ -7,8 +7,26 @@ import {
   GetAuditLogsGQL,
   SortEnumType,
 } from '../../../graphql/generated';
+import { Auth } from '../auth/services/auth';
+import { PermissionsService } from '../auth/services/permissions';
+import { Permissions } from '../auth/models/permissions';
+import { FeatureCapabilities } from '../services/feature-capabilities';
 
 const PAGE_SIZE = 20;
+
+function accessRefused(error: unknown): boolean {
+  const failure = error as {
+    status?: number;
+    statusCode?: number;
+    errors?: { extensions?: { code?: string } }[];
+  } | null;
+  return [401, 403].includes(failure?.statusCode ?? failure?.status ?? 0) ||
+    !!failure?.errors?.some(item => {
+      const code = item.extensions?.code;
+      return code?.startsWith('AUTH_') || code === 'FORBIDDEN' ||
+        code === 'FEATURE_DISABLED' || code === 'SETTINGS_UNAVAILABLE';
+    });
+}
 
 @Service()
 export class AuditLogData {
@@ -22,88 +40,114 @@ export class AuditLogData {
   readonly loadingMore = signal(false);
   readonly loadMoreError = signal<unknown | null>(null);
 
-  private readonly _queryRef = this._getAuditLogsGQL.watch({
-    variables: {
-      first: PAGE_SIZE,
-      order: this._buildOrder(),
-      where: this.filter(),
-    },
-  });
-  private readonly _lastData = signal(this._queryRef.getCurrentResult().data?.auditLogs ?? null);
+  private readonly _permissions = inject(PermissionsService);
+  private readonly _features = inject(FeatureCapabilities);
+  private readonly _auth = inject(Auth);
+  private readonly _viewer = computed(() => this._permissions.hasPermission(Permissions.AuditLogs.View) &&
+    this._features.has('AuditBrowser') ? this._auth.user()?.sub : undefined);
+  readonly available = computed(() => !!this._viewer());
 
-  readonly queryResult = toSignal(
-    this._queryRefresh.pipe(
-      startWith(undefined),
-      switchMap(() =>
-        this._queryRef.valueChanges.pipe(
-          map((result) => {
-            if (result.data?.auditLogs) this._lastData.set(result.data.auditLogs);
-            this._retryError.set(result.error ?? null);
-            return {
-              data: result.data?.auditLogs ?? this._lastData(),
-              loading: result.loading,
-              error: result.error ?? null,
-            };
-          }),
-          catchError((error: unknown) => {
-            this._retryError.set(error);
-            return of({ data: this._lastData(), loading: false, error });
-          }),
-        ),
-      ),
+  // A watch belongs to one authorized visit. Neither prior audit entries nor a late page
+  // from a revoked visit may be recovered from Apollo's normalized cache.
+  private readonly _watch = computed(() => {
+    if (!this._viewer()) return null;
+    return untracked(() => this._getAuditLogsGQL.watch({
+      variables: { first: PAGE_SIZE, order: this._buildOrder(), where: this.filter() },
+      fetchPolicy: 'no-cache',
+      context: { queryDeduplication: false },
+    }));
+  });
+
+  private readonly _result = toSignal(
+    toObservable(this._watch).pipe(
+      switchMap(watch => {
+        this.loadingMore.set(false);
+        this.loadMoreError.set(null);
+        this._retryError.set(null);
+        if (!watch) {
+          this.filter.set(null);
+          return of(null);
+        }
+        return this._queryRefresh.pipe(
+          startWith(undefined),
+          switchMap(() => watch.valueChanges.pipe(
+            map(result => {
+              this._retryError.set(result.error ?? null);
+              return { watch, data: result.error ? null : result.data?.auditLogs ?? null,
+                loading: result.loading, error: result.error ?? null };
+            }),
+            catchError((error: unknown) => {
+              this._retryError.set(error);
+              return of({ watch, data: null, loading: false, error });
+            }),
+          )),
+        );
+      }),
     ),
-    { initialValue: { data: null, loading: true, error: null } },
   );
+  readonly queryResult = computed(() => {
+    const result = this._result();
+    return result && result.watch === this._watch() && !this._retryError()
+      ? result : { data: null, loading: this.available(), error: this._retryError() };
+  });
 
   readonly queryError = computed(() => this._retryError() ?? this.queryResult().error);
   readonly loading = computed(() => !this.queryError() && this.queryResult().loading);
 
   applyFilter(where: AuditLogDtoFilterInput | null): void {
+    if (!this.available()) return;
     this.filter.set(where);
-    this._queryRef.setVariables({ first: PAGE_SIZE, order: this._buildOrder(), where });
-    this._lastData.set(null);
+    this._watch()?.setVariables({ first: PAGE_SIZE, order: this._buildOrder(), where });
     this.loadMoreError.set(null);
     this._queryRefresh.next();
   }
 
   applySort(field: string): void {
+    if (!this.available()) return;
     if (this.sortField() === field) {
       this.sortDirection.update((d) => (d === 'ASC' ? 'DESC' : 'ASC'));
     } else {
       this.sortField.set(field);
       this.sortDirection.set('DESC');
     }
-    this._queryRef.setVariables({
+    this._watch()?.setVariables({
       first: PAGE_SIZE,
       order: this._buildOrder(),
       where: this.filter(),
     });
-    this._lastData.set(null);
     this.loadMoreError.set(null);
     this._queryRefresh.next();
   }
 
   applyFullSort(field: string, direction: SortEnumType): void {
+    if (!this.available()) return;
     this.sortField.set(field);
     this.sortDirection.set(direction);
-    this._queryRef.setVariables({
+    this._watch()?.setVariables({
       first: PAGE_SIZE,
       order: this._buildOrder(),
       where: this.filter(),
     });
-    this._lastData.set(null);
     this.loadMoreError.set(null);
     this._queryRefresh.next();
   }
 
   loadMore(): void {
     const pageInfo = this.queryResult().data?.pageInfo;
-    if (!pageInfo?.hasNextPage || this.loadingMore()) return;
+    const watch = this._watch();
+    if (!watch || !pageInfo?.hasNextPage || this.loadingMore()) return;
 
     this.loadingMore.set(true);
     this.loadMoreError.set(null);
-    void this._queryRef
+    void watch
       .fetchMore({
+        updateQuery: (previous, { fetchMoreResult }) => {
+          const next = fetchMoreResult?.auditLogs;
+          if (!next || watch !== this._watch()) return previous;
+          return { ...previous, auditLogs: {
+            ...next, edges: [...(previous.auditLogs?.edges ?? []), ...(next.edges ?? [])],
+          } };
+        },
         variables: {
           first: PAGE_SIZE,
           after: pageInfo.endCursor,
@@ -111,16 +155,28 @@ export class AuditLogData {
           where: this.filter(),
         },
       })
-      .then(() => this.loadingMore.set(false))
+      .then(() => { if (watch === this._watch()) this.loadingMore.set(false); })
       .catch((error: unknown) => {
+        if (watch !== this._watch()) return;
         this.loadingMore.set(false);
+        // A transient failure loading the next page can be retried. A denial invalidates
+        // the page the operator already has open too, including its copy controls.
+        if (accessRefused(error)) {
+          this._retryError.set(error);
+          void this._features.refresh(true);
+          return;
+        }
         this.loadMoreError.set(error);
       });
   }
 
   retry(): void {
+    const watch = this._watch();
+    if (!watch) return;
     this._queryRefresh.next();
-    void this._queryRef.refetch().catch((error: unknown) => this._retryError.set(error));
+    void watch.refetch().catch((error: unknown) => {
+      if (watch === this._watch()) this._retryError.set(error);
+    });
   }
 
   refresh(): void {

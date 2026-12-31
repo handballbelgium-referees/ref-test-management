@@ -416,6 +416,23 @@ public sealed class PersonalDataExportEmailTests
     }
 
     [Theory]
+    [InlineData("report")]
+    [InlineData("approval-notification")]
+    [InlineData("approval-decision")]
+    [InlineData("invitation")]
+    public async Task OptionalMailDoesNotClassifyGatewayLossAsARejection(string kind)
+    {
+        using var client = new HttpClient(new RecordingHttpMessageHandler(HttpStatusCode.BadGateway));
+        var service = CreateService(client, NullLogger<EmailService>.Instance,
+            new JobExecutionContext { CurrentJobId = Guid.NewGuid() });
+        var failure = await Assert.ThrowsAsync<EmailException>(() => kind == "invitation"
+            ? service.SendRefTestInvitationAsync(Guid.NewGuid(), "Fixture", ParticipantEmail,
+                new string('t', 32), 10, 30, Window, static _ => Task.FromResult(true), TestContext.Current.CancellationToken)
+            : SendJobBackedEmailAsync(service, kind));
+        Assert.False(failure.ConfirmedRejection);
+    }
+
+    [Theory]
     [InlineData("report", true)]
     [InlineData("report", false)]
     [InlineData("approval-notification", true)]
@@ -439,7 +456,8 @@ public sealed class PersonalDataExportEmailTests
         }
         else
         {
-            await Assert.ThrowsAsync<EmailException>(() => SendJobBackedEmailAsync(service, emailType));
+            var failure = await Assert.ThrowsAsync<EmailException>(() => SendJobBackedEmailAsync(service, emailType));
+            Assert.True(failure.ConfirmedRejection);
             var rejectedLog = Assert.Single(
                 loggerProvider.Entries,
                 entry => entry.Template.Contains("rejected by provider", StringComparison.Ordinal));
@@ -829,8 +847,8 @@ public sealed class PersonalDataExportEmailTests
         Assert.Equal(1, checks);
         Assert.False(await SendResultEmailAsync(service, Withdrawn, scoreOnly: true));
         Assert.Equal(2, checks);
-        await service.SendReportEmailAsync(ParticipantEmail, [], [], new DateTimeOffset(2026, 10, 6, 23, 16, 0, TimeSpan.Zero), 1,
-            TestContext.Current.CancellationToken, Withdrawn);
+        Assert.False(await service.SendReportEmailAsync(ParticipantEmail, [], [],
+            new DateTimeOffset(2026, 10, 6, 23, 16, 0, TimeSpan.Zero), 1, TestContext.Current.CancellationToken, Withdrawn));
         Assert.Equal(3, checks);
         Assert.Null(handler.RequestBody);
     }

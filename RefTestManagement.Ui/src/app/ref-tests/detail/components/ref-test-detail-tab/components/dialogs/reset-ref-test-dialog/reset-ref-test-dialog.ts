@@ -10,12 +10,14 @@ import {
   output,
   Signal,
   signal,
+  untracked,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { disabled, form, FormField } from '@angular/forms/signals';
 import { TranslatePipe } from '@ngx-translate/core';
 import { RefTestResetType, RefTestScheduleInput } from '../../../../../../../../../graphql/generated';
 import { IsolatedBannerManager } from '../../../../../../../services/banner';
+import { FeatureCapabilities } from '../../../../../../../services/feature-capabilities';
 import { Banner } from '../../../../../../../shared/components/banner/banner';
 import { Dialog } from '../../../../../../../shared/components/dialog/dialog';
 import { ExamSchedule } from '../../../../../../../shared/components/exam-schedule/exam-schedule';
@@ -34,6 +36,7 @@ export interface ClosedWindow {
   version: number;
   durationMinutes: number;
   canReplace: boolean;
+  automaticInvitations?: boolean;
 }
 
 export interface Replacement {
@@ -102,19 +105,26 @@ export class ReplacementWindow {
 }
 
 export function replacementWindow(window: Signal<ClosedWindow | undefined>) {
+  const features = inject(FeatureCapabilities);
   // A routine permission refresh must not overwrite edits. Revocation clears the draft.
   const initial = computed(() => window()?.canReplace ? window()?.schedule : undefined);
   const draft = linkedSignal(() => {
     const original = initial();
     return scheduleDraft(original && { ...original, opensAtUtc: retakeOpening(original.opensAtUtc) });
   });
+  const unavailable = computed(() => {
+    const current = window();
+    return !!current?.canReplace && (!features.has('MoveAttemptWindow') ||
+      (draft().mode !== 'DISABLED' && !current.automaticInvitations &&
+        !(features.has('ChangeNotifications') && features.has('NewAutoInvitations'))));
+  });
   const value = computed<Replacement | null>(() => {
     const current = window();
-    if (!current?.canReplace) return null;
+    if (!current?.canReplace || unavailable()) return null;
     const replacementSchedule = resolveSchedule(draft(), retakeOpening(current.schedule.opensAtUtc));
     return replacementSchedule ? { expectedVersion: current.version, replacementSchedule } : null;
   });
-  return { draft, value };
+  return { draft, value, unavailable };
 }
 
 @Component({
@@ -123,6 +133,13 @@ export function replacementWindow(window: Signal<ClosedWindow | undefined>) {
   templateUrl: './reset-ref-test-dialog.html',
 })
 export class ResetRefTestDialog {
+  private readonly features = inject(FeatureCapabilities);
+  readonly invitationSent = input(false);
+  protected readonly soft = computed(() => this.features.has('SoftReset'));
+  protected readonly hard = computed(() => this.features.has('HardReset') &&
+    (!this.invitationSent() || this.features.has('DispatchInvitations')));
+  protected readonly canRotate = computed(() => this.features.has('RotateLink') &&
+    (!this.invitationSent() || this.features.has('DispatchInvitations') && this.features.has('RequestInvitations')));
   protected readonly resetOptionsModel = signal<IResetOptions>({
     resetType: 'SOFT',
     regenerateToken: false,
@@ -135,7 +152,7 @@ export class ResetRefTestDialog {
   });
 
   protected readonly resetOptionsForm = form(this.resetOptionsModel, (schema) => {
-    disabled(schema.regenerateToken, () => this.isHardReset());
+    disabled(schema.regenerateToken, () => this.isHardReset() || !this.canRotate());
   });
 
   readonly loading = input.required<boolean>();
@@ -147,7 +164,9 @@ export class ResetRefTestDialog {
   protected readonly replacement = replacementWindow(this.closedWindow);
   private readonly request = computed(() => ({ ...this.resetOptionsModel(), ...this.replacement.value() }));
   protected readonly warning = reopeningReview(this.reopening, this.request);
-  protected readonly blocked = computed(() => this.published() || this.loading() ||
+  protected readonly unavailable = computed(() => this.replacement.unavailable() ||
+    (this.isHardReset() ? !this.hard() : !this.soft() || (this.resetOptionsModel().regenerateToken && !this.canRotate())));
+  protected readonly blocked = computed(() => !this.show() || this.unavailable() || this.published() || this.loading() ||
     (!!this.closedWindow() && !this.replacement.value()) || this.warning.blocked());
   protected readonly confirm = output<IResetOptions & Partial<Replacement>>();
   protected readonly cancel = output<void>();
@@ -158,6 +177,9 @@ export class ResetRefTestDialog {
       if (this.show()) {
         const overflow = body.style.overflow;
         body.style.overflow = 'hidden';
+        // Never silently escalate an already open soft reset to a destructive hard reset.
+        const hard = !untracked(this.soft) && untracked(this.hard);
+        this.resetOptionsModel.set({ resetType: hard ? 'HARD' : 'SOFT', regenerateToken: hard });
         onCleanup(() => { body.style.overflow = overflow; });
       }
     });
@@ -165,6 +187,10 @@ export class ResetRefTestDialog {
     // Auto-check regenerateToken when Hard Reset is selected, uncheck when switching to Soft Reset
     effect(() => {
       const currentModel = this.resetOptionsModel();
+      if (!this.isHardReset() && currentModel.regenerateToken && !this.canRotate()) {
+        this.resetOptionsModel.set({ ...currentModel, regenerateToken: false });
+        return;
+      }
       const previousType = this._previousResetType();
 
       // Only act when reset type actually changes

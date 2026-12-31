@@ -1,6 +1,7 @@
 using Handball.Belgium.RefTestManagement.Application.ExamSessions;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
@@ -20,6 +21,25 @@ public sealed class ExamSessionScheduleTests
         Now.AddDays(10), StartBefore: Now.AddDays(17));
 
     [Fact]
+    public async Task Session_window_control_is_independent_of_attempt_rescheduling_and_bulk_actions()
+    {
+        using var fixture = new ExamSessionFixture { Now = Now };
+        var created = await SeedAsync(fixture, 2);
+        var command = SessionChange(created);
+        var preview = await ReviewAsync(fixture, command);
+        var confirmation = command with { PreviewFingerprint = preview.PreviewFingerprint };
+        var blocked = await SubmitAsync(fixture, confirmation,
+            FeatureSelection.Defaults.With(SettingId.FeatureMoveSessionWindow, false));
+        Assert.Equal(FeatureAccess.Disabled, blocked.ErrorCode);
+        Assert.False(blocked.Applied);
+        var saved = await SubmitAsync(fixture, confirmation,
+            FeatureSelection.Defaults.With(SettingId.FeatureMoveAttemptWindow, false)
+                .With(SettingId.FeatureBulkActions, false));
+        Assert.True(saved.Applied);
+        Assert.Equal(2, saved.AffectedCount);
+    }
+
+    [Fact]
     public async Task A_failed_transport_reports_refresh_failure_and_still_attempts_each_topic_after_commit()
     {
         using var fixture = new ExamSessionFixture { Now = Now };
@@ -33,7 +53,7 @@ public sealed class ExamSessionScheduleTests
         var jobs = new JobEnqueueService(db, protection, NullLogger<JobEnqueueService>.Instance, fixture);
         await using var work = new EfRefTestScheduleUnitOfWork(fixture, jobs, protection);
         var handler = new RescheduleRefTestsHandler(work, subscriptions, fixture, new RefTestExpirationConfiguration(),
-            _ => Task.FromResult(true));
+            _ => Task.FromResult(true), FeatureSelection.Defaults);
         var confirm = command with { PreviewFingerprint = review.PreviewFingerprint };
         var saved = await handler.HandleAsync(confirm, Cancellation);
         Assert.True(saved.Applied);
@@ -223,13 +243,15 @@ public sealed class ExamSessionScheduleTests
         return preview;
     }
 
-    private static async Task<ScheduleChangeResult> SubmitAsync(ExamSessionFixture fixture, RescheduleRefTestsCommand command)
+    private static async Task<ScheduleChangeResult> SubmitAsync(ExamSessionFixture fixture, RescheduleRefTestsCommand command,
+        FeatureSelection? features = null)
     {
         await using var db = fixture.CreateDbContext();
         var protection = new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider());
         var jobs = new JobEnqueueService(db, protection, NullLogger<JobEnqueueService>.Instance, fixture);
         await using var work = new EfRefTestScheduleUnitOfWork(fixture, jobs, protection);
         return await new RescheduleRefTestsHandler(work, SessionStartFixture.Subscriptions(), fixture,
-            new RefTestExpirationConfiguration(), _ => Task.FromResult(true)).HandleAsync(command, Cancellation);
+            new RefTestExpirationConfiguration(), _ => Task.FromResult(true), features ?? FeatureSelection.Defaults)
+            .HandleAsync(command, Cancellation);
     }
 }

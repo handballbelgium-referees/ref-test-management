@@ -8,11 +8,32 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 
 public static class MutationErrorHandling
 {
+    /// <summary>Admit all targets before the first side effect, using a fresh snapshot for this field.</summary>
+    public static async Task<SettingsSnapshot> RequireFeaturesAsync(FeatureAccess? access, int targetCount,
+        CancellationToken ct, params SettingId[] required)
+    {
+        try
+        {
+            if (access is null) throw new SettingsValidationException(FeatureAccess.Unavailable);
+            var snapshot = await access.ReadAsync(ct);
+            var selection = snapshot.Values.Features;
+            if (targetCount > 1) FeatureAccess.Require(selection, SettingId.FeatureBulkActions);
+            FeatureAccess.Require(selection, required);
+            return snapshot;
+        }
+        catch (SettingsValidationException ex)
+        {
+            throw new GraphQLException(ErrorBuilder.New().SetCode(GetErrorCode(ex))
+                .SetMessage(GetUserSafeMessage(ex)).Build());
+        }
+    }
+
     public const string GenericFailure = "The request could not be completed. Please try again later.";
     public const string NotFoundFailure = "One or more requested RefTests could not be found.";
 
     public static string GetErrorCode(Exception exception) => exception switch
     {
+        SettingsValidationException { Code: FeatureAccess.Disabled } => FeatureAccess.Disabled,
         SettingsValidationException { Code: "CREATION_DEFAULTS_STALE" } => "CREATION_DEFAULTS_STALE",
         SettingsValidationException => "SETTINGS_UNAVAILABLE",
         ScoringException { Error: ScoringError.Stale } => "REFTEST_SCORING_STALE",
@@ -32,6 +53,7 @@ public static class MutationErrorHandling
 
     public static string GetUserSafeMessage(Exception exception) => exception switch
     {
+        SettingsValidationException { Code: FeatureAccess.Disabled } => "This action is currently disabled.",
         SettingsValidationException { Code: "CREATION_DEFAULTS_STALE" } => "Review the updated exam defaults.",
         SettingsValidationException => "Exam defaults are temporarily unavailable.",
         PublicationException => "Review the publication rules and permissions.",

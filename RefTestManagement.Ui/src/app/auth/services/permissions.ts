@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { inject, Service } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { catchError, exhaustMap, merge, of, Subject, switchMap, timer } from 'rxjs';
+import { catchError, distinctUntilChanged, merge, of, startWith, Subject, switchMap, timer } from 'rxjs';
 import { Permissions } from '../models/permissions';
 import { Auth } from './auth';
 
@@ -13,21 +13,26 @@ export class PermissionsService {
   private readonly _refresh$ = new Subject<void>();
 
   private readonly _fetch$ = this._http
-    .get<string[]>('/Account/Permissions')
+    .get<string[]>('/Account/Permissions', {
+      headers: { 'Cache-Control': 'no-store', 'ngsw-bypass': 'true' },
+    })
     .pipe(catchError(() => of([] as string[])));
 
   readonly permissions = toSignal(
-    merge(
-      // Refresh regularly so UI permissions follow the server's short-lived snapshot.
-      this._auth.isAuthenticated$.pipe(
-        switchMap((authenticated) =>
-          authenticated
-            ? timer(0, 60_000).pipe(exhaustMap(() => this._fetch$))
-            : of([] as string[]),
-        ),
+    this._auth.isAuthenticated$.pipe(
+      // Keep manual refresh inside the authentication scope. Logging out or changing
+      // identities must cancel both the scheduled request and any manual request.
+      switchMap((authenticated) =>
+        authenticated
+          ? merge(timer(0, 60_000), this._refresh$).pipe(
+              switchMap(() => this._fetch$),
+              startWith(undefined),
+            )
+          : of([] as string[]),
       ),
-      // Manual refresh: re-fetches permissions without re-checking auth state
-      this._refresh$.pipe(switchMap(() => this._fetch$)),
+      distinctUntilChanged((a, b) =>
+        a === b || (!!a && !!b && a.length === b.length && a.every((grant, i) => grant === b[i])),
+      ),
     ),
   );
 

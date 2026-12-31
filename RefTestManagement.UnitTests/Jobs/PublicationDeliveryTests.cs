@@ -34,6 +34,53 @@ public sealed class PublicationDeliveryTests : TimeProvider, IDbContextFactory<R
     private bool _failRefresh;
     private string? _bankFault;
     private DispatchCheck? _dispatch;
+    private bool _pauseDispatch;
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PauseBeforeOrDuringRenderingRetainsDueAndCoalescesOnResume(bool duringRender)
+    {
+        await using var db = CreateDbContext();
+        var attempt = await CompleteAsync(db);
+        var job = await ClaimAsync(db, await QueueAsync(db, attempt, PublicationContent.Score));
+        var due = job.ExecuteAfter;
+        _pauseDispatch = !duringRender;
+        _beforeHandoff = () =>
+        {
+            _pauseDispatch = true;
+            return Task.CompletedTask;
+        };
+        await Handler(db).HandleAsync(job, Ct);
+        await db.SaveChangesAsync(Ct);
+        Assert.Empty(_handoffs);
+        Assert.Equal(JobDisposition.Held, job.Disposition);
+        Assert.Equal(JobStatus.Pending, job.Status);
+        Assert.Equal(0, job.Attempts);
+        Assert.Equal(due, job.ExecuteAfter);
+        Assert.Equal(ResultDeliveryStatus.Queued, (await db.ResultDeliveryIntents.AsNoTracking().SingleAsync(Ct)).Status);
+
+        _beforeHandoff = null;
+        var reviewId = await ReleaseReviewAsync(db);
+        _pauseDispatch = false;
+        await Handler(db).HandleAsync(await ClaimAsync(db, job.Id), Ct);
+        await Handler(db).HandleAsync(await ClaimAsync(db, reviewId), Ct);
+        Assert.Equal([PublicationContent.FullReview], _handoffs);
+        Assert.True(await db.ResultDeliveryIntents.AnyAsync(i => i.Status == ResultDeliveryStatus.Superseded, Ct));
+    }
+
+    [Fact]
+    public async Task DispatchPauseDoesNotDelayRecoveryOfOwedPlan()
+    {
+        await using var db = CreateDbContext();
+        var attempt = await CompleteAsync(db);
+        var job = await PlanAsync(db, attempt);
+        _pauseDispatch = true;
+        await Handler(db, Timing(7)).HandleAsync(job, Ct);
+        var intent = await db.ResultDeliveryIntents.AsNoTracking().SingleAsync(Ct);
+        Assert.Equal(attempt.ScorePublishedAtUtc!.Value.AddMinutes(7), intent.DueAtUtc);
+        Assert.Empty(_handoffs);
+    }
 
     public override DateTimeOffset GetUtcNow() => new(_now);
     public RefTestManagementContext CreateDbContext() =>
@@ -49,6 +96,7 @@ public sealed class PublicationDeliveryTests : TimeProvider, IDbContextFactory<R
         _failRefresh = true;
         await Assert.ThrowsAsync<InvalidOperationException>(() => Handler(db).HandleAsync(job, Ct));
         _failRefresh = false;
+        _pauseDispatch = true;
         await Handler(db).HandleAsync(job, Ct);
         Assert.Equal([PublicationContent.Score], _handoffs);
         Assert.Equal(0, _questionReads);
@@ -514,6 +562,31 @@ public sealed class PublicationDeliveryTests : TimeProvider, IDbContextFactory<R
         Assert.Empty(_handoffs);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LegacyRetryOrAbandonedClaimCannotBecomeANewSend(bool maintenance)
+    {
+        await using var db = CreateDbContext();
+        var attempt = await CompleteAsync(db, adopt: true);
+        var due = _now.AddMinutes(-10);
+        var job = Job.Create(JobType.ResultEmail, JsonSerializer.Serialize(ResultEmailPayloadFactory.For(attempt)),
+            due, now: due, refTestId: attempt.Id);
+        job.MarkAsProcessing(TimeSpan.FromMinutes(1), due);
+        if (!maintenance) job.MarkAsFailed("Unknown outcome", 3, due);
+        db.Jobs.Add(job);
+        await db.SaveChangesAsync(Ct);
+
+        _pauseDispatch = maintenance;
+        var queue = new EfJobQueueStore(db, NullLogger<EfJobQueueStore>.Instance, this);
+        var claim = await queue.ClaimJobAsync(job.Id, 3, TimeSpan.FromMinutes(5), Ct, maintenance);
+        await Handler(db).HandleAsync(Assert.IsType<Job>(claim), Ct);
+        await queue.SaveChangesAsync(Ct);
+        Assert.Equal(JobDisposition.ReconciliationRequired, (await db.Jobs.AsNoTracking().SingleAsync(Ct)).Disposition);
+        Assert.False(await db.ResultDeliveryIntents.AnyAsync(Ct));
+        Assert.Empty(_handoffs);
+    }
+
     [Fact]
     public async Task LegacyJobConvertsAtMostOnceWithTheOriginalDueTimeAndAdoptedDisclosure()
     {
@@ -660,7 +733,13 @@ public sealed class PublicationDeliveryTests : TimeProvider, IDbContextFactory<R
             _refreshes++;
             return _failRefresh ? Task.FromException(new InvalidOperationException("Refresh failed.")) : Task.CompletedTask;
         });
-        return new ResultEmailJobHandler(mail, bank, db, refresh, NullLogger<ResultEmailJobHandler>.Instance, this, queue, this);
+        var features = FeatureCreationTests.Access(Proxy<ISettingsStore>((_, _) =>
+            FeatureCreationTests.Access(SettingsBaseline.Default.Values with
+            {
+                Features = FeatureSelection.Defaults.With(SettingId.FeatureDispatchResults, !_pauseDispatch)
+            }).ReadAsync(Ct)));
+        return new ResultEmailJobHandler(mail, bank, db, refresh, NullLogger<ResultEmailJobHandler>.Instance,
+            this, queue, this, features);
     }
 
     private async Task<bool> SendAsync(string method, object?[] args)

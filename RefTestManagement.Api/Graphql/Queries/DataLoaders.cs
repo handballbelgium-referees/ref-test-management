@@ -1,5 +1,7 @@
+using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
@@ -11,6 +13,21 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 
 public static class DataLoaders
 {
+    /// <summary>
+    /// Share a decision among nested fields and aliases in this request, without a settings
+    /// query per result row. Commands, subscriptions and participant reads have separate paths.
+    /// </summary>
+    [DataLoader]
+    public static async Task<IReadOnlyDictionary<SettingId, StaffFeatureDecision>> GetStaffFeatureById(
+        IReadOnlyList<SettingId> ids, IServiceProvider services, CancellationToken cancellationToken)
+    {
+        var access = services.GetService<FeatureAccess>();
+        var snapshot = access is null ? null : await access.TryReadAsync(cancellationToken);
+        return ids.Distinct().ToDictionary(id => id, id => new StaffFeatureDecision(
+            snapshot is null ? FeatureAccess.Unavailable :
+            snapshot.Values.Features.Available(id) ? null : FeatureAccess.Disabled));
+    }
+
     [DataLoader]
     public static async Task<IReadOnlyDictionary<Guid, AttemptPublicationRead>> GetStaffPublicationById(
         IReadOnlyList<Guid> ids, IDbContextFactory<RefTestManagementContext> factory, CancellationToken cancellationToken)
@@ -85,9 +102,14 @@ public static class DataLoaders
     [DataLoader]
     public static async Task<IReadOnlyDictionary<QuestionKey, Question>> GetQuestionByKey(
         IReadOnlyList<QuestionKey> keys,
-        IIhfRulesQuestionsService questionsService,
+        IServiceProvider services,
         CancellationToken cancellationToken)
     {
+        // Only the staff RefTest field uses this loader. Checking once after collecting its keys
+        // keeps aliases and sibling rows in the same batch. Participants use a separate resolver.
+        await MutationErrorHandling.RequireFeaturesAsync(services.GetService<FeatureAccess>(), 1,
+            cancellationToken, SettingId.FeatureStaffQuestionReview);
+        var questionsService = services.GetRequiredService<IIhfRulesQuestionsService>();
         var result = new Dictionary<QuestionKey, Question>();
         foreach (var options in keys.GroupBy(key => key with { Id = string.Empty }))
         {
@@ -110,3 +132,5 @@ public static class DataLoaders
 public sealed record QuestionKey(string Id, bool IncludeNumber, bool IncludeIsCorrect, bool RandomAnswerOrder);
 
 public sealed record StaffSessionPublicationRead(ExamSession Session, AttemptPublicationRead[] Attempts);
+
+public sealed record StaffFeatureDecision(string? ErrorCode);

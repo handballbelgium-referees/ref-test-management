@@ -4,6 +4,8 @@
       <!-- Participant Info -->
       <app-details-card
         [refTestId]="test.id"
+        [canReset]="canReset()"
+        [canRevive]="canRevive()"
         [name]="test.name"
         [email]="test.email"
         [status]="test.status"
@@ -17,13 +19,15 @@
       <!-- Test Info -->
       <app-test-info-card
         [title]="test.title ?? undefined"
+        [canConfigure]="canConfigure()"
+        [canRotate]="canRotate()"
         [numberOfQuestions]="test.numberOfQuestions"
         [maxTimeInMinutes]="test.maxTimeInMinutes"
         [language]="test.language"
         [status]="test.status"
         [isAnonymized]="test.isAnonymized"
         (edit)="operationManager.updateRefTestConfigurationDialog.initiate(test)"
-        (regenerateToken)="operationManager.regenerateRefTestTokenDialog.initiate()"
+        (regenerateToken)="operationManager.regenerateRefTestTokenDialog.initiate(test)"
       />
 
       <!-- Status Info -->
@@ -31,6 +35,7 @@
         <app-status-info-card
           class="flex-1"
           [invitationSent]="test.invitationSent"
+          [canEdit]="canEditNotifications()"
           [resultsSent]="test.resultsSent"
           [sendInvitationsAutomatically]="test.sendInvitationsAutomatically"
           [sendResultsAutomatically]="test.sendResultsAutomatically"
@@ -51,7 +56,8 @@
         [scheduledAt]="test.scheduledAt ?? undefined"
         [schedule]="test.schedule"
         [canReschedule]="canReschedule()"
-        (reschedule)="rescheduling.set(true)"
+        [canExtend]="canExtend()"
+        (reschedule)="canReschedule() && rescheduling.set(true)"
         [startedAt]="test.startedAt ?? undefined"
         [completedAt]="test.completedAt ?? undefined"
         [status]="test.status"
@@ -120,6 +126,7 @@
   <!-- Regenerate Token Dialog -->
   <app-regenerate-token-dialog
     [loading]="operationManager.regenerateRefTestTokenDialog.loading()"
+    [invitationSent]="invitationSent()"
     [show]="operationManager.regenerateRefTestTokenDialog.show()"
     [bannerManager]="operationManager.regenerateRefTestTokenDialog.bannerManager()"
     (confirm)="confirmRegenerateToken()"
@@ -129,6 +136,7 @@
   <!-- Reset Ref Test Dialog -->
   <app-reset-ref-test-dialog
     [published]="published()"
+    [invitationSent]="invitationSent()"
     [reopening]="operationManager.reopening()"
     [closedWindow]="closedWindow()"
     [loading]="operationManager.resetDialog.loading()"
@@ -140,6 +148,7 @@
 
   <!-- Revive Ref Test Dialog -->
   <app-revive-ref-test-dialog
+    [invitationSent]="invitationSent()"
     [reopening]="operationManager.reopening()"
     [closedWindow]="closedWindow()"
     [loading]="operationManager.reviveDialog.loading()"

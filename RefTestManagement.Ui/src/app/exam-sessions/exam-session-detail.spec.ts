@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RescheduleExamSessionGQL, RescheduleRefTestGQL } from '../../../graphql/generated';
 import { Permissions } from '../auth/models/permissions';
 import { PermissionsService } from '../auth/services/permissions';
+import { FeatureCapabilities } from '../services/feature-capabilities';
 import { ExamSessionData, SessionDetail, SessionResults } from './exam-session-data';
 import { ExamSessionDetail } from './exam-session-detail';
 
@@ -86,6 +87,7 @@ describe('ExamSessionDetail', () => {
   let matchMedia: ReturnType<typeof vi.fn>;
   const online = signal(true);
   const invalidated = signal(0);
+  const disabled = signal<string[]>([]);
   const permissions = signal<string[]>([]);
   const detail = vi.fn<(id: string, cursor: string | null) => Promise<SessionDetail | null>>();
   const add = vi.fn();
@@ -99,6 +101,7 @@ describe('ExamSessionDetail', () => {
       ref.AddExamSessionEntries, ref.RetryExamSessionEntries]);
     online.set(true);
     invalidated.set(0);
+    disabled.set([]);
     detail.mockReset().mockResolvedValue(session);
     takeReceipt.mockReset().mockReturnValue(null);
     invalidateSchedules.mockReset();
@@ -111,10 +114,13 @@ describe('ExamSessionDetail', () => {
         provideRouter([]), provideTranslateService({ fallbackLang: 'en' }),
         { provide: ActivatedRoute, useValue: { paramMap: of(convertToParamMap({ id })) } },
         { provide: PermissionsService, useValue: { hasPermission: (p: string) => permissions().includes(p) } },
+        { provide: FeatureCapabilities, useValue: {
+          has: (action: string) => !disabled().includes(action), status: signal('ready'),
+        } },
         { provide: RescheduleExamSessionGQL, useValue: { mutate } },
         { provide: RescheduleRefTestGQL, useValue: { mutate } },
         { provide: ExamSessionData, useValue: { detail, takeReceipt, add, retry, invalidateSchedules,
-          online, invalidated, accessKey: computed(() => permissions().join('|')) } },
+          online, invalidated, manualUpdates: signal(false), accessKey: computed(() => permissions().join('|')) } },
       ],
     });
     const translate = TestBed.inject(TranslateService);
@@ -158,6 +164,63 @@ describe('ExamSessionDetail', () => {
     await fixture.whenStable();
     await click('examDetail.review');
   }
+
+  it('keeps additions independent of new sessions and permits failed-entry recovery with both off', async () => {
+    disabled.set(['CreateSessions']);
+    await fixture.whenStable();
+    expect(button('examDetail.add')).toBeDefined();
+    disabled.set(['CreateSessions', 'AddSessionEntries']);
+    await fixture.whenStable();
+    expect(button('examDetail.add')).toBeUndefined();
+    await click('examDetail.retry');
+    await fill();
+    await click('examDetail.confirm');
+    expect(retry).toHaveBeenCalledOnce();
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it('retains a reviewed roster during a pause and requires explicit confirmation on resume', async () => {
+    await fixture.whenStable();
+    await click('examDetail.add');
+    await fill();
+    disabled.set(['AddSessionEntries']);
+    await fixture.whenStable();
+    expect(button('examDetail.confirm')?.disabled).toBe(true);
+    expect(root.textContent).toContain('examDetail.featureDisabled');
+    expect(root.textContent).toContain('row@example.invalid');
+    disabled.set([]);
+    await fixture.whenStable();
+    expect(add).not.toHaveBeenCalled();
+    await click('examDetail.confirm');
+    expect(add).toHaveBeenCalledOnce();
+  });
+
+  it.each(['FEATURE_DISABLED', 'SETTINGS_UNAVAILABLE'])('preserves editable additions after a definite %s', async code => {
+    add.mockRejectedValueOnce(new Error(code));
+    await fixture.whenStable();
+    await click('examDetail.add');
+    await fill();
+    await click('examDetail.confirm');
+    expect(root.textContent).not.toContain('examDetail.uncertain');
+    expect(root.textContent).toContain(code === 'FEATURE_DISABLED' ? 'examDetail.featureDisabled' : 'examDetail.settingsUnavailable');
+    expect(root.querySelectorAll('fieldset input')[2]).toHaveProperty('value', 'row@example.invalid');
+    expect(button('examDetail.review')?.disabled).toBe(false);
+    expect(add).toHaveBeenCalledOnce();
+  });
+
+  it('closes the session dialog on session-window loss even if individual moves remain available', async () => {
+    permissions.update(p => [...p, ref.RescheduleExamSession, ref.Reschedule]);
+    detail.mockResolvedValue({ ...session, canReschedule: true });
+    disabled.set(['MoveAttemptWindow']);
+    await fixture.whenStable();
+    await click('scheduleSession.change');
+    disabled.set(['MoveSessionWindow']);
+    await fixture.whenStable();
+    expect(root.querySelector('[role=dialog]')).toBeNull();
+    expect(button('scheduleSession.change')).toBeUndefined();
+    expect(root.textContent).toContain('examDetail.scheduleUnavailable');
+    expect(mutate).not.toHaveBeenCalled();
+  });
 
   it.each(['examDetail.add', 'examDetail.retry'])('shows inherited rules through %s even with override access', async action => {
     permissions.update(list => [...list, ref.ConfigureScoring]);
@@ -747,9 +810,12 @@ describe('ExamSessionDetail', () => {
     await click('examDetail.confirm');
     expect(button('examReview.back')).toBeUndefined();
     expect(root.textContent).toContain('examDetail.uncertain');
+    disabled.set(['AddSessionEntries']);
+    await fixture.whenStable();
     await click('common.retry');
     expect(add).toHaveBeenCalledTimes(2);
     expect(add.mock.calls[0][0]).toBe(add.mock.calls[1][0]);
+    expect(add.mock.calls[1][1]).toBe(true);
     expect(add.mock.calls[0][0]).toMatchObject({ sessionId: id, expectedVersion: 5 });
     expect(root.textContent).toContain('Saved 1, failed 0');
     expect(root.querySelector('input')).toBeNull();

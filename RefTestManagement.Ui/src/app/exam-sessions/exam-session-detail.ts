@@ -12,6 +12,7 @@ import {
 } from '../../../graphql/generated';
 import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
 import { PermissionsService } from '../auth/services/permissions';
+import { FeatureCapabilities } from '../services/feature-capabilities';
 import { ScoringSettings } from '../ref-tests/create/components/scoring-settings/scoring-settings';
 import { validScoringDefaults } from '../ref-tests/create/scoring-draft';
 import { RescheduleDialog } from '../ref-tests/detail/components/ref-test-detail-tab/components/dialogs/reschedule-dialog/reschedule-dialog';
@@ -46,6 +47,7 @@ const grants = Permissions.RefTests;
 export class ExamSessionDetail {
   private readonly data = inject(ExamSessionData);
   private readonly permissions = inject(PermissionsService);
+  private readonly features = inject(FeatureCapabilities);
   private readonly translate = inject(TranslateService);
   private readonly injector = inject(Injector);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -56,10 +58,12 @@ export class ExamSessionDetail {
     ? this.data.accessKey() : '');
   private readonly context = computed(() => ({ id: this.id(), access: this.access() }));
   protected readonly online = this.data.online;
+  protected readonly manualUpdates = this.data.manualUpdates;
   protected readonly canList = computed(() => this.has(grants.ViewExamSessions));
   protected readonly canOpen = computed(() => this.has(grants.ViewDetail));
   protected readonly canApprove = computed(() => this.has(grants.Approve));
-  protected readonly canAdd = computed(() => this.has(grants.Create) && this.has(grants.AddExamSessionEntries));
+  protected readonly canAdd = computed(() => this.has(grants.Create) && this.has(grants.AddExamSessionEntries)
+    && this.features.has('AddSessionEntries') && (this.canApprove() || this.features.has('SubmitForApproval')));
   protected readonly canRetry = computed(() => this.has(grants.Create) && this.has(grants.RetryExamSessionEntries));
   protected readonly paging = sessionPaging(
     computed(() => this.access() && this.id() ? this.context() : undefined), this.online,
@@ -80,7 +84,7 @@ export class ExamSessionDetail {
       ? policy : null;
   });
   protected readonly canReschedule = computed(() => this.has(grants.RescheduleExamSession)
-    && this.session()?.canReschedule === true && !this.session()?.rosterLockedAtUtc);
+    && this.features.has('MoveSessionWindow') && this.session()?.canReschedule === true && !this.session()?.rosterLockedAtUtc);
   protected readonly scheduling = signal(false);
   private readonly rejectedDeadline = signal<string | null>(null);
   protected readonly windowClosed = computed(() => {
@@ -153,6 +157,10 @@ export class ExamSessionDetail {
   protected readonly reviewed = signal<Action | null>(null);
   protected readonly sending = signal(false);
   protected readonly uncertain = signal(false);
+  protected readonly additionBlocked = computed(() =>
+    this.editing() && !this.target() && !this.uncertain() && !this.sending() && !this.canAdd()
+      ? this.features.status() === 'ready' ? 'featureDisabled' : 'settingsUnavailable'
+      : '');
   private origin?: HTMLElement;
 
   constructor() {
@@ -196,7 +204,7 @@ export class ExamSessionDetail {
       const session = this.session();
       if (this.scheduling() && !this.canReschedule()) {
         this.scheduling.set(false);
-        this.notice.set('changed');
+        this.notice.set(this.features.has('MoveSessionWindow') ? 'changed' : 'scheduleUnavailable');
       }
       if (!session || !this.editing() || this.sending() || this.uncertain()) return;
       const target = this.target();
@@ -299,7 +307,8 @@ export class ExamSessionDetail {
 
   protected review(): void {
     const session = this.session();
-    if (!session || !this.policy() || this.reviewed() || this.sending() || this.windowClosed()) return;
+    if (!session || !this.policy() || this.reviewed() || this.sending() || this.windowClosed()
+      || this.additionBlocked()) return;
     this.attempted.set(true);
     if (this.invalid()) {
       this.focus('fieldset input[aria-invalid="true"]');
@@ -330,13 +339,15 @@ export class ExamSessionDetail {
     const action = this.reviewed();
     if (!action || this.sending() || !this.online() || this.denied()) return;
     // Unknown outcomes must still be replayable with the original keys after the cutoff.
-    if (!this.uncertain() && (this.windowClosed() || !this.policy())) return;
+    if (!this.uncertain() && (this.windowClosed() || !this.policy() || this.additionBlocked())) return;
+    if (action.kind === 'retry' && !this.canRetry()) return;
     const context = this.context();
     const deadline = this.session()?.settings.schedule.startBeforeUtc ?? null;
     this.sending.set(true);
     this.notice.set('');
     try {
-      const receipt = await (action.kind === 'add' ? this.data.add(action.input) : this.data.retry(action.input));
+      const receipt = await (action.kind === 'add'
+        ? this.data.add(action.input, this.uncertain()) : this.data.retry(action.input));
       if (context !== this.context() || this.denied()) return;
       this.retryPosition.set(this.target()?.position ?? null);
       this.receipt.set(receipt);
@@ -348,6 +359,12 @@ export class ExamSessionDetail {
         case 'EXAM_SESSION_DENIED': this.close('denied'); break;
         case 'EXAM_SESSION_LOCKED': this.close('locked'); break;
         case 'EXAM_SESSION_RETRY_UNAVAILABLE': this.close('unavailable'); break;
+        case 'FEATURE_DISABLED':
+        case 'SETTINGS_UNAVAILABLE':
+          this.uncertain.set(false);
+          this.back();
+          this.notice.set(code === 'FEATURE_DISABLED' ? 'featureDisabled' : 'settingsUnavailable');
+          break;
         case 'EXAM_SESSION_WINDOW_CLOSED':
           this.rejectedDeadline.set(deadline);
           this.uncertain.set(false);
@@ -363,10 +380,11 @@ export class ExamSessionDetail {
           break;
         case 'REFTEST_SCHEDULE_INVALID':
         case 'EXAM_SESSION_INVALID':
+        case 'EXAM_SESSION_CHANGED':
         case 'EXAM_SESSION_STALE':
           this.uncertain.set(false);
           this.back();
-          this.notice.set(code === 'EXAM_SESSION_STALE' ? 'changed' : 'invalid');
+          this.notice.set(code === 'EXAM_SESSION_STALE' || code === 'EXAM_SESSION_CHANGED' ? 'changed' : 'invalid');
           break;
         default:
           // Freeze exactly this review until the server confirms the original outcome.

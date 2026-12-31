@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { FeatureCapabilities } from '../../../../../../../services/feature-capabilities';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideTranslateService } from '@ngx-translate/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,10 +12,13 @@ describe('ResetRefTestDialog', () => {
   let confirmed: ReturnType<typeof vi.fn<(v: unknown) => void>>;
   let cancelled: ReturnType<typeof vi.fn<() => void>>;
 
+  const disabled = signal<string[]>([]);
+  const features = { has: (action: string) => !disabled().includes(action) };
   beforeEach(() => {
+    disabled.set([]);
     TestBed.configureTestingModule({
       imports: [ResetRefTestDialog],
-      providers: [provideTranslateService({ fallbackLang: 'en' })],
+      providers: [provideTranslateService({ fallbackLang: 'en' }), { provide: FeatureCapabilities, useValue: features }],
     });
     bannerManager = new IsolatedBannerManager();
     fixture = TestBed.createComponent(ResetRefTestDialog);
@@ -34,6 +39,29 @@ describe('ResetRefTestDialog', () => {
   afterEach(() => {
     document.body.style.overflow = '';
     TestBed.resetTestingModule();
+  });
+
+  it('does not silently upgrade an open soft reset when it is disabled', () => {
+    disabled.set(['SoftReset']);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#resetTypeSoft')).toBeNull();
+    footerButtons()[1].click();
+    expect(confirmed).not.toHaveBeenCalled();
+    fixture.nativeElement.querySelector('#resetTypeHard').click();
+    disabled.set(['SoftReset', 'RotateLink']);
+    fixture.detectChanges();
+    footerButtons()[1].click();
+    expect(confirmed).toHaveBeenCalledWith({ resetType: 'HARD', regenerateToken: true });
+  });
+
+  it('keeps the existing link for a soft reset during a delivery pause', () => {
+    fixture.componentRef.setInput('invitationSent', true);
+    disabled.set(['DispatchInvitations']);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#resetTypeHard')).toBeNull();
+    expect(fixture.nativeElement.querySelector('#regenerateToken')).toBeNull();
+    footerButtons()[1].click();
+    expect(confirmed).toHaveBeenCalledWith({ resetType: 'SOFT', regenerateToken: false });
   });
 
   function footerButtons(): HTMLButtonElement[] {

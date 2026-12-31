@@ -87,6 +87,7 @@
 
 <!-- Banner Container -->
 <app-banner containerClass="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4" />
+<app-banner [bannerManager]="notices" containerClass="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8" />
 
 <!-- Main Content -->
 <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -183,7 +184,7 @@
             }
             {{ 'publicationWarnings.sendResults' | translate }}
           </button>
-        } @else if (refTestData().status === 'COMPLETED' && !isAnonymized()) {
+        } @else if (refTestData().status === 'COMPLETED' && !isAnonymized() && !refTestData().publication?.scorePublishedAtUtc) {
           <p *hasPermission="Permissions.RefTests.SendResults" class="max-w-sm text-sm text-neutral-600">
             {{ 'publicationWarnings.resultHeld' | translate }}
           </p>
@@ -241,8 +242,8 @@
           </button>
         }
 
+        @if (canDelete()) {
         <button
-          *hasPermission="Permissions.RefTests.Delete"
           type="button"
           (click)="operationManager.deleteDialog.initiate()"
           [disabled]="operationManager.deleteDialog.loading()"
@@ -262,6 +263,7 @@
           }
           {{ 'ref_tests.detail.delete' | translate }}
         </button>
+        }
       </div>
     </div>
 
@@ -332,8 +334,8 @@
             </div>
           </a>
 
+          @if (canReview()) {
           <a
-            *hasPermission="Permissions.RefTests.ViewDetailQuestions"
             [routerLink]="['questions']"
             #questionsRoute="routerLinkActive"
             routerLinkActive="!border-primary-600 !text-primary-600"
@@ -359,6 +361,7 @@
               <span>{{ 'ref_tests.detail.tabs.questions' | translate }}</span>
             </div>
           </a>
+          }
         </nav>
       </div>
     </div>
@@ -389,7 +392,7 @@
 
     <app-delete-ref-tests-dialog
       [loading]="operationManager.deleteDialog.loading()"
-      [show]="operationManager.deleteDialog.show()"
+      [show]="canDelete() && operationManager.deleteDialog.show()"
       [refTests]="refTestsToDelete()"
       [bannerManager]="operationManager.deleteDialog.bannerManager()"
       (confirm)="confirmDelete()"
@@ -407,7 +410,7 @@
 
     <app-reject-ref-tests-dialog
       [loading]="operationManager.rejectDialog.loading()"
-      [show]="operationManager.rejectDialog.show()"
+      [show]="canReject() && operationManager.rejectDialog.show()"
       [refTests]="refTestForApproval()"
       [bannerManager]="operationManager.rejectDialog.bannerManager()"
       (confirm)="confirmReject($event)"

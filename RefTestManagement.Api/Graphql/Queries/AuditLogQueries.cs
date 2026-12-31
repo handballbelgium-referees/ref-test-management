@@ -1,4 +1,6 @@
+using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
@@ -12,9 +14,10 @@ public static partial class AuditLogQueries
     [UsePaging]
     [UseFiltering]
     [UseSorting]
-    public static IQueryable<AuditLogDto> GetAuditLogs(
-        RefTestManagementContext context)
+    public static async Task<IQueryable<AuditLogDto>> GetAuditLogs(
+        RefTestManagementContext context, [Service] FeatureAccess features, CancellationToken cancellationToken)
     {
+        await MutationErrorHandling.RequireFeaturesAsync(features, 1, cancellationToken, SettingId.FeatureAuditBrowser);
         return context.AuditEvents
             .Where(a => !a.IsArchived)
             .OrderByDescending(a => a.SeqId)

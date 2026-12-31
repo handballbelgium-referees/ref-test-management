@@ -64,6 +64,21 @@ describe('QuestionSearchAutocomplete', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
+  it('stops pending searches when access changes', async () => {
+    const fixture = TestBed.createComponent(QuestionSearchAutocomplete);
+    fixture.componentRef.setInput('currentLanguage', 'en');
+    fixture.componentRef.setInput('selectedQuestions', []);
+    fixture.detectChanges();
+    const input = fixture.nativeElement.querySelector('input') as HTMLInputElement;
+    input.value = '99.1';
+    input.dispatchEvent(new Event('input'));
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledOnce());
+    fixture.componentRef.setInput('searchAllowed', false);
+    fixture.detectChanges();
+    expect(results[0].observed).toBe(false);
+    expect(fixture.nativeElement.querySelector('input')).toBeNull();
+  });
+
   it('exposes the active listbox option and selects it with Tab', async () => {
     const fixture: ComponentFixture<QuestionSearchAutocomplete> =
       TestBed.createComponent(QuestionSearchAutocomplete);

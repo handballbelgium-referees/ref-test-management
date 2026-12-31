@@ -1022,10 +1022,10 @@ public sealed class PersonalDataExportRequestTests
             ScoringPolicy? policy,
             Func<CancellationToken, Task<bool>> finalDeliverabilityCheck) => throw new NotSupportedException();
 
-        public Task SendReportEmailAsync(
+        public Task<bool> SendReportEmailAsync(
             string recipientEmail,
-            byte[] excelReport,
-            byte[] pdfReport,
+            byte[]? excelReport,
+            byte[]? pdfReport,
             DateTimeOffset reportDate,
             int refTestCount,
             CancellationToken cancellationToken,

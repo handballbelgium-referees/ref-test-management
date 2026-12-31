@@ -19,6 +19,10 @@ export class ExamSchedule {
   readonly currentOpening = input<string | null>(null);
   readonly disabled = input(false);
   readonly readOnly = input(false);
+  // Existing exam corrections retain their own authorization. Creation supplies its
+  // independent controls for changing the window and enrolling in automatic invitations.
+  readonly customWindows = input(true);
+  readonly automaticInvitations = input(true);
 
   private readonly translate = inject(TranslateService);
   protected readonly preview = computed(() => schedulePreview(this.draft(), this.currentOpening()));
@@ -32,21 +36,29 @@ export class ExamSchedule {
     };
   });
 
-  protected readonly modes: ScheduleDraft['mode'][] = [
-    'DISABLED', 'AS_SOON_AS_ELIGIBLE', 'AT_OPENING', 'SCHEDULED',
-  ];
+  protected readonly modes = computed<ScheduleDraft['mode'][]>(() =>
+    this.customWindows()
+      ? ['DISABLED', 'AS_SOON_AS_ELIGIBLE', 'AT_OPENING', 'SCHEDULED']
+      : ['DISABLED', 'AS_SOON_AS_ELIGIBLE']);
   protected readonly units = ['days', 'hours', 'minutes', 'seconds'] as const;
-  protected readonly fields: readonly ScheduleTimeField[] = ['invitationAt', 'opensAt', 'startBefore'];
+  protected readonly fields = computed<ScheduleTimeField[]>(() => {
+    const fields: ScheduleTimeField[] = [];
+    if (this.automaticInvitations()) fields.push('invitationAt');
+    if (this.customWindows()) fields.push('opensAt', 'startBefore');
+    return fields;
+  });
   protected readonly errors = computed(() => new Map(
     this.preview().errors.map(error => [error.field, error.reason]),
   ));
 
   protected change(patch: Partial<ScheduleDraft>): void {
+    if (this.disabled() || this.readOnly() || !this.customWindows() && !patch.mode) return;
     this.draft.update(draft => ({ ...draft, ...patch }));
   }
 
   protected setMode(mode: string): void {
-    const selected = this.modes.find(value => value === mode);
+    if (!this.automaticInvitations()) return;
+    const selected = this.modes().find(value => value === mode);
     if (selected) this.change({ mode: selected });
   }
 

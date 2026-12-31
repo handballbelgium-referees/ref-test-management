@@ -30,7 +30,7 @@
         {{ 'scheduleEdit.individual' | translate }}
       </button>
     }
-    @if (!isAnonymized() && status() === 'IN_PROGRESS') {
+    @if (canExtend() && !isAnonymized() && status() === 'IN_PROGRESS') {
       <button
         *hasPermission="Permissions.RefTests.ExtendTime"
         type="button"

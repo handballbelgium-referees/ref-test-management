@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { FeatureCapabilities } from '../../../../../../../services/feature-capabilities';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideTranslateService } from '@ngx-translate/core';
 import { NEVER, of } from 'rxjs';
@@ -34,12 +36,16 @@ describe('RescheduleDialog', () => {
     { data: { rescheduleRefTest: { scheduleChangePayload: { ...change, ...result } } } },
   );
 
+  const disabled = signal<string[]>([]);
+  const features = { has: (action: string) => !disabled().includes(action) };
   beforeEach(() => {
+    disabled.set([]);
     vi.resetAllMocks();
     individual.mockReturnValue(response());
     TestBed.configureTestingModule({
       imports: [RescheduleDialog],
       providers: [
+        { provide: FeatureCapabilities, useValue: features },
         provideTranslateService({ fallbackLang: 'en' }),
         { provide: RescheduleRefTestGQL, useValue: { mutate: individual } },
         { provide: RescheduleExamSessionGQL, useValue: { mutate: session } },
@@ -65,6 +71,17 @@ describe('RescheduleDialog', () => {
     deadline.dispatchEvent(new Event('input'));
     deadline.dispatchEvent(new Event('blur'));
     fixture.detectChanges();
+  });
+
+  it('drops the reviewed move when individual corrections are disabled', () => {
+    click();
+    expect(individual).toHaveBeenCalledOnce();
+    disabled.set(['MoveAttemptWindow']);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('featureAccess.unavailable');
+    fixture.componentInstance['submit']();
+    expect(individual).toHaveBeenCalledOnce();
+    expect(session).not.toHaveBeenCalled();
   });
 
   function click(index = -1): void {

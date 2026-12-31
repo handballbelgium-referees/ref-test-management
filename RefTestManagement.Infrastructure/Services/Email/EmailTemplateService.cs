@@ -39,11 +39,18 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
     }
 
     public async Task<string> BuildCompleteReportEmailAsync(
-        List<LanguageContent> enabledLanguages, DateTimeOffset reportDate, int refTestCount)
+        List<LanguageContent> enabledLanguages, DateTimeOffset reportDate, int refTestCount,
+        ReportFormats formats = ReportFormats.Both)
     {
-        var logoTag = await CreateLogoImageTag();
-
-        var languageSections = BuildAllReportLanguageSections(enabledLanguages, reportDate, refTestCount);
+        var attachmentKey = formats switch
+        {
+            ReportFormats.Pdf => "pdfAttachmentText",
+            ReportFormats.Excel => "excelAttachmentText",
+            ReportFormats.Both => "attachmentText",
+            _ => throw new ArgumentOutOfRangeException(nameof(formats))
+        };
+        var logoTag = formats.HasFlag(ReportFormats.Pdf) ? await CreateLogoImageTag() : string.Empty;
+        var languageSections = BuildAllReportLanguageSections(enabledLanguages, reportDate, refTestCount, attachmentKey);
         return BuildReportEmail(logoTag, languageSections);
     }
 
@@ -221,7 +228,7 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
     }
 
     private static string BuildAllReportLanguageSections(List<LanguageContent> enabledLanguages, DateTimeOffset reportDate,
-        int refTestCount)
+        int refTestCount, string attachmentKey)
     {
         var languageSections = new StringBuilder();
 
@@ -229,7 +236,7 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
         {
             var langContent = enabledLanguages[i];
             var isLast = i == enabledLanguages.Count - 1;
-            languageSections.Append(BuildReportLanguageSection(langContent, reportDate, refTestCount, isLast));
+            languageSections.Append(BuildReportLanguageSection(langContent, reportDate, refTestCount, isLast, attachmentKey));
         }
 
         return languageSections.ToString();
@@ -722,7 +729,7 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
     }
 
     private static string BuildReportLanguageSection(LanguageContent langContent, DateTimeOffset reportDate, int refTestCount,
-        bool isLast)
+        bool isLast, string attachmentKey)
     {
         var t = langContent.Translations;
         var separator = isLast
@@ -746,7 +753,7 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
                 </div>
 
                 <p style='font-size: 14px; color: #374151;'>
-                    {t["attachmentText"]}
+                    {t[attachmentKey]}
                 </p>
             </div>{separator}";
     }

@@ -1,6 +1,7 @@
 using System.Reflection;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTests.Events;
@@ -56,6 +57,71 @@ public sealed class RefTestResetHandlerTests
     private static (IRefTestSubscriptionService, EventCounter) Events() => EventCounter.Create();
 
     [Theory]
+    [InlineData(RefTestResetType.Soft, false, SettingId.FeatureSoftReset)]
+    [InlineData(RefTestResetType.Hard, false, SettingId.FeatureHardReset)]
+    [InlineData(RefTestResetType.Soft, true, SettingId.FeatureRotateLink)]
+    [InlineData(RefTestResetType.Soft, true, SettingId.FeatureRequestInvitations)]
+    [InlineData(RefTestResetType.Hard, false, SettingId.FeatureDispatchInvitations)]
+    [InlineData(RefTestResetType.Hard, false, SettingId.FeatureBulkActions)]
+    public async Task Denied_reset_keeps_all_results_tokens_and_jobs(RefTestResetType mode, bool rotate, SettingId denied)
+    {
+        var first = Completed(invitationSent: false);
+        var second = Completed();
+        var token = second.Token;
+        var unit = new FakeUnitOfWork(first, second);
+        var (events, counter) = Events();
+        var handler = new ResetRefTestsHandler(events, new FixedTime(Now), FeatureSelection.Defaults.With(denied, false));
+        var error = await Assert.ThrowsAsync<SettingsValidationException>(() => handler.HandleAsync(
+            [first.Id, second.Id], mode, rotate, unit, TestContext.Current.CancellationToken,
+            findPending: (_, _) => Task.FromResult<(InvitationIntent, DateTime)?>(null)));
+        Assert.Equal(FeatureAccess.Disabled, error.Code);
+        Assert.Equal(denied, error.Id);
+        Assert.Empty(unit.Log);
+        Assert.Empty(unit.Invitations);
+        Assert.Equal(RefTestStatus.Completed, first.Status);
+        Assert.NotNull(first.CompletionId);
+        Assert.Equal(token, second.Token);
+        Assert.Equal(0, counter.Count);
+    }
+
+    [Theory]
+    [InlineData(SettingId.FeatureRevive)]
+    [InlineData(SettingId.FeatureMoveAttemptWindow)]
+    [InlineData(SettingId.FeatureNewAutoInvitations)]
+    [InlineData(SettingId.FeatureChangeNotifications)]
+    [InlineData(SettingId.FeatureDispatchInvitations)]
+    public async Task Revival_rechecks_replacement_and_delivery_before_rotation(SettingId denied)
+    {
+        var expired = Expired(schedule: ClosedWindow);
+        var token = expired.Token;
+        var unit = new FakeUnitOfWork(expired);
+        var (events, counter) = Events();
+        var handler = new ReviveRefTestsHandler(events, new FixedTime(Now), FeatureSelection.Defaults.With(denied, false));
+        var error = await Assert.ThrowsAsync<SettingsValidationException>(() => handler.HandleAsync([expired.Id], unit,
+            TestContext.Current.CancellationToken, Replacement with { Mode = InvitationMode.AsSoonAsEligible },
+            expired.Version, canReschedule: true));
+        Assert.Equal(denied, error.Id);
+        Assert.Equal(token, expired.Token);
+        Assert.Empty(unit.Log);
+        Assert.Equal(0, counter.Count);
+    }
+
+    [Fact]
+    public async Task Paused_dispatch_preserves_a_pending_invitation_before_a_hard_reset()
+    {
+        var attempt = Completed(invitationSent: false);
+        var unit = new FakeUnitOfWork(attempt);
+        var (events, _) = Events();
+        var handler = new ResetRefTestsHandler(events, new FixedTime(Now),
+            FeatureSelection.Defaults.With(SettingId.FeatureDispatchInvitations, false));
+        var error = await Assert.ThrowsAsync<SettingsValidationException>(() => handler.HandleAsync(
+            [attempt.Id], RefTestResetType.Hard, false, unit, TestContext.Current.CancellationToken,
+            findPending: (_, _) => Task.FromResult<(InvitationIntent, DateTime)?>((InvitationIntent.Manual, Now))));
+        Assert.Equal(FeatureAccess.Disabled, error.Code);
+        Assert.Empty(unit.Log);
+    }
+
+    [Theory]
     [InlineData(RefTestResetType.Soft)]
     [InlineData(RefTestResetType.Hard)]
     public async Task ResetsClearOnlyTheGradeAndAdoptDefaultsOnlyForLegacyCompletions(RefTestResetType mode)
@@ -66,7 +132,7 @@ public sealed class RefTestResetHandlerTests
         Assert.NotNull(known.CompletionId);
         Assert.Null(legacy.Passed);
         var (events, _) = Events();
-        var result = await new ResetRefTestsHandler(events, new FixedTime(Now), defaults: new() { PassingPercentage = 90 })
+        var result = await new ResetRefTestsHandler(events, new FixedTime(Now), FeatureSelection.Defaults, defaults: new() { PassingPercentage = 90 })
             .HandleAsync([known.Id, legacy.Id], mode, false, new FakeUnitOfWork(known, legacy),
                 TestContext.Current.CancellationToken);
 
@@ -95,7 +161,7 @@ public sealed class RefTestResetHandlerTests
         var token = legacy.Token;
         var unit = new FakeUnitOfWork(legacy);
         var (events, counter) = Events();
-        var result = await new ResetRefTestsHandler(events, new FixedTime(Now))
+        var result = await new ResetRefTestsHandler(events, new FixedTime(Now), FeatureSelection.Defaults)
             .HandleAsync([legacy.Id], RefTestResetType.Hard, true, unit, TestContext.Current.CancellationToken);
         Assert.IsType<ScoringException>(Assert.Single(result.Failures).Exception);
         Assert.Equal([$"discard:{legacy.Id}"], unit.Log);
@@ -132,7 +198,7 @@ public sealed class RefTestResetHandlerTests
         var jobs = new JobEnqueueService(db, protection, NullLogger<JobEnqueueService>.Instance);
         var unit = new EfRefTestUnitOfWork(db, jobs);
         var (events, counter) = Events();
-        var handler = new ResetRefTestsHandler(events, new FixedTime(Now.AddHours(1)), defaults: new() { PassingPercentage = 90 });
+        var handler = new ResetRefTestsHandler(events, new FixedTime(Now.AddHours(1)), FeatureSelection.Defaults, defaults: new() { PassingPercentage = 90 });
         Task<ResetRefTestsOutcome> ResetAsync() => handler.HandleAsync([attempt.Id], RefTestResetType.Soft, false,
             unit, ct, findSessionPolicy: unit.GetSessionScoringPolicyAsync);
 
@@ -162,7 +228,7 @@ public sealed class RefTestResetHandlerTests
         var unitOfWork = new FakeUnitOfWork(first, second);
         var (events, counter) = Events();
 
-        var outcome = await new ResetRefTestsHandler(events, new FixedTime(Now))
+        var outcome = await new ResetRefTestsHandler(events, new FixedTime(Now), FeatureSelection.Defaults)
             .HandleAsync([first.Id, second.Id], RefTestResetType.Hard, regenerateToken: false, unitOfWork, CancellationToken.None);
 
         Assert.Empty(outcome.Failures);
@@ -181,7 +247,7 @@ public sealed class RefTestResetHandlerTests
         var unitOfWork = new FakeUnitOfWork(refTest);
         var (events, _) = Events();
 
-        var outcome = await new ResetRefTestsHandler(events, new FixedTime(Now))
+        var outcome = await new ResetRefTestsHandler(events, new FixedTime(Now), FeatureSelection.Defaults)
             .HandleAsync([refTest.Id], RefTestResetType.Soft, regenerateToken: false, unitOfWork, CancellationToken.None);
 
         Assert.Single(outcome.Reset);
@@ -196,7 +262,7 @@ public sealed class RefTestResetHandlerTests
         var unitOfWork = new FakeUnitOfWork(failing, fine) { FailInvitationFor = failing.Id };
         var (events, counter) = Events();
 
-        var outcome = await new ResetRefTestsHandler(events, new FixedTime(Now))
+        var outcome = await new ResetRefTestsHandler(events, new FixedTime(Now), FeatureSelection.Defaults)
             .HandleAsync([failing.Id, fine.Id], RefTestResetType.Hard, regenerateToken: false, unitOfWork, CancellationToken.None);
 
         Assert.Equal(fine, Assert.Single(outcome.Reset).RefTest);
@@ -215,7 +281,7 @@ public sealed class RefTestResetHandlerTests
         var unitOfWork = new FakeUnitOfWork(expired, completed);
         var (events, counter) = Events();
 
-        var outcome = await new ReviveRefTestsHandler(events, new FixedTime(Now))
+        var outcome = await new ReviveRefTestsHandler(events, new FixedTime(Now), FeatureSelection.Defaults)
             .HandleAsync([expired.Id, completed.Id, unknown], unitOfWork, CancellationToken.None);
 
         var revived = Assert.Single(outcome.Revived);
@@ -239,7 +305,7 @@ public sealed class RefTestResetHandlerTests
         var unit = new FakeUnitOfWork(closed, other);
         var (events, counter) = Events();
         var config = new RefTestExpirationConfiguration { ExpirationIfNotStarted = TimeSpan.FromHours(1) };
-        var result = await new ResetRefTestsHandler(events, new FixedTime(Now), config)
+        var result = await new ResetRefTestsHandler(events, new FixedTime(Now), FeatureSelection.Defaults, config)
             .HandleAsync([closed.Id, other.Id], RefTestResetType.Soft, false, unit, TestContext.Current.CancellationToken);
 
         Assert.IsType<RefTestExpiredException>(Assert.Single(result.Failures).Exception);
@@ -261,7 +327,7 @@ public sealed class RefTestResetHandlerTests
         var unit = new FakeUnitOfWork(test);
         var (events, _) = Events();
         var config = new RefTestExpirationConfiguration { ExpirationIfNotStarted = TimeSpan.FromHours(2) };
-        var result = await new ResetRefTestsHandler(events, new FixedTime(Now), config)
+        var result = await new ResetRefTestsHandler(events, new FixedTime(Now), FeatureSelection.Defaults, config)
             .HandleAsync([test.Id], RefTestResetType.Hard, true, unit, TestContext.Current.CancellationToken);
 
         Assert.Empty(result.Failures);
@@ -295,7 +361,7 @@ public sealed class RefTestResetHandlerTests
             "missing-token" => Replacement with { Mode = InvitationMode.AsSoonAsEligible },
             _ => Replacement
         };
-        var result = await new ResetRefTestsHandler(events, new FixedTime(Now))
+        var result = await new ResetRefTestsHandler(events, new FixedTime(Now), FeatureSelection.Defaults)
             .HandleAsync(reason == "bulk" ? [test.Id, Guid.NewGuid()] : [test.Id], RefTestResetType.Soft,
                 false, unit, TestContext.Current.CancellationToken, request,
                 reason == "missing-version" ? null : test.Version + (reason == "stale" ? 1 : 0),
@@ -319,7 +385,7 @@ public sealed class RefTestResetHandlerTests
         var sent = test.InvitationSentAt;
         var unit = new FakeUnitOfWork(test);
         var (events, _) = Events();
-        var result = await new ResetRefTestsHandler(events, new FixedTime(Now))
+        var result = await new ResetRefTestsHandler(events, new FixedTime(Now), FeatureSelection.Defaults)
             .HandleAsync([test.Id], RefTestResetType.Soft, false, unit, TestContext.Current.CancellationToken,
                 Replacement, test.Version, canReschedule: true);
 
@@ -343,7 +409,7 @@ public sealed class RefTestResetHandlerTests
         var token = test.Token;
         var unit = new FakeUnitOfWork(test);
         var (events, counter) = Events();
-        var handler = new ReviveRefTestsHandler(events, new FixedTime(Now));
+        var handler = new ReviveRefTestsHandler(events, new FixedTime(Now), FeatureSelection.Defaults);
         var ct = TestContext.Current.CancellationToken;
         var invalid = await handler.HandleAsync([test.Id], unit, ct);
         Assert.IsType<RefTestExpiredException>(Assert.Single(invalid.Failures).Exception);
@@ -370,7 +436,7 @@ public sealed class RefTestResetHandlerTests
         var test = Expired(invitationSent: false, schedule: ClosedWindow);
         var unit = new FakeUnitOfWork(test);
         var (events, _) = Events();
-        var result = await new ReviveRefTestsHandler(events, new FixedTime(Now))
+        var result = await new ReviveRefTestsHandler(events, new FixedTime(Now), FeatureSelection.Defaults)
             .HandleAsync([test.Id], unit, TestContext.Current.CancellationToken, Replacement, test.Version,
                 canReschedule: true, findPending: (_, _) =>
                     Task.FromResult<(InvitationIntent, DateTime)?>((intent, Now.AddDays(1))));

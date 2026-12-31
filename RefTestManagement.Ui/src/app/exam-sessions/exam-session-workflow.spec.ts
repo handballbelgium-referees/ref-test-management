@@ -13,6 +13,7 @@ import { routes } from '../app.routes';
 import { Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
+import { FeatureCapabilities } from '../services/feature-capabilities';
 
 const ref = Permissions.RefTests;
 const morning = '10000000-0000-0000-0000-000000000001';
@@ -102,6 +103,9 @@ async function open(url: string, respond: Transport, extra: string[] = []) {
   );
   TestBed.configureTestingModule({
     providers: [
+      { provide: FeatureCapabilities, useValue: {
+        has: () => true, status: signal('ready'), reportFormats: signal(['PDF', 'XLSX']), refresh: vi.fn().mockResolvedValue(undefined),
+      } },
       provideRouter(routes),
       provideTranslateService({ fallbackLang: 'en' }),
       provideApollo(() => ({ link, cache }), { useMutationLoading: true }),

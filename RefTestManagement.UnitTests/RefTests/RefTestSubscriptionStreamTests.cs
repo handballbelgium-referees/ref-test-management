@@ -18,7 +18,7 @@ public sealed class RefTestSubscriptionStreamTests
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);
 
     [Fact]
-    public async Task ListOnlyReceivesStatusAndTimeWhenDetailAccessIsRevokedWithinTheThrottle()
+    public async Task ListOnlyReceivesStatusAndTimeWhenDetailAccessIsRevokedBetweenEvents()
     {
         var source = new FakeSource();
         var verifier = new Grants(Permissions.RefTests.ViewList, Permissions.RefTests.ViewDetail);
@@ -31,7 +31,8 @@ public sealed class RefTestSubscriptionStreamTests
 
         var ct = TestContext.Current.CancellationToken;
         await using var events = RefTestSubscriptions.SubscribeToRefTestsUpdated(
-            new ClaimsPrincipal(), new FakeReceiver(source), verifier, TimeProvider.System, ct).GetAsyncEnumerator(ct);
+            new ClaimsPrincipal(), new FakeReceiver(source), verifier, FeatureCreationTests.Access(), TimeProvider.System, ct)
+            .GetAsyncEnumerator(ct);
         Assert.True(await events.MoveNextAsync());
         var detailed = Assert.IsType<RefTestCompleted>(RefTestSubscriptions.RefTestsUpdated(events.Current));
         Assert.Equal(completed.Percentage, detailed.Percentage);
@@ -61,7 +62,8 @@ public sealed class RefTestSubscriptionStreamTests
 
         var ct = TestContext.Current.CancellationToken;
         await using var events = RefTestSubscriptions.SubscribeToRefTestsUpdated(
-            new ClaimsPrincipal(), new FakeReceiver(source), verifier, TimeProvider.System, ct).GetAsyncEnumerator(ct);
+            new ClaimsPrincipal(), new FakeReceiver(source), verifier, FeatureCreationTests.Access(), TimeProvider.System, ct)
+            .GetAsyncEnumerator(ct);
         Assert.True(await events.MoveNextAsync());
         Assert.Equal(session, RefTestSubscriptions.RefTestsUpdated(events.Current));
         verifier.Permissions.Remove(Permissions.RefTests.ViewExamSession);
@@ -90,7 +92,8 @@ public sealed class RefTestSubscriptionStreamTests
 
         var ct = TestContext.Current.CancellationToken;
         await using var events = RefTestSubscriptions.SubscribeToRefTestUpdated(
-            id, new ClaimsPrincipal(), new FakeReceiver(source), verifier, TimeProvider.System, ct).GetAsyncEnumerator(ct);
+            id, new ClaimsPrincipal(), new FakeReceiver(source), verifier, FeatureCreationTests.Access(), TimeProvider.System, ct)
+            .GetAsyncEnumerator(ct);
         Assert.True(await events.MoveNextAsync());
         Assert.Equal(new RefTestPublicationChanged(id), RefTestSubscriptions.RefTestUpdated(events.Current));
         verifier.Permissions.Remove(revoked);
@@ -111,7 +114,7 @@ public sealed class RefTestSubscriptionStreamTests
         var verifier = new SessionVerifier();
         var received = new List<object>();
         await foreach (var message in RefTestSubscriptions.SubscribeToRefTestsUpdated(
-                           new ClaimsPrincipal(), new FakeReceiver(source), verifier, TimeProvider.System,
+                           new ClaimsPrincipal(), new FakeReceiver(source), verifier, FeatureCreationTests.Access(), TimeProvider.System,
                            TestContext.Current.CancellationToken))
             received.Add(message.DeserializeEvent());
 
@@ -122,14 +125,14 @@ public sealed class RefTestSubscriptionStreamTests
     }
 
     [Fact]
-    public async Task LossOfListAccessBlocksSessionChangeEvenDuringTheRecheckThrottle()
+    public async Task LossOfListAccessBlocksSessionChangeImmediately()
     {
         var source = new FakeSource();
         source.Pipe.Writer.TryWrite(RefTestSubscriptionMessage.Create(new ExamSessionRescheduledEvent(Guid.NewGuid())));
         source.Pipe.Writer.Complete();
         var verifier = new ScriptedVerifier(call => call == 0);
         var stream = RefTestSubscriptions.SubscribeToRefTestsUpdated(
-            new ClaimsPrincipal(), new FakeReceiver(source), verifier, TimeProvider.System,
+            new ClaimsPrincipal(), new FakeReceiver(source), verifier, FeatureCreationTests.Access(), TimeProvider.System,
             TestContext.Current.CancellationToken);
         await using var events = stream.GetAsyncEnumerator(TestContext.Current.CancellationToken);
         Assert.False(await events.MoveNextAsync());
@@ -141,7 +144,7 @@ public sealed class RefTestSubscriptionStreamTests
     {
         var verifier = new ScriptedVerifier(_ => false);
 
-        var received = await ConsumeAsync(new FakeSource(), verifier, FastInterval, TimeSpan.Zero);
+        var received = await ConsumeAsync(new FakeSource(), verifier, FastInterval);
 
         Assert.Empty(received);
         Assert.Equal(1, verifier.Calls);
@@ -153,7 +156,7 @@ public sealed class RefTestSubscriptionStreamTests
         // Initial check allowed; every timer re-check after that is denied. No events are sent.
         var verifier = new ScriptedVerifier(call => call == 0);
 
-        var received = await ConsumeAsync(new FakeSource(), verifier, FastInterval, TimeSpan.Zero);
+        var received = await ConsumeAsync(new FakeSource(), verifier, FastInterval);
 
         Assert.Empty(received);
         Assert.True(verifier.Calls >= 2);
@@ -162,7 +165,7 @@ public sealed class RefTestSubscriptionStreamTests
     [Fact]
     public async Task EventsBeforeRevocationAreDeliveredAndNoneAfter()
     {
-        // Per-event throttle zero: each event is checked live. Allowed for the first three checks only.
+        // Allowed for the admission check and first two events only.
         var verifier = new ScriptedVerifier(call => call < 3);
         var source = new FakeSource();
 
@@ -170,7 +173,6 @@ public sealed class RefTestSubscriptionStreamTests
             source,
             verifier,
             LongInterval,
-            TimeSpan.Zero,
             feed: async s =>
             {
                 for (var i = 1; i <= 4; i++)
@@ -181,7 +183,7 @@ public sealed class RefTestSubscriptionStreamTests
     }
 
     [Fact]
-    public async Task EventChecksAreThrottledWhileLastCheckIsRecent()
+    public async Task AdmissionAndEveryEventRequireFreshPermissionEvenDuringABurst()
     {
         var verifier = new ScriptedVerifier(_ => true);
         var source = new FakeSource();
@@ -190,7 +192,6 @@ public sealed class RefTestSubscriptionStreamTests
             source,
             verifier,
             LongInterval,
-            TimeSpan.FromHours(1),
             take: 5,
             feed: async s =>
             {
@@ -199,7 +200,7 @@ public sealed class RefTestSubscriptionStreamTests
             });
 
         Assert.Equal([1, 2, 3, 4, 5], received);
-        Assert.Equal(1, verifier.Calls);
+        Assert.Equal(6, verifier.Calls);
     }
 
     [Fact]
@@ -213,7 +214,6 @@ public sealed class RefTestSubscriptionStreamTests
             source,
             verifier,
             LongInterval,
-            TimeSpan.Zero,
             feed: async s => await s.Pipe.Writer.WriteAsync(Message(1)));
 
         Assert.Empty(received);
@@ -231,7 +231,6 @@ public sealed class RefTestSubscriptionStreamTests
             source,
             verifier,
             LongInterval,
-            TimeSpan.Zero,
             take: 1,
             feed: s =>
             {
@@ -249,7 +248,6 @@ public sealed class RefTestSubscriptionStreamTests
         FakeSource source,
         ScriptedVerifier verifier,
         TimeSpan recheckInterval,
-        TimeSpan eventRecheckThrottle,
         int? take = null,
         Func<FakeSource, Task>? feed = null)
     {
@@ -260,9 +258,9 @@ public sealed class RefTestSubscriptionStreamTests
             new ClaimsPrincipal(new ClaimsIdentity()),
             new FakeReceiver(source),
             verifier,
+            FeatureCreationTests.Access(),
             TimeProvider.System,
             recheckInterval,
-            eventRecheckThrottle,
             guard.Token);
 
         var feeding = feed?.Invoke(source) ?? Task.CompletedTask;
@@ -278,7 +276,7 @@ public sealed class RefTestSubscriptionStreamTests
         return received;
     }
 
-    private sealed class Grants(params string[] permissions) : ILivePermissionVerifier
+    internal sealed class Grants(params string[] permissions) : ILivePermissionVerifier
     {
         internal HashSet<string> Permissions { get; } = [.. permissions];
 
@@ -309,8 +307,10 @@ public sealed class RefTestSubscriptionStreamTests
             Task.FromResult(decide(Interlocked.Increment(ref _calls) - 1));
     }
 
-    private sealed class FakeSource : ISourceStream<RefTestSubscriptionMessage>
+    internal sealed class FakeSource : ISourceStream<RefTestSubscriptionMessage>
     {
+        public int DisposeCount { get; private set; }
+
         public Channel<RefTestSubscriptionMessage> Pipe { get; } =
             Channel.CreateUnbounded<RefTestSubscriptionMessage>();
 
@@ -331,23 +331,29 @@ public sealed class RefTestSubscriptionStreamTests
 
         public ValueTask DisposeAsync()
         {
+            DisposeCount++;
             Pipe.Writer.TryComplete(DisposeFault);
             return ValueTask.CompletedTask;
         }
     }
 
-    private sealed class FakeReceiver(FakeSource source) : ITopicEventReceiver
+    internal sealed class FakeReceiver(FakeSource source) : ITopicEventReceiver
     {
+        public int Subscriptions { get; private set; }
+
         public ValueTask<ISourceStream<TMessage>> SubscribeAsync<TMessage>(
             string topic,
-            CancellationToken cancellationToken) =>
-            ValueTask.FromResult((ISourceStream<TMessage>)(object)source);
+            CancellationToken cancellationToken)
+        {
+            Subscriptions++;
+            return ValueTask.FromResult((ISourceStream<TMessage>)(object)source);
+        }
 
         public ValueTask<ISourceStream<TMessage>> SubscribeAsync<TMessage>(
             string topic,
             int? capacity,
             TopicBufferFullMode? bufferFullMode,
             CancellationToken cancellationToken) =>
-            ValueTask.FromResult((ISourceStream<TMessage>)(object)source);
+            SubscribeAsync<TMessage>(topic, cancellationToken);
     }
 }

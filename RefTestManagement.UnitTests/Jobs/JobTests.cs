@@ -12,6 +12,71 @@ public class JobTests
 {
     private const int MaxAttempts = 3;
 
+    [Fact]
+    public void HoldPreservesDueDateAndDoesNotChargeAnAttempt()
+    {
+        var job = NewJob();
+        var due = job.ExecuteAfter;
+        job.MarkAsProcessing(TimeSpan.FromMinutes(1));
+        job.Hold(due.AddHours(1));
+        Assert.Equal(due, job.ExecuteAfter);
+        Assert.Equal(0, job.Attempts);
+        Assert.Null(job.LockedUntil);
+        Assert.Equal(JobStatus.Pending, job.Status);
+        Assert.Equal(JobDisposition.Held, job.Disposition);
+        job.ResumeDelivery();
+        Assert.Null(job.HeldUntil);
+        Assert.Equal(JobDisposition.None, job.Disposition);
+        Assert.Throws<InvalidOperationException>(() => Job.Create(JobType.RefTestExpiration, "{}").Hold(due));
+    }
+
+    [Theory]
+    [InlineData(JobType.InvitationEmail)]
+    [InlineData(JobType.ReportEmail)]
+    [InlineData(JobType.ApprovalDecisionEmail)]
+    [InlineData(JobType.ApprovalNotificationEmail)]
+    public void RecipientBindingRequiresAClaimAndCannotBeReplaced(JobType type)
+    {
+        var job = Job.Create(type, "{}");
+        Assert.Throws<InvalidOperationException>(() => job.ProtectRecipientKey("opaque-binding"));
+        job.MarkAsProcessing(TimeSpan.FromMinutes(1));
+        Assert.Equal(JobDisposition.AwaitingDispatch, job.Disposition);
+        job.ProtectRecipientKey("opaque-binding");
+        Assert.Throws<InvalidOperationException>(() => job.ProtectRecipientKey("replacement"));
+        job.Cancel("cancelled");
+        Assert.Null(job.ProtectedRecipientKey);
+    }
+
+    [Fact]
+    public void RepeatedHoldsOnlyRefundTheReclaimedAttempt()
+    {
+        var job = NewJob();
+        job.MarkAsProcessing(TimeSpan.FromMinutes(1));
+        job.MarkAsFailed("retry", MaxAttempts);
+        job.MarkAsProcessing(TimeSpan.FromMinutes(1));
+        job.MarkAsProcessing(TimeSpan.FromMinutes(1));
+        Assert.Equal(2, job.Attempts);
+        Assert.True(job.Reclaimed);
+        job.Hold(job.ExecuteAfter.AddMinutes(1));
+        job.Hold(job.ExecuteAfter.AddMinutes(2));
+        Assert.Equal(1, job.Attempts);
+        job.MarkAsProcessing(TimeSpan.FromMinutes(1));
+        Assert.False(job.Reclaimed);
+    }
+
+    [Theory]
+    [InlineData(DispatchState.Uncertain)]
+    [InlineData(DispatchState.Accepted)]
+    public void ReservedSlotsCannotBeReusedAfterPossibleAcceptance(DispatchState terminal)
+    {
+        var now = DateTime.UtcNow;
+        var receipt = MailDispatchReceipt.Create(Guid.NewGuid(), new string('A', 64), now);
+        receipt.Transition(DispatchState.Reserved, now);
+        receipt.Transition(terminal, now);
+        Assert.Throws<InvalidOperationException>(() => receipt.Transition(DispatchState.Ready, now));
+        Assert.Throws<InvalidOperationException>(() => receipt.Transition(DispatchState.Reserved, now));
+    }
+
     private static Job NewJob() =>
         Job.Create(JobType.InvitationEmail, """{"refTestId":"00000000-0000-0000-0000-000000000001"}""");
 

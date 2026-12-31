@@ -6,6 +6,10 @@ See the [application settings guide](APPLICATION-SETTINGS.md) for the complete
 configuration matrix, editable defaults, lock examples and rollout procedure.
 This API example supplies inherited values for the API process. Provision the
 separate Worker independently. Keep editable defaults and locks aligned across hosts.
+The [feature toggle catalog](FEATURE-TOGGLES.md) lists the optional controls. For
+example, `Features__CreateSessions=false` supplies the deployment default on both
+roles. To enforce that default even when an override exists, include
+`Features:CreateSessions` in the indexed `ApplicationSettings__LockedKeys` list.
 
 ## Full Example
 
@@ -467,7 +471,20 @@ An explicit send requests only the scope already released.
 
 | Key               | Description                                | Default |
 | ----------------- | ------------------------------------------ | ------- |
-| `RecipientEmails` | Emails to receive automated system reports | `[]`    |
+| `RecipientEmails` | Approved recipients for staff reports | `[]`    |
+
+Supply the same list on each API and Worker, including a split deployment.
+The API checks recipients when requesting a report. The Worker rechecks them
+before delivery. The host compatibility check covers editable defaults and locks,
+so verify this deployment-only list separately. Keep it out of settings exports,
+diagnostics and rollout evidence. Missing or removed destinations can require
+a fresh request. Newly added destinations cannot join an earlier request.
+
+The [attachment controls](FEATURE-TOGGLES.md#approvals-and-staff-reports) can
+enable PDF, Excel or both. The client confirms the available set with
+`expectedFormats`. A changed set requires review again. Clients that omit the
+field receive the formats allowed at admission. Queued work cannot gain files
+later. A report that loses a required format at dispatch needs a new request.
 
 ### PrivacyConfiguration
 
@@ -786,6 +803,34 @@ dotnet ef migrations list \
 
 # Other providers — add the same env var pair as shown above
 ```
+
+### Feature delivery controls migration
+
+Apply the configured provider's `AddFeatureDeliveryControls` after
+`AddApplicationSettings`. Back up the database and verify restoration first. Stop
+settings edits and report intake, drain current requests and quiesce optional
+senders while upgrading. Coordinate all API and Worker instances before allowing
+new overrides or jobs. Older versions can reject new IDs or ignore pauses.
+
+The existing settings row retains format 1 with an 8,192-character payload limit.
+`LastReportPauseRevision` starts at zero. Each committed transition from enabled
+to paused staff report dispatch records its revision in the same transaction as
+the overrides and audit event. Earlier unsent reports require a fresh selection
+even if dispatch resumed before the next worker poll. Resuming, changing other
+settings or failing an edit cannot undo that boundary.
+
+For a deployment-only pause, keep report intake and handoff stopped until every
+host has matching configuration and invalidation of pending requests is complete.
+Verify that old producers have drained before unlocking. Confirm that existing
+jobs retain their due times, statuses and attempts, with neutral delivery state.
+The migration adds a hold time, disposition and protected recipient key to jobs.
+`MailDispatchReceipts` stores opaque per-job slots with a unique job and slot pair.
+Deleting the job removes its receipts. Preserve the shared protection key ring.
+Use the [cutover and recovery procedure](DEPLOYMENT.md#feature-toggle-cutover)
+to verify ordinary overrides, queues and report invalidation on all hosts.
+Reconcile partial and uncertain sends on compatible code before rollback.
+Preserve the additive schema. Test downgrades only on disposable copies with no
+active deliveries, no new IDs and a payload within the old 4,000-character limit.
 
 ### Scoring policy migration
 

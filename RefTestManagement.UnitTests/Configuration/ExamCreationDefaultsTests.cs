@@ -151,6 +151,36 @@ public sealed class ExamCreationDefaultsTests
         await host.Fixture.AssertSingleSubmissionAsync(1);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SwitchChangedSinceReviewBlocksSubmissionWithoutDisclosingAvailabilityInDefaults(bool session)
+    {
+        await using var host = await StartAsync();
+        var input = Draft(session);
+        input["expectedCreationMarker"] = (await Review(host, session)).GetProperty("marker").GetString();
+        var id = session ? SettingId.FeatureCreateSessions : SettingId.FeatureCreateStandalone;
+        host.Values = host.Values with { Features = host.Values.Features.With(id, false) };
+        var unchanged = await Review(host, session);
+        Assert.Equal(input["expectedCreationMarker"]!.GetValue<string>(), unchanged.GetProperty("marker").GetString());
+        using var denied = await Submit(host, input, session);
+        input.Remove("expectedCreationMarker");
+        using var legacy = await Submit(host, input, session);
+        foreach (var response in new[] { denied, legacy })
+        {
+            var error = Assert.Single(GraphQlErrors(response));
+            Assert.Equal(FeatureAccess.Disabled, error.GetProperty("extensions").GetProperty("code").GetString());
+        }
+        Assert.Equal(0, host.Draws);
+        await using var db = host.Fixture.CreateDbContext();
+        Assert.False(await db.RefTests.AnyAsync(Cancellation));
+        Assert.False(await db.ExamSessions.AnyAsync(Cancellation));
+        Assert.False(await db.Jobs.AnyAsync(Cancellation));
+        Assert.False(await db.RefTestTitles.AnyAsync(Cancellation));
+        Assert.False(await db.AuditEvents.AnyAsync(Cancellation));
+        await Review(host, !session);
+    }
+
     private static JsonElement Receipt(JsonDocument result) =>
         result.RootElement.GetProperty("data").GetProperty("createExamSession").GetProperty("examSessionReceipt");
 

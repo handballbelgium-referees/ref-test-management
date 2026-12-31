@@ -1,11 +1,11 @@
 @let value = draft();
 @let review = preview();
-@if (!readOnly()) {
+@if (!readOnly() && fields().length) {
   <fieldset [disabled]="disabled()" class="@container min-w-0 text-sm text-neutral-700">
     <legend class="sr-only">{{ 'examSchedule.heading' | translate }}</legend>
     <p class="mb-4 text-sm text-neutral-600">{{ 'examSchedule.brussels' | translate }}</p>
     <div class="grid gap-5 @min-[51rem]:grid-cols-3">
-      @for (field of fields; track field) {
+      @for (field of fields(); track field) {
         @let label = 'examSchedule.' + (field === 'invitationAt' ? 'automatic' : field) | translate;
         @let error = errors().get(field);
         <div class="min-w-0 space-y-3">
@@ -30,7 +30,7 @@
               }
               @case ('invitationAt') {
                 <select #mode name="invitationMode" (change)="setMode(mode.value)" class="mt-2 block w-full min-w-0 rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm font-normal text-neutral-900 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500">
-                  @for (choice of modes; track choice) {
+                  @for (choice of modes(); track choice) {
                     <option [value]="choice" [selected]="choice === value.mode">
                       {{ 'examSchedule.' + choice | translate }}
                     </option>

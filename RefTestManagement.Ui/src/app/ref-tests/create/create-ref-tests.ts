@@ -17,7 +17,7 @@ import { applyEach, disabled, email, form, FormField, min, required } from '@ang
 import { ActivatedRoute, Router } from '@angular/router';
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { catchError, first, map, of, tap } from 'rxjs';
+import { catchError, first, map, of, Subject, takeUntil, tap } from 'rxjs';
 import {
   CreateExamSessionInput,
   CreateRefTestsGQL,
@@ -29,6 +29,7 @@ import {
   RefTestScheduleInput,
 } from '../../../../graphql/generated';
 import { ExamSessionAccess, Permissions } from '../../auth/models/permissions';
+import { Auth } from '../../auth/services/auth';
 import { PermissionsService } from '../../auth/services/permissions';
 import { ExamSessionData } from '../../exam-sessions/exam-session-data';
 import {
@@ -39,6 +40,7 @@ import {
   validSessionText,
 } from '../../exam-sessions/exam-session-review';
 import { Banner } from '../../services/banner';
+import { FeatureCapabilities } from '../../services/feature-capabilities';
 import { ExamSchedule } from '../../shared/components/exam-schedule/exam-schedule';
 import { RefTestCacheUpdater } from '../services/ref-test-cache-updater';
 import { resolveSchedule, scheduleDraft, ScheduleDraft, seedValidity } from '../../shared/components/exam-schedule/schedule-time';
@@ -140,7 +142,7 @@ export class CreateRefTests {
   private readonly _createRefTestsGQL = inject(CreateRefTestsGQL);
   private readonly _getQuestionsByNumberGQL = inject(GetQuestionsByNumberGQL);
   private readonly _getDefaults = inject(GetExamCreationDefaultsGQL);
-  private defaults: CreationDefaults | null = null;
+  private readonly defaults = signal<CreationDefaults | null>(null);
   private retainedScoring: ScoringDraft['override'] = null;
   private retainedPublication: PublicationDraft['override'] = null;
   private readonly defaultsAlert = viewChild<ElementRef<HTMLElement>>('defaultsAlert');
@@ -151,8 +153,16 @@ export class CreateRefTests {
   private readonly _bannerService = inject(Banner);
   protected readonly sessionMode = inject(ActivatedRoute).snapshot.data['examSession'] === true;
   private readonly _sessions = this.sessionMode ? inject(ExamSessionData) : null;
+  private readonly _standaloneAuth = this.sessionMode ? null : inject(Auth);
+  private readonly standaloneSubject = computed(() =>
+    this._standaloneAuth?.authenticationState().status === 'authenticated'
+      ? this._standaloneAuth.user()?.sub : undefined,
+  );
   private readonly _standaloneCache = this.sessionMode ? null : inject(RefTestCacheUpdater);
   private readonly _permissions = inject(PermissionsService);
+  protected readonly features = inject(FeatureCapabilities);
+  private readonly cancelLookup = new Subject<void>();
+  protected readonly pendingTitle = signal('');
   private _draftRevision = 0;
   protected readonly offline = computed(() => this._sessions?.online() === false);
   protected readonly sessionName = signal('');
@@ -186,18 +196,60 @@ export class CreateRefTests {
   protected readonly canCreate = computed(() =>
     !this._denied() && (this._sessions
       ? !!this._sessions.accessKey() && ExamSessionAccess.create.every(p => this._permissions.hasPermission(p))
-      : this._permissions.hasPermission(Permissions.RefTests.Create)),
+      : !!this.standaloneSubject() && this._permissions.hasPermission(Permissions.RefTests.Create)),
   );
   protected readonly requiresApproval = computed(() =>
     !this._permissions.hasPermission(Permissions.RefTests.Approve),
   );
+  // Keep the permission/identity boundary separate. Losing access clears private drafts,
+  // while disabling a feature only blocks new work until the organizer resolves the choice.
+  protected readonly featureReady = computed(() =>
+    this.features.has(this.sessionMode ? 'CreateSessions' : 'CreateStandalone') &&
+    (!this.requiresApproval() || this.features.has('SubmitForApproval')),
+  );
+  protected readonly canAddUsers = computed(() =>
+    this.featureReady() && (this.sessionMode || this.features.has('CreateBatch')),
+  );
+  protected readonly canPasteUsers = computed(() => this.canAddUsers() && this.features.has('PasteParticipants'));
   protected readonly canSearchTitles = computed(() =>
-    !this.sessionMode || this._permissions.hasPermission(Permissions.RefTests.ViewTitles),
+    this.featureReady() && this.features.has('SuggestTitles') &&
+    this._permissions.hasPermission(Permissions.RefTests.ViewTitles),
   );
   protected readonly canChooseQuestions = computed(() =>
-    !this.sessionMode ||
-    (this._permissions.hasPermission(Permissions.Questions.Search) &&
-      this._permissions.hasPermission(Permissions.Questions.View)),
+    this.featureReady() && this.features.has('ChooseQuestions'),
+  );
+  protected readonly canSearchQuestions = computed(() =>
+    this.canChooseQuestions() && this.features.has('SearchQuestions') &&
+    this._permissions.hasPermission(Permissions.Questions.Search),
+  );
+  protected readonly canPasteQuestions = computed(() =>
+    this.canChooseQuestions() && this.features.has('LookupQuestions') && this.features.has('PasteQuestions') &&
+    this._permissions.hasPermission(Permissions.Questions.View),
+  );
+  protected readonly customScoring = computed(() =>
+    this.canOverride() && this.features.has('CustomScoring'),
+  );
+  protected readonly customPublication = computed(() =>
+    this.canConfigurePublication() && this.features.has('CustomPublication'),
+  );
+  protected readonly incompatibleSchedule = computed(() => {
+    const draft = this.schedule();
+    if (draft.mode !== 'DISABLED' && !this.features.has('NewAutoInvitations')) return true;
+    if (this.features.has('CustomWindows')) return false;
+    return !draft.immediate || draft.fixed ||
+      draft.mode !== 'DISABLED' && draft.mode !== 'AS_SOON_AS_ELIGIBLE' ||
+      draft.days * 86400 + draft.hours * 3600 + draft.minutes * 60 + draft.seconds !== this.defaults()?.validitySeconds;
+  });
+  protected readonly incompatible = computed(() => {
+    const model = this.refTestModel();
+    return (!!model.specificQuestionNumbers && !this.canChooseQuestions()) ||
+      (model.randomQuestionsForEachUser && !this.features.has('IndividualDraw')) ||
+      (model.sendResults && !this.features.has('NewAutoResults')) ||
+      (!!this.scoringDraft()?.override && !this.features.has('CustomScoring')) ||
+      (!!this.publicationDraft()?.override && !this.features.has('CustomPublication')) || this.incompatibleSchedule();
+  });
+  protected readonly blocked = computed(() =>
+    !this.featureReady() || this.incompatible() || (this.userCount() > 1 && !this.canAddUsers()),
   );
   private readonly _reviewButton = viewChild<ElementRef<HTMLButtonElement>>('reviewButton');
   private readonly _standaloneHeading = viewChild<ElementRef<HTMLElement>>('standaloneHeading');
@@ -274,10 +326,17 @@ export class CreateRefTests {
   protected readonly userCount = computed(() => this.refTestModel().users.length);
 
   constructor() {
+    effect(() => {
+      if (!this.canPasteQuestions()) {
+        this.cancelLookup.next();
+        this.loadingQuestions.set(false);
+        this.questionImportError.set(false);
+      }
+    });
     // Permission polls return new arrays even if the grants have not changed.
     let previous: string | undefined;
     effect(() => {
-      const current = this._sessions?.creationAccessKey();
+      const current = this._sessions ? this._sessions.creationAccessKey() : this.standaloneSubject();
       const changed = previous !== undefined && current !== previous;
       previous = current;
       const allowed = this.canCreate();
@@ -336,8 +395,9 @@ export class CreateRefTests {
       this.retainedScoring = null;
       this.retainedPublication = null;
       this.schedule.update(draft => seedValidity(draft, defaults.validitySeconds));
-      this.differences.set(this.defaults ? changedDefaults(this.defaults, defaults) : []);
-      this.defaults = defaults;
+      const previous = this.defaults();
+      this.differences.set(previous ? changedDefaults(previous, defaults) : []);
+      this.defaults.set(defaults);
       this.scoringDraft.set(scoring);
       this.publicationDraft.set(publication);
     });
@@ -353,7 +413,7 @@ export class CreateRefTests {
   }
 
   protected changePublication(draft: PublicationDraft): void {
-    if (this.loading() || !this.canConfigurePublication() || this.submissionError() ||
+    if (this.loading() || !this.customPublication() || this.submissionError() ||
       draft.inSession !== this.sessionMode || draft.defaults !== this.publicationDraft()?.defaults ||
       !allowedPublication(draft, draft.override ?? draft.defaults)) return;
     this.review.set(null);
@@ -382,7 +442,7 @@ export class CreateRefTests {
   }
 
   protected changeScoring(draft: ScoringDraft): void {
-    if (this.loading() || !this.canOverride() || this.submissionError()) return;
+    if (this.loading() || !this.customScoring() || this.submissionError()) return;
     this.review.set(null);
     this.standaloneReview.set(null);
     this.scoringDraft.set(draft);
@@ -412,12 +472,13 @@ export class CreateRefTests {
 
   private clearDraft(): void {
     this._draftRevision++;
+    this.loading.set(false);
     this.review.set(null);
     this.standaloneReview.set(null);
     this.scoringDraft.set(null);
     this.scoringError.set('');
     this.loadingDefaults.set(false);
-    this.defaults = null;
+    this.defaults.set(null);
     this.retainedScoring = null;
     this.retainedPublication = null;
     this.defaultsNotice.set('');
@@ -428,6 +489,7 @@ export class CreateRefTests {
     this.submissionError.set('');
     this.sessionName.set('');
     this.titlePending.set(false);
+    this.pendingTitle.set('');
     this.showImport.set(false);
     this.onQuestionCancel();
     this.selectedQuestions.set([]);
@@ -436,6 +498,7 @@ export class CreateRefTests {
   }
 
   protected addUser(): void {
+    if (!this.canAddUsers()) return;
     const current = this.refTestModel();
     this.refTestModel.set({
       ...current,
@@ -459,16 +522,19 @@ export class CreateRefTests {
   }
 
   protected toggleImport(): void {
+    if (!this.canPasteUsers()) return;
     this.showImport.update((v) => !v);
   }
 
   protected toggleQuestionImport(): void {
+    if (!this.canPasteQuestions()) return;
     this.showQuestionImport.update((v) => !v);
   }
 
   protected onTitleInput(event: Event): void {
-    if (!this.sessionMode || !(event.target instanceof HTMLInputElement)) return;
+    if (!(event.target instanceof HTMLInputElement)) return;
     const text = event.target.value;
+    this.pendingTitle.set(text);
     if (text === this.refTestModel().title?.name) return;
 
     // The autocomplete only emits after a selection or an exact lookup on blur.
@@ -478,7 +544,9 @@ export class CreateRefTests {
   }
 
   protected onTitleSelect(title: { id?: string; name: string }): void {
+    if (title.id && !this.canSearchTitles()) return;
     this.titlePending.set(false);
+    this.pendingTitle.set('');
     const current = this.refTestModel();
     this.refTestModel.set({
       ...current,
@@ -487,6 +555,7 @@ export class CreateRefTests {
   }
 
   protected onQuestionSelect(question: { number: string; phrase: Record<string, string> }): void {
+    if (!this.canSearchQuestions()) return;
     const current = this.selectedQuestions();
     if (!current.some((q) => q.number === question.number)) {
       this.selectedQuestions.set([...current, question]);
@@ -531,7 +600,7 @@ export class CreateRefTests {
   }
 
   protected onQuestionImport(text: string): void {
-    if (this.loadingQuestions() || !this.canCreate() || !this.canChooseQuestions()) {
+    if (this.loadingQuestions() || !this.canCreate() || !this.canPasteQuestions()) {
       return;
     }
 
@@ -559,8 +628,9 @@ export class CreateRefTests {
 
     // Validate and add questions
     this._getQuestionsByNumberGQL
-      .fetch({ variables: { numbers: questionNumbers } })
+      .fetch({ variables: { numbers: questionNumbers }, fetchPolicy: 'no-cache' })
       .pipe(
+        takeUntil(this.cancelLookup),
         map((result) => {
           if (result.error) {
             throw result.error;
@@ -577,12 +647,14 @@ export class CreateRefTests {
         }),
         tap((validQuestions) => {
           if (validQuestions.length > 0 && revision === this._draftRevision &&
-            this.canChooseQuestions() && this.canCreate()) {
+            this.canPasteQuestions() && this.canCreate()) {
             this.selectedQuestions.update((current) => [...current, ...validQuestions]);
             this.updateQuestionNumbersField();
+            this.updateRandomQuestionsForEachUserField();
           }
         }),
         tap(() => {
+          if (revision !== this._draftRevision || !this.canPasteQuestions()) return;
           this.loadingQuestions.set(false);
           this.showQuestionImport.set(false);
           this.questionImportError.set(false);
@@ -590,6 +662,7 @@ export class CreateRefTests {
           this.resetQuestionCount();
         }),
         catchError(() => {
+          if (revision !== this._draftRevision || !this.canPasteQuestions()) return of([]);
           this.loadingQuestions.set(false);
           this.questionImportError.set(true);
           return of([]);
@@ -600,6 +673,7 @@ export class CreateRefTests {
   }
 
   protected onUserImport(text: string): void {
+    if (!this.canCreate() || !this.canPasteUsers()) return;
     const lines = text
       .split('\n')
       .map((line) => line.trim())
@@ -651,6 +725,8 @@ export class CreateRefTests {
   }
 
   protected onQuestionCancel(): void {
+    this.cancelLookup.next();
+    this.loadingQuestions.set(false);
     this.showQuestionImport.set(false);
     this.questionImportError.set(false);
     this._questionImportText = '';
@@ -662,11 +738,38 @@ export class CreateRefTests {
     }
   }
 
+  /** Clear only the incompatible choices, never participant rows or other deliberate edits. */
+  protected restoreAvailableDefaults(): void {
+    if (!this.featureReady() || this.loading() || this.submissionError() === 'examReview.uncertain') return;
+    this.editSession();
+    if (!this.canChooseQuestions() && this.refTestModel().specificQuestionNumbers) {
+      this.selectedQuestions.set([]);
+      this.updateQuestionNumbersField();
+      this.resetQuestionCount();
+    }
+    this.refTestModel.update(model => ({
+      ...model,
+      randomQuestionsForEachUser: model.randomQuestionsForEachUser && this.features.has('IndividualDraw'),
+      sendResults: model.sendResults && this.features.has('NewAutoResults'),
+    }));
+    if (!this.customScoring()) this.scoringDraft.update(draft => draft && { ...draft, override: null });
+    if (!this.customPublication()) this.publicationDraft.update(draft => draft && { ...draft, override: null });
+    if (this.incompatibleSchedule()) {
+      const current = this.schedule();
+      const draft = this.features.has('CustomWindows') ? current : scheduleDraft(undefined, this.defaults()?.validitySeconds ?? 0);
+      this.schedule.set({
+        ...draft,
+        mode: current.mode === 'AS_SOON_AS_ELIGIBLE' && this.features.has('NewAutoInvitations') ? current.mode : 'DISABLED',
+      });
+    }
+  }
+
   protected onSubmit(): void {
     const scoring = this.scoringDraft();
     const publication = this.publicationDraft();
-    if (this.loading() || this.loadingQuestions() || !this.canCreate() || this.review() || this.standaloneReview() ||
-      this.submissionError() === 'scoring.uncertain' || !scoring || !this.validRules() || !publication || !this.defaults) {
+    const defaults = this.defaults();
+    if (this.loading() || this.loadingQuestions() || !this.canCreate() || this.blocked() || this.review() || this.standaloneReview() ||
+      this.submissionError() === 'scoring.uncertain' || !scoring || !this.validRules() || !publication || !defaults) {
       return;
     }
     if (publication.override && !this.canConfigurePublication()) {
@@ -731,7 +834,7 @@ export class CreateRefTests {
         sendAutomatedInvitations: schedule.mode !== 'DISABLED',
         sendAutomatedResults: formData.sendResults,
         schedule,
-        expectedCreationMarker: this.defaults.marker,
+        expectedCreationMarker: defaults.marker,
         ...scoringInput(scoring),
         ...publicationInput(publication),
       },
@@ -741,7 +844,7 @@ export class CreateRefTests {
 
   protected confirmStandalone(): void {
     const review = this.standaloneReview();
-    if (!review || this.loading() || !this.canCreate()) return;
+    if (!review || this.loading() || !this.canCreate() || this.blocked()) return;
     if (review.input.publicationOverride && !this.canConfigurePublication()) {
       this.rejectPublication('REFTEST_PUBLICATION_FORBIDDEN');
       return;
@@ -813,6 +916,10 @@ export class CreateRefTests {
             this._permissions.refresh();
             return;
           }
+          if (codes.includes('FEATURE_DISABLED')) {
+            this.editAfterRefusal();
+            return;
+          }
           if (codes.includes('CREATION_DEFAULTS_STALE') || codes.includes('SETTINGS_UNAVAILABLE')) {
             this.rejectDefaults(codes.includes('SETTINGS_UNAVAILABLE'));
             return;
@@ -835,6 +942,7 @@ export class CreateRefTests {
           }
         },
         onComplete: () => {
+          if (revision !== this._draftRevision) return;
           this.loading.set(false);
           // A standalone batch has no request ID. Never offer to repeat an unconfirmed write.
           if (this.standaloneReview() === review && this.canCreate() && !this._destroyRef.destroyed) {
@@ -850,6 +958,13 @@ export class CreateRefTests {
 
   protected checkTests(): void {
     this._router.navigate(['/ref-tests'], { state: { fromCreate: true } });
+  }
+
+  private editAfterRefusal(): void {
+    this.review.set(null);
+    this.standaloneReview.set(null);
+    this.submissionError.set('');
+    this._bannerService.error(this._translate.instant('featureCreation.incompatible'));
   }
 
   private reviewSession(schedule: RefTestScheduleInput, scoring: ScoringDraft, publication: PublicationDraft): void {
@@ -879,7 +994,7 @@ export class CreateRefTests {
       sendAutomatedInvitations: schedule.mode !== 'DISABLED',
       sendAutomatedResults: model.sendResults,
       schedule,
-      expectedCreationMarker: this.defaults!.marker,
+      expectedCreationMarker: this.defaults()!.marker,
       ...scoringInput(scoring),
       ...publicationInput(publication),
       rows: model.users.map((user) => ({
@@ -921,6 +1036,7 @@ export class CreateRefTests {
       return;
     }
     const replay = this.submissionError() === 'examReview.uncertain';
+    if (!replay && this.blocked()) return;
     if (review.input.publicationOverride && !this.canConfigurePublication()) {
       if (!replay) this.rejectPublication('REFTEST_PUBLICATION_FORBIDDEN');
       return;
@@ -938,7 +1054,7 @@ export class CreateRefTests {
     this.loading.set(true);
     try {
       // Reuse the exact reviewed snapshot on an uncertain outcome. A new review issues fresh keys.
-      const receipt = await this._sessions.create(review.input);
+      const receipt = replay ? await this._sessions.create(review.input, true) : await this._sessions.create(review.input);
       if (this._destroyRef.destroyed || this.review() !== review || !this.canCreate()) return;
       const opened = await this._router.navigate(['/exam-sessions', receipt.sessionId]);
       if (!opened && this.review() === review) this.submissionError.set('examReview.uncertain');
@@ -948,6 +1064,8 @@ export class CreateRefTests {
       if (code === 'EXAM_SESSION_DENIED') {
         this._denied.set(true);
         this.clearDraft();
+      } else if (code === 'FEATURE_DISABLED') {
+        this.editAfterRefusal();
       } else if (code === 'CREATION_DEFAULTS_STALE' || code === 'SETTINGS_UNAVAILABLE') {
         this.rejectDefaults(code === 'SETTINGS_UNAVAILABLE');
       } else if (publicationRejections.includes(code)) {

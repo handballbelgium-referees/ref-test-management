@@ -1,7 +1,9 @@
+using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Resolvers;
@@ -108,10 +110,12 @@ public class RefTestType : ObjectType<RefTestDto>
             .Authorize(viewDetails);
         descriptor.Field(x => x.WrongQuestionIds)
             .Description("List of question IDs that were answered incorrectly")
-            .Authorize(viewDetails);
+            .Authorize(viewDetails)
+            .Use(RedactReviewIds);
         descriptor.Field(x => x.WrongAnswerIds)
             .Description("List of answer IDs that were answered incorrectly")
-            .Authorize(viewDetails);
+            .Authorize(viewDetails)
+            .Use(RedactReviewIds);
         descriptor.Field(x => x.ResultsSent)
             .Description("Indication of results were sent")
             .Authorize(viewDetails);
@@ -127,17 +131,25 @@ public class RefTestType : ObjectType<RefTestDto>
             .Authorize(viewDetails);
         descriptor.Field(x => x.SelectedAnswerIds)
             .Description("List of selected answer IDs")
-            .Authorize(viewDetails);
+            .Authorize(viewDetails)
+            .Use(RedactReviewIds);
         descriptor.Field("questions")
             .Description("Questions for this RefTest")
             .Authorize(Permissions.RefTests.ViewDetailQuestions)
             .Argument("includeNumber", x => x.Type<BooleanType>().DefaultValue(false))
             .Argument("includeIsCorrect", x => x.Type<BooleanType>().DefaultValue(false))
             .Argument("randomAnswerOrder", x => x.Type<BooleanType>().DefaultValue(true))
-            .Resolve((ctx, ct) =>
-                GetQuestions(ctx.Parent<RefTestDto>().QuestionIds, ctx.DataLoader<QuestionByKeyDataLoader>(),
+            .Resolve(async (ctx, ct) =>
+            {
+                var ids = ctx.Parent<RefTestDto>().QuestionIds;
+                // Empty selections do not reach the protected batch loader.
+                if (ids.Count == 0)
+                    await MutationErrorHandling.RequireFeaturesAsync(ctx.Services.GetService<FeatureAccess>(), 1,
+                        ct, SettingId.FeatureStaffQuestionReview);
+                return await GetQuestions(ids, ctx.DataLoader<QuestionByKeyDataLoader>(),
                     ctx.ArgumentValue<bool>("includeNumber"), ctx.ArgumentValue<bool>("includeIsCorrect"),
-                    ctx.ArgumentValue<bool>("randomAnswerOrder"), ct));
+                    ctx.ArgumentValue<bool>("randomAnswerOrder"), ct);
+            });
         descriptor.Field(x => x.Language)
             .Description("Language where the RefTest was taken")
             .Authorize(viewDetails);
@@ -172,6 +184,17 @@ public class RefTestType : ObjectType<RefTestDto>
             .Description("Date/time when the RefTest was anonymized (privacy erasure/consent withdrawal)")
             .Authorize(viewDetails);
     }
+
+    // Keep the existing non-null result list contract and avoid modifying a shared parent DTO.
+    // This also covers node queries and mutation return values independently of their source.
+    private static FieldDelegate RedactReviewIds(FieldDelegate next) => async context =>
+    {
+        await next(context);
+        if (context.Result is null) return;
+        var review = await context.DataLoader<StaffFeatureByIdDataLoader>()
+            .LoadAsync(SettingId.FeatureStaffQuestionReview, context.RequestAborted);
+        if (review is not { ErrorCode: null }) context.Result = Array.Empty<string>();
+    };
 
     private static async Task<StaffRefTestPublicationDto?> ReadPublicationAsync(IResolverContext context, CancellationToken ct)
     {

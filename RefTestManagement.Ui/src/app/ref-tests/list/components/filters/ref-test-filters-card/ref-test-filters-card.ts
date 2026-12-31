@@ -48,6 +48,7 @@ export class RefTestFiltersCard {
 
   readonly filter = input.required<IRefTestFilter>();
   readonly canViewResults = input(false);
+  readonly canSuggestTitles = input.required<boolean>();
   protected readonly publicSorts = [
     { field: 'email', key: 'ref_tests.list.sorting.email' },
     { field: 'status', key: 'ref_tests.list.sorting.status' },

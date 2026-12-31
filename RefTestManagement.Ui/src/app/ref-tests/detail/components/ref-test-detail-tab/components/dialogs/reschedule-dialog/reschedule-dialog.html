@@ -90,6 +90,7 @@
         } @else {
           <app-exam-schedule
             [(draft)]="draft"
+            [automaticInvitations]="mayAutomate()"
             [currentOpening]="schedule().opensAtUtc"
             [durationMinutes]="durationMinutes()"
             [disabled]="busy()"
@@ -119,7 +120,7 @@
           #primary
           type="button"
           class="flex items-center gap-2 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-          [disabled]="busy() || (!!review()?.change?.reopeningRequired && !acknowledged())"
+          [disabled]="!allowed() || busy() || (!!review()?.change?.reopeningRequired && !acknowledged())"
           [attr.aria-describedby]="review()?.change?.deliveredCount ? 'delivered-warning' : null"
           (click)="submit()"
         >

@@ -11,6 +11,82 @@ public sealed class SettingsResolverTests
             ImmutableDictionary<SettingId, SettingValue>.Empty);
 
     [Fact]
+    public void MixedFeatureEditsAreOrderIndependentAndRespectLocksAndResets()
+    {
+        const SettingId id = SettingId.FeatureCreateSessions;
+        var current = Inherited();
+        SettingsChange[] changes =
+        [
+            new(id, new(Flag: false)),
+            new(SettingId.FeatureCustomScoring, new(Flag: false)),
+            new(SettingId.ScheduledDelayMinutes, new(Number: 8))
+        ];
+        var saved = SettingsResolver.Apply(current, changes);
+        var reversed = SettingsResolver.Apply(current, changes.Reverse());
+        Assert.Equal(saved.Values, reversed.Values);
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(saved.Values),
+            System.Text.Json.JsonSerializer.Serialize(reversed.Values));
+        Assert.Equal(8, saved.Values.DelayMinutes);
+        Assert.False(saved.Values.Get(id).Flag);
+        Assert.True(saved.Values.Features[SettingId.FeatureAddSessionEntries]);
+        Assert.Equal(SettingSource.Saved, saved.Source(id));
+        var differences = SettingsCommit.Differences(current, saved);
+        Assert.Equal(3, differences.Count);
+        Assert.Contains(differences, entry => entry.Key == "Features:CreateSessions" &&
+            entry.Action == "Set" && entry.Previous == "True" && entry.Current == "False");
+        Assert.Equal(differences, SettingsCommit.Differences(current, reversed));
+
+        var deployment = current.Baseline with { Locks = [id] };
+        var locked = SettingsResolver.Resolve(deployment, 1, saved.Overrides);
+        Assert.True(locked.Values.Features[id]);
+        Assert.False(locked.Overrides[id].Flag);
+        Assert.Equal(SettingSource.Locked, locked.Source(id));
+        Assert.Throws<SettingsValidationException>(() => SettingsResolver.Apply(locked, [new(id, null)]));
+        var unlocked = SettingsResolver.Resolve(current.Baseline, 1, locked.Overrides);
+        Assert.False(unlocked.Values.Features[id]);
+        var reset = SettingsResolver.Apply(unlocked, [new(id, null)]);
+        Assert.True(reset.Values.Features[id]);
+        Assert.Equal(SettingSource.Code, reset.Source(id));
+        Assert.Equal("Reset", Assert.Single(SettingsCommit.Differences(unlocked, reset)).Action);
+    }
+
+    [Fact]
+    public void ReportPolicyValidatesTheFinalStateAfterResetsAndLocks()
+    {
+        const SettingId pdf = SettingId.FeatureReportPdf;
+        const SettingId excel = SettingId.FeatureReportExcel;
+        const SettingId requests = SettingId.FeatureRequestReports;
+        var current = Inherited();
+        SettingsChange[] formatsOff = [new(pdf, new(Flag: false)), new(excel, new(Flag: false))];
+        Assert.Throws<SettingsValidationException>(() => SettingsResolver.Apply(current, formatsOff));
+        var paused = SettingsResolver.Apply(current, [.. formatsOff, new(requests, new(Flag: false))]);
+        Assert.False(paused.Values.Features[requests]);
+        Assert.Throws<SettingsValidationException>(() => SettingsResolver.Apply(paused, [new(requests, null)]));
+        var enabled = SettingsResolver.Apply(paused, [new(requests, null), new(pdf, null)]);
+        Assert.True(enabled.Values.Features[requests]);
+        Assert.True(enabled.Values.Features[pdf]);
+        Assert.False(enabled.Values.Features[excel]);
+
+        var deployment = current.Baseline with { Locks = [pdf] };
+        var locked = SettingsResolver.Resolve(deployment, 1, paused.Overrides.Remove(requests));
+        Assert.True(locked.Values.Features[pdf]);
+        Assert.Throws<SettingsValidationException>(() =>
+            SettingsResolver.Resolve(current.Baseline, 1, locked.Overrides));
+    }
+
+    [Fact]
+    public void EverySwitchCanBeDisabledAndRestoredInOneRevision()
+    {
+        var current = Inherited();
+        var off = SettingsResolver.Apply(current,
+            FeatureCatalog.All.Select(f => new SettingsChange(f.Id, new(Flag: false))));
+        Assert.All(FeatureCatalog.All, f => Assert.False(off.Values.Features[f.Id]));
+        var restored = SettingsResolver.Apply(off, FeatureCatalog.All.Select(f => new SettingsChange(f.Id, null)));
+        Assert.Equal(current.Values, restored.Values);
+        Assert.Empty(restored.Overrides);
+    }
+
+    [Fact]
     public void PhraseLanguageIsCheckedAfterApplyingTheDeploymentLock()
     {
         const SettingId id = SettingId.EnabledLanguages;
@@ -201,6 +277,8 @@ public sealed class SettingsResolverTests
         Reject(new(SettingId.BatchSize, new(Flag: true)));
         Reject(new(SettingId.BatchSize, new(Number: 5, Flag: false)));
         Reject(new(SettingId.SessionScore, new(Mode: (PublicationMode)999)));
+        Reject(new(SettingId.FeatureCreateSessions, new(Number: 1)));
+        Reject(new(SettingId.FeatureCreateSessions, new(Number: 1, Flag: true)));
         Assert.Empty(current.Overrides);
     }
 }

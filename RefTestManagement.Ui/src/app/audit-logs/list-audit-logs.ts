@@ -14,11 +14,13 @@ import { AuditLogEntry } from './types';
   selector: 'app-audit-logs',
   imports: [TranslatePipe, Banner, AuditLogFilter, AuditLogSortPanel, AuditLogTable],
   templateUrl: './list-audit-logs.html',
+  providers: [AuditLogData],
   host: { class: 'block' },
 })
 export class ListAuditLogs {
   private readonly _data = inject(AuditLogData);
   private readonly _permissions = inject(PermissionsService);
+  protected readonly available = this._data.available;
 
   protected readonly loading = this._data.loading;
   protected readonly queryError = this._data.queryError;

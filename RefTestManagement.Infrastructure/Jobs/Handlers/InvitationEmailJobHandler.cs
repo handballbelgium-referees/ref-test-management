@@ -1,8 +1,8 @@
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
-using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -18,7 +18,9 @@ public sealed class InvitationEmailJobHandler(
     IRefTestInvitationTokenProtection tokenProtection,
     ILogger<InvitationEmailJobHandler> logger,
     RefTestExpirationConfiguration? configuration = null,
-    TimeProvider? timeProvider = null) : IJobHandler
+    TimeProvider? timeProvider = null,
+    FeatureAccess? features = null,
+    MailDispatchReceiptStore? receipts = null) : IJobHandler
 {
     private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
     private readonly TimeSpan _validity = (configuration ?? new RefTestExpirationConfiguration()).ExpirationIfNotStarted;
@@ -31,45 +33,43 @@ public sealed class InvitationEmailJobHandler(
 
         var payload = JobPayload.Deserialize<InvitationEmailPayload>(job, logger);
         var attempt = await LoadDeliverableAsync(job, payload, cancellationToken);
-        if (attempt is null)
+        if (attempt is null || !await FeatureDispatchPolicy.AllowAsync(
+            job, features, _clock.GetUtcNow().UtcDateTime, cancellationToken))
             return;
+        if (receipts is null)
+            throw new InvalidOperationException("Mail dispatch receipts unavailable.");
 
         var token = tokenProtection.Unprotect(attempt.ProtectedInvitationToken!);
         if (attempt.Token != RefTest.HashToken(token))
             throw new InvalidOperationException("Protected invitation token does not match the stored token hash.");
 
-        var skipped = false;
-        async Task<bool> StillDeliverableAsync(CancellationToken ct)
+        async Task<bool> StillDeliverableAsync(string address, CancellationToken ct)
         {
             var current = await LoadDeliverableAsync(job, payload, ct);
-            skipped = current is null;
-            if (current is not null && current.Version != attempt.Version)
+            if (current is null)
+                return false;
+            if (current.Version != attempt.Version || current.Email != address)
             {
                 // The token and schedule still match, but the address or message may have
                 // changed during rendering. Prepare it again from scratch on the next pass.
-                job.DeferUntil(_clock.GetUtcNow().UtcDateTime);
-                skipped = true;
+                job.DeferUntil(job.ExecuteAfter);
+                return false;
             }
 
-            return !skipped;
+            return await FeatureDispatchPolicy.AllowAsync(job, features, _clock.GetUtcNow().UtcDateTime, ct);
         }
 
         ServiceLoggerMessages.LogSendingInvitationEmail(logger, payload.RefTestId);
 
-        var wasAccepted = await emailService.SendRefTestInvitationAsync(
-            payload.RefTestId,
-            attempt.FullName,
-            attempt.Email,
-            token,
-            attempt.NumberOfQuestions,
-            attempt.MaxTimeInMinutes,
-            RefTestWindow.From(attempt, _validity),
+        var wasAccepted = await receipts.DispatchAsync(job, [attempt.Email],
+            (address, finalCheck, ct) => emailService.SendRefTestInvitationAsync(
+                payload.RefTestId, attempt.FullName, address, token,
+                attempt.NumberOfQuestions, attempt.MaxTimeInMinutes, RefTestWindow.From(attempt, _validity),
+                finalCheck, ct),
             StillDeliverableAsync,
             cancellationToken);
-        if (skipped)
-            return;
         if (!wasAccepted)
-            throw new EmailException(attempt.Email);
+            return;
 
         // A send may have been in flight when staff rotated the link or consent was withdrawn.
         // Never clear a replacement credential or overwrite the new participant state.
@@ -110,6 +110,8 @@ public sealed class InvitationEmailJobHandler(
             || (payload.Intent != InvitationIntent.Manual && !current.SendInvitationsAutomatically))
         {
             ServiceLoggerMessages.LogSkippingStaleInvitationEmail(logger, payload.RefTestId);
+            if (current is not null && !current.InvitationSentAt.HasValue)
+                job.RetireDelivery(JobDisposition.Obsolete, now);
             return null;
         }
 

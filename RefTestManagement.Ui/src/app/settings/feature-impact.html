@@ -1,0 +1,50 @@
+@let current = state();
+@let needs = dependencies();
+@if (before(); as previous) {
+  <p class="flex flex-wrap items-center gap-2 font-medium">
+    <span class="sr-only">{{ 'settingsPreview.current' | translate }}</span>
+    {{ status(previous) | translate }}
+    <svg aria-hidden="true" class="size-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 12h16m-7-7 7 7-7 7" />
+    </svg>
+    <span class="sr-only">{{ 'settingsPreview.proposed' | translate }}</span>
+    @if (previous.configured && !previous.available && current.available) {
+      <span class="text-success-800">{{ 'settingsFeatures.reactivated' | translate }}</span>
+    } @else {
+      {{ status(current) | translate }}
+    }
+  </p>
+}
+@if (needs.blockedBy) {
+  <p class="text-amber-900"><strong>{{ 'settingsFeatures.blockedBy' | translate }}</strong> · {{ needs.blockedBy }}</p>
+}
+@if (needs.requires || needs.anyOf) {
+  <dl class="space-y-1">
+    @if (needs.requires) {
+      <div>
+        <dt class="inline font-medium">{{ 'settingsFeatures.requires' | translate }}</dt>
+        <dd class="inline"> · {{ needs.requires }}</dd>
+      </div>
+    }
+    @if (needs.anyOf) {
+      <div>
+        <dt class="inline font-medium">{{ 'settingsFeatures.anyOf' | translate }}</dt>
+        <dd class="inline"> · {{ needs.anyOf }}</dd>
+      </div>
+    }
+  </dl>
+}
+<p>{{ 'settingsFeatures.existing.' + current.existing | translate }}</p>
+@if (current.queue !== 'UNCHANGED') {
+  <p>{{ 'settingsFeatures.queue.' + current.queue | translate }}</p>
+}
+@if (current.queueId) {
+  <div class="rounded-lg bg-neutral-50 px-3 py-2 text-xs">
+    @if (estimate(); as snapshot) {
+      <p class="font-medium">{{ 'settingsFeatures.counts' | translate: snapshot.counts }}</p>
+      <p class="mt-1 text-neutral-600">{{ 'settingsFeatures.estimate' | translate: { time: snapshot.time } }}</p>
+    } @else {
+      <p>{{ 'settingsFeatures.queueUnavailable' | translate }}</p>
+    }
+  </div>
+}

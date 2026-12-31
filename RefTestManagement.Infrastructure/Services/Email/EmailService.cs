@@ -73,7 +73,7 @@ public class EmailService(
             numberOfQuestions, maxTimeInMinutes);
 
         return await SendEmailAsync(email, subject, emailBody, idempotencySubject: originalSubject, cancellationToken: cancellationToken,
-            finalDeliverabilityCheck: finalDeliverabilityCheck);
+            finalDeliverabilityCheck: finalDeliverabilityCheck, reconcileAmbiguousResponse: true);
     }
 
     public async Task<bool> SendRefTestScoreAsync(Guid refTestId, string name, string email, int questionScore,
@@ -256,12 +256,17 @@ public class EmailService(
                 // Provider-controlled response content can echo token-bearing request data.
                 ServiceLoggerMessages.LogEmailFailed(logger, LogRedaction.MaskEmail(toEmail),
                     (int)response.StatusCode);
-                throw new EmailException(toEmail);
+                throw new EmailException(toEmail) { ConfirmedRejection = true };
             }
 
             ServiceLoggerMessages.LogEmailFailed(logger, LogRedaction.MaskEmail(toEmail),
                 (int)response.StatusCode);
             return false;
+        }
+        catch (EmailException ex) when (ex.ConfirmedRejection)
+        {
+            // A definite refusal can be retried. Never convert a timeout or transport loss into one.
+            throw;
         }
         catch (OperationCanceledException) when (
             finalDeliverabilityCheck is not null
@@ -316,25 +321,27 @@ public class EmailService(
         }
     }
 
-    public async Task SendReportEmailAsync(string recipientEmail, byte[] excelReport, byte[] pdfReport,
+    public async Task<bool> SendReportEmailAsync(string recipientEmail, byte[]? excelReport, byte[]? pdfReport,
         DateTimeOffset reportDate, int refTestCount, CancellationToken cancellationToken,
         Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null)
     {
+        var formats = (excelReport is null ? ReportFormats.None : ReportFormats.Excel)
+            | (pdfReport is null ? ReportFormats.None : ReportFormats.Pdf);
+        if (formats == ReportFormats.None)
+            throw new ArgumentException("At least one report attachment is required.");
         var local = BrusselsTime.ToLocal(reportDate);
         var languages = await languageConfiguration.ForRenderingAsync(settingsReader, cancellationToken);
+        var enabledLanguages = GetEnabledLanguagesForReport(languages);
         var originalSubject = FormattableString.Invariant($"Referees Handball Belgium RefTest - Report - {local:dd-MM-yyyy}");
         var subject = languages[0] == "en" ? originalSubject : FormattableString.Invariant(
-            $"Referees Handball Belgium - {translationService.GetPdfReportTranslations(languages[0])["Report"]} - {local:dd-MM-yyyy}");
+            $"Referees Handball Belgium - {enabledLanguages[0].Translations["subject"]} - {local:dd-MM-yyyy}");
         var timestamp = local.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
-        var enabledLanguages = GetEnabledLanguagesForReport(languages);
-
-        var emailBody = await templateService.BuildCompleteReportEmailAsync(enabledLanguages, local, refTestCount);
-
-        var attachments = new List<EmailAttachment>
-        {
-            new($"RefTest_Report_{timestamp}.xlsx", excelReport),
-            new($"RefTest_Report_{timestamp}.pdf", pdfReport)
-        };
+        var emailBody = await templateService.BuildCompleteReportEmailAsync(enabledLanguages, local, refTestCount, formats);
+        var attachments = new List<EmailAttachment>(2);
+        if (excelReport is not null)
+            attachments.Add(new($"RefTest_Report_{timestamp}.xlsx", excelReport));
+        if (pdfReport is not null)
+            attachments.Add(new($"RefTest_Report_{timestamp}.pdf", pdfReport));
 
         var sent = await SendEmailAsync(
             recipientEmail,
@@ -344,10 +351,11 @@ public class EmailService(
             idempotencySubject: originalSubject,
             cancellationToken: cancellationToken,
             requireSuccessfulProviderResponse: true,
-            finalDeliverabilityCheck: finalDeliverabilityCheck);
+            finalDeliverabilityCheck: finalDeliverabilityCheck, reconcileAmbiguousResponse: true);
 
         if (sent)
             ServiceLoggerMessages.LogReportEmailSent(logger, LogRedaction.MaskEmail(recipientEmail));
+        return sent;
     }
 
     public async Task<bool> SendApprovalNotificationAsync(
@@ -380,7 +388,7 @@ public class EmailService(
             idempotencySubject: originalSubject,
             cancellationToken: cancellationToken,
             requireSuccessfulProviderResponse: true,
-            finalDeliverabilityCheck: finalDeliverabilityCheck);
+            finalDeliverabilityCheck: finalDeliverabilityCheck, reconcileAmbiguousResponse: true);
     }
 
     public async Task<bool> SendApprovalDecisionAsync(
@@ -414,7 +422,7 @@ public class EmailService(
             idempotencySubject: originalSubject,
             cancellationToken: cancellationToken,
             requireSuccessfulProviderResponse: true,
-            finalDeliverabilityCheck: finalDeliverabilityCheck);
+            finalDeliverabilityCheck: finalDeliverabilityCheck, reconcileAmbiguousResponse: true);
     }
 
     public async Task<bool> SendPersonalDataExportVerificationAsync(
@@ -583,4 +591,7 @@ public class EmailService(
 /// participant's erasure request. Identify the affected record through the job's RefTest id.
 /// </remarks>
 public class EmailException(string email)
-    : Exception($"An error occurred while sending the email to {LogRedaction.MaskEmail(email)}");
+    : Exception($"An error occurred while sending the email to {LogRedaction.MaskEmail(email)}")
+{
+    public bool ConfirmedRejection { get; init; }
+}

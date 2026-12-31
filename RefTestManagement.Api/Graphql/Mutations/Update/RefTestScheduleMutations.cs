@@ -1,7 +1,9 @@
 using System.Security.Claims;
+using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
 using HotChocolate.Resolvers;
@@ -40,9 +42,11 @@ public static partial class RefTestScheduleMutations
             : await verifier.HasPermissionAsync(user, Permissions.RefTests.Reschedule, ct)
               && await verifier.HasPermissionAsync(user, Permissions.RefTests.ViewDetail, ct);
 
+        var current = await MutationErrorHandling.RequireFeaturesAsync(context.Services.GetService<FeatureAccess>(),
+            1, cancellationToken, command.IsExamSession ? SettingId.FeatureMoveSessionWindow : SettingId.FeatureMoveAttemptWindow);
         var handler = new RescheduleRefTestsHandler(context.Service<IRefTestScheduleUnitOfWork>(),
             context.Service<IRefTestSubscriptionService>(), context.Service<TimeProvider>(),
-            context.Service<RefTestExpirationConfiguration>(), AuthorizeAsync);
+            context.Service<RefTestExpirationConfiguration>(), AuthorizeAsync, current.Values.Features);
         return ScheduleChangePayload.From(await handler.HandleAsync(command, cancellationToken));
     }
 }

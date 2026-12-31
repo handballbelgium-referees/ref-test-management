@@ -1,6 +1,8 @@
 import type { GetApplicationSettingsQuery } from '../../../graphql/generated';
 
 export type SettingEntry = GetApplicationSettingsQuery['applicationSettings']['entries'][number];
+export type FeatureState = NonNullable<SettingEntry['feature']>;
+export type FeatureQueues = GetApplicationSettingsQuery['applicationSettings']['queues'];
 type Translate = (key: string) => string;
 
 export interface SettingGroup {
@@ -13,6 +15,7 @@ export interface SettingGroup {
 // simply by supplying a group and translations, without adding an empty placeholder here.
 const sections: Record<string, string[]> = {
   exams: ['Score', 'PublicationDefaults'],
+  features: ['Features'],
   languages: ['Language'],
   messages: ['Email', 'Report'],
   workers: ['RefTestExpiration', 'BackgroundJob'],
@@ -29,6 +32,11 @@ function groupId(entry: SettingEntry): string {
 
 export function settingLabel(entry: SettingEntry): string {
   return 'settingsCatalog.label.' + entry.key.replace(/[:.]/g, '_');
+}
+
+export function featureStatus(state: FeatureState): string {
+  if (!state.configured) return 'settingsFeatures.off';
+  return state.available ? 'settingsFeatures.available' : 'settingsFeatures.blocked';
 }
 
 export function settingHelp(entry: SettingEntry): string {
@@ -51,6 +59,7 @@ export function settingGroups(entries: readonly SettingEntry[], search: string, 
     if (query && ![
       entry.key, entry.group, entry.id, t('settingsCatalog.group.' + id), t(settingLabel(entry)),
       t(settingHelp(entry)), t('settingsCatalog.access.' + entry.access),
+      entry.feature && t('settingsFeatures.subgroup.' + entry.feature.subgroup),
       entry.source && t('settingsCatalog.source.' + entry.source),
     ].some(text => text && searchable(text).includes(query))) continue;
 

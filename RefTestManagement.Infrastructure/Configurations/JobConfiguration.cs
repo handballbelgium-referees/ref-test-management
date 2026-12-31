@@ -30,6 +30,10 @@ public class JobConfiguration : IEntityTypeConfiguration<Job>
         builder.Property(j => j.Attempts)
             .IsRequired();
 
+        builder.Property(j => j.Disposition).HasConversion<string>().HasMaxLength(32)
+            .HasDefaultValue(JobDisposition.None);
+        builder.Property(j => j.ProtectedRecipientKey).HasMaxLength(1024);
+
         builder.Property(j => j.CreatedAt)
             .IsRequired();
 

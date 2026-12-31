@@ -20,7 +20,9 @@ public sealed class SettingsRedactionTests
           applicationSettings {
             revision requiredLanguage
             entries { key id access source hasOverride effective { number flag mode languages }
-                      inherited { number flag mode languages } }
+                      inherited { number flag mode languages }
+                      feature { subgroup available queue queueId existing blockedBy } }
+            queues { observedAtUtc categories { id pending held processing } }
             hosts { canEdit expected reporting activeBatchSize }
           }
         }
@@ -109,6 +111,22 @@ public sealed class SettingsRedactionTests
     }
 
     [Fact]
+    public async Task FailedQueueObservationIsRedactedAndDoesNotBlockRecovery()
+    {
+        var logs = new Capture();
+        await using var host = await SettingsApiFixture.StartAsync(configure: s =>
+        {
+            s.AddSingleton<ILoggerProvider>(logs);
+            s.AddSingleton<ISettingsStore>(new UnavailableQueues());
+        });
+        using var read = await SendAsync(host, Catalog);
+        var catalog = read.RootElement.GetProperty("data").GetProperty("applicationSettings");
+        Assert.Equal(JsonValueKind.Null, catalog.GetProperty("queues").ValueKind);
+        Assert.Equal(SettingCatalog.All.Length, catalog.GetProperty("entries").GetArrayLength());
+        Assert.DoesNotContain(logs.Messages, message => message.Contains(Canary));
+    }
+
+    [Fact]
     public async Task AProviderFailureCannotExposeItsMessage()
     {
         var logs = new Capture();
@@ -138,6 +156,17 @@ public sealed class SettingsRedactionTests
             Assert.Empty(AuthorizationSchemaTests.GraphQlErrors(json));
         Assert.True(response.Headers.CacheControl?.NoStore);
         return json;
+    }
+
+    private sealed class UnavailableQueues : ISettingsStore, ISettingsQueueReader
+    {
+        public Task<SettingsSnapshot> ReadAsync(CancellationToken ct) =>
+            Task.FromResult(SettingsResolver.Resolve(SettingsBaseline.Default, 0,
+                System.Collections.Immutable.ImmutableDictionary<SettingId, SettingValue>.Empty));
+        public Task<SettingsSnapshot> CommitAsync(long expectedRevision, IReadOnlyList<SettingsChange> changes,
+            CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<FeatureQueueCount>> ReadQueueCountsAsync(CancellationToken ct) =>
+            throw new InvalidOperationException(Canary);
     }
 
     private sealed class UnavailableStore : ISettingsStore

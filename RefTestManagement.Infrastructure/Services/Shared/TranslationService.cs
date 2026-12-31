@@ -341,36 +341,48 @@ public class TranslationService : ITranslationService
             {
                 ["displayName"] = "English",
                 ["introText"] = "This is an automatically generated report containing RefTest data.",
+                ["subject"] = "RefTest Report",
                 ["reportDate"] = "Report Date",
                 ["numberOfRefTests"] = "Number of RefTests",
                 ["attachmentText"] = "The report is attached in both Excel (.xlsx) and PDF formats.",
+                ["excelAttachmentText"] = "The report is attached as an Excel workbook (.xlsx).",
+                ["pdfAttachmentText"] = "The report is attached as a PDF.",
                 ["reportDetails"] = "Report Details"
             },
             ["nl"] = new()
             {
                 ["displayName"] = "Nederlands",
                 ["introText"] = "Dit is een automatisch gegenereerd rapport met RefTest-gegevens.",
+                ["subject"] = "RefTest Rapport",
                 ["reportDate"] = "Rapportdatum",
                 ["numberOfRefTests"] = "Aantal RefTests",
-                ["attachmentText"] = "Het rapport is bijgevoegd in zowel Excel- (.xlsx) als PDF-formaat.",
+                ["attachmentText"] = "U vindt het rapport als Excel-bestand (.xlsx) en als pdf in de bijlage.",
+                ["excelAttachmentText"] = "U vindt het rapport als Excel-bestand (.xlsx) in de bijlage.",
+                ["pdfAttachmentText"] = "U vindt het rapport als pdf in de bijlage.",
                 ["reportDetails"] = "Rapportdetails"
             },
             ["fr"] = new()
             {
                 ["displayName"] = "Français",
                 ["introText"] = "Ceci est un rapport généré automatiquement contenant des données RefTest.",
+                ["subject"] = "Rapport RefTest",
                 ["reportDate"] = "Date du Rapport",
                 ["numberOfRefTests"] = "Nombre de RefTests",
                 ["attachmentText"] = "Le rapport est joint aux formats Excel (.xlsx) et PDF.",
+                ["excelAttachmentText"] = "Le rapport est joint au format Excel (.xlsx).",
+                ["pdfAttachmentText"] = "Le rapport est joint au format PDF.",
                 ["reportDetails"] = "Détails du Rapport"
             },
             ["de"] = new()
             {
                 ["displayName"] = "Deutsch",
                 ["introText"] = "Dies ist ein automatisch generierter Bericht mit RefTest-Daten.",
+                ["subject"] = "RefTest Bericht",
                 ["reportDate"] = "Berichtsdatum",
                 ["numberOfRefTests"] = "Anzahl der RefTests",
-                ["attachmentText"] = "Der Bericht ist sowohl im Excel- (.xlsx) als auch im PDF-Format beigefügt.",
+                ["attachmentText"] = "Im Anhang finden Sie den Bericht als Excel-Datei (.xlsx) und als PDF.",
+                ["excelAttachmentText"] = "Im Anhang finden Sie den Bericht als Excel-Datei (.xlsx).",
+                ["pdfAttachmentText"] = "Im Anhang finden Sie den Bericht als PDF.",
                 ["reportDetails"] = "Berichtsdetails"
             }
         };

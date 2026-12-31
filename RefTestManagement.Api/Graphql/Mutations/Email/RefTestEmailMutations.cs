@@ -3,6 +3,7 @@ using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
@@ -30,6 +31,7 @@ public static partial class RefTestEmailMutations
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
     /// <param name="timeProvider">Server clock used to check the start deadline.</param>
     /// <param name="expiration">Validity for legacy attempts without a stored cutoff.</param>
+    /// <param name="features">Installation-wide admission and delivery restrictions.</param>
     /// <returns></returns>
     [Authorize(Policy = "live:" + Permissions.RefTests.SendInvitations)]
     public static async Task<SendInvitationsResult> SendInvitationsAsync(
@@ -40,8 +42,12 @@ public static partial class RefTestEmailMutations
         [Service] IHttpContextAccessor httpContextAccessor,
         CancellationToken cancellationToken,
         [Service] TimeProvider? timeProvider = null,
-        [Service] RefTestExpirationConfiguration? expiration = null)
+        [Service] RefTestExpirationConfiguration? expiration = null,
+        [Service] FeatureAccess? features = null)
     {
+        // Every manual invitation invalidates the old link, so a safe replacement must be possible.
+        await MutationErrorHandling.RequireFeaturesAsync(features, input.Ids.Count, cancellationToken,
+            SettingId.FeatureRequestInvitations, SettingId.FeatureDispatchInvitations);
         var logger = loggerFactory.CreateLogger("RefTestEmailMutations");
         var correlationId = MutationErrorHandling.GetCorrelationId(httpContextAccessor);
 
@@ -85,6 +91,7 @@ public static partial class RefTestEmailMutations
     /// <param name="loggerFactory">The logger factory for creating loggers.</param>
     /// <param name="httpContextAccessor">The HTTP context accessor for accessing the current HTTP context.</param>
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
+    /// <param name="features">Live feature restrictions for this staff operation.</param>
     /// <returns></returns>
     /// <exception cref="RefTestNotFoundException"></exception>
     /// <exception cref="InvalidRefTestStatusException"></exception>
@@ -96,8 +103,11 @@ public static partial class RefTestEmailMutations
         [Service] ILoggerFactory loggerFactory,
         [Service] IHttpContextAccessor httpContextAccessor,
         CancellationToken cancellationToken,
-        [Service] TimeProvider? clock = null)
+        [Service] TimeProvider? clock = null,
+        [Service] FeatureAccess? features = null)
     {
+        await MutationErrorHandling.RequireFeaturesAsync(features, input.Ids.Count, cancellationToken,
+            SettingId.FeatureRequestResults);
         var logger = loggerFactory.CreateLogger("RefTestEmailMutations");
         var correlationId = MutationErrorHandling.GetCorrelationId(httpContextAccessor);
 
@@ -141,6 +151,7 @@ public static partial class RefTestEmailMutations
     /// <param name="loggerFactory">The logger factory for creating loggers.</param>
     /// <param name="httpContextAccessor">The HTTP context accessor for accessing the current HTTP context.</param>
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
+    /// <param name="features">Live feature restrictions for this staff operation.</param>
     /// <returns></returns>
     [Authorize(Policy = "live:" + Permissions.RefTests.SendReport)]
     public static async Task<SendReportResult> SendReportAsync(
@@ -151,16 +162,21 @@ public static partial class RefTestEmailMutations
         [Service] ILoggerFactory loggerFactory,
         [Service] IHttpContextAccessor httpContextAccessor,
         CancellationToken cancellationToken,
-        [Service] TimeProvider? timeProvider = null)
+        [Service] TimeProvider? timeProvider = null,
+        [Service] FeatureAccess? features = null)
     {
+        // A report selection is one request regardless of the number of rows.
+        var settings = await MutationErrorHandling.RequireFeaturesAsync(features, 1, cancellationToken,
+            SettingId.FeatureRequestReports);
         var logger = loggerFactory.CreateLogger("RefTestEmailMutations");
         var correlationId = MutationErrorHandling.GetCorrelationId(httpContextAccessor);
         var outcome = await new SendRefTestReportHandler(
                 reportDataSource,
                 reportEmailJobQueue,
                 reportConfig,
-                timeProvider ?? TimeProvider.System)
-            .HandleAsync(input.Ids, cancellationToken);
+                timeProvider ?? TimeProvider.System,
+                settings)
+            .HandleAsync(input.Ids, cancellationToken, input.ExpectedFormats);
 
         if (outcome.Failure == SendRefTestReportFailure.EnqueueFailed)
         {
@@ -175,6 +191,12 @@ public static partial class RefTestEmailMutations
 
         return outcome.Failure switch
         {
+            SendRefTestReportFailure.FormatsStale => new SendReportResult
+            {
+                Success = false,
+                ErrorCode = "REPORT_FORMATS_STALE",
+                Message = "The available attachments have changed. Review the formats and request a new report."
+            },
             SendRefTestReportFailure.NoRefTests => new SendReportResult
             {
                 Success = false,

@@ -26,6 +26,46 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public sealed class ExamSessionCreationTests
 {
     [Fact]
+    public async Task Disabled_new_work_replays_only_the_authorized_committed_operation_and_key_set()
+    {
+        using var fixture = new ExamSessionFixture();
+        var command = Create(2);
+        var receipt = await fixture.Handler().HandleAsync(command, Cancellation);
+        var reader = new CreationSettings(SettingsBaseline.Default.Values with
+        {
+            Features = FeatureSelection.Defaults.With(SettingId.FeatureCreateSessions, false)
+                .With(SettingId.FeatureAddSessionEntries, false)
+        });
+        var handler = fixture.Handler(settingsReader: reader);
+        var changed = command with
+        {
+            Setup = command.Setup with { Name = "Different", TitleName = "Different" },
+            Rows = [command.Rows[1], command.Rows[0]]
+        };
+        var replay = await handler.HandleAsync(changed, Cancellation);
+        Assert.True(replay.Replayed);
+        Assert.Equal(receipt.Rows.ToArray(), replay.Rows.ToArray());
+        await Error(ExamSessionSubmissionError.Conflict, () => handler.HandleAsync(
+            command with { Rows = [command.Rows[0]] }, Cancellation));
+        await Error(ExamSessionSubmissionError.Conflict, () => handler.HandleAsync(
+            command with { Rows = [command.Rows[0], Row()] }, Cancellation));
+        var wrongOperation = new AddExamSessionEntriesCommand(receipt.SessionId, command.RequestId,
+            receipt.CommittedVersion, command.Rows);
+        await Error(ExamSessionSubmissionError.Conflict, () => handler.HandleAsync(wrongOperation, Cancellation));
+        fixture.Authorized = false;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => handler.HandleAsync(command, Cancellation));
+        Assert.Equal(0, reader.Reads);
+        fixture.Authorized = true;
+        var error = await Assert.ThrowsAsync<SettingsValidationException>(() =>
+            handler.HandleAsync(command with { RequestId = Guid.NewGuid() }, Cancellation));
+        Assert.Equal(FeatureAccess.Disabled, error.Code);
+        Assert.Equal(1, reader.Reads);
+        Assert.Equal(1, fixture.Draws);
+        Assert.Equal(2, fixture.Published);
+        await fixture.AssertSingleSubmissionAsync(2);
+    }
+
+    [Fact]
     public async Task Stale_defaults_leave_no_work_and_the_reviewed_resubmission_freezes_one_snapshot()
     {
         using var fixture = new ExamSessionFixture();
@@ -61,9 +101,14 @@ public sealed class ExamSessionCreationTests
         Assert.Equal(accepted.SessionId, replay.SessionId);
         Assert.Equal(accepted.Rows.ToArray(), replay.Rows.ToArray());
         var add = new AddExamSessionEntriesCommand(accepted.SessionId, Guid.NewGuid(), accepted.CommittedVersion, [Row()]);
+        Assert.Equal(2, reader.Reads);
+        var outage = await Assert.ThrowsAsync<SettingsValidationException>(() =>
+            fixture.Handler(settingsReader: reader).HandleAsync(add, Cancellation));
+        Assert.Equal(FeatureAccess.Unavailable, outage.Code);
+        reader.Values = original;
         var added = await fixture.Handler(settingsReader: reader).HandleAsync(add, Cancellation);
         Assert.Equal(1, added.Accepted);
-        Assert.Equal(2, reader.Reads);
+        Assert.Equal(4, reader.Reads);
         await using var read = fixture.CreateDbContext();
         var session = await read.ExamSessions.SingleAsync(Cancellation);
         Assert.Equal(172801L, session.Settings.Schedule!.ValiditySeconds);
@@ -543,7 +588,11 @@ internal sealed class ExamSessionFixture : TimeProvider, IDbContextFactory<RefTe
                 : throw new UnauthorizedAccessException(),
             () => new EfExamSessionUnitOfWork(this, proxy),
             validity.HasValue ? new RefTestExpirationConfiguration { ExpirationIfNotStarted = validity.Value } : null,
-            settingsReader: settingsReader);
+            settingsReader: settingsReader ?? new CreationSettings(SettingsBaseline.Default.Values with
+            {
+                ValiditySeconds = validity.HasValue
+                    ? checked((int)validity.Value.TotalSeconds) : SettingsBaseline.Default.Values.ValiditySeconds
+            }));
     }
 
     public async Task AssertEmptyAsync()

@@ -43,6 +43,20 @@ describe('ExamSchedule', () => {
     return { fixture, element, field, set, setDateTime, draft: fixture.componentInstance.draft };
   }
 
+  it('allows immediate email with inherited windows but hides new invitation enrollment when disabled', () => {
+    const { fixture, element, field, set, draft } = render();
+    fixture.componentRef.setInput('customWindows', false);
+    fixture.detectChanges();
+    expect(element.querySelector('[name=opening], [name=deadline]')).toBeNull();
+    const modes = field('invitationMode') as HTMLSelectElement;
+    expect(Array.from(modes.options, choice => choice.value)).toEqual(['DISABLED', 'AS_SOON_AS_ELIGIBLE']);
+    set('invitationMode', 'AS_SOON_AS_ELIGIBLE');
+    fixture.componentRef.setInput('automaticInvitations', false);
+    fixture.detectChanges();
+    expect(element.querySelector('[name=invitationMode]')).toBeNull();
+    expect(draft().mode).toBe('AS_SOON_AS_ELIGIBLE');
+  });
+
   it('keeps opening and an exclusive start deadline visible with automatic email off', () => {
     const { field, element, set, setDateTime, draft } = render();
     expect(element.querySelector('[name=timeZoneId]')).toBeNull();

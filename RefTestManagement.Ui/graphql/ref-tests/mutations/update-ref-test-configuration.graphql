@@ -8,17 +8,6 @@ mutation UpdateRefTestConfiguration($input: UpdateRefTestConfigurationInput!) {
       }
       numberOfQuestions
       maxTimeInMinutes
-      questions(includeNumber: true, includeIsCorrect: true, randomAnswerOrder: false) {
-        id
-        number
-        phrase
-        answers {
-          id
-          number
-          phrase
-          isCorrect
-        }
-      }
     }
     errors {
       ... on RefTestNotFoundError {

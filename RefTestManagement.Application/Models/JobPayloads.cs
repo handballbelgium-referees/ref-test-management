@@ -1,6 +1,7 @@
 ﻿namespace Handball.Belgium.RefTestManagement.Application.Models;
 
 using System.Globalization;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 /// <summary>
@@ -69,15 +70,32 @@ public sealed record ResultEmailPayload(
     }
 }
 
+[Flags]
+public enum ReportFormats
+{
+    None = 0,
+    Pdf = 1,
+    Excel = 2,
+    Both = Pdf | Excel
+}
+
 /// <summary>
-/// Payload for report email jobs
+/// Version 2 binds a reviewed report to its admitted formats and settings revision.
+/// Older payloads have neither field and cannot establish admission after a pause.
 /// </summary>
 public record ReportEmailPayload(
     string[] RecipientEmails,
     List<RefTestReportPayloadData> RefTests,
     string Timestamp,
-    int Version = 0
-) : IJobPayload;
+    int Version = 0,
+    long? SettingsRevision = null,
+    ReportFormats? Formats = null
+) : IJobPayload
+{
+    public static ReportFormats EnabledFormats(FeatureSelection selection) =>
+        (selection.Available(SettingId.FeatureReportPdf) ? ReportFormats.Pdf : ReportFormats.None) |
+        (selection.Available(SettingId.FeatureReportExcel) ? ReportFormats.Excel : ReportFormats.None);
+}
 
 /// <summary>
 /// RefTest data for report email payload

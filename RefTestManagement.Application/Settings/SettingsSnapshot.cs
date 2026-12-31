@@ -10,6 +10,8 @@ public sealed record SettingsValues(ImmutableArray<string> EnabledLanguages, Sco
     int ValiditySeconds, int DelayMinutes, int PollingIntervalSeconds, int BatchSize,
     PublicationRules Standalone, PublicationRules Session)
 {
+    public FeatureSelection Features { get; init; } = FeatureSelection.Defaults;
+
     public SettingValue Get(SettingId id) => id switch
     {
         SettingId.EnabledLanguages => new(Languages: EnabledLanguages),
@@ -26,6 +28,7 @@ public sealed record SettingsValues(ImmutableArray<string> EnabledLanguages, Sco
         SettingId.StandaloneReview => new(Mode: Standalone.Review),
         SettingId.SessionScore => new(Mode: Session.Score),
         SettingId.SessionReview => new(Mode: Session.Review),
+        _ when FeatureCatalog.IsFeature(id) => new(Flag: Features[id]),
         _ => throw new SettingsValidationException("UNKNOWN")
     };
 
@@ -50,6 +53,9 @@ public sealed record SettingsBaseline(SettingsValues Values, string PhraseLangua
 public sealed record SettingsSnapshot(SettingsBaseline Baseline, long Revision,
     ImmutableDictionary<SettingId, SettingValue> Overrides, SettingsValues Values)
 {
+    /// <summary>Last committed transition that invalidated earlier staff report requests.</summary>
+    public long LastReportPauseRevision { get; init; }
+
     public SettingSource Source(SettingId id) => Baseline.Locks.Contains(id) ? SettingSource.Locked :
         Overrides.ContainsKey(id) ? SettingSource.Saved : Baseline.Sources.GetValueOrDefault(id, SettingSource.Code);
 }

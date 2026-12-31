@@ -1,6 +1,8 @@
+using System.Collections.Immutable;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
@@ -52,7 +54,9 @@ public sealed class SendRefTestReportHandlerTests
         Assert.Equal(2, outcome.RefTestCount);
         Assert.Equal(1, outcome.RecipientCount);
         var payload = Assert.Single(queue.Payloads);
-        Assert.Equal(1, payload.Version);
+        Assert.Equal(2, payload.Version);
+        Assert.Equal(14, payload.SettingsRevision);
+        Assert.Equal(ReportFormats.Both, payload.Formats);
         Assert.Equal(["staff@example.org"], payload.RecipientEmails);
         Assert.Equal("2026-10-10 10:11:12", payload.Timestamp);
         Assert.Collection(payload.RefTests,
@@ -65,6 +69,72 @@ public sealed class SendRefTestReportHandlerTests
                 Assert.Equal(RefTestStatus.Completed, first.Status);
             },
             second => Assert.False(second.Passed));
+    }
+
+    [Fact]
+    public async Task CurrentFormatsAreRequiredAsAnExactSetAndOlderRequestsUseTheServerSelection()
+    {
+        var id = Guid.NewGuid();
+        foreach (var (formats, names) in new (ReportFormats Formats, string[] Names)[]
+                 {
+                     (ReportFormats.Pdf, ["PDF"]),
+                     (ReportFormats.Excel, ["XLSX"]),
+                     (ReportFormats.Both, ["XLSX", "PDF"])
+                 })
+        {
+            var selection = FeatureSelection.Defaults
+                .With(SettingId.FeatureReportPdf, formats.HasFlag(ReportFormats.Pdf))
+                .With(SettingId.FeatureReportExcel, formats.HasFlag(ReportFormats.Excel));
+            var queue = new RecordingQueue();
+            var handler = CreateHandler([Snapshot(id, 80)], ["staff@example.invalid"], queue, selection);
+            foreach (var expected in new string[]?[] { null, names })
+            {
+                var accepted = await handler.HandleAsync([id], TestContext.Current.CancellationToken, expected);
+                Assert.Equal(SendRefTestReportFailure.None, accepted.Failure);
+            }
+            Assert.Equal(2, queue.Payloads.Count);
+            Assert.All(queue.Payloads, payload =>
+            {
+                Assert.Equal(formats, payload.Formats);
+                Assert.Equal(14, payload.SettingsRevision);
+            });
+        }
+    }
+
+    [Fact]
+    public async Task MalformedAndStaleFormatsDoNotEnqueueOrRevealSelectionDetails()
+    {
+        var id = Guid.NewGuid();
+        var queue = new RecordingQueue();
+        var handler = CreateHandler([Snapshot(id, 80)], ["staff@example.invalid"], queue);
+        foreach (var expected in new string[][] { [], ["PDF"], ["XLSX"], ["PDF", "PDF"], ["XLS"], ["PDF", "XLSX", "PDF"] })
+        {
+            var rejected = await handler.HandleAsync([id], TestContext.Current.CancellationToken, expected);
+            Assert.Equal(SendRefTestReportFailure.FormatsStale, rejected.Failure);
+            Assert.Equal(0, rejected.RefTestCount);
+            Assert.Equal(0, rejected.RecipientCount);
+        }
+
+        var pdfOnly = CreateHandler([Snapshot(id, 80)], ["staff@example.invalid"], queue,
+            FeatureSelection.Defaults.With(SettingId.FeatureReportExcel, false));
+        var stale = await pdfOnly.HandleAsync([id], TestContext.Current.CancellationToken, ["PDF", "XLSX"]);
+        Assert.Equal(SendRefTestReportFailure.FormatsStale, stale.Failure);
+        Assert.Empty(queue.Payloads);
+    }
+
+    [Theory]
+    [InlineData(SettingId.FeatureRequestReports)]
+    [InlineData(SettingId.FeatureDispatchReports)]
+    public async Task DirectReportRequestsRequireBothAdmissionAndDispatch(SettingId disabled)
+    {
+        var id = Guid.NewGuid();
+        var queue = new RecordingQueue();
+        var handler = CreateHandler([Snapshot(id, 80)], ["staff@example.invalid"], queue,
+            FeatureSelection.Defaults.With(disabled, false));
+        var error = await Assert.ThrowsAsync<SettingsValidationException>(() =>
+            handler.HandleAsync([id], TestContext.Current.CancellationToken));
+        Assert.Equal(FeatureAccess.Disabled, error.Code);
+        Assert.Empty(queue.Payloads);
     }
 
     [Fact]
@@ -112,12 +182,17 @@ public sealed class SendRefTestReportHandlerTests
     private static SendRefTestReportHandler CreateHandler(
         IReadOnlyList<RefTestReportSnapshot> snapshots,
         string[] recipients,
-        RecordingQueue queue) =>
+        RecordingQueue queue,
+        FeatureSelection? features = null) =>
         new(
             new StaticDataSource(snapshots),
             queue,
             new ReportConfiguration { RecipientEmails = recipients },
-            new FixedTimeProvider(Now));
+            new FixedTimeProvider(Now),
+            SettingsResolver.Resolve(SettingsBaseline.Default with
+            {
+                Values = SettingsBaseline.Default.Values with { Features = features ?? FeatureSelection.Defaults }
+            }, 14, ImmutableDictionary<SettingId, SettingValue>.Empty));
 
     private static RefTestReportSnapshot Snapshot(Guid id, int percentage) =>
         new(

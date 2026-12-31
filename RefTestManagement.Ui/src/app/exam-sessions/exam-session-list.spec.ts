@@ -10,6 +10,7 @@ import { Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
 import { Banner } from '../services/banner';
+import { FeatureCapabilities } from '../services/feature-capabilities';
 import { ExamSessionData } from './exam-session-data';
 import { ExamSessionList } from './exam-session-list';
 
@@ -52,6 +53,8 @@ describe('ExamSessionList', () => {
   const online = signal(true);
   const signedIn = signal(true);
   const invalidated = signal(0);
+  const manualUpdates = signal(false);
+  const enabled = signal(true);
   const directory = vi.fn<(after: string | null) => Promise<ReturnType<typeof page>>>();
 
   beforeEach(async () => {
@@ -60,17 +63,21 @@ describe('ExamSessionList', () => {
     online.set(true);
     signedIn.set(true);
     invalidated.set(0);
+    enabled.set(true);
+    manualUpdates.set(false);
     TestBed.configureTestingModule({
       imports: [ExamSessionList],
       providers: [
         provideRouter([]),
         provideTranslateService({ fallbackLang: 'en' }),
         { provide: PermissionsService, useValue: permissions },
+        { provide: FeatureCapabilities, useValue: { has: () => enabled() } },
         {
           provide: ExamSessionData,
           useValue: {
             online,
             invalidated,
+            manualUpdates,
             accessKey: computed(() => (signedIn() ? grants().join('|') : '')),
             directory,
           },
@@ -138,6 +145,16 @@ describe('ExamSessionList', () => {
     grants.update((current) => [...current, ref.Create, ref.CreateExamSession]);
     await fixture.whenStable();
     expect(root.querySelectorAll('a[href="/exam-sessions/create"]')).toHaveLength(1);
+    enabled.set(false);
+    manualUpdates.set(true);
+    await fixture.whenStable();
+    expect(root.querySelector('a[href="/exam-sessions/create"]')).toBeNull();
+    expect(root.querySelector('table a')?.getAttribute('href')).toBe('/exam-sessions/' + first.id);
+    expect(root.textContent).toContain('examDirectory.manualUpdates');
+    directory.mockClear();
+    button('examDirectory.refresh').click();
+    await fixture.whenStable();
+    expect(directory).toHaveBeenCalledOnce();
   });
 
   it('opens the whole card or row only with detail access and an unmodified click', async () => {
@@ -389,6 +406,9 @@ describe('Exam session routes', () => {
             .map(({ path, canActivate }) => ({ path, canActivate, component: Destination })),
         ]),
         { provide: PermissionsService, useValue: permissions },
+        { provide: FeatureCapabilities, useValue: {
+          has: () => true, status: signal('ready'), refresh: vi.fn().mockResolvedValue(undefined),
+        } },
         { provide: Auth, useValue: { authenticationState$: of({ status: 'authenticated' }) } },
       ],
     });

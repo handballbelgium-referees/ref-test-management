@@ -8,7 +8,7 @@ import {
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { TranslatePipe } from '@ngx-translate/core';
-import { catchError, debounceTime, map, of, Subject, switchMap } from 'rxjs';
+import { catchError, debounceTime, map, of, Subject, switchMap, takeUntil } from 'rxjs';
 import { SearchQuestionsByNumberGQL } from '../../../../../../graphql/generated';
 import { TranslationPipe } from '../../../../pipes/translation-pipe';
 
@@ -37,6 +37,7 @@ export class QuestionSearchAutocomplete {
 
   readonly currentLanguage = input.required<string>();
   readonly selectedQuestions = input.required<IQuestion[]>();
+  readonly searchAllowed = input(true);
 
   protected readonly selectQuestion = output<IQuestion>();
   protected readonly removeQuestion = output<string>();
@@ -51,13 +52,14 @@ export class QuestionSearchAutocomplete {
   protected readonly highlightedIndex = signal(-1);
 
   private readonly _searchSubject = new Subject<string>();
+  private readonly _cancel = new Subject<void>();
 
   private readonly _searchResult = toSignal(
     this._searchSubject.pipe(
       debounceTime(300),
       switchMap((searchTerm) => {
         const trimmedTerm = searchTerm.trim();
-        if (!trimmedTerm) {
+        if (!trimmedTerm || !this.searchAllowed()) {
           return of({
             searchTerm: trimmedTerm,
             questions: [],
@@ -70,8 +72,9 @@ export class QuestionSearchAutocomplete {
         this.searchError.set(false);
         this.searchSucceeded.set(false);
         return this._searchQuestionsByNumberGQL
-          .watch({ variables: { number: trimmedTerm }, fetchPolicy: 'cache-and-network' })
+          .watch({ variables: { number: trimmedTerm }, fetchPolicy: 'no-cache' })
           .valueChanges.pipe(
+            takeUntil(this._cancel),
             map((result) => {
               const questions = result.data?.searchQuestionsByNumber ?? [];
               return {
@@ -105,6 +108,17 @@ export class QuestionSearchAutocomplete {
 
   constructor() {
     effect(() => {
+      if (!this.searchAllowed()) {
+        this._cancel.next();
+        this._searchSubject.next('');
+        this.searchTerm.set('');
+        this.suggestions.set([]);
+        this.searching.set(false);
+        this.searchError.set(false);
+        this.searchSucceeded.set(false);
+        this.showDropdown.set(false);
+        return;
+      }
       const result = this._searchResult();
       const currentTerm = this.searchTerm().trim();
       if (result.searchTerm !== currentTerm) return;
@@ -132,6 +146,7 @@ export class QuestionSearchAutocomplete {
   }
 
   protected onSearchInput(event: Event): void {
+    if (!this.searchAllowed()) return;
     const value = (event.target as HTMLInputElement).value;
     this.searchTerm.set(value);
     this._searchSubject.next(value);
@@ -186,6 +201,7 @@ export class QuestionSearchAutocomplete {
   }
 
   protected onSelectQuestion(question: IQuestion): void {
+    if (!this.searchAllowed()) return;
     this.selectQuestion.emit(question);
     this.searchTerm.set('');
     this.suggestions.set([]);
@@ -197,6 +213,7 @@ export class QuestionSearchAutocomplete {
   }
 
   protected onRetrySearch(): void {
+    if (!this.searchAllowed()) return;
     this.searching.set(true);
     this.searchError.set(false);
     this.searchSucceeded.set(false);

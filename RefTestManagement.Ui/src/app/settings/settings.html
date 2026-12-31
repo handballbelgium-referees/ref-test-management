@@ -95,8 +95,14 @@
         @for (group of visible(); track group.id) {
           <section class="rounded-xl border border-neutral-200 bg-white shadow-sm" [attr.aria-labelledby]="'group-' + group.id">
             <h2 class="px-4 sm:px-6 py-4 text-lg font-semibold text-neutral-900" [id]="'group-' + group.id">{{ group.label }}</h2>
-            @for (entry of group.entries; track entry.key) {
+            @for (entry of group.entries; track entry.key; let i = $index) {
+              @if (entry.feature && (!i || entry.feature.subgroup !== group.entries[i - 1].feature?.subgroup)) {
+                <h3 class="border-t border-neutral-200 bg-neutral-50 px-4 py-2.5 text-sm font-semibold text-neutral-800 sm:px-6">
+                  {{ 'settingsFeatures.subgroup.' + entry.feature.subgroup | translate }}
+                </h3>
+              }
               <app-setting-field [entry]="entry" [hosts]="hosts" [editable]="editable()" [requiredLanguage]="config.requiredLanguage"
+                [entries]="config.entries" [queues]="config.queues"
                 [change]="entry.id ? draft().get(entry.id) : undefined" [issue]="entry.id ? issues().get(entry.id) ?? null : null"
                 (edited)="edit(entry, $event)" />
             }

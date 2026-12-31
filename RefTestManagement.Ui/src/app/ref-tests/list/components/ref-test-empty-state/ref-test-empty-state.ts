@@ -15,6 +15,7 @@ import { TranslatePipe } from '@ngx-translate/core';
 })
 export class RefTestEmptyState {
   readonly filtered = input(false);
+  readonly canCreate = input(false);
   protected readonly createClick = output<void>();
   protected readonly clearFiltersClick = output<void>();
 }

@@ -66,30 +66,31 @@
       </h2>
       <div class="flex flex-wrap justify-center gap-8 max-w-4xl mx-auto">
         <!-- Create RefTests -->
-        <a
-          *hasPermission="Permissions.RefTests.Create"
-          href="/ref-tests/create"
-          class="w-full md:w-[calc(50%-1rem)] bg-linear-to-br from-primary-600 to-primary-700 text-white p-8 rounded-xl shadow-lg hover:shadow-xl hover:scale-105 transition-all group min-h-60 block focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary-700"
-        >
-          <div class="flex flex-col items-center text-center space-y-4">
-            <div
-              class="w-16 h-16 bg-white/20 rounded-full flex items-center justify-center group-hover:bg-white/30 transition-colors"
-            >
-              <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M17 14v6m-3-3h6M6 10h2a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v2a2 2 0 002 2zm10 0h2a2 2 0 002-2V6a2 2 0 00-2-2h-2a2 2 0 00-2 2v2a2 2 0 002 2zM6 20h2a2 2 0 002-2v-2a2 2 0 00-2-2H6a2 2 0 00-2 2v2a2 2 0 002 2z"
-                ></path>
-              </svg>
+        @if (canCreateStandalone()) {
+          <a
+            href="/ref-tests/create"
+            class="w-full md:w-[calc(50%-1rem)] bg-linear-to-br from-primary-600 to-primary-700 text-white p-8 rounded-xl shadow-lg hover:shadow-xl hover:scale-105 transition-all group min-h-60 block focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary-700"
+          >
+            <div class="flex flex-col items-center text-center space-y-4">
+              <div
+                class="w-16 h-16 bg-white/20 rounded-full flex items-center justify-center group-hover:bg-white/30 transition-colors"
+              >
+                <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    stroke-width="2"
+                    d="M17 14v6m-3-3h6M6 10h2a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v2a2 2 0 002 2zm10 0h2a2 2 0 002-2V6a2 2 0 00-2-2h-2a2 2 0 00-2 2v2a2 2 0 002 2zM6 20h2a2 2 0 002-2v-2a2 2 0 00-2-2H6a2 2 0 00-2 2v2a2 2 0 002 2z"
+                  ></path>
+                </svg>
+              </div>
+              <h3 class="text-xl font-bold">{{ 'home.actions.create.title' | translate }}</h3>
+              <p class="text-primary-100 min-h-[3rem]">
+                {{ 'home.actions.create.description' | translate }}
+              </p>
             </div>
-            <h3 class="text-xl font-bold">{{ 'home.actions.create.title' | translate }}</h3>
-            <p class="text-primary-100 min-h-[3rem]">
-              {{ 'home.actions.create.description' | translate }}
-            </p>
-          </div>
-        </a>
+          </a>
+        }
 
         <!-- Manage RefTests -->
         <a
@@ -176,30 +177,31 @@
         }
 
         <!-- Audit Logs -->
-        <a
-          *hasPermission="Permissions.AuditLogs.View"
-          href="/audit-logs"
-          class="w-full md:w-[calc(50%-1rem)] bg-linear-to-br from-neutral-600 to-neutral-700 text-white p-8 rounded-xl shadow-lg hover:shadow-xl hover:scale-105 transition-all group min-h-60 block focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-700"
-        >
-          <div class="flex flex-col items-center text-center space-y-4">
-            <div
-              class="w-16 h-16 bg-white/20 rounded-full flex items-center justify-center group-hover:bg-white/30 transition-colors"
-            >
-              <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                ></path>
-              </svg>
+        @if (canBrowseAudit()) {
+          <a
+            href="/audit-logs"
+            class="w-full md:w-[calc(50%-1rem)] bg-linear-to-br from-neutral-600 to-neutral-700 text-white p-8 rounded-xl shadow-lg hover:shadow-xl hover:scale-105 transition-all group min-h-60 block focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-700"
+          >
+            <div class="flex flex-col items-center text-center space-y-4">
+              <div
+                class="w-16 h-16 bg-white/20 rounded-full flex items-center justify-center group-hover:bg-white/30 transition-colors"
+              >
+                <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    stroke-width="2"
+                    d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                  ></path>
+                </svg>
+              </div>
+              <h3 class="text-xl font-bold">{{ 'home.actions.auditLogs.title' | translate }}</h3>
+              <p class="text-neutral-200 min-h-[3rem]">
+                {{ 'home.actions.auditLogs.description' | translate }}
+              </p>
             </div>
-            <h3 class="text-xl font-bold">{{ 'home.actions.auditLogs.title' | translate }}</h3>
-            <p class="text-neutral-200 min-h-[3rem]">
-              {{ 'home.actions.auditLogs.description' | translate }}
-            </p>
-          </div>
-        </a>
+          </a>
+        }
 
         <a
           *hasPermission="Permissions.Settings.View"

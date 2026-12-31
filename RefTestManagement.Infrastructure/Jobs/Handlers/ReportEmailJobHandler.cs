@@ -1,4 +1,6 @@
+using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
@@ -14,7 +16,10 @@ public sealed class ReportEmailJobHandler(
     IRefTestReportDataSource reportDataSource,
     ILogger<ReportEmailJobHandler> logger,
     RefTestManagementContext context,
-    TimeProvider? clock = null) : IJobHandler
+    TimeProvider? clock = null,
+    FeatureAccess? features = null,
+    MailDispatchReceiptStore? receipts = null,
+    ReportConfiguration? configuration = null) : IJobHandler
 {
     public async Task HandleAsync(Job job, CancellationToken cancellationToken)
     {
@@ -33,7 +38,10 @@ public sealed class ReportEmailJobHandler(
             throw Quarantine();
         }
 
-        if (payload.Version is not (0 or 1) || payload.RefTests is not { Count: > 0 } ||
+        if (payload.Version is not (0 or 1 or 2) || payload.RefTests is not { Count: > 0 } ||
+            payload.Version < 2 && (payload.Formats != null || payload.SettingsRevision != null) ||
+            payload.Version == 2 && (payload.SettingsRevision is not >= 0 ||
+                payload.Formats is not (ReportFormats.Pdf or ReportFormats.Excel or ReportFormats.Both)) ||
             payload.RecipientEmails is not { Length: > 0 } || payload.RecipientEmails.Any(string.IsNullOrWhiteSpace))
             throw Quarantine();
 
@@ -73,8 +81,27 @@ public sealed class ReportEmailJobHandler(
             return !stale;
         }
 
-        if (!await IsCurrentAsync(cancellationToken))
-            throw Quarantine();
+        async Task<bool> CanDeliverAsync(CancellationToken token)
+        {
+            if (!await IsCurrentAsync(token))
+                return false;
+            // A changed deployment may remove destinations. Never expand or silently edit
+            // the reviewed recipient set, including between two successful provider calls.
+            var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+            if (configuration is null || payload.RecipientEmails.Any(address =>
+                    !configuration.RecipientEmails.Contains(address.Trim(), StringComparer.OrdinalIgnoreCase)))
+            {
+                job.RetireDelivery(JobDisposition.ReissueRequired, now);
+                return false;
+            }
+            return await FeatureDispatchPolicy.AllowAsync(job, features, now, token, payload);
+        }
+
+        if (!await CanDeliverAsync(cancellationToken))
+        {
+            if (stale) throw Quarantine();
+            return;
+        }
 
         ServiceLoggerMessages.LogSendingReportEmail(logger, payload.RecipientEmails.Length);
         var refTests = captured.Values.Select(r => new RefTestReportData(
@@ -84,7 +111,14 @@ public sealed class ReportEmailJobHandler(
             r.Language, r.Duration, r.ScoringPolicy?.Rules.PassingPercentage)).ToList();
 
         // Keep the report date and the subject used for delivery deduplication stable across retries.
-        await reportService.SendReportAsync(refTests, payload.RecipientEmails, job.CreatedAt, cancellationToken, IsCurrentAsync);
+        var store = receipts ?? throw new InvalidOperationException("Report delivery storage unavailable.");
+        await store.DispatchAsync(job, payload.RecipientEmails,
+            // A prior handoff may have outlasted an operator update. Recheck before rendering
+            // any attachment for this destination as well as inside the final provider callback.
+            async (recipient, check, ct) => await CanDeliverAsync(ct) &&
+                await reportService.SendReportAsync(refTests, [recipient], job.CreatedAt, ct,
+                    check, payload.Formats ?? ReportFormats.Both),
+            (_, ct) => CanDeliverAsync(ct), cancellationToken);
         if (stale)
             throw Quarantine();
 

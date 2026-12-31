@@ -57,14 +57,16 @@ public class ApprovalDecisionEmailPayloadTests
         var unrelated = Rejected("other@example.org", "another-creator@example.org");
         var payload = NewPayload("free-text reason", rejected.Id, withdrawn.Id, unrelated.Id, Guid.NewGuid());
         var job = Job.Create(JobType.ApprovalDecisionEmail, JsonSerializer.Serialize(payload));
+        job.MarkAsProcessing(TimeSpan.FromMinutes(5));
         withdrawn.Anonymize(created.AddHours(1));
-        context.AddRange(title, rejected, withdrawn, unrelated);
+        context.AddRange(title, rejected, withdrawn, unrelated, job);
         await context.SaveChangesAsync(cancellationToken);
 
         var email = new ApprovalNotificationEmailJobHandlerTests.RecordingEmailService();
         var handler = new ApprovalDecisionEmailJobHandler(email, context,
             new RefTestExpirationConfiguration { ExpirationIfNotStarted = TimeSpan.FromDays(3) },
-            NullLogger<ApprovalDecisionEmailJobHandler>.Instance);
+            NullLogger<ApprovalDecisionEmailJobHandler>.Instance,
+            FeatureCreationTests.Access(), FeatureDeliveryTests.Receipts(database));
         await handler.HandleAsync(job, cancellationToken);
 
         Assert.Equal(payload.CreatorEmail, Assert.Single(email.Recipients));
@@ -83,7 +85,12 @@ public class ApprovalDecisionEmailPayloadTests
         Assert.Single(email.Recipients);
 
         var approved = NewPayload("unused", rejected.Id) with { IsApproved = true, RejectionReason = null };
-        await handler.HandleAsync(Job.Create(JobType.ApprovalDecisionEmail, JsonSerializer.Serialize(approved)), cancellationToken);
+        var decision = Job.Create(JobType.ApprovalDecisionEmail, JsonSerializer.Serialize(approved));
+        decision.MarkAsProcessing(TimeSpan.FromMinutes(5));
+        context.Jobs.Add(decision);
+        await context.SaveChangesAsync(cancellationToken);
+        await handler.HandleAsync(decision, cancellationToken);
+        await handler.HandleAsync(decision, cancellationToken);
         Assert.Equal(2, email.Recipients.Count);
         Assert.Equal(new RefTestWindow(opens, opens.AddHours(3), "Europe/Brussels"), Assert.Single(email.Rows).Window);
     }

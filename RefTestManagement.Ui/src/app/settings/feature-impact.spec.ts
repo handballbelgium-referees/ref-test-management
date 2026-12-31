@@ -1,0 +1,72 @@
+import { TestBed } from '@angular/core/testing';
+import { provideTranslateService, TranslateService } from '@ngx-translate/core';
+import { firstValueFrom } from 'rxjs';
+import { describe, expect, it } from 'vitest';
+import { FeatureImpact } from './feature-impact';
+import type { FeatureQueues, FeatureState, SettingEntry } from './settings-catalog';
+
+const dispatch: FeatureState = {
+  subgroup: 'Reporting', configured: false, available: false, requires: [], anyOf: [], blockedBy: [],
+  timing: 'DISPATCH', existing: 'KEEP_COMMITMENTS', queue: 'REQUIRE_NEW_REPORT', queueId: 'FEATURE_DISPATCH_REPORTS',
+};
+const request: FeatureState = {
+  ...dispatch, configured: true, requires: ['FEATURE_DISPATCH_REPORTS'], blockedBy: ['FEATURE_DISPATCH_REPORTS'],
+  anyOf: ['FEATURE_REPORT_PDF', 'FEATURE_REPORT_EXCEL'], timing: 'ADMISSION', queue: 'KEEP_QUEUED',
+};
+const base: SettingEntry = {
+  feature: dispatch, key: 'Features:DispatchReports', group: 'Features', access: 'LIVE', kind: 'BOOLEAN',
+  consumer: 'BOTH', impact: 'FEATURE', id: 'FEATURE_DISPATCH_REPORTS', minimum: null, maximum: null, unit: null,
+  source: 'LOCKED', inheritedSource: 'FILE', hasOverride: false, effective: null, inherited: null,
+};
+const queues: FeatureQueues = {
+  observedAtUtc: '2031-02-01T10:00:00Z',
+  categories: [{ id: 'FEATURE_DISPATCH_REPORTS', pending: 5, held: 4, processing: 2 }],
+};
+
+async function setup() {
+  TestBed.configureTestingModule({ imports: [FeatureImpact], providers: [provideTranslateService()] });
+  const i18n = TestBed.inject(TranslateService);
+  i18n.setTranslation('en', {
+    settingsCatalog: { label: {
+      Features_DispatchReports: 'Send reports', Features_ReportPdf: 'PDF', Features_ReportExcel: 'Excel',
+    } },
+    settingsFeatures: { estimate: 'Observed {{time}}', counts: '{{pending}} pending / {{held}} held / {{processing}} active' },
+  });
+  await firstValueFrom(i18n.use('en'));
+  const fixture = TestBed.createComponent(FeatureImpact);
+  fixture.componentRef.setInput('entries', [base,
+    { ...base, key: 'Features:ReportPdf', id: 'FEATURE_REPORT_PDF' },
+    { ...base, key: 'Features:ReportExcel', id: 'FEATURE_REPORT_EXCEL' }]);
+  fixture.componentRef.setInput('state', request);
+  fixture.detectChanges();
+  return { fixture, root: fixture.nativeElement as HTMLElement };
+}
+
+describe('FeatureImpact', () => {
+  it('names the blocked dependency and alternatives, with an explicit missing estimate', async () => {
+    const { root } = await setup();
+    expect(root.textContent).toContain('settingsFeatures.blockedBy');
+    expect(root.textContent).toContain('Send reports');
+    expect(root.textContent).toContain('PDF or Excel');
+    expect(root.textContent).toContain('settingsFeatures.existing.KEEP_COMMITMENTS');
+    expect(root.textContent).toContain('settingsFeatures.queue.KEEP_QUEUED');
+    expect(root.textContent).toContain('settingsFeatures.queueUnavailable');
+    expect(root.textContent).not.toContain('FEATURE_DISPATCH_REPORTS');
+  });
+
+  it('marks a dormant choice as reactivated and shows only its own Brussels-time estimate', async () => {
+    const { fixture, root } = await setup();
+    fixture.componentRef.setInput('before', request);
+    fixture.componentRef.setInput('state', { ...request, available: true, blockedBy: [] });
+    fixture.componentRef.setInput('queues', queues);
+    fixture.detectChanges();
+    expect(root.textContent).toContain('settingsFeatures.reactivated');
+    expect(root.textContent).not.toContain('settingsFeatures.blockedBy');
+    expect(root.textContent).toContain('5 pending / 4 held / 2 active');
+    expect(root.textContent).toContain('11:00:00');
+    fixture.componentRef.setInput('queues', { ...queues, categories: [] });
+    fixture.detectChanges();
+    expect(root.textContent).toContain('settingsFeatures.queueUnavailable');
+    expect(root.textContent).not.toContain('5 pending');
+  });
+});

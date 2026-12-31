@@ -1,4 +1,6 @@
+using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Types;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
@@ -104,14 +106,19 @@ public static partial class RefTestQueries
     /// Get all RefTest titles
     /// </summary>
     /// <param name="context">The database context for accessing RefTest titles and related entities.</param>
+    /// <param name="sorting">Current client sort order.</param>
+    /// <param name="features">Live staff lookup restrictions.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
     /// <returns>A list of RefTestTitleDto objects.</returns>
     [Authorize(Policy = Permissions.RefTests.ViewTitles)]
     [UsePaging]
     [UseProjection]
     [UseFiltering<RefTestTitleFilterType>]
     [UseSorting<RefTestTitleSortType>]
-    public static IQueryable<RefTestTitleDto> GetRefTestTitles(RefTestManagementContext context, ISortingContext sorting)
+    public static async Task<IQueryable<RefTestTitleDto>> GetRefTestTitles(RefTestManagementContext context,
+        ISortingContext sorting, [Service] FeatureAccess features, CancellationToken cancellationToken)
     {
+        await MutationErrorHandling.RequireFeaturesAsync(features, 1, cancellationToken, SettingId.FeatureSuggestTitles);
         OrderByIdAsDefaultOrTieBreaker(sorting, (RefTestTitleDto x) => x.Id);
         return context.RefTestTitles
             .AsNoTracking()
@@ -170,24 +177,34 @@ public static partial class RefTestQueries
     /// </summary>
     /// <param name="number">The number of the question to search for.</param>
     /// <param name="ihfRulesQuestionsService">The service for accessing IHF rules questions.</param>
+    /// <param name="features">Live staff lookup restrictions.</param>
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
     /// <returns>A list of questions matching the specified number.</returns>
     [Authorize(Policy = Permissions.Questions.Search)]
-    public static Task<List<Question>> SearchQuestionsByNumber(string? number,
-        [Service] IIhfRulesQuestionsService ihfRulesQuestionsService, CancellationToken cancellationToken)
-        => ihfRulesQuestionsService.SearchQuestionsByNumberAsync(number, cancellationToken);
+    public static async Task<List<Question>> SearchQuestionsByNumber(string? number,
+        [Service] IIhfRulesQuestionsService ihfRulesQuestionsService, [Service] FeatureAccess features,
+        CancellationToken cancellationToken)
+    {
+        await MutationErrorHandling.RequireFeaturesAsync(features, 1, cancellationToken, SettingId.FeatureSearchQuestions);
+        return await ihfRulesQuestionsService.SearchQuestionsByNumberAsync(number, cancellationToken);
+    }
 
     /// <summary>
     /// Get questions by number
     /// </summary>
     /// <param name="numbers">The list of question numbers to retrieve.</param>
     /// <param name="ihfRulesQuestionsService">The service for accessing IHF rules questions.</param>
+    /// <param name="features">Live staff lookup restrictions.</param>
     /// <param name="cancellationToken"></param>
     /// <returns></returns>
     [Authorize(Policy = Permissions.Questions.View)]
-    public static Task<List<Question>> GetQuestionsByNumber(List<string> numbers,
-        [Service] IIhfRulesQuestionsService ihfRulesQuestionsService, CancellationToken cancellationToken)
-        => ihfRulesQuestionsService.GetQuestionsByNumberAsync(numbers, cancellationToken);
+    public static async Task<List<Question>> GetQuestionsByNumber(List<string> numbers,
+        [Service] IIhfRulesQuestionsService ihfRulesQuestionsService, [Service] FeatureAccess features,
+        CancellationToken cancellationToken)
+    {
+        await MutationErrorHandling.RequireFeaturesAsync(features, 1, cancellationToken, SettingId.FeatureLookupQuestions);
+        return await ihfRulesQuestionsService.GetQuestionsByNumberAsync(numbers, cancellationToken);
+    }
 
 }
 

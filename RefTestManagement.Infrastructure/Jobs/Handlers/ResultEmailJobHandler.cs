@@ -1,6 +1,7 @@
 using System.Data;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
@@ -25,7 +26,8 @@ public sealed class ResultEmailJobHandler(
     ILogger<ResultEmailJobHandler> logger,
     TimeProvider? clock = null,
     IJobEnqueueService? queue = null,
-    IDbContextFactory<RefTestManagementContext>? factory = null) : IJobHandler
+    IDbContextFactory<RefTestManagementContext>? factory = null,
+    FeatureAccess? features = null) : IJobHandler
 {
     private const string Uncertain = "Provider acceptance is uncertain. Reconcile this delivery before retrying.";
     private DateTime Now => (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
@@ -105,6 +107,11 @@ public sealed class ResultEmailJobHandler(
         if (attempt == null)
             return;
 
+        // Planning, receipt recovery and supersession above are owed even during a pause.
+        // Only a new provider handoff requires dispatch permission.
+        if (!await FeatureDispatchPolicy.AllowAsync(job, features, Now, cancellationToken))
+            return;
+
         var outcome = ScoringResults.Verify(true, attempt.Percentage, attempt.ScoringPolicy,
             attempt.Passed, attempt.CompletionId, attempt.AnswerScore, attempt.AnswerTotal);
         if (attempt.QuestionScore is not { } questions || attempt.AnswerScore is not { } points ||
@@ -133,7 +140,8 @@ public sealed class ResultEmailJobHandler(
             dispatched = await db.Database.CreateExecutionStrategy().ExecuteAsync(async token =>
             {
                 await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, token);
-                var ready = await IsCurrentAsync(token);
+                var ready = await IsCurrentAsync(token)
+                    && await FeatureDispatchPolicy.AllowAsync(job, features, Now, token);
                 if (ready)
                 {
                     intent.StartDispatch(Now);
@@ -399,6 +407,13 @@ public sealed class ResultEmailJobHandler(
         if (attempt.ResultsSentAt.HasValue ||
             await db.ResultDeliveryIntents.AnyAsync(d => d.CompletionKey == key, ct))
             return;
+        // Legacy sends did not persist a provider reservation. Replacing a retry or an
+        // abandoned claim would generate a fresh provider key for a possibly accepted email.
+        if (job.Attempts != 0 || job.Reclaimed)
+        {
+            job.RetireDelivery(JobDisposition.ReconciliationRequired, Now);
+            return;
+        }
         // V1 did not distinguish an explicit request from an automatic notification.
         if (!attempt.SendResultsAutomatically)
             throw new UnboundResultPayloadException();

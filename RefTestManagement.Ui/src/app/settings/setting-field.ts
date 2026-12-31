@@ -1,7 +1,8 @@
 import { Component, computed, inject, input, linkedSignal, output } from '@angular/core';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import type { ApplicationSettingChangeInput, GetApplicationSettingsQuery, PublicationMode } from '../../../graphql/generated';
-import { SettingEntry, settingHelp, settingLabel, settingValue } from './settings-catalog';
+import { type FeatureQueues, featureStatus, SettingEntry, settingHelp, settingLabel, settingValue } from './settings-catalog';
+import { FeatureImpact } from './feature-impact';
 
 const units = [
   { name: 'days', seconds: 86400, max: 3650 },
@@ -12,12 +13,14 @@ const units = [
 
 @Component({
   selector: 'app-setting-field',
-  imports: [TranslatePipe],
+  imports: [TranslatePipe, FeatureImpact],
   templateUrl: './setting-field.html',
   host: { class: 'block border-t border-neutral-200' },
 })
 export class SettingField {
   readonly entry = input.required<SettingEntry>();
+  readonly entries = input<readonly SettingEntry[]>([]);
+  readonly queues = input<FeatureQueues>(null);
   readonly hosts = input.required<GetApplicationSettingsQuery['applicationSettings']['hosts']>();
   readonly editable = input(false);
   readonly requiredLanguage = input('en');
@@ -27,6 +30,7 @@ export class SettingField {
   private readonly translate = inject(TranslateService);
   protected readonly label = computed(() => settingLabel(this.entry()));
   protected readonly help = computed(() => settingHelp(this.entry()));
+  protected readonly featureStatus = featureStatus;
   protected readonly canEdit = computed(() => {
     const row = this.entry();
     return this.editable() && this.hosts().canEdit && row.id !== null && row.source !== 'LOCKED' &&

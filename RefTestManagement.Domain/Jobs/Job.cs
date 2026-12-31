@@ -44,6 +44,17 @@ public class Job
     public DateTime? LockedUntil { get; private set; }
     public DateTime CreatedAt { get; private set; }
     public DateTime ExecuteAfter { get; private set; }
+    public DateTime? HeldUntil { get; private set; }
+    public JobDisposition Disposition { get; private set; }
+    public string? ProtectedRecipientKey { get; private set; }
+
+    /// <summary>Only this worker's maintenance claim is prohibited from sending after a mid-poll resume.</summary>
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public bool IsDispatchMaintenance { get; private set; }
+
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public bool Reclaimed { get; private set; }
+    private bool _refundReclaimOnHold;
     public DateTime? CompletedAt { get; private set; }
     public string? ErrorMessage { get; private set; }
     public Guid? PrivacyWithdrawalBatchId { get; private set; }
@@ -115,11 +126,82 @@ public class Job
         if (Status is not (JobStatus.Pending or JobStatus.Processing))
             throw new InvalidOperationException($"A job in '{Status}' status cannot be processed.");
 
+        if (UsesMailReceipts(JobType) && (Disposition == JobDisposition.Held ||
+            Status == JobStatus.Pending && Attempts == 0 && Disposition == JobDisposition.None))
+            Disposition = JobDisposition.AwaitingDispatch;
+        else
+            ResumeDelivery();
+        HeldUntil = null;
+        IsDispatchMaintenance = false;
+        Reclaimed = Status == JobStatus.Processing;
+        _refundReclaimOnHold = Reclaimed;
         if (Status == JobStatus.Processing)
             Attempts++;
 
         Status = JobStatus.Processing;
         LockedUntil = Clock(now).Add(lockDuration);
+    }
+
+    public static bool UsesMailReceipts(JobType type) => type is JobType.InvitationEmail or JobType.ReportEmail
+        or JobType.ApprovalDecisionEmail or JobType.ApprovalNotificationEmail;
+
+    /// <summary>A pause discovered after a normal reclaim must refund that lease charge once.</summary>
+    public void RegisterClaim(bool maintenance, bool reclaimed)
+    {
+        if (Status != JobStatus.Processing ||
+            maintenance && !(UsesMailReceipts(JobType) || JobType == JobType.ResultEmail))
+            throw new InvalidOperationException("Maintenance requires a claimed optional delivery.");
+        IsDispatchMaintenance = maintenance;
+        Reclaimed = reclaimed;
+        _refundReclaimOnHold = reclaimed && !maintenance;
+    }
+
+    public void ProtectRecipientKey(string key)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        if (key.Length > 1024 || !UsesMailReceipts(JobType) || Status != JobStatus.Processing ||
+            ProtectedRecipientKey is not null && ProtectedRecipientKey != key)
+            throw new InvalidOperationException("Invalid delivery key binding.");
+        ProtectedRecipientKey = key;
+    }
+
+    /// <summary>Release a claim while keeping the semantic due time and retry budget intact.</summary>
+    public void Hold(DateTime nextCheck)
+    {
+        if (Status is not (JobStatus.Pending or JobStatus.Processing)
+            || !(UsesMailReceipts(JobType) || JobType == JobType.ResultEmail))
+            throw new InvalidOperationException("Only pending mail can be held.");
+        if (_refundReclaimOnHold && Attempts > 0)
+            Attempts--;
+        _refundReclaimOnHold = false;
+        Status = JobStatus.Pending;
+        LockedUntil = null;
+        HeldUntil = nextCheck;
+        Disposition = JobDisposition.Held;
+    }
+
+    public void ResumeDelivery()
+    {
+        if (Disposition != JobDisposition.Held) return;
+        Disposition = JobDisposition.None;
+        HeldUntil = null;
+    }
+
+    public void RetireDelivery(JobDisposition reason, DateTime now)
+    {
+        if (reason is not (JobDisposition.ReissueRequired or JobDisposition.ReconciliationRequired or JobDisposition.Obsolete)
+            || Status is not (JobStatus.Pending or JobStatus.Processing))
+            throw new InvalidOperationException("Invalid delivery disposition.");
+        if (reason == JobDisposition.ReconciliationRequired)
+        {
+            Status = JobStatus.Failed;
+            ErrorMessage = "DISPATCH_UNCERTAIN";
+            CompletedAt = now;
+            LockedUntil = null;
+        }
+        else Cancel(reason.ToString(), now);
+        HeldUntil = null;
+        Disposition = reason;
     }
 
     /// <summary>Release an early claim without consuming a retry or changing the delivery key.</summary>
@@ -145,6 +227,8 @@ public class Job
             return;
 
         Status = JobStatus.Completed;
+        Disposition = JobDisposition.None;
+        HeldUntil = null;
         CompletedAt = Clock(now);
         LockedUntil = null;
         ErrorMessage = null;
@@ -158,7 +242,7 @@ public class Job
         // A cancelled job is terminal. Without this guard a worker that was already holding the
         // job when it was cancelled would return it to Pending on its next failure, and because
         // Cancel() clears the payload that leaves a runnable job with nothing to deserialize.
-        if (Status == JobStatus.Cancelled)
+        if (Status is JobStatus.Cancelled or JobStatus.Failed)
             return;
 
         Attempts++;
@@ -180,7 +264,7 @@ public class Job
     /// </summary>
     public void MarkAsPermanentlyFailed(string errorMessage, DateTime? now = null)
     {
-        if (Status == JobStatus.Cancelled)
+        if (Status is JobStatus.Cancelled or JobStatus.Failed)
             return;
 
         Attempts++;
@@ -217,10 +301,13 @@ public class Job
     public void Cancel(string reason, DateTime? now = null)
     {
         Status = JobStatus.Cancelled;
+        Disposition = JobDisposition.None;
         ErrorMessage = reason;
         LockedUntil = null;
         CompletedAt = Clock(now);
         Payload = string.Empty;
+        ProtectedRecipientKey = null;
+        HeldUntil = null;
     }
 
     /// <summary>

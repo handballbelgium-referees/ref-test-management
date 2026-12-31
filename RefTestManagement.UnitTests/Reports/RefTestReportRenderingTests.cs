@@ -1,8 +1,11 @@
 using System.Xml.Linq;
 using ClosedXML.Excel;
+using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.Services;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services.Reports;
+using Microsoft.Extensions.Logging.Abstractions;
 using QuestPDF.Fluent;
 using QuestPDF.Infrastructure;
 
@@ -27,6 +30,19 @@ public sealed class RefTestReportRenderingTests
         new("Signed", "", "", null, DateTime.UnixEpoch, 0, 10, -1, 4, -25, ScoringOutcome.Failed, "fr", null, 70),
         new("Historical", "", "", null, DateTime.UnixEpoch, 0, 10, 0, 4, 0, ScoringOutcome.PolicyUnknown, "nl", null, null)
     ];
+
+    [Theory]
+    [InlineData(ReportFormats.None)]
+    [InlineData((ReportFormats)4)]
+    [InlineData((ReportFormats)5)]
+    public async Task EmptyOrUnknownFormatSetsStopBeforeRendering(ReportFormats formats)
+    {
+        var service = new RefTestReportService(NullLogger<RefTestReportService>.Instance,
+            null!, LanguageConfiguration.CreateDefault(), null!, new TranslationService());
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>("formats", () => service.SendReportAsync(
+            Rows(), ["staff@example.invalid"], ReportDate.UtcDateTime,
+            TestContext.Current.CancellationToken, static _ => Task.FromResult(true), formats));
+    }
 
     [Fact]
     public void TheWorkbookHasTheDataSheetFirstAndATranslationRowPerLanguage()

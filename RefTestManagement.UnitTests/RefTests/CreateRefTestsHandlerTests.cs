@@ -1,6 +1,7 @@
 using System.Reflection;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
@@ -30,14 +31,16 @@ public sealed class CreateRefTestsHandlerTests
     private static readonly RefTestParticipant Grace = new("Grace", "Hopper", "grace@example.org");
 
     private static CreateRefTestsHandler Handler(IRefTestSubscriptionService? subscriptions = null) =>
-        new(new FakeQuestions(), subscriptions ?? SubscriptionCounter.Create().Service, new FixedTime(Now));
+        new(new FakeQuestions(), subscriptions ?? SubscriptionCounter.Create().Service, new FixedTime(Now),
+            FeatureCreationTests.Reader());
 
     [Fact]
     public async Task ConfirmationSnapshotsOneOpeningAndOneConfiguredIntervalForTheWholeBatch()
     {
         var clock = new FixedTime(Now);
-        var expiration = new RefTestExpirationConfiguration { ExpirationIfNotStarted = TimeSpan.FromHours(5) };
-        var handler = new CreateRefTestsHandler(new FakeQuestions(), SubscriptionCounter.Create().Service, clock, expiration);
+        var defaults = SettingsBaseline.Default.Values with { ValiditySeconds = 5 * 60 * 60 };
+        var handler = new CreateRefTestsHandler(new FakeQuestions(), SubscriptionCounter.Create().Service, clock,
+            FeatureCreationTests.Reader(defaults));
         var work = new FakeUnitOfWork();
         var outcome = await handler.HandleAsync(Command(), work, TestContext.Current.CancellationToken);
 
@@ -78,7 +81,8 @@ public sealed class CreateRefTestsHandlerTests
     {
         var work = new FakeUnitOfWork();
         var questions = new FakeQuestions();
-        var handler = new CreateRefTestsHandler(questions, SubscriptionCounter.Create().Service, new FixedTime(Now));
+        var handler = new CreateRefTestsHandler(questions, SubscriptionCounter.Create().Service, new FixedTime(Now),
+            FeatureCreationTests.Reader());
         var request = new RefTestScheduleRequest(InvitationMode.AtOpening, "UTC", Now.AddDays(1));
         var command = Command() with { Schedule = request };
         foreach (var invalid in new[]
@@ -98,6 +102,82 @@ public sealed class CreateRefTestsHandlerTests
         Assert.Equal(0, work.Saves);
         Assert.Empty(work.Added);
         Assert.Empty(work.Jobs);
+    }
+
+    [Fact]
+    public async Task MissingSettingsCannotFallBackToCreationDefaultsEvenForALegacyCaller()
+    {
+        var work = new FakeUnitOfWork();
+        var questions = new FakeQuestions();
+        var handler = new CreateRefTestsHandler(questions, SubscriptionCounter.Create().Service, new FixedTime(Now), null);
+        var error = await Assert.ThrowsAsync<SettingsValidationException>(() =>
+            handler.HandleAsync(Command(), work, TestContext.Current.CancellationToken,
+                _ => throw new InvalidOperationException("Resolved title")));
+        Assert.Equal(FeatureAccess.Unavailable, error.Code);
+        Assert.Equal(0, questions.Draws);
+        Assert.Empty(work.Jobs);
+        Assert.Equal(0, work.Saves);
+    }
+
+    [Theory]
+    [InlineData(SettingId.FeatureCreateStandalone)]
+    [InlineData(SettingId.FeatureCreateBatch)]
+    [InlineData(SettingId.FeatureSubmitForApproval)]
+    [InlineData(SettingId.FeatureChooseQuestions)]
+    [InlineData(SettingId.FeatureIndividualDraw)]
+    [InlineData(SettingId.FeatureCustomWindows)]
+    [InlineData(SettingId.FeatureCustomScoring)]
+    [InlineData(SettingId.FeatureCustomPublication)]
+    [InlineData(SettingId.FeatureNewAutoInvitations)]
+    [InlineData(SettingId.FeatureNewAutoResults)]
+    public async Task DisabledOptionsCannotResolveATitleDrawOrStageWorkWithAnUnchangedMarker(SettingId feature)
+    {
+        var defaults = SettingsBaseline.Default.Values;
+        var values = defaults with { Features = defaults.Features.With(feature, false) };
+        var work = new FakeUnitOfWork();
+        var questions = new FakeQuestions();
+        var (subscriptions, counter) = SubscriptionCounter.Create();
+        var handler = new CreateRefTestsHandler(questions, subscriptions, new FixedTime(Now),
+            FeatureCreationTests.Reader(values), canOverrideScoring: true, canOverridePublication: true);
+        var command = Command(requiresApproval: feature == SettingId.FeatureSubmitForApproval) with
+        {
+            ExpectedCreationMarker = ExamCreationDefaults.From(defaults, false).Marker,
+            SpecificQuestionNumbers = feature == SettingId.FeatureChooseQuestions ? ["1", "2"] : null,
+            RandomQuestionsForEachUser = feature == SettingId.FeatureIndividualDraw,
+            ScheduledAt = feature == SettingId.FeatureCustomWindows ? Now.AddHours(1) : null,
+            Scoring = feature == SettingId.FeatureCustomScoring ? new(defaults.Scoring, defaults.Scoring) : null,
+            Publication = feature == SettingId.FeatureCustomPublication
+                ? new(defaults.Standalone, RefTestPublicationDefaults.Revision, defaults.Standalone) : null,
+            SendAutomatedResults = feature == SettingId.FeatureNewAutoResults
+        };
+        var error = await Assert.ThrowsAsync<SettingsValidationException>(() =>
+            handler.HandleAsync(command, work, TestContext.Current.CancellationToken,
+                _ => throw new InvalidOperationException("Resolved title")));
+        Assert.Equal(FeatureAccess.Disabled, error.Code);
+        Assert.Equal(feature, error.Id);
+        Assert.Equal(0, questions.Draws);
+        Assert.Empty(work.Jobs);
+        Assert.Empty(work.Added);
+        Assert.Equal(0, work.Saves);
+        Assert.Equal(0, counter.Created);
+    }
+
+    [Fact]
+    public async Task OverridePermissionsAreCheckedBeforeFeatureAvailability()
+    {
+        var defaults = SettingsBaseline.Default.Values;
+        var values = defaults with { Features = defaults.Features.With(SettingId.FeatureCreateStandalone, false) };
+        var handler = new CreateRefTestsHandler(new FakeQuestions(), SubscriptionCounter.Create().Service,
+            new FixedTime(Now), FeatureCreationTests.Reader(values));
+        var scoring = Command() with { Scoring = new(defaults.Scoring, defaults.Scoring) };
+        var publication = Command() with { Publication = new(defaults.Standalone, 1, defaults.Standalone) };
+        var work = new FakeUnitOfWork();
+        var ct = TestContext.Current.CancellationToken;
+        var scoringError = await Assert.ThrowsAsync<ScoringException>(() => handler.HandleAsync(scoring, work, ct));
+        Assert.Equal(ScoringError.Forbidden, scoringError.Error);
+        var releaseError = await Assert.ThrowsAsync<PublicationException>(() => handler.HandleAsync(publication, work, ct));
+        Assert.Equal(PublicationError.Forbidden, releaseError.Error);
+        Assert.Equal(0, work.Saves);
     }
 
     [Fact]

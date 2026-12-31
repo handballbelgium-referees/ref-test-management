@@ -53,6 +53,7 @@
 
           <div class="space-y-3">
             <!-- Soft Reset -->
+            @if (choices().soft) {
             <label class="flex items-start gap-3 cursor-pointer group">
               <input
                 type="radio"
@@ -70,7 +71,9 @@
               </div>
             </label>
 
+            }
             <!-- Hard Reset -->
+            @if (choices().hard) {
             <label class="flex items-start gap-3 cursor-pointer group">
               <input
                 type="radio"
@@ -88,7 +91,9 @@
               </div>
             </label>
 
+            }
             <!-- Regenerate Token -->
+            @if (choices().rotate && !isHardReset()) {
             <label
               class="flex items-start gap-3 cursor-pointer group"
               [class.opacity-50]="isHardReset()"
@@ -108,6 +113,7 @@
                 </div>
               </div>
             </label>
+            }
           </div>
         </div>
 
@@ -153,7 +159,7 @@
         <button
           type="button"
           (click)="onConfirm()"
-          [disabled]="loading() || !refTests().length"
+          [disabled]="loading() || !refTests().length || !valid()"
           class="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-warning-600 rounded-lg hover:bg-warning-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-warning-500"
         >
           @if (loading()) {

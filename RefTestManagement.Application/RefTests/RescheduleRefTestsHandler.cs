@@ -3,6 +3,7 @@ using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.ExamSessions;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
@@ -20,9 +21,12 @@ public sealed record ScheduleChangeResult(
     LegacySchedule? LegacyPrevious = null, bool ReopeningRequired = false, bool AnswerKeyExposed = false);
 
 /// <summary>Apply a reviewed change to a standalone test, an unlocked sitting, or one post-lock override.</summary>
+/// <remarks>The staff entry point requires live feature admission for every preview and confirmation.
+/// Internal schedule maintenance without that admission cannot opt anyone into automatic mail.</remarks>
 public sealed class RescheduleRefTestsHandler(
     IRefTestScheduleUnitOfWork unitOfWork, IRefTestSubscriptionService subscriptions,
-    TimeProvider clock, RefTestExpirationConfiguration configuration, Func<CancellationToken, Task<bool>> authorize)
+    TimeProvider clock, RefTestExpirationConfiguration configuration, Func<CancellationToken, Task<bool>> authorize,
+    FeatureSelection? features = null)
 {
     private const string Forbidden = "REFTEST_SCHEDULE_FORBIDDEN";
     private const string Conflict = "REFTEST_SCHEDULE_CONFLICT";
@@ -35,6 +39,9 @@ public sealed class RescheduleRefTestsHandler(
     {
         if (!await authorize(ct))
             return new(Forbidden);
+        if (features != null && !features.Available(command.IsExamSession
+                ? SettingId.FeatureMoveSessionWindow : SettingId.FeatureMoveAttemptWindow))
+            return new(FeatureAccess.Disabled);
         if (command.Id == Guid.Empty || command.ExpectedVersion < 1 || command.PreviewFingerprint is { Length: not 64 })
             return new(Invalid);
 
@@ -84,6 +91,17 @@ public sealed class RescheduleRefTestsHandler(
         var proposed = RefTestSchedulePolicy.ResolveEdit(command.Schedule, now, validity, previous, legacy);
         var isOverride = individual != null && defaults != null && defaults != proposed;
         var eligible = target.Attempts.Where(t => RefTestSchedulePolicy.IsEligible(t.Status)).OrderBy(t => t.Id).ToArray();
+        // Moving an existing request is independent of new opt-ins. Check the entire sitting,
+        // including defaults for later additions, before cancelling any existing invitation.
+        if (proposed.Mode != InvitationMode.Disabled &&
+            (command.IsExamSession && !target.Session!.Settings.SendAutomatedInvitations ||
+             eligible.Any(attempt => !attempt.SendInvitationsAutomatically)))
+        {
+            if (features == null) return new(FeatureAccess.Unavailable);
+            if (!features.Available(SettingId.FeatureChangeNotifications) ||
+                !features.Available(SettingId.FeatureNewAutoInvitations))
+                return new(FeatureAccess.Disabled);
+        }
         var changes = new List<AttemptChange>();
         foreach (var attempt in eligible)
         {

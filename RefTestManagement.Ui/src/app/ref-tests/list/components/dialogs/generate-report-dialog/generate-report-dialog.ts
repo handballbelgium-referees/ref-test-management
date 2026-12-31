@@ -1,6 +1,7 @@
 import { Component, computed, effect, input, output } from '@angular/core';
 import { TranslatePipe } from '@ngx-translate/core';
 import { IsolatedBannerManager } from '../../../../../services/banner';
+import { ReportFormat } from '../../../../../services/feature-capabilities';
 import { Banner } from '../../../../../shared/components/banner/banner';
 import { Dialog } from '../../../../../shared/components/dialog/dialog';
 
@@ -20,6 +21,7 @@ export class GenerateReportDialog {
   readonly loading = input.required<boolean>();
   readonly show = input.required<boolean>();
   readonly summary = input.required<IReportSummary>();
+  readonly formats = input.required<readonly ReportFormat[]>();
   readonly bannerManager = input.required<IsolatedBannerManager>();
 
   protected readonly confirm = output<void>();

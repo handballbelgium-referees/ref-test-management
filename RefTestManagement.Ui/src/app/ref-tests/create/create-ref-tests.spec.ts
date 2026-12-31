@@ -15,7 +15,9 @@ import {
   SearchQuestionsByNumberGQL,
 } from '../../../../graphql/generated';
 import { ExamSessionAccess, Permissions } from '../../auth/models/permissions';
+import { Auth } from '../../auth/services/auth';
 import { PermissionsService } from '../../auth/services/permissions';
+import { FeatureCapabilities } from '../../services/feature-capabilities';
 import { ExamSessionData } from '../../exam-sessions/exam-session-data';
 import { RefTestCacheUpdater } from '../services/ref-test-cache-updater';
 import { SessionReview } from '../../exam-sessions/exam-session-review';
@@ -96,6 +98,7 @@ interface ICreateRefTestsHarness {
 describe('CreateRefTests', () => {
   const canCreate = signal(true);
   const canConfigure = signal(true);
+  const user = signal({ sub: 'staff' });
   const canPublishSettings = signal(true);
   const fetchDefaults = vi.fn();
   const invalidateSchedules = vi.fn();
@@ -112,6 +115,7 @@ describe('CreateRefTests', () => {
   const banner = { error: vi.fn(), success: vi.fn() };
 
   beforeEach(() => {
+    user.set({ sub: 'staff' });
     canCreate.set(true);
     canConfigure.set(true);
     canPublishSettings.set(true);
@@ -129,6 +133,8 @@ describe('CreateRefTests', () => {
       providers: [
         provideRouter([]),
         provideTranslateService({ fallbackLang: 'en' }),
+        { provide: Auth, useValue: { user, authenticationState: signal({ status: 'authenticated' }) } },
+        { provide: FeatureCapabilities, useValue: { has: () => true } },
         { provide: PermissionsService, useValue: {
           hasPermission: (key: string) => key === Permissions.RefTests.ConfigureScoring ? canConfigure()
             : key === Permissions.RefTests.ConfigurePublication ? canPublishSettings() : canCreate(),
@@ -191,6 +197,19 @@ describe('CreateRefTests', () => {
     }));
     return result;
   }
+
+  it('clears private standalone rows and the review when staff switch accounts with identical grants', () => {
+    const { fixture, component } = prepareStandalone();
+    component.onSubmit();
+    expect(component.standaloneReview()).not.toBeNull();
+    user.set({ sub: 'other-staff' });
+    fixture.detectChanges();
+    expect(component.standaloneReview()).toBeNull();
+    expect(component.refTestModel().users).toMatchObject([{ firstName: '', lastName: '', email: '' }]);
+    expect(component.refTestModel().title).toBeNull();
+    component.confirmStandalone();
+    expect(mutate).not.toHaveBeenCalled();
+  });
 
   it('blocks both review and creation until the standalone publication defaults are complete', () => {
     fetchDefaults.mockReturnValueOnce(of({ data: {
@@ -473,7 +492,9 @@ describe('CreateRefTests', () => {
 
     component.retryQuestionImport();
     expect(fetchQuestions).toHaveBeenCalledTimes(2);
-    expect(fetchQuestions).toHaveBeenLastCalledWith({ variables: { numbers: ['1.1', '2.2'] } });
+    expect(fetchQuestions).toHaveBeenLastCalledWith({
+      variables: { numbers: ['1.1', '2.2'] }, fetchPolicy: 'no-cache',
+    });
     questionImportResults[1].next({
       data: { questionsByNumber: [{ number: '1.1', phrase: { en: 'Question' } }] },
     });
@@ -502,6 +523,8 @@ describe('CreateRefTests review screens', () => {
         provideRouter([]),
         provideTranslateService({ fallbackLang: 'en' }),
         { provide: ActivatedRoute, useValue: { snapshot: { data: { examSession } } } },
+        { provide: Auth, useValue: { user: signal({ sub: 'staff' }), authenticationState: signal({ status: 'authenticated' }) } },
+        { provide: FeatureCapabilities, useValue: { has: () => true } },
         { provide: RefTestCacheUpdater, useValue: { invalidateSchedules: vi.fn() } },
         { provide: SearchQuestionsByNumberGQL, useValue: {} },
         { provide: ExamSessionData, useValue: { create, accessKey, creationAccessKey: accessKey, online } },
@@ -586,7 +609,7 @@ describe('CreateRefTests review screens', () => {
     await fixture.whenStable();
     await component.confirmSession();
     expect(create).toHaveBeenCalledTimes(2);
-    expect(create).toHaveBeenLastCalledWith(original);
+    expect(create).toHaveBeenLastCalledWith(original, true);
   });
 
   it.each(['CREATION_DEFAULTS_STALE', 'SETTINGS_UNAVAILABLE'])(

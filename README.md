@@ -39,7 +39,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 - Optional randomized answer order per test, configurable time limits with auto-submit
 - Scoring rules fixed at creation, with a recorded pass mark and verdict for each graded exam
 - Separate release settings for scores and correct answers
-- PDF result reports (QuestPDF) and Excel/PDF system reports (ClosedXML)
+- PDF result reports (QuestPDF) and staff reports with PDF, Excel (ClosedXML) or both
 
 ### Approval Workflow
 
@@ -324,6 +324,13 @@ New exams use the current start window, scoring and publication defaults. Confir
 exams keep their policies. Language menus update on the next app load. Automatic
 result delays apply when planning new deliveries. Changes to polling and batch
 size need a Worker or combined host restart.
+
+Open **Feature toggles** on the same page to review 45 installation-wide controls.
+Existing features start enabled. Before confirming a change, check which other
+actions depend on it and how queued work will be handled. For example, staff can
+stop new exam creation while leaving issued exams, approvals and release available.
+Email requests and provider delivery have separate controls. Review the
+[mail safeguards](docs/FEATURE-TOGGLES.md#before-pausing-email) before pausing a category.
 
 On a clean installation, Azure environment settings and other deployment defaults
 remain in effect until an editor saves an override. An operator can enforce an
@@ -621,6 +628,7 @@ support development and do not provision cloud resources. See
 | [docs/PRIVACY.md](docs/PRIVACY.md)                                             | GDPR data flows, retention, erasure, data-subject requests |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md)                                 | Full `appsettings.json` reference                          |
 | [docs/APPLICATION-SETTINGS.md](docs/APPLICATION-SETTINGS.md)                   | Editable defaults, deployment locks and worker activation |
+| [docs/FEATURE-TOGGLES.md](docs/FEATURE-TOGGLES.md)                             | Controls, protected workflows and mail recovery           |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)                                       | App Service and local deployment procedures               |
 | [docs/PROJECT-STRUCTURE.md](docs/PROJECT-STRUCTURE.md)                         | Annotated directory tree                                   |
 | [docs/ARCHITECTURE-DIAGRAM.md](docs/ARCHITECTURE-DIAGRAM.md)                   | Background job-queue flow in detail                        |

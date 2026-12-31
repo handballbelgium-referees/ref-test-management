@@ -16,6 +16,9 @@
         <p class="text-sm text-neutral-600 mt-1">
           {{ 'publicationWarnings.delivery' | translate }}
         </p>
+        @if (!features.has('DispatchResults')) {
+          <p role="status" class="mt-2 text-sm font-medium text-amber-900">{{ 'featureAccess.paused' | translate }}</p>
+        }
       </div>
 
       <!-- Banner Container -->
@@ -95,8 +98,8 @@
         </button>
         <button
           type="button"
-          (click)="confirm.emit()"
-          [disabled]="loading() || !totalCount()"
+          (click)="features.has('RequestResults') && confirm.emit()"
+          [disabled]="loading() || !totalCount() || !features.has('RequestResults')"
           class="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500"
         >
           @if (loading()) {

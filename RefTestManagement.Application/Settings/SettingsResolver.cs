@@ -59,6 +59,7 @@ public static class SettingsResolver
         SettingId.StandaloneReview => v with { Standalone = v.Standalone with { Review = value.Mode!.Value } },
         SettingId.SessionScore => v with { Session = v.Session with { Score = value.Mode!.Value } },
         SettingId.SessionReview => v with { Session = v.Session with { Review = value.Mode!.Value } },
+        _ when FeatureCatalog.IsFeature(id) => v with { Features = v.Features.With(id, value.Flag!.Value) },
         _ => throw new SettingsValidationException("UNKNOWN")
     };
 }

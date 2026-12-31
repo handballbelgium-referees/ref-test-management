@@ -30,7 +30,8 @@ public interface IEmailService
         CancellationToken cancellationToken, ScoringOutcome outcome, ScoringPolicy? policy,
         Func<CancellationToken, Task<bool>> finalDeliverabilityCheck);
 
-    Task SendReportEmailAsync(string recipientEmail, byte[] excelReport, byte[] pdfReport, DateTimeOffset reportDate,
+    /// <summary>A null file omits that attachment. At least one rendered report is required.</summary>
+    Task<bool> SendReportEmailAsync(string recipientEmail, byte[]? excelReport, byte[]? pdfReport, DateTimeOffset reportDate,
         int refTestCount, CancellationToken cancellationToken,
         Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null);
 

@@ -1,4 +1,5 @@
 <div class="mb-6 flex flex-col sm:flex-row gap-4 justify-between items-start sm:items-center">
+  @if (canCreate()) {
   <button
     *hasPermission="Permissions.RefTests.Create"
     type="button"
@@ -7,16 +8,19 @@
   >
     {{ 'ref_tests.list.create_new' | translate }}
   </button>
+  }
 
   <!-- Search Bar and Column Toggle -->
   <div class="flex gap-2 w-full sm:w-auto">
     <!-- Column Visibility Menu -->
+    @if (customizable()) {
     <app-column-visibility-menu
       [visibleColumns]="visibleColumns()"
       [showMenu]="showColumnMenu()"
       (toggleMenu)="toggleMenuClick.emit()"
       (toggleColumn)="toggleColumnClick.emit($event)"
     />
+    }
 
     <!-- Search Bar -->
     <div class="flex-1 sm:w-96">

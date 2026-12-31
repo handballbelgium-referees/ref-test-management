@@ -1,12 +1,16 @@
-import { computed, DestroyRef, effect, ErrorHandler, inject, Service, Signal, signal, untracked } from '@angular/core';
+import { computed, DestroyRef, DOCUMENT, effect, ErrorHandler, inject, Service, Signal, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { ApolloClient } from '@apollo/client';
 import { Apollo } from 'apollo-angular';
 import {
   catchError,
   combineLatest,
+  concat,
+  defer,
   distinctUntilChanged,
   EMPTY,
+  filter,
+  ignoreElements,
   map,
   Observable,
   of,
@@ -14,6 +18,7 @@ import {
   Subject,
   switchMap,
   tap,
+  timer,
 } from 'rxjs';
 import {
   ApproveRefTestsGQL,
@@ -33,6 +38,7 @@ import {
 import { MutationCallbacks, runMutation } from '../../shared/utils/apollo-utils';
 import { Permissions } from '../../auth/models/permissions';
 import { PermissionsService } from '../../auth/services/permissions';
+import { FeatureCapabilities, ReportFormat } from '../../services/feature-capabilities';
 import { REF_TEST_CONFIG } from '../list/services/constants';
 import { RefTestQueryBuilder } from '../list/services/ref-test-query-builder';
 import { IRefTestFilter, IReportResult } from '../list/services/types';
@@ -52,6 +58,24 @@ function failureCode(errors?: readonly { errorCode: string }[]): string | undefi
   return ['REFTEST_ALREADY_PUBLISHED', 'REFTEST_REOPEN_SINGLE', 'REFTEST_REOPEN_REQUIRED',
     'REFTEST_WINDOW_CLOSED', 'REFTEST_RESULT_HELD'].find(code => errors?.some(row => row.errorCode === code))
     ?? errors?.[0]?.errorCode;
+}
+
+/** Only translate known refusals. Unknown failures retain their operation-specific handling. */
+export function featureErrorKey(error: unknown): string | undefined {
+  const message = (code: unknown) => {
+    if (code === 'REPORT_FORMATS_STALE') return 'featureAccess.reportChanged';
+    if (code === 'FEATURE_DISABLED' || code === 'SETTINGS_UNAVAILABLE') return 'featureAccess.unavailable';
+    return undefined;
+  };
+  if (!error || typeof error !== 'object') return message(error);
+  const failure = error as {
+    errorCode?: string; message?: string;
+    errors?: { extensions?: { code?: string }; errorCode?: string }[];
+  };
+  return message(failure.errorCode) ?? message(failure.message) ??
+    (Array.isArray(failure.errors)
+      ? failure.errors.map(item => message(item?.extensions?.code ?? item?.errorCode)).find(Boolean)
+      : undefined);
 }
 
 export function refTestAccessDenied(error: unknown): boolean {
@@ -95,6 +119,12 @@ export class RefTestData {
   private readonly _queryRefresh = new Subject<void>();
   private _revalidateOnEntry = false;
   private readonly _permissions = inject(PermissionsService);
+  private readonly _document = inject(DOCUMENT);
+  private readonly _features = inject(FeatureCapabilities);
+  private readonly _live = computed(() => this._features.has('StaffLiveUpdates'));
+  private readonly _live$ = toObservable(this._live);
+  private readonly _manualUpdates = signal(false);
+  readonly manualUpdates = this._manualUpdates.asReadonly();
   private readonly _canView = computed(() => this._permissions.hasPermission(Permissions.RefTests.ViewList));
   readonly canViewResults = this._cacheUpdater.canViewResults;
   private readonly _access = computed(() => !this._canView() ? 'none' : this.canViewResults() ? 'results' : 'list');
@@ -164,6 +194,13 @@ export class RefTestData {
     this.clearList();
   }
 
+  private failListRead(error: unknown): void {
+    if (refTestAccessDenied(error)) this._accessDenied.set(true);
+    this.clearList();
+    this._queryError.set(error);
+    this._queryLoading.set(false);
+  }
+
   refreshSchedules(): void {
     if (this._canView()) this._cacheUpdater.invalidateSchedules();
   }
@@ -184,7 +221,7 @@ export class RefTestData {
         this._queryRef.setVariables(this.listVariables(filter));
         return this._queryRef.valueChanges.pipe(
           tap((result) => {
-            if (result.error) this.handleAccessError(result.error);
+            if (result.error) this.failListRead(result.error);
             if (access === this._access() && result.dataState !== 'partial' && result.data &&
               !result.error && !result.loading) {
               if (access === 'list' && hasResultFields(result.data)) {
@@ -202,10 +239,7 @@ export class RefTestData {
           tap((result) => this._cacheUpdater.setListQueryLoading(result.loading)),
           tap(() => this._cacheUpdater.replayPendingEvents()),
           catchError((error: unknown) => {
-            this.handleAccessError(error);
-            this._queryError.set(error);
-            this._queryLoading.set(false);
-            this._cacheUpdater.setListQueryLoading(false);
+            this.failListRead(error);
             return EMPTY;
           }),
         );
@@ -324,8 +358,7 @@ export class RefTestData {
       if (this._queryError()) this._queryRefresh.next();
       this._cacheUpdater.trackListRead(() => this._queryRef.refetch(this.listVariables(this._filter()))).subscribe({
         error: (error: unknown) => {
-          this.handleAccessError(error);
-          this._queryError.set(error);
+          this.failListRead(error);
           this._errorHandler.handleError(error);
         },
       });
@@ -387,10 +420,16 @@ export class RefTestData {
     callbacks: MutationCallbacks<string[]> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     return runMutation(
-      this._sendInvitationsGQL.mutate({ variables: { input: { ids } } }),
+      this._sendInvitationsGQL.mutate({ variables: { input: { ids } }, fetchPolicy: 'no-cache' }),
       destroyRef,
       callbacks,
-      (r) => r.data?.sendInvitations?.sendInvitationsResult?.sentRefTests.map((s) => s.id) ?? [],
+      (r) => {
+        const result = r.data?.sendInvitations?.sendInvitationsResult;
+        const denied = result?.errors?.find(row => featureErrorKey(row));
+        if (denied?.errorCode && !result?.sentRefTests.length) throw new Error(denied.errorCode);
+        if (result?.sentRefTests.length) this.refreshSchedules();
+        return result?.sentRefTests.map(s => s.id) ?? [];
+      },
     );
   }
 
@@ -407,6 +446,7 @@ export class RefTestData {
       (r) => {
         const result = r.data?.sendResults?.sendResultsResult;
         const successCount = result?.sentRefTests.length ?? 0;
+        if (successCount && this.manualUpdates()) this.refreshSchedules();
         return {
           successCount, failedCount: ids.length - successCount, errorCode: failureCode(result?.errors),
           failedIds: failedSelection(ids, result?.sentRefTests),
@@ -419,9 +459,13 @@ export class RefTestData {
     ids: string[],
     destroyRef: DestroyRef,
     callbacks: MutationCallbacks<IReportResult> = {},
+    expectedFormats: readonly ReportFormat[] = this._features.reportFormats(),
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     return runMutation(
-      this._sendReportGQL.mutate({ variables: { input: { ids } } }),
+      this._sendReportGQL.mutate({
+        variables: { input: { ids, expectedFormats: [...expectedFormats] } },
+        fetchPolicy: 'no-cache',
+      }),
       destroyRef,
       callbacks,
       (r) => {
@@ -550,20 +594,49 @@ export class RefTestData {
     // The list service outlives its route. Updates that occurred while away have no replay.
     if (this._revalidateOnEntry && this._canView()) this._cacheUpdater.invalidateResults();
     this._revalidateOnEntry = false;
-    destroyRef.onDestroy(() => { this._revalidateOnEntry = true; });
-    this._access$
+    destroyRef.onDestroy(() => {
+      this._revalidateOnEntry = true;
+      this._manualUpdates.set(false);
+    });
+    const polling = defer(() => {
+      this._manualUpdates.set(true);
+      return timer(30_000, 30_000).pipe(
+        filter(() => this._document.visibilityState === 'visible' && !this.accessLost()),
+        tap(() => this.refreshActiveQueries({ lists: true, counts: true })),
+        ignoreElements(),
+      );
+    });
+    let wasLive = this._live();
+    combineLatest([
+      this._access$.pipe(startWith(this._access()), distinctUntilChanged()),
+      this._live$.pipe(startWith(wasLive), distinctUntilChanged()),
+    ])
       .pipe(
-        startWith(this._access()),
-        distinctUntilChanged(),
-        switchMap(access => access === 'none' ? EMPTY : this._refTestsUpdatedGQL.subscribe({
-          fetchPolicy: 'no-cache', variables: { includeResults: access === 'results' },
-        }).pipe(
-          catchError((error: unknown) => {
-            this.handleAccessError(error);
-            return EMPTY;
-          }),
-          map(result => access === this._access() ? result : undefined),
-        )),
+        switchMap(([access, live]) => {
+          this._manualUpdates.set(false);
+          if (access === 'none') return EMPTY;
+          if (wasLive !== live) {
+            wasLive = live;
+            this._cacheUpdater.clearSchedules(true);
+          }
+          if (!live) return polling;
+
+          // The server can close a stream between two capability polls. Use bounded
+          // authoritative reads until the next grant change or navigation.
+          return concat(this._refTestsUpdatedGQL.subscribe({
+            fetchPolicy: 'no-cache', variables: { includeResults: access === 'results' },
+          }).pipe(
+            catchError((error: unknown) => {
+              this.handleAccessError(error);
+              return EMPTY;
+            }),
+            map(result => access === this._access() && this._live() ? result : undefined),
+          ), defer(() => {
+            if (this.accessLost()) return EMPTY;
+            this._cacheUpdater.clearSchedules(true);
+            return polling;
+          }));
+        }),
         tap((result) => this.handleAccessError(result?.error)),
         map((r) => r?.data?.refTestsUpdated),
         tap((event) => {

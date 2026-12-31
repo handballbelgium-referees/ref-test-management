@@ -10,14 +10,17 @@
         {{ 'settingsPreview.title' | translate }}
       </h2>
     </header>
-    @if (groups(); as sections) {
+    @if (groups(); as proposal) {
       <div
         role="region"
         aria-labelledby="settings-preview-title"
         tabindex="0"
         class="space-y-5 overflow-y-auto px-4 py-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-700 sm:px-6"
       >
-        @for (section of sections; track section.impact) {
+        @if (proposal.freshReport) {
+          <app-banner [bannerManager]="notices" />
+        }
+        @for (section of proposal.sections; track section.impact) {
           <section class="text-sm">
             <h3 class="font-semibold">{{ 'settingsCatalog.impact.' + section.impact | translate }}</h3>
             @if (section.impact === 'RESTART') {
@@ -50,6 +53,22 @@
                 @if (change.pinsInheritedValue) {
                   <p class="mt-2 text-amber-900">{{ 'settingsPreview.pinned' | translate }}</p>
                 }
+                @if (row.feature; as feature) {
+                  <app-feature-impact class="mt-3" [state]="feature.after" [before]="feature.before"
+                    [entries]="entries()" [queues]="review().queues" />
+                }
+              </article>
+            }
+          </section>
+        }
+        @if (proposal.indirect.length) {
+          <section class="text-sm">
+            <h3 class="font-semibold">{{ 'settingsFeatures.indirect' | translate }}</h3>
+            @for (row of proposal.indirect; track row.feature.id) {
+              <article class="mt-2 rounded-lg border border-neutral-200 p-3">
+                <h4 class="mb-2 font-semibold">{{ label(row.entry) | translate }}</h4>
+                <app-feature-impact [state]="row.feature.after" [before]="row.feature.before"
+                  [entries]="entries()" [queues]="review().queues" />
               </article>
             }
           </section>

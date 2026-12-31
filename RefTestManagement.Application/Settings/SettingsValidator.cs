@@ -18,6 +18,7 @@ public static class SettingsValidator
             throw new SettingsValidationException("RANGE", SettingId.ExpirationIfNotStarted);
         if (values.DelayMinutes < 0 || values.PollingIntervalSeconds < 1 || values.BatchSize < 1)
             throw new SettingsValidationException("RANGE");
+        FeaturePolicy.Validate(values.Features);
     }
 
     private static void ValidateLanguages(System.Collections.Immutable.ImmutableArray<string> codes, string? phraseLanguage)

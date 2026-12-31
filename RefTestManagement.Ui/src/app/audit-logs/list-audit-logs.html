@@ -10,127 +10,133 @@
 <app-banner containerClass="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4" />
 
 <!-- Main Content -->
-<div class="bg-neutral-50 py-8 px-4 sm:px-6 lg:px-8">
-  <div class="max-w-7xl mx-auto space-y-6">
-    <!-- Filters -->
-    <app-audit-log-filter
-      #auditLogFilters
-      (filterChange)="onFilterChange($event)"
-    />
+@if (available()) {
+  <div class="bg-neutral-50 py-8 px-4 sm:px-6 lg:px-8">
+    <div class="max-w-7xl mx-auto space-y-6">
+      <!-- Filters -->
+      <app-audit-log-filter
+        #auditLogFilters
+        (filterChange)="onFilterChange($event)"
+      />
 
-    <!-- Sorting -->
-    <app-audit-log-sort-panel
-      [sortField]="sortField()"
-      [sortDirection]="sortDirection()"
-      (sortingChange)="onSortingChange($event)"
-    />
+      <!-- Sorting -->
+      <app-audit-log-sort-panel
+        [sortField]="sortField()"
+        [sortDirection]="sortDirection()"
+        (sortingChange)="onSortingChange($event)"
+      />
 
-    @if (isInitialLoading()) {
-      <!-- Loading State -->
-      <div class="bg-white rounded-xl shadow-sm border border-neutral-200 p-12 text-center">
-        <div
-          class="animate-spin rounded-full h-12 w-12 border-b-4 border-primary-600 mx-auto mb-4"
-        ></div>
-        <p class="text-neutral-600">{{ 'audit-logs.loading' | translate }}</p>
-      </div>
-    } @else {
-      @if (queryError()) {
-        <div
-          role="alert"
-          class="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
-        >
-          <p>{{ 'audit-logs.query_error' | translate }}</p>
-          <button type="button" (click)="retry()" class="shrink-0 font-medium underline">
-            {{ 'common.retry' | translate }}
-          </button>
-        </div>
-      }
-
-      @if (loadMoreError()) {
-        <div
-          role="alert"
-          class="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
-        >
-          <p>{{ 'audit-logs.load_more_error' | translate }}</p>
-          <button type="button" (click)="loadMore()" class="shrink-0 font-medium underline">
-            {{ 'common.retry' | translate }}
-          </button>
-        </div>
-      }
-
-      @if (entries().length === 0 && isFiltered() && !queryError()) {
+      @if (isInitialLoading()) {
+        <!-- Loading State -->
         <div class="bg-white rounded-xl shadow-sm border border-neutral-200 p-12 text-center">
-          <p class="text-sm text-neutral-600">{{ 'audit-logs.filtered_empty' | translate }}</p>
-          <button
-            type="button"
-            (click)="auditLogFilters.clearFilters()"
-            class="mt-6 px-6 py-3 bg-primary-600 text-white rounded-lg hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 transition-colors font-medium"
-          >
-            {{ 'audit-logs.clear_filters' | translate }}
-          </button>
+          <div
+            class="animate-spin rounded-full h-12 w-12 border-b-4 border-primary-600 mx-auto mb-4"
+          ></div>
+          <p class="text-neutral-600">{{ 'audit-logs.loading' | translate }}</p>
         </div>
-      } @else if (entries().length > 0 || !queryError()) {
-        <!-- Table / Cards -->
-        <app-audit-log-table
-          [entries]="entries()"
-          [canLink]="canLink()"
-          [sortField]="sortField()"
-          [sortDirection]="sortDirection()"
-          (sortColumn)="onSortColumn($event)"
-        />
-      }
-
-      <!-- Pagination -->
-      @if (entries().length > 0) {
-        <div class="mt-6 text-center">
-          <div class="text-sm text-neutral-600 mb-4">
-            @if (totalCount() === 1) {
-              {{
-                'audit-logs.showing'
-                  | translate: { displayed: entries().length, total: totalCount() }
-              }}
-            } @else {
-              {{
-                'audit-logs.showing_plural'
-                  | translate: { displayed: entries().length, total: totalCount() }
-              }}
-            }
+      } @else {
+        @if (queryError()) {
+          <div
+            role="alert"
+            class="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+          >
+            <p>{{ 'audit-logs.query_error' | translate }}</p>
+            <button type="button" (click)="retry()" class="shrink-0 font-medium underline">
+              {{ 'common.retry' | translate }}
+            </button>
           </div>
-          @if (hasNextPage()) {
+        }
+
+        @if (loadMoreError()) {
+          <div
+            role="alert"
+            class="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+          >
+            <p>{{ 'audit-logs.load_more_error' | translate }}</p>
+            <button type="button" (click)="loadMore()" class="shrink-0 font-medium underline">
+              {{ 'common.retry' | translate }}
+            </button>
+          </div>
+        }
+
+        @if (entries().length === 0 && isFiltered() && !queryError()) {
+          <div class="bg-white rounded-xl shadow-sm border border-neutral-200 p-12 text-center">
+            <p class="text-sm text-neutral-600">{{ 'audit-logs.filtered_empty' | translate }}</p>
             <button
               type="button"
-              (click)="loadMore()"
-              [disabled]="loadingMore()"
-              class="mx-auto flex items-center gap-2 px-6 py-3 bg-primary-600 text-white rounded-lg hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-              [attr.aria-label]="'audit-logs.loadMore' | translate"
+              (click)="auditLogFilters.clearFilters()"
+              class="mt-6 px-6 py-3 bg-primary-600 text-white rounded-lg hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 transition-colors font-medium"
             >
-              @if (loadingMore()) {
-                <svg
-                  class="animate-spin h-4 w-4"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  aria-hidden="true"
-                >
-                  <circle
-                    class="opacity-25"
-                    cx="12"
-                    cy="12"
-                    r="10"
-                    stroke="currentColor"
-                    stroke-width="4"
-                  />
-                  <path
-                    class="opacity-75"
-                    fill="currentColor"
-                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-                  />
-                </svg>
-              }
-              {{ 'audit-logs.loadMore' | translate }}
+              {{ 'audit-logs.clear_filters' | translate }}
             </button>
-          }
-        </div>
+          </div>
+        } @else if (entries().length > 0 || !queryError()) {
+          <!-- Table / Cards -->
+          <app-audit-log-table
+            [entries]="entries()"
+            [canLink]="canLink()"
+            [sortField]="sortField()"
+            [sortDirection]="sortDirection()"
+            (sortColumn)="onSortColumn($event)"
+          />
+        }
+
+        <!-- Pagination -->
+        @if (entries().length > 0) {
+          <div class="mt-6 text-center">
+            <div class="text-sm text-neutral-600 mb-4">
+              @if (totalCount() === 1) {
+                {{
+                  'audit-logs.showing'
+                    | translate: { displayed: entries().length, total: totalCount() }
+                }}
+              } @else {
+                {{
+                  'audit-logs.showing_plural'
+                    | translate: { displayed: entries().length, total: totalCount() }
+                }}
+              }
+            </div>
+            @if (hasNextPage()) {
+              <button
+                type="button"
+                (click)="loadMore()"
+                [disabled]="loadingMore()"
+                class="mx-auto flex items-center gap-2 px-6 py-3 bg-primary-600 text-white rounded-lg hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                [attr.aria-label]="'audit-logs.loadMore' | translate"
+              >
+                @if (loadingMore()) {
+                  <svg
+                    class="animate-spin h-4 w-4"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                  >
+                    <circle
+                      class="opacity-25"
+                      cx="12"
+                      cy="12"
+                      r="10"
+                      stroke="currentColor"
+                      stroke-width="4"
+                    />
+                    <path
+                      class="opacity-75"
+                      fill="currentColor"
+                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+                    />
+                  </svg>
+                }
+                {{ 'audit-logs.loadMore' | translate }}
+              </button>
+            }
+          </div>
+        }
       }
-    }
+    </div>
   </div>
-</div>
+} @else {
+  <p role="status" class="max-w-7xl mx-auto p-6 text-neutral-700">
+    {{ 'featureAccess.unavailable' | translate }}
+  </p>
+}

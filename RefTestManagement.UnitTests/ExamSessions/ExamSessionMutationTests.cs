@@ -34,6 +34,63 @@ public sealed class ExamSessionMutationTests
     private const string RetryOperation = "retryExamSessionEntries";
 
     [Fact]
+    public async Task Closing_new_sittings_keeps_original_entries_and_automated_delivery_independent()
+    {
+        await using var host = await StartAsync();
+        host.FailInvitation = 1;
+        var input = CreateInput(2);
+        using var created = await host.SubmitAsync(CreateOperation, input, Permissions.RefTests.All);
+        var receipt = Receipt(created, CreateOperation);
+        var sessionId = Id(receipt, "sessionId");
+        var failed = Id(receipt.GetProperty("rows")[0], "entryId");
+        host.Values = host.Values with
+        {
+            Features = host.Values.Features.With(SettingId.FeatureCreateSessions, false)
+                .With(SettingId.FeatureNewAutoInvitations, false)
+        };
+        await ExpectErrorAsync(host, CreateOperation, CreateInput(), FeatureAccess.Disabled);
+        using var replayed = await host.SubmitAsync(CreateOperation, input, Permissions.RefTests.All);
+        Assert.True(Receipt(replayed, CreateOperation).GetProperty("replayed").GetBoolean());
+        var add = new { sessionId, requestId = Guid.NewGuid(), expectedVersion = 1L,
+            rows = new[] { ExamSessionMutationHost.Row() } };
+        using var added = await host.SubmitAsync(AddOperation, add, Permissions.RefTests.All);
+        Assert.Equal(1, Receipt(added, AddOperation).GetProperty("accepted").GetInt32());
+        host.Values = host.Values with { Features = host.Values.Features.With(SettingId.FeatureAddSessionEntries, false) };
+        await ExpectErrorAsync(host, AddOperation,
+            add with { requestId = Guid.NewGuid(), expectedVersion = 2L, rows = new[] { ExamSessionMutationHost.Row() } },
+            FeatureAccess.Disabled);
+        using var replayAdd = await host.SubmitAsync(AddOperation, add, Permissions.RefTests.All);
+        Assert.True(Receipt(replayAdd, AddOperation).GetProperty("replayed").GetBoolean());
+        using var retry = await host.SubmitAsync(RetryOperation, RetryInput(sessionId, failed), Permissions.RefTests.All);
+        Assert.Equal(1, Receipt(retry, RetryOperation).GetProperty("accepted").GetInt32());
+        Assert.Equal(1, host.Draws);
+        Assert.Equal(3, host.Published);
+        await using var db = host.Fixture.CreateDbContext();
+        Assert.Equal(3, await db.ExamSessionEntries.CountAsync(Cancellation));
+        Assert.Equal(3, await db.ExamSessionSubmissions.CountAsync(Cancellation));
+        Assert.Equal(3, await db.Jobs.CountAsync(j => j.JobType == JobType.InvitationEmail, Cancellation));
+    }
+
+    [Fact]
+    public async Task Approval_proposals_and_their_optional_notices_have_separate_controls()
+    {
+        await using var host = await StartAsync();
+        string[] grants = [Permissions.RefTests.Create, Permissions.RefTests.CreateExamSession];
+        host.Values = host.Values with { Features = host.Values.Features.With(SettingId.FeatureSubmitForApproval, false) };
+        using var denied = await host.SubmitAsync(CreateOperation, CreateInput(), grants);
+        Assert.Equal(FeatureAccess.Disabled, Assert.Single(GraphQlErrors(denied))
+            .GetProperty("extensions").GetProperty("code").GetString());
+        Assert.Equal(0, host.Draws);
+        await host.Fixture.AssertEmptyAsync();
+        host.Values = host.Values with { Features = FeatureSelection.Defaults.With(SettingId.FeatureNotifyApprovers, false) };
+        using var accepted = await host.SubmitAsync(CreateOperation, CreateInput(), grants);
+        Assert.Equal(1, Receipt(accepted, CreateOperation).GetProperty("accepted").GetInt32());
+        await using var db = host.Fixture.CreateDbContext();
+        Assert.Equal(RefTestStatus.PendingApproval, (await db.RefTests.SingleAsync(Cancellation)).Status);
+        Assert.False(await db.Jobs.AnyAsync(Cancellation));
+    }
+
+    [Fact]
     public void Session_submissions_share_the_matcher_but_never_a_unit_of_work()
     {
         var services = new ServiceCollection().AddInfrastructureServices();
@@ -452,6 +509,7 @@ internal sealed class ExamSessionMutationHost : IAsyncDisposable, ILivePermissio
         services.AddTransient(_ => Defaults);
         services.AddScoped(_ => SettingsBaseline.Default with { Values = this.Values });
         services.AddScoped<ISettingsStore, EfSettingsStore>();
+        services.AddScoped(sp => FeatureCreationTests.Access(sp.GetRequiredService<ISettingsStore>()));
         services.AddScoped<ISettingsReader, EffectiveSettingsReader>();
         services.AddSingleton<IRefTestSessionTokenService>(new RefTestSessionTokenService(protection, Fixture));
         services.AddScoped(_ => Fixture.CreateDbContext());

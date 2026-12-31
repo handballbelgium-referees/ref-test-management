@@ -10,6 +10,8 @@ using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
+using Handball.Belgium.RefTestManagement.Security;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -31,7 +33,8 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
             new EmailConfiguration { BaseUrl = "https://ref-test.example" },
             context,
             new RefTestExpirationConfiguration(),
-            NullLogger<ApprovalNotificationEmailJobHandler>.Instance);
+            NullLogger<ApprovalNotificationEmailJobHandler>.Instance,
+            FeatureCreationTests.Access(), FeatureDeliveryTests.Receipts(database));
         var payload = new ApprovalNotificationEmailPayload(
             "Test Creator",
             "creator@example.org",
@@ -43,6 +46,9 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
                 "participant@example.org",
                 ScheduledAt: null)]);
         var job = Job.Create(JobType.ApprovalNotificationEmail, JsonSerializer.Serialize(payload));
+        job.MarkAsProcessing(TimeSpan.FromMinutes(5));
+        context.Jobs.Add(job);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         // The worker still tracks the old row. A separate request changed its schedule after enqueue.
         var opens = new DateTime(2026, 10, 25, 0, 30, 0, DateTimeKind.Utc);
@@ -94,14 +100,75 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
             new EmailConfiguration { BaseUrl = "https://ref-test.example" },
             context,
             new RefTestExpirationConfiguration(),
-            NullLogger<ApprovalNotificationEmailJobHandler>.Instance);
+            NullLogger<ApprovalNotificationEmailJobHandler>.Instance,
+            FeatureCreationTests.Access(), FeatureDeliveryTests.Receipts(database));
         var payload = new ApprovalNotificationEmailPayload("Creator", attempt.CreatorEmail, "Season",
             [new ApprovalNotificationRefTestItem(attempt.Id, attempt.FirstName, attempt.LastName, attempt.Email, null)]);
         var job = Job.Create(JobType.ApprovalNotificationEmail, JsonSerializer.Serialize(payload));
+        job.MarkAsProcessing(TimeSpan.FromMinutes(5));
+        context.Jobs.Add(job);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         await handler.HandleAsync(job, TestContext.Current.CancellationToken);
 
         Assert.Equal(accepted, emailService.Recipients.Count);
+    }
+
+    [Fact]
+    public async Task DirectoryChangesDuringDeliveryRemoveApproversWithoutAddingNewOnes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var db = database.CreateContext();
+        var attempt = await SeedPendingAsync(db);
+        var directory = new Approvers
+        {
+            Current = [new("One", "one@example.invalid"), new("Two", "two@example.invalid"),
+                new("Three", "three@example.invalid")]
+        };
+        var email = new RecordingEmailService
+        {
+            AfterNotification = _ =>
+            {
+                directory.Current = [new("One", "one@example.invalid"), new("Three", "three@example.invalid"),
+                    new("Four", "four@example.invalid")];
+                return Task.CompletedTask;
+            }
+        };
+        var handler = new ApprovalNotificationEmailJobHandler(
+            directory, email, new EmailConfiguration { BaseUrl = "https://ref-test.example" },
+            db, new RefTestExpirationConfiguration(), NullLogger<ApprovalNotificationEmailJobHandler>.Instance,
+            FeatureCreationTests.Access(), FeatureDeliveryTests.Receipts(database));
+        var payload = new ApprovalNotificationEmailPayload("Creator", attempt.CreatorEmail, "Season",
+            [new ApprovalNotificationRefTestItem(attempt.Id, attempt.FirstName, attempt.LastName, attempt.Email, null)]);
+        var job = Job.Create(JobType.ApprovalNotificationEmail, JsonSerializer.Serialize(payload));
+        job.MarkAsProcessing(TimeSpan.FromMinutes(5));
+        db.Jobs.Add(job);
+        await db.SaveChangesAsync(ct);
+
+        await handler.HandleAsync(job, ct);
+        Assert.Equal("one@example.invalid", Assert.Single(email.Recipients));
+        Assert.Equal(JobStatus.Pending, job.Status);
+        Assert.Equal(0, job.Attempts);
+        job.MarkAsProcessing(TimeSpan.FromMinutes(5));
+        await db.SaveChangesAsync(ct);
+        await handler.HandleAsync(job, ct);
+        Assert.Equal(["one@example.invalid", "three@example.invalid"], email.Recipients);
+        var slots = await db.MailDispatchReceipts.AsNoTracking().ToListAsync(ct);
+        Assert.Equal(3, slots.Count);
+        Assert.Single(slots, slot => slot.State == DispatchState.Retired);
+    }
+
+    private sealed class Approvers : IIdentityUserDirectory
+    {
+        public required IReadOnlyList<IdentityUser> Current { get; set; }
+
+        public Task<IReadOnlyList<IdentityUser>> GetUsersWithPermissionAsync(
+            string permission, CancellationToken cancellationToken = default)
+        {
+            Assert.Equal(Permissions.RefTests.Approve, permission);
+            return Task.FromResult(Current);
+        }
     }
 
     [Fact]
@@ -113,7 +180,7 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
         await using var context = database.CreateContext();
         var attempt = await SeedPendingAsync(context);
         var emailService = new RecordingEmailService(
-            new EmailException("direct-target-exact@example.org"),
+            new EmailException("direct-target-exact@example.org") { ConfirmedRejection = true },
             failFor: "direct-target-exact@example.org");
         var handler = new ApprovalNotificationEmailJobHandler(
             auth0Provider.GetRequiredService<IAuth0ManagementService>(),
@@ -121,7 +188,8 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
             new EmailConfiguration { BaseUrl = "https://ref-test.example" },
             context,
             new RefTestExpirationConfiguration(),
-            NullLogger<ApprovalNotificationEmailJobHandler>.Instance);
+            NullLogger<ApprovalNotificationEmailJobHandler>.Instance,
+            FeatureCreationTests.Access(), FeatureDeliveryTests.Receipts(database));
         var payload = new ApprovalNotificationEmailPayload(
             "Test Creator",
             "creator@example.org",
@@ -242,10 +310,10 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
             ScoringPolicy? policy,
             Func<CancellationToken, Task<bool>> finalDeliverabilityCheck) => throw new NotSupportedException();
 
-        public Task SendReportEmailAsync(
+        public Task<bool> SendReportEmailAsync(
             string recipientEmail,
-            byte[] excelReport,
-            byte[] pdfReport,
+            byte[]? excelReport,
+            byte[]? pdfReport,
             DateTimeOffset reportDate,
             int refTestCount,
             CancellationToken cancellationToken,

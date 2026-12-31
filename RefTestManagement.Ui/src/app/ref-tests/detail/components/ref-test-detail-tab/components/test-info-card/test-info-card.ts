@@ -22,6 +22,8 @@ export class TestInfoCard {
   readonly language = input<string | null>();
   readonly status = input.required<RefTestStatus>();
   readonly isAnonymized = input<boolean>(false);
+  readonly canConfigure = input(false);
+  readonly canRotate = input(false);
   protected readonly Permissions = Permissions;
   protected readonly edit = output<void>();
   protected readonly regenerateToken = output<void>();

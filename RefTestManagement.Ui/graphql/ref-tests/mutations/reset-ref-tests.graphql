@@ -17,7 +17,6 @@ mutation ResetRefTests($input: ResetRefTestsInput!, $includeResults: Boolean! = 
         questionTotal @include(if: $includeResults)
         answerTotal @include(if: $includeResults)
         percentage @include(if: $includeResults)
-        selectedAnswerIds @include(if: $includeResults)
       }
       errors {
         refTestId

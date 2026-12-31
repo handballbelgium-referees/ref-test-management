@@ -1,9 +1,7 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
-using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using Handball.Belgium.RefTestManagement.Application.Models;
-using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
@@ -38,8 +36,6 @@ public static partial class RefTestCreationMutations
     /// <param name="loggerFactory">Factory for creating loggers.</param>
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
     /// <param name="timeProvider">Clock for a single confirmation instant across the batch.</param>
-    /// <param name="expiration">Default elapsed validity when the organizer omits the deadline.</param>
-    /// <param name="defaults">Deployment scoring rules for new drafts.</param>
     /// <param name="resolver">Resolves settings and host status for this operation.</param>
     /// <param name="authorization">Checks both cached and live override grants.</param>
     /// <param name="verifier">Confirms that bypassing the approval queue is still authorized.</param>
@@ -55,9 +51,7 @@ public static partial class RefTestCreationMutations
         [Service] ILoggerFactory loggerFactory,
         CancellationToken cancellationToken,
         [Service] TimeProvider? timeProvider = null,
-        [Service] RefTestExpirationConfiguration? expiration = null,
         [Service] ILivePermissionVerifier? verifier = null,
-        [Service] ScoreConfiguration? defaults = null,
         [Service] Microsoft.AspNetCore.Authorization.IAuthorizationService? authorization = null,
         IResolverContext? resolver = null)
     {
@@ -80,10 +74,10 @@ public static partial class RefTestCreationMutations
             await RefTestCreationPolicy.CanOverrideScoringAsync(user, authorization);
         var canOverridePublication = input.PublicationOverride is not null &&
             await RefTestCreationPolicy.CanOverridePublicationAsync(user, authorization);
-        var handler = new CreateRefTestsHandler(
-            ihfRulesQuestionsService, subscriptionService, timeProvider ?? TimeProvider.System, expiration, defaults,
-            canOverrideScoring, canOverridePublication, ConfigurationQueries.ForCreation(
-                resolver?.Services.GetService<ISettingsReader>(), resolver?.Services.GetService<SettingsHostStore>()));
+        var services = resolver?.Services ?? httpContextAccessor.HttpContext?.RequestServices;
+        var handler = new CreateRefTestsHandler(ihfRulesQuestionsService, subscriptionService,
+            timeProvider ?? TimeProvider.System, services?.GetService<FeatureAccess>(),
+            canOverrideScoring, canOverridePublication);
         var command = new CreateRefTestsCommand(
             [.. input.Users.Select(user => new RefTestParticipant(user.FirstName, user.LastName, user.Email))],
             input.Title.Id ?? Guid.Empty, input.Title.Name, input.NumberOfQuestions, input.MaxTimeInMinutes,
