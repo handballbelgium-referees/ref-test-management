@@ -16,6 +16,7 @@ public class SendInvitationError
 {
     public Guid RefTestId { get; set; }
     public User? User { get; set; }
+    public string? ErrorCode { get; set; }
     public string ErrorMessage { get; set; } = string.Empty;
 }
 

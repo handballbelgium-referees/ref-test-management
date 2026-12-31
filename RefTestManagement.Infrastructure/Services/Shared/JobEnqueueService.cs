@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
@@ -31,9 +31,13 @@ namespace Handball.Belgium.RefTestManagement.Infrastructure.Services;
 /// </remarks>
 public interface IJobEnqueueService
 {
+    int ResultDelayMinutes => 0;
+    Task<int> GetResultDelayMinutesAsync(CancellationToken ct) => Task.FromResult(ResultDelayMinutes);
+
     Task EnqueueInvitationEmailAsync(RefTest refTest, DateTime? executeAfter = null,
         bool saveChanges = true,
         IJobPersistenceContext? unitOfWorkContext = null,
+        InvitationIntent intent = InvitationIntent.Automatic,
         CancellationToken cancellationToken = default);
 
     Task EnqueueResultEmailAsync(ResultEmailPayload payload, DateTime? executeAfter = null,
@@ -94,10 +98,25 @@ public class JobEnqueueService(
     RefTestManagementContext context,
     IRefTestInvitationTokenProtection tokenProtection,
     ILogger<JobEnqueueService> logger,
-    TimeProvider? timeProvider = null)
+    TimeProvider? timeProvider = null, Application.Configurations.EmailConfiguration? email = null,
+    ISettingsReader? settingsReader = null)
     : IJobEnqueueService
 {
-    private DateTime? Now() => timeProvider?.GetUtcNow().UtcDateTime;
+    public int ResultDelayMinutes => email?.ScheduledDelayMinutes ?? 0;
+
+    public async Task<int> GetResultDelayMinutesAsync(CancellationToken ct)
+    {
+        try
+        {
+            return settingsReader == null ? ResultDelayMinutes : (await settingsReader.ReadAsync(ct)).Values.DelayMinutes;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            throw new Application.Settings.SettingsValidationException("SETTINGS_UNAVAILABLE");
+        }
+    }
+
+    private DateTime Now() => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
     private readonly JsonSerializerOptions _jsonOptions = new()
     {
@@ -111,20 +130,26 @@ public class JobEnqueueService(
     public async Task EnqueueInvitationEmailAsync(RefTest refTest, DateTime? executeAfter = null,
         bool saveChanges = true,
         IJobPersistenceContext? unitOfWorkContext = null,
+        InvitationIntent intent = InvitationIntent.Automatic,
         CancellationToken cancellationToken = default)
     {
         var dbContext = ResolveContext(unitOfWorkContext);
-        var token = refTest.GetIssuedToken();
-        var protectedToken = tokenProtection.Protect(token);
-        var payload = new InvitationEmailPayload(
-            refTest.Id,
-            refTest.FullName,
-            refTest.Email,
-            refTest.Token,
-            refTest.NumberOfQuestions,
-            refTest.MaxTimeInMinutes);
+        // A replacement for an unsent job can reuse the protected token after reloading the attempt.
+        var protectedToken = refTest.ProtectedInvitationToken ?? tokenProtection.Protect(refTest.GetIssuedToken());
+        var payload = new InvitationEmailPayload(refTest.Id, refTest.Token, refTest.ScheduleRevision, intent);
         var payloadJson = JsonSerializer.Serialize(payload, _jsonOptions);
-        var job = Job.Create(JobType.InvitationEmail, payloadJson, executeAfter, now: Now(), refTestId: refTest.Id);
+        var now = Now();
+        // Legacy producers pass the opening. A stored window has its own independent dispatch time.
+        var planned = RefTestWindow.PlannedInvitationAt(refTest);
+        // A pending manual request retains its delay when a toggle removes the dispatch.
+        // An explicit invitation time always wins over a legacy caller's opening argument.
+        if (intent == InvitationIntent.Manual && !planned.HasValue && executeAfter > now)
+            planned = executeAfter;
+        if (refTest.ScheduleRevision.HasValue)
+            executeAfter = planned > now ? planned : now;
+        else if (planned > (executeAfter ?? now))
+            executeAfter = planned;
+        var job = Job.Create(JobType.InvitationEmail, payloadJson, executeAfter, now: now, refTestId: refTest.Id);
 
         // Prepare the job completely before mutating the RefTest, so a payload/protection failure
         // cannot leave a token update staged without the corresponding outbox row.
@@ -142,7 +167,19 @@ public class JobEnqueueService(
         CancellationToken cancellationToken = default)
     {
         var dbContext = ResolveContext(unitOfWorkContext);
-        var payloadJson = JsonSerializer.Serialize(payload, _jsonOptions);
+        // Even zero-valued grades have no place in either wire contract. A plan has no dispatch intent.
+        var payloadJson = payload.Version switch
+        {
+            3 => JsonSerializer.Serialize(new
+            {
+                payload.RefTestId, payload.Version, payload.CompletionId, payload.Content
+            }, _jsonOptions),
+            2 => JsonSerializer.Serialize(new
+            {
+                payload.RefTestId, payload.Version, payload.CompletionId, payload.IntentId, payload.Content
+            }, _jsonOptions),
+            _ => JsonSerializer.Serialize(payload, _jsonOptions)
+        };
         var job = Job.Create(JobType.ResultEmail, payloadJson, executeAfter, now: Now(), refTestId: payload.RefTestId);
 
         dbContext.Jobs.Add(job);

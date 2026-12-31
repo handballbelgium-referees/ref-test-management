@@ -1,7 +1,12 @@
 using System.Security.Claims;
+using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Api.Controllers;
 using Handball.Belgium.RefTestManagement.Api.Services;
+using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.Settings;
+using Handball.Belgium.RefTestManagement.Security;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
@@ -15,6 +20,153 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public sealed class AccountControllerTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CapabilitiesRequiresStaffAuthenticationEvenWithAnExamToken(bool participant)
+    {
+        var method = typeof(AccountController).GetMethod(nameof(AccountController.GetCapabilities))!;
+        Assert.Single(method.GetCustomAttributes(typeof(AuthorizeAttribute), false));
+        var cache = Assert.IsType<ResponseCacheAttribute>(Assert.Single(
+            method.GetCustomAttributes(typeof(ResponseCacheAttribute), false)));
+        Assert.True(cache.NoStore);
+        Assert.Equal(ResponseCacheLocation.None, cache.Location);
+
+        var controller = Staff(new Snapshot(Permissions.Superadmin));
+        controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity());
+        if (participant)
+            controller.Request.QueryString = QueryString.Create("token", Guid.NewGuid().ToString("N"));
+        Assert.IsType<UnauthorizedResult>(await controller.GetCapabilities(Access(), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task CapabilitiesFailsClosedOnPermissionOrSettingsOutage()
+    {
+        foreach (var controller in new[] { Staff(new NullPermissionSnapshotService()), Staff(new Snapshot(Permissions.Superadmin)) })
+        {
+            var result = await controller.GetCapabilities(Access(healthy: false), CancellationToken.None);
+            Assert.Equal(503, Assert.IsType<StatusCodeResult>(result).StatusCode);
+            Assert.Equal("private, no-store", controller.Response.Headers.CacheControl.ToString());
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(Permissions.Settings.View)]
+    [InlineData(Permissions.Settings.Edit)]
+    [InlineData(Permissions.Settings.All)]
+    public async Task CapabilitiesDoesNotExposeTheCatalogOrReuseCookieGrants(string grant)
+    {
+        var controller = Staff(grant.Length == 0 ? new Snapshot() : new Snapshot(grant));
+        var response = await controller.GetCapabilities(Access(), CancellationToken.None);
+        var contract = Assert.IsType<StaffCapabilities>(Assert.IsType<OkObjectResult>(response).Value);
+        Assert.Equal("private, no-store", controller.Response.Headers.CacheControl.ToString());
+        var json = JsonSerializer.SerializeToElement(contract, JsonSerializerOptions.Web);
+        Assert.Equal(["version", "actions", "reportFormats"], json.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(2, json.GetProperty("version").GetInt32());
+        Assert.Empty(contract.Actions);
+        Assert.Empty(contract.ReportFormats);
+    }
+
+    [Fact]
+    public async Task CapabilitiesReflectsTaskGrantsPrerequisitesAndDisabledActionsAcrossCallers()
+    {
+        var features = FeatureSelection.Defaults.With(SettingId.FeatureReportPdf, false)
+            .With(SettingId.FeatureDispatchInvitations, false);
+        var creator = await Project(features, Permissions.RefTests.Create);
+        Assert.Contains("CreateStandalone", creator.Actions);
+        Assert.DoesNotContain("CustomScoring", creator.Actions);
+        Assert.DoesNotContain("CreateSessions", creator.Actions);
+        Assert.DoesNotContain("AuditBrowser", creator.Actions);
+        Assert.Empty(creator.ReportFormats);
+
+        var manager = await Project(features, Permissions.RefTests.All);
+        Assert.Contains("CreateSessions", manager.Actions);
+        Assert.Contains("AddSessionEntries", manager.Actions);
+        Assert.Contains("CustomScoring", manager.Actions);
+        Assert.Contains("RequestInvitations", manager.Actions);
+        Assert.DoesNotContain("DispatchInvitations", manager.Actions);
+        Assert.DoesNotContain("PasteQuestions", manager.Actions);
+        Assert.DoesNotContain("AuditBrowser", manager.Actions);
+        Assert.Equal(["XLSX"], manager.ReportFormats);
+
+        var admin = await Project(features.With(SettingId.FeatureDispatchReports, false), Permissions.Superadmin);
+        Assert.Contains("AuditBrowser", admin.Actions);
+        Assert.Contains("PasteQuestions", admin.Actions);
+        Assert.DoesNotContain("DispatchInvitations", admin.Actions);
+        Assert.DoesNotContain("RequestReports", admin.Actions);
+        Assert.DoesNotContain("DispatchDecisionNotices", admin.Actions);
+        Assert.Empty(admin.ReportFormats);
+        Assert.Distinct(admin.Actions);
+    }
+
+    [Fact]
+    public async Task CapabilitiesRetainsWindowReplacementForAnEligibleSingleReset()
+    {
+        var available = FeatureSelection.Defaults.With(SettingId.FeatureSoftReset, false);
+        var staff = await Project(available, Permissions.RefTests.Reset, Permissions.RefTests.Reschedule);
+        Assert.Contains("MoveAttemptWindow", staff.Actions);
+        Assert.DoesNotContain("RotateLink", staff.Actions);
+        var disabled = await Project(available.With(SettingId.FeatureHardReset, false),
+            Permissions.RefTests.Reset, Permissions.RefTests.Reschedule);
+        Assert.DoesNotContain("MoveAttemptWindow", disabled.Actions);
+    }
+
+    [Fact]
+    public async Task CapabilitiesAppliesApprovalAndSessionPrerequisitesWithoutBlockingExistingWork()
+    {
+        var features = FeatureSelection.Defaults.With(SettingId.FeatureSubmitForApproval, false);
+        var creator = await Project(features, Permissions.RefTests.Create, Permissions.RefTests.CreateExamSession);
+        Assert.Empty(creator.Actions);
+
+        var approver = await Project(features, Permissions.RefTests.Create, Permissions.RefTests.Approve,
+            Permissions.RefTests.AddExamSessionEntries, Permissions.RefTests.ViewExamSession);
+        Assert.Contains("CreateStandalone", approver.Actions);
+        Assert.DoesNotContain("AddSessionEntries", approver.Actions);
+        var existing = await Project(features.With(SettingId.FeatureCreateSessions, false), Permissions.RefTests.All);
+        Assert.DoesNotContain("CreateSessions", existing.Actions);
+        Assert.Contains("AddSessionEntries", existing.Actions);
+    }
+
+    private static Task<StaffCapabilities> Project(FeatureSelection features, params string[] permissions) =>
+        StaffCapabilities.ForAsync(permissions.ToHashSet(), features);
+
+    private static AccountController Staff(IPermissionSnapshotService service) =>
+        new(service, CreateEnvironment("Production"), new ConfigurationBuilder().Build())
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("permissions", Permissions.Superadmin)], "staff"))
+                }
+            }
+        };
+
+    private static FeatureAccess Access(bool healthy = true) => new(new Store(), (_, _) =>
+        Task.FromResult(new SettingsHostStatus(healthy, !healthy, 1, 1, 1, 1, null, null, false)));
+
+    private sealed class Store : ISettingsStore
+    {
+        public Task<SettingsSnapshot> ReadAsync(CancellationToken ct) =>
+            Task.FromResult(SettingsResolver.Resolve(SettingsBaseline.Default, 0,
+                System.Collections.Immutable.ImmutableDictionary<SettingId, SettingValue>.Empty));
+
+        public Task<SettingsSnapshot> CommitAsync(long expectedRevision, IReadOnlyList<SettingsChange> changes,
+            CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    private sealed class Snapshot(params string[] grants) : IPermissionSnapshotService
+    {
+        public Task<IReadOnlySet<string>?> GetCurrentPermissionsAsync(ClaimsPrincipal principal,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlySet<string>?>(grants.ToHashSet());
+
+        public Task<IReadOnlySet<string>?> RefreshForSubjectAsync(ClaimsPrincipal principal,
+            CancellationToken cancellationToken = default) =>
+            GetCurrentPermissionsAsync(principal, cancellationToken);
+    }
+
     [Fact]
     public async Task GetPermissionsReturnsServiceUnavailableWhenSnapshotIsUnavailable()
     {

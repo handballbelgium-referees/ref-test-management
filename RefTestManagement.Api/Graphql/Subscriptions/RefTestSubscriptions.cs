@@ -1,7 +1,9 @@
 ﻿using System.Runtime.CompilerServices;
 using System.Security.Claims;
+using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Api.Services;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
@@ -20,7 +22,6 @@ public static partial class RefTestSubscriptions
 {
     private static readonly TimeSpan SessionLockRevalidationInterval = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan SubscriptionPermissionRecheckInterval = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan SubscriptionEventRecheckThrottle = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// Subscribe to time extension events for the RefTest identified by a participant credential.
@@ -68,7 +69,8 @@ public static partial class RefTestSubscriptions
     /// <summary>
     /// Subscribe to status/notification events for a SPECIFIC RefTest (for admin detail views).
     /// AUTHORIZED: Requires authentication - returns RefTestStarted, RefTestCompleted, RefTestExpired,
-    /// RefTestInvitationSent, or RefTestResultSent (excludes RefTestTimeExtended, which has its own public subscription).
+    /// RefTestInvitationSent, RefTestRescheduled, or RefTestResultSent (excludes RefTestTimeExtended,
+    /// which has its own public subscription).
     /// </summary>
     /// <param name="id">The ID of the RefTest to monitor</param>
     /// <param name="message">The event message</param>
@@ -78,8 +80,12 @@ public static partial class RefTestSubscriptions
     public static IRefTestEvent RefTestUpdated(
         [EventMessage] RefTestSubscriptionMessage message)
     {
+        if (message.EventType is nameof(RefTestPublicationChanged) or nameof(SessionAttemptPublicationChanged))
+            return message.Payload.Deserialize<RefTestPublicationChanged>()!;
+
         return message.DeserializeEvent() switch
         {
+            RefTestRescheduledEvent e => new RefTestRescheduled(e.Id),
             RefTestStartedEvent e => new RefTestStarted(e.Id, e.Status, e.StartedAt),
             RefTestCompletedEvent e => new RefTestCompleted(e.Id, e.Status, e.CompletedAt, e.QuestionScore,
                 e.QuestionTotal, e.AnswerScore, e.AnswerTotal, e.Percentage, e.Language, e.SelectedAnswerIds),
@@ -107,7 +113,8 @@ public static partial class RefTestSubscriptions
     /// Subscribe to ALL RefTest events for ALL RefTests (optimized for list views).
     /// Use this when displaying lists to avoid N subscriptions for N items.
     /// Returns a union type that can be RefTestStarted, RefTestCompleted, RefTestExpired,
-    /// RefTestInvitationSent, or RefTestResultSent.
+    /// RefTestInvitationSent, RefTestResultSent or a schedule or publication invalidation.
+    /// Session invalidations additionally require live access to session detail.
     /// </summary>
     /// <param name="message">The event message containing the RefTest ID and event data</param>
     /// <returns>The RefTest event</returns>
@@ -116,8 +123,21 @@ public static partial class RefTestSubscriptions
     public static IRefTestEvent RefTestsUpdated(
         [EventMessage] RefTestSubscriptionMessage message)
     {
+        if (message.EventType == nameof(RefTestPublicationChanged))
+            return message.Payload.Deserialize<RefTestPublicationChanged>()!;
+        if (message.EventType == nameof(ExamSessionPublicationChanged))
+            return message.Payload.Deserialize<ExamSessionPublicationChanged>()!;
+        if (message.EventType == nameof(RefTestCompletionSummary))
+        {
+            var summary = message.Payload.Deserialize<RefTestCompletionSummary>()!;
+            return new RefTestCompleted(summary.Id, summary.Status, summary.CompletedAt,
+                null, null, null, null, null, null, null);
+        }
+
         return message.DeserializeEvent() switch
         {
+            RefTestRescheduledEvent e => new RefTestRescheduled(e.Id),
+            ExamSessionRescheduledEvent e => new ExamSessionRescheduled(e.SessionId),
             RefTestStartedEvent e => new RefTestStarted(e.Id, e.Status, e.StartedAt),
             RefTestCompletedEvent e => new RefTestCompleted(e.Id, e.Status, e.CompletedAt, e.QuestionScore,
                 e.QuestionTotal, e.AnswerScore, e.AnswerTotal, e.Percentage, e.Language, null),
@@ -149,6 +169,7 @@ public static partial class RefTestSubscriptions
         ClaimsPrincipal user,
         [Service] ITopicEventReceiver topicEventReceiver,
         [Service] ILivePermissionVerifier permissionVerifier,
+        [Service] FeatureAccess features,
         [Service] TimeProvider timeProvider,
         CancellationToken cancellationToken) =>
         StreamWhilePermitted(
@@ -157,9 +178,9 @@ public static partial class RefTestSubscriptions
             user,
             topicEventReceiver,
             permissionVerifier,
+            features,
             timeProvider,
             SubscriptionPermissionRecheckInterval,
-            SubscriptionEventRecheckThrottle,
             cancellationToken);
 
     /// <summary>
@@ -169,6 +190,7 @@ public static partial class RefTestSubscriptions
         ClaimsPrincipal user,
         [Service] ITopicEventReceiver topicEventReceiver,
         [Service] ILivePermissionVerifier permissionVerifier,
+        [Service] FeatureAccess features,
         [Service] TimeProvider timeProvider,
         CancellationToken cancellationToken) =>
         StreamWhilePermitted(
@@ -177,16 +199,14 @@ public static partial class RefTestSubscriptions
             user,
             topicEventReceiver,
             permissionVerifier,
+            features,
             timeProvider,
             SubscriptionPermissionRecheckInterval,
-            SubscriptionEventRecheckThrottle,
             cancellationToken);
 
     /// <summary>
-    /// Forwards topic events while the subscriber still holds <paramref name="permission"/>.
-    /// The stream ends when the permission is revoked, on a timer tick (even when idle) or
-    /// before an event whose last live check is older than the throttle. A failed or timed-out
-    /// live check ends the stream (fail closed).
+    /// Rechecks the live grant and the current feature settings before subscribing, on each
+    /// event and on idle ticks. A failed or timed-out check ends the stream (fail closed).
     /// </summary>
     internal static async IAsyncEnumerable<RefTestSubscriptionMessage> StreamWhilePermitted(
         string topic,
@@ -194,26 +214,35 @@ public static partial class RefTestSubscriptions
         ClaimsPrincipal user,
         ITopicEventReceiver topicEventReceiver,
         ILivePermissionVerifier permissionVerifier,
+        FeatureAccess features,
         TimeProvider timeProvider,
         TimeSpan recheckInterval,
-        TimeSpan eventRecheckThrottle,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var token = linkedSource.Token;
 
-        await using var source = await topicEventReceiver.SubscribeAsync<RefTestSubscriptionMessage>(topic, token);
-        var events = source.ReadEventsAsync().GetAsyncEnumerator(token);
-        using var timer = new PeriodicTimer(recheckInterval, timeProvider);
+        async Task<FeatureSelection?> ReadLiveFeaturesAsync()
+        {
+            var selection = (await features.TryReadAsync(token))?.Values.Features;
+            return selection?.Available(SettingId.FeatureStaffLiveUpdates) == true ? selection : null;
+        }
 
-        if (!await permissionVerifier.HasPermissionAsync(user, permission, token))
+        async Task<bool> CheckAccessAsync() =>
+            await permissionVerifier.HasPermissionAsync(user, permission, token) &&
+            await ReadLiveFeaturesAsync() is not null;
+
+        if (!await CheckAccessAsync())
             yield break;
 
-        var lastCheckedAt = timeProvider.GetUtcNow();
+        using var timer = new PeriodicTimer(recheckInterval, timeProvider);
+        var source = await topicEventReceiver.SubscribeAsync<RefTestSubscriptionMessage>(topic, token);
+        IAsyncEnumerator<RefTestSubscriptionMessage>? events = null;
         Task<bool>? nextEvent = null;
         Task<bool>? nextTick = null;
         try
         {
+            events = source.ReadEventsAsync().GetAsyncEnumerator(token);
             nextEvent = events.MoveNextAsync().AsTask();
             nextTick = timer.WaitForNextTickAsync(token).AsTask();
 
@@ -222,14 +251,10 @@ public static partial class RefTestSubscriptions
                 var completed = await Task.WhenAny(nextEvent, nextTick);
                 if (completed == nextTick)
                 {
-                    if (!await nextTick)
+                    if (!await nextTick || !await CheckAccessAsync())
                         yield break;
 
                     nextTick = timer.WaitForNextTickAsync(token).AsTask();
-                    if (!await permissionVerifier.HasPermissionAsync(user, permission, token))
-                        yield break;
-
-                    lastCheckedAt = timeProvider.GetUtcNow();
                     continue;
                 }
 
@@ -239,15 +264,29 @@ public static partial class RefTestSubscriptions
                 var message = events.Current;
                 nextEvent = events.MoveNextAsync().AsTask();
 
-                var now = timeProvider.GetUtcNow();
-                if (now - lastCheckedAt >= eventRecheckThrottle)
-                {
-                    if (!await permissionVerifier.HasPermissionAsync(user, permission, token))
-                        yield break;
+                if (!await permissionVerifier.HasPermissionAsync(user, permission, token))
+                    yield break;
 
-                    lastCheckedAt = now;
+                var global = topic == RefTestSubscriptionService.GlobalTopic;
+                message = await ApplyEventPermissionsAsync(message, global, user, permissionVerifier, token);
+                // Secondary identity checks can take seconds. Read the switches last, even
+                // for a filtered event, so a pause during those checks closes the stream.
+                var selection = await ReadLiveFeaturesAsync();
+                if (selection is null)
+                    yield break;
+                if (message is null)
+                    continue;
+
+                // A topic envelope can be shared by multiple subscribers. Redact only this
+                // delivery and preserve the authorized score even when review is disabled.
+                if (message.EventType == nameof(RefTestCompletedEvent) &&
+                    (global || !selection.Available(SettingId.FeatureStaffQuestionReview)) &&
+                    message.DeserializeEvent() is RefTestCompletedEvent { SelectedAnswerIds: not null } completedEvent)
+                {
+                    message = RefTestSubscriptionMessage.Create(completedEvent with { SelectedAnswerIds = null });
                 }
 
+                token.ThrowIfCancellationRequested();
                 yield return message;
             }
         }
@@ -263,9 +302,44 @@ public static partial class RefTestSubscriptions
             }
             finally
             {
-                await events.DisposeAsync();
+                if (events is not null)
+                    await events.DisposeAsync();
             }
         }
+    }
+
+    private static async Task<RefTestSubscriptionMessage?> ApplyEventPermissionsAsync(
+        RefTestSubscriptionMessage message, bool global, ClaimsPrincipal user,
+        ILivePermissionVerifier permissionVerifier, CancellationToken token)
+    {
+        var sessionChange = message.EventType is nameof(ExamSessionRescheduledEvent)
+            or nameof(ExamSessionPublicationChanged);
+        var sessionAttempt = message.EventType == nameof(SessionAttemptPublicationChanged);
+        if (sessionChange && !global || sessionAttempt && global)
+            return null;
+
+        if ((sessionChange || sessionAttempt) &&
+            !await permissionVerifier.HasPermissionAsync(user, Permissions.RefTests.ViewExamSession, token))
+            return null;
+        if (sessionAttempt &&
+            !await permissionVerifier.HasPermissionAsync(user, Permissions.RefTests.ViewList, token))
+            return null;
+
+        var publication = message.EventType is nameof(RefTestPublicationChanged) or nameof(ExamSessionPublicationChanged);
+        var result = message.EventType is nameof(RefTestCompletedEvent) or nameof(RefTestResultSentEvent);
+        if (!global || !(publication || result) ||
+            await permissionVerifier.HasPermissionAsync(user, Permissions.RefTests.ViewDetail, token))
+            return message;
+        if (publication)
+            return null;
+        if (await permissionVerifier.HasPermissionAsync(user, Permissions.RefTests.ViewDetailQuestions, token))
+            return message;
+
+        // Preserve list status updates without forwarding a score or selection to the resolver.
+        return message.DeserializeEvent() is RefTestCompletedEvent completion
+            ? RefTestSubscriptionMessage.Create(
+                new RefTestCompletionSummary(completion.Id, completion.Status, completion.CompletedAt))
+            : null;
     }
 
     /// <summary>

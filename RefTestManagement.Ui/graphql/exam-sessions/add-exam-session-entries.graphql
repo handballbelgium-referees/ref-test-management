@@ -1,0 +1,7 @@
+mutation AddExamSessionEntries($input: AddExamSessionEntriesInput!) {
+  addExamSessionEntries(input: $input) {
+    examSessionReceipt {
+      ...SubmissionReceipt
+    }
+  }
+}

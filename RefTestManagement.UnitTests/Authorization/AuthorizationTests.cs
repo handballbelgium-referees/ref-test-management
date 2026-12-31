@@ -6,6 +6,50 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public class AuthorizationTests
 {
+    [Theory]
+    [InlineData(Permissions.Settings.View, Permissions.Settings.Edit, "settings:view")]
+    [InlineData(Permissions.Settings.Edit, Permissions.Settings.View, "settings:edit")]
+    public void SettingsGrantsAreIndependentOfOneAnotherAndOfExamManagement(
+        string required, string other, string expected)
+    {
+        Assert.Equal(expected, required);
+        Assert.Single(Permissions.All, name => name == required);
+        Assert.DoesNotContain(Permissions.Settings.All, Permissions.All);
+        Assert.False(PermissionMatcher.IsSatisfied(
+            [other, Permissions.RefTests.All, Permissions.AuditLogs.All, Permissions.Questions.All], required));
+        Assert.True(PermissionMatcher.IsSatisfied([required], required));
+        Assert.True(PermissionMatcher.IsSatisfied([Permissions.Settings.All], required));
+        Assert.True(PermissionMatcher.IsSatisfied([Permissions.Superadmin], required));
+        Assert.False(PermissionMatcher.IsSatisfied([Permissions.Settings.All], Permissions.RefTests.Create));
+    }
+
+    [Fact]
+    public void Publication_configuration_is_a_separate_creator_grant()
+    {
+        const string required = Permissions.RefTests.ConfigurePublication;
+        Assert.Single(Permissions.All, name => name == required);
+        Assert.False(PermissionMatcher.IsSatisfied(
+            [Permissions.RefTests.ConfigureScoring, Permissions.RefTests.Create, Permissions.RefTests.CreateExamSession,
+             Permissions.RefTests.Approve, Permissions.RefTests.UpdateConfiguration], required));
+        Assert.True(PermissionMatcher.IsSatisfied([Permissions.RefTests.All], required));
+        Assert.True(PermissionMatcher.IsSatisfied([Permissions.Superadmin], required));
+    }
+
+    [Theory]
+    [InlineData(Permissions.RefTests.Reschedule, Permissions.RefTests.RescheduleExamSession)]
+    [InlineData(Permissions.RefTests.RescheduleExamSession, Permissions.RefTests.Reschedule)]
+    public void Rescheduling_permissions_are_registered_independent_grants(string required, string other)
+    {
+        Assert.Single(Permissions.All, name => name == required);
+        Assert.False(PermissionMatcher.IsSatisfied(
+            [other, Permissions.RefTests.Create, Permissions.RefTests.CreateExamSession, Permissions.RefTests.Approve,
+             Permissions.RefTests.UpdateConfiguration, Permissions.RefTests.ViewDetail, Permissions.RefTests.ViewList,
+             Permissions.RefTests.ViewExamSession], required));
+        Assert.True(PermissionMatcher.IsSatisfied([required], required));
+        Assert.True(PermissionMatcher.IsSatisfied([Permissions.RefTests.All], required));
+        Assert.True(PermissionMatcher.IsSatisfied([Permissions.Superadmin], required));
+    }
+
     [Fact]
     public async Task AnonymousUsersCannotSatisfyRefTestDetailPolicy()
     {

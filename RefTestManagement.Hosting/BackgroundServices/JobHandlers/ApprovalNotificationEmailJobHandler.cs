@@ -1,6 +1,9 @@
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Handball.Belgium.RefTestManagement.Security;
@@ -15,56 +18,65 @@ public sealed class ApprovalNotificationEmailJobHandler(
     IIdentityUserDirectory userDirectory,
     IEmailService emailService,
     EmailConfiguration emailConfig,
-    ILogger<ApprovalNotificationEmailJobHandler> logger) : IJobHandler
+    RefTestManagementContext context,
+    RefTestExpirationConfiguration expiration,
+    ILogger<ApprovalNotificationEmailJobHandler> logger,
+    FeatureAccess features,
+    MailDispatchReceiptStore receipts,
+    TimeProvider? timeProvider = null) : IJobHandler
 {
+    private DateTime Now => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+
     public async Task HandleAsync(Job job, CancellationToken cancellationToken)
     {
         var payload = JobPayload.Deserialize<ApprovalNotificationEmailPayload>(job, logger);
 
-        var approvers = await userDirectory.GetUsersWithPermissionAsync(
-            Permissions.RefTests.Approve, cancellationToken);
-
-        if (approvers.Count == 0)
+        var source = new ApprovalEmailItems(
+            context.RefTests.Where(rt => rt.Status == RefTestStatus.PendingApproval),
+            payload.RefTests, payload.CreatorEmail, expiration.ExpirationIfNotStarted);
+        if ((await source.LoadAsync(cancellationToken)).Count == 0)
         {
-            logger.LogWarning(
-                "No approvers found for permission '{Permission}' — approval notification email not sent",
-                Permissions.RefTests.Approve);
+            job.RetireDelivery(JobDisposition.Obsolete, Now);
             return;
         }
+        if (!await FeatureDispatchPolicy.AllowAsync(job, features, Now, cancellationToken))
+            return;
 
-        var items = payload.RefTests
-            .Select(rt => ($"{rt.FirstName} {rt.LastName}", rt.Email, rt.ScheduledAt))
-            .ToList();
+        var approvers = (await userDirectory.GetUsersWithPermissionAsync(
+            Permissions.RefTests.Approve, cancellationToken))
+            .DistinctBy(a => a.Email.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(a => a.Email.Trim(), StringComparer.OrdinalIgnoreCase);
+        if (approvers.Count == 0)
+            logger.LogWarning("No approvers found for permission '{Permission}'", Permissions.RefTests.Approve);
 
-        // One approver's failed send must not stop the rest. The job retries after all sends are
-        // attempted; the provider's idempotency key keeps already-delivered messages from repeating.
-        var failures = new List<Exception>();
-        foreach (var approver in approvers)
+        var attempted = 0;
+        var refTestCount = 0;
+        async Task<bool> SendAsync(string address, Func<CancellationToken, Task<bool>> finalCheck, CancellationToken ct)
         {
-            try
+            // A participant can withdraw or a decision can be recorded during the previous send.
+            var items = await source.LoadAsync(ct);
+            if (items.Count == 0)
             {
-                await emailService.SendApprovalNotificationAsync(
-                    approver.Name,
-                    approver.Email,
-                    payload.CreatorName,
-                    payload.TitleValue,
-                    items,
-                    emailConfig.BaseUrl,
-                    cancellationToken);
+                job.RetireDelivery(JobDisposition.Obsolete, Now);
+                return false;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                failures.Add(ex);
-            }
+
+            attempted++;
+            refTestCount = Math.Max(refTestCount, items.Count);
+            return await emailService.SendApprovalNotificationAsync(
+                approvers[address].Name, address, payload.CreatorName, payload.TitleValue, items, emailConfig.BaseUrl,
+                async token =>
+                {
+                    var current = await userDirectory.GetUsersWithPermissionAsync(Permissions.RefTests.Approve, token);
+                    return current.Any(a => string.Equals(address, a.Email.Trim(), StringComparison.OrdinalIgnoreCase))
+                        && items.SequenceEqual(await source.LoadAsync(token))
+                        && await finalCheck(token);
+                }, ct);
         }
 
-        if (failures.Count > 0)
-        {
-            throw new InvalidOperationException(
-                $"Approval notification failed for {failures.Count} of {approvers.Count} approvers; the job will retry.",
-                new AggregateException(failures));
-        }
-
-        ServiceLoggerMessages.LogApprovalNotificationSent(logger, approvers.Count, payload.RefTests.Count);
+        var delivered = await receipts.DispatchAsync(job, approvers.Keys, SendAsync,
+            (_, ct) => FeatureDispatchPolicy.AllowAsync(job, features, Now, ct), cancellationToken);
+        if (delivered && attempted > 0)
+            ServiceLoggerMessages.LogApprovalNotificationSent(logger, attempted, refTestCount);
     }
 }

@@ -20,6 +20,7 @@ const config: CodegenConfig = {
           DateTime: 'string',
           LocalDate: 'string',
           TimeSpan: 'string',
+          Duration: 'string',
           Long: 'number',
         },
       },

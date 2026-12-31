@@ -1,5 +1,10 @@
 query GetScoreConfiguration {
   scoreConfiguration {
     passingPercentage
+    correct
+    inCorrect
+    notAnswered
+    negativeScore
+    penalizeGuessingStrategy
   }
 }

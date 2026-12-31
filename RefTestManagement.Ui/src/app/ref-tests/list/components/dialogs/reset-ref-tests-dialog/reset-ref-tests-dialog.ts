@@ -36,6 +36,7 @@ export class ResetRefTestsDialog {
   readonly loading = input.required<boolean>();
   readonly show = input.required<boolean>();
   readonly refTests = input.required<IRefTestInfo[]>();
+  readonly choices = input.required<{ soft: boolean; hard: boolean; rotate: boolean }>();
   readonly bannerManager = input.required<IsolatedBannerManager>();
 
   protected readonly confirm = output<IResetOptions>();
@@ -49,6 +50,8 @@ export class ResetRefTestsDialog {
   protected readonly isHardReset = computed(() => {
     return this.resetOptionsModel().resetType === 'HARD';
   });
+  protected readonly valid = computed(() => this.isHardReset() ? this.choices().hard :
+    this.choices().soft && (!this.resetOptionsModel().regenerateToken || this.choices().rotate));
 
   protected readonly resetOptionsForm = form(this.resetOptionsModel, (schema) => {
     disabled(schema.regenerateToken, () => this.isHardReset());
@@ -60,7 +63,7 @@ export class ResetRefTestsDialog {
         document.body.style.overflow = 'hidden';
         // Reset form when dialog opens
         this.resetOptionsModel.set({
-          resetType: 'SOFT',
+          resetType: this.choices().soft ? 'SOFT' : 'HARD',
           regenerateToken: false,
         });
       } else {
@@ -70,6 +73,7 @@ export class ResetRefTestsDialog {
   }
 
   protected onConfirm(): void {
-    this.confirm.emit(this.resetOptionsModel());
+    if (!this.show() || this.loading() || !this.valid()) return;
+    this.confirm.emit({ ...this.resetOptionsModel(), regenerateToken: this.isHardReset() || this.resetOptionsModel().regenerateToken });
   }
 }

@@ -29,10 +29,20 @@
         <div class="space-y-6">
           <!-- Title Field -->
           <div>
-            <app-title-autocomplete
-              [initialTitle]="configurationModel().title"
-              (selectTitle)="onTitleSelect($event)"
-            />
+            @if (features.has('SuggestTitles')) {
+              <app-title-autocomplete
+                [initialTitle]="configurationModel().title"
+                (selectTitle)="onTitleSelect($event)"
+              />
+            } @else {
+              <label for="configuration-title" class="mb-2 block text-sm font-medium text-neutral-700">
+                {{ 'ref_tests.create.form.title.label' | translate }} *
+              </label>
+              <input #manualTitle id="configuration-title" type="text" maxlength="256" aria-required="true"
+                [value]="titleValue()" (input)="onTitleSelect({ name: manualTitle.value })"
+                class="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm focus:ring-2 focus:ring-primary-500"
+              />
+            }
             @if (configurationForm.title().touched() && configurationForm.title().invalid()) {
               <p class="text-xs text-red-600 mt-1">
                 {{ configurationForm.title().errors()[0]?.message | translate }}
@@ -41,11 +51,13 @@
           </div>
 
           <!-- Question Selection -->
+          @if (features.has('ChooseQuestions') && (features.has('SearchQuestions') || selectedQuestions().length)) {
           <div>
             <label class="block text-sm font-medium text-neutral-700 mb-2">
               {{ 'ref_tests.detail.edit_configuration.specific_questions' | translate }}
             </label>
             <app-question-search-autocomplete
+              [searchAllowed]="features.has('SearchQuestions')"
               [selectedQuestions]="selectedQuestions()"
               [currentLanguage]="currentLanguage() ?? 'en'"
               (selectQuestion)="onQuestionSelect($event)"
@@ -61,6 +73,7 @@
             }
           </div>
 
+          }
           <!-- Number of Questions -->
           <div>
             <label for="numberOfQuestions" class="block text-sm font-medium text-neutral-700 mb-2">
@@ -95,6 +108,7 @@
           </div>
 
           <!-- Random Questions Checkbox -->
+          @if (features.has('RedrawQuestions')) {
           <div class="flex items-start gap-3">
             <input
               id="randomQuestionsForEachUser"
@@ -112,6 +126,7 @@
             </label>
           </div>
 
+          }
           <!-- Max Time -->
           <div>
             <label for="maxTimeInMinutes" class="block text-sm font-medium text-neutral-700 mb-2">

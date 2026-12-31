@@ -1,132 +1,97 @@
-<div class="max-w-7xl mx-auto">
-  <div class="bg-white rounded-xl shadow-sm border border-neutral-200 p-4 sm:p-8">
-    <div class="text-center mb-8">
-      @if (passed() !== null) {
-        <div
-          class="inline-flex items-center justify-center w-20 h-20 rounded-full mb-4"
-          [class]="passed() === true ? 'bg-success-100' : 'bg-red-100'"
-        >
-          <svg
-            class="w-10 h-10"
-            [class]="passed() === true ? 'text-success-600' : 'text-red-600'"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            @if (passed() === true) {
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-              />
-            } @else {
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-              />
-            }
-          </svg>
-        </div>
-      }
-      <h1 class="text-2xl sm:text-3xl font-bold text-neutral-900 mb-2">
-        {{ 'ref_test.results.title' | translate }}
+@let snapshot = result();
+@let review = reviewQuestions();
+<div class="max-w-4xl mx-auto space-y-6 wrap-anywhere">
+  <div class="rounded-xl border border-neutral-200 bg-white p-4 shadow-sm sm:p-8">
+    <header class="text-center">
+      <h1 class="text-2xl font-bold text-neutral-900 sm:text-3xl">
+        {{ 'participantPublication.completed' | translate }}
       </h1>
-      @if (passed() !== null) {
-        <p class="font-semibold" [class]="passed() ? 'text-success-700' : 'text-red-700'">
-          {{ (passed() ? 'ref_tests.detail.passed' : 'ref_tests.detail.failed') | translate }}
-        </p>
-      }
-      <p class="text-neutral-600">{{ 'ref_test.results.subtitle' | translate }}</p>
-    </div>
+      <div role="status" aria-atomic="true" class="mt-2 space-y-1 text-neutral-800">
+        @switch (snapshot.scoreAvailability) {
+          @case ('RELEASED') {
+            <p class="sr-only">{{ 'participantPublication.scoreReleased' | translate }}</p>
+          }
+          @case ('PENDING') {
+            <p>{{ 'participantPublication.scorePending' | translate }}</p>
+          }
+          @default {
+            <p>{{ 'participantPublication.scoreUnavailable' | translate }}</p>
+          }
+        }
+        @if (review.length) {
+          <p class="sr-only">{{ 'participantPublication.reviewReleased' | translate }}</p>
+        } @else if (snapshot.reviewAvailability === 'PENDING') {
+          <p>{{ 'participantPublication.reviewPending' | translate }}</p>
+        } @else if (snapshot.reviewAvailability === 'RELEASED' && snapshot.scoreAvailability === 'RELEASED') {
+          <p>{{ 'participantPublication.reviewIncomplete' | translate }}</p>
+        } @else {
+          <p>{{ 'participantPublication.reviewUnavailable' | translate }}</p>
+        }
+      </div>
+    </header>
 
-    <!-- Email Information Banner -->
-    @if (sendResultsAutomatically() && !resultsSent()) {
-      <div class="max-w-4xl mx-auto mb-8">
-        <div class="bg-blue-50 border border-blue-200 rounded-lg p-4 flex items-start gap-3">
-          <svg
-            class="w-5 h-5 text-blue-600 mt-0.5 shrink-0"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
+    @if (snapshot.scoreAvailability === 'RELEASED') {
+      @let view = score();
+      <div class="mt-6 text-center">
+        @if (view.percentage !== null) {
+          <div
+            class="text-4xl sm:text-5xl font-bold tabular-nums mb-2"
+            [class]="view.passed === null ? 'text-neutral-900' : view.passed ? 'text-success-700' : 'text-error-700'"
           >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-            />
-          </svg>
-          <p class="text-sm text-blue-900">
-            @if (emailDelayMinutes() === 0) {
-              {{ 'ref_test.results.email_info_shortly' | translate }}
-            } @else {
-              {{ 'ref_test.results.email_info' | translate: { minutes: emailDelayMinutes() } }}
-            }
-          </p>
-        </div>
+            {{ percentage() }}
+          </div>
+          <p class="text-sm text-neutral-600 mb-3">{{ 'ref_test.results.percentage' | translate }}</p>
+        }
+        <app-scoring-result [result]="snapshot" [showScore]="false" [showThreshold]="true" class="[&>span]:justify-center" />
+        @if (view.percentage !== null) {
+          <dl class="mt-6 grid gap-4 border-t border-neutral-200 pt-6 sm:grid-cols-2 sm:gap-8">
+            <div>
+              <dt class="text-sm text-neutral-600 mb-2">{{ 'ref_test.results.question_score' | translate }}</dt>
+              <dd class="text-2xl font-semibold text-neutral-900 tabular-nums">
+                {{ snapshot.questionScore ?? '—' }}<span class="text-lg text-neutral-600">/{{ snapshot.questionTotal ?? '—' }}</span>
+              </dd>
+            </div>
+            <div>
+              <dt class="text-sm text-neutral-600 mb-2">{{ 'scoring.points' | translate }}</dt>
+              <dd class="text-2xl font-semibold text-neutral-900 tabular-nums">
+                {{ snapshot.answerScore ?? '—' }}<span class="text-lg text-neutral-600">/{{ snapshot.answerTotal ?? '—' }}</span>
+              </dd>
+            </div>
+          </dl>
+        }
       </div>
     }
 
-    <!-- Score Display -->
-    <div class="max-w-4xl mx-auto mb-8">
-      <div class="bg-white rounded-xl shadow-sm border border-neutral-200 p-10 text-center">
-        <div
-          class="text-5xl font-bold mb-3"
-          [class]="
-            passed() === null
-              ? 'text-neutral-900'
-              : passed() === true
-                ? 'text-success-600'
-                : 'text-red-600'
-          "
-        >
-          {{ percentage() }}%
-        </div>
-        <div class="text-sm text-neutral-500 mb-8">
-          {{ 'ref_test.results.percentage' | translate }}
-        </div>
-
-        <div class="grid grid-cols-2 gap-8 pt-8 border-t border-neutral-200">
-          <div class="text-center">
-            <div class="text-xs text-neutral-500 mb-2">
-              {{ 'ref_test.results.question_score' | translate }}
-            </div>
-            <div class="text-2xl font-semibold text-neutral-900">
-              {{ questionScore()
-              }}<span class="text-lg text-neutral-400">/{{ questionTotal() }}</span>
-            </div>
-          </div>
-          <div class="text-center">
-            <div class="text-xs text-neutral-500 mb-2">
-              {{ 'ref_test.results.answer_score' | translate }}
-            </div>
-            <div class="text-2xl font-semibold text-neutral-900">
-              {{ answerScore() }}<span class="text-lg text-neutral-400">/{{ answerTotal() }}</span>
-            </div>
-          </div>
-        </div>
-      </div>
+    <div class="mt-6 flex flex-col items-center gap-3 border-t border-neutral-200 pt-4 text-center text-sm sm:flex-row sm:justify-between sm:text-left">
+      <p class="text-neutral-600">{{ 'participantPublication.revisit' | translate }}</p>
+      @if (canRefresh()) {
+        <button type="button" [disabled]="refreshing()" (click)="refreshRequested.emit()"
+          class="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-neutral-300 bg-white px-4 py-2 font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60 sm:w-auto sm:shrink-0">
+          <svg class="size-4 shrink-0 motion-reduce:animate-none" [class.animate-spin]="refreshing()"
+            fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v6h6M20 20v-6h-6M4 10a8 8 0 0115-2m1 6a8 8 0 01-15 2" />
+          </svg>
+          {{ (refreshing() ? 'participantPublication.refreshing' : 'participantPublication.refresh') | translate }}
+        </button>
+      }
     </div>
-
-    @if (resultsSent() && reviewQuestions().length > 0) {
-      <div class="max-w-4xl mx-auto space-y-6">
-        @for (question of reviewQuestions(); track question.id; let questionIdx = $index) {
-          <app-question-card
-            [question]="question"
-            [questionIndex]="questionIdx"
-            [currentLanguage]="currentLanguage()"
-            [selectedAnswerIds]="selectedAnswerIdsSet()"
-          />
-        }
-
-        <app-answers-summary
-          [answeredQuestionsCount]="answeredQuestionsCount()"
-          [totalQuestions]="questionTotal()"
-        />
-      </div>
+    @if (refreshFailed() && !refreshing() && canRefresh()) {
+      <p role="alert" class="mt-3 text-sm text-error-700">{{ 'participantPublication.refreshFailed' | translate }}</p>
     }
   </div>
+
+  @if (review.length) {
+    @for (question of review; track question.id; let questionIdx = $index) {
+      <app-question-card
+        [question]="question"
+        [questionIndex]="questionIdx"
+        [currentLanguage]="currentLanguage()"
+        [selectedAnswerIds]="selectedAnswerIdsSet()"
+      />
+    }
+    <app-answers-summary
+      [answeredQuestionsCount]="answeredQuestionsCount()"
+      [totalQuestions]="review.length"
+    />
+  }
 </div>

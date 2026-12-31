@@ -1,10 +1,15 @@
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { FactoryProvider, LOCALE_ID } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ApolloClient, ApolloLink, InMemoryCache } from '@apollo/client';
+import { Apollo } from 'apollo-angular';
 import { parse } from 'graphql';
 import { createClient } from 'graphql-sse';
+import { of } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { appConfig, createSseLink } from './app.config';
+import { appConfig, createSseLink, lazySseLink } from './app.config';
+import { ErrorReporter } from './services/error-reporter';
+import { FeatureCapabilities } from './services/feature-capabilities';
 import { LanguageConfig } from './services/language-config';
 
 const subscriptionOperations = [
@@ -149,7 +154,115 @@ describe('app locale configuration', () => {
   });
 });
 
+describe('settings GraphQL transport', () => {
+  afterEach(() => TestBed.resetTestingModule());
+
+  function startOperation(document: string) {
+    const report = vi.fn();
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    TestBed.configureTestingModule({
+      providers: [
+        ...appConfig.providers,
+        provideHttpClientTesting(),
+        { provide: FeatureCapabilities, useValue: { refresh } },
+        { provide: ErrorReporter, useValue: { report } },
+        {
+          provide: LanguageConfig,
+          useValue: {
+            initialLanguage: 'en',
+            getAvailableLanguages: () => of([]),
+            initializeLanguages: () => of('en'),
+          },
+        },
+      ],
+    });
+    const http = TestBed.inject(HttpTestingController);
+    const client = TestBed.inject(Apollo).client;
+    const error = vi.fn();
+    ApolloLink.execute(client.link, { query: parse(document) }, { client }).subscribe({ error });
+    return { http, request: http.expectOne('/graphql'), report, error, refresh };
+  }
+
+  it.each([
+    {
+      document: 'mutation ApplyApplicationSettings { applyApplicationSettings { revision } }',
+      response: { data: { applyApplicationSettings: { revision: 3 } } },
+    },
+    {
+      document: 'mutation sendReport { sendReport { sendReportResult { errorCode } } }',
+      response: { data: { sendReport: { sendReportResult: { errorCode: 'REPORT_FORMATS_STALE' } } } },
+    },
+    {
+      document: 'query StaffLookup { __typename }',
+      response: { errors: [{ message: 'Unavailable', extensions: { code: 'FEATURE_DISABLED' } }] },
+    },
+  ])('invalidates capabilities on $document', async ({ document, response }) => {
+    const { request, refresh, http } = startOperation(document);
+    request.flush(response);
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledWith(true));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    http.verify();
+  });
+
+  it.each([
+    'query GetEnabledLanguages',
+    'query GetExamCreationDefaults',
+    'query GetApplicationSettings',
+    'mutation PreviewApplicationSettings',
+    'mutation ApplyApplicationSettings',
+  ])('delivers the first network failure of %s without retrying or reporting', (operation) => {
+    const { request, error, report, http } = startOperation(`${operation} { __typename }`);
+    expect(request.request.withCredentials).toBe(true);
+    expect(request.request.headers.get('Cache-Control')).toBe('no-store');
+    expect(request.request.headers.get('ngsw-bypass')).toBe('true');
+    request.flush('Service unavailable', { status: 503, statusText: 'Unavailable' });
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(report).not.toHaveBeenCalled();
+    http.verify();
+  });
+
+  it('keeps GraphQL error details private while retaining unrelated reporting', () => {
+    const { request, report, http } = startOperation('query GetApplicationSettings { __typename }');
+    const failure = { errors: [{ message: 'Synthetic validation error' }] };
+    request.flush(failure);
+    expect(report).not.toHaveBeenCalled();
+    const client = TestBed.inject(Apollo).client;
+    ApolloLink.execute(
+      client.link,
+      { query: parse('query OrdinaryQuery { __typename }') },
+      { client },
+    ).subscribe();
+    http.expectOne('/graphql').flush(failure);
+    expect(report).toHaveBeenCalledWith('graphql:OrdinaryQuery', expect.any(Error));
+    http.verify();
+  });
+});
+
 describe('shared GraphQL SSE link', () => {
+  it('loads one transport on demand and drops subscriptions cancelled during loading', async () => {
+    const transport = new TestSseTransport();
+    const sseClient = createTestClient(transport);
+    const load = vi.fn(async () => sseClient);
+    const link = lazySseLink(load);
+    const client = new ApolloClient({ cache: new InMemoryCache(), link });
+    const [participant, staff] = subscriptionOperations;
+    expect(load).not.toHaveBeenCalled();
+    const subscribe = (op: typeof participant | typeof staff) =>
+      executeSubscription(link, client, op.document, op.variables).subscribe();
+    subscribe(staff).unsubscribe();
+    const active = [subscribe(participant), subscribe(staff)];
+    try {
+      await vi.waitFor(() => expect(transport.connections).toHaveLength(2));
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(transport.activeConnections).toBe(2);
+    } finally {
+      active.forEach((subscription) => subscription.unsubscribe());
+      client.stop();
+      sseClient.dispose();
+    }
+    expect(transport.activeConnections).toBe(0);
+  });
+
   it.each(subscriptionOperations)(
     'delivers multiple events for $name without completing the operation',
     async ({ field, document, variables }) => {

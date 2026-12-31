@@ -1,0 +1,177 @@
+@let row = entry();
+@let value = draft();
+@let pending = change();
+@let name = label() | translate;
+<details class="group px-4 sm:px-6 py-4 text-sm">
+  <summary #summary class="list-none cursor-pointer rounded-md flex items-center gap-3 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-4">
+    <span class="grid flex-1 min-w-0 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] items-center gap-x-4 gap-y-1 wrap-anywhere">
+      <span class="font-medium text-neutral-900">{{ name }}</span>
+      <span class="flex flex-wrap gap-x-3 gap-y-1 sm:justify-end items-center">
+        @if (row.feature; as feature) {
+          <span class="inline-flex items-center gap-1.5 font-medium"
+            [class]="feature.available ? 'text-success-800' : feature.configured ? 'text-amber-900' : 'text-neutral-700'">
+            <span class="size-2 shrink-0 rounded-full bg-current" aria-hidden="true"></span>
+            {{ featureStatus(feature) | translate }}
+          </span>
+        } @else {
+          <span class="text-neutral-700">{{ format(row.effective) }}</span>
+        }
+        @if (row.source; as source) {
+          <span class="text-xs font-medium rounded-full px-2.5 py-1"
+            [class]="source === 'SAVED' ? 'bg-primary-50 text-primary-800' : source === 'LOCKED' ? 'bg-amber-50 text-amber-900' : 'bg-neutral-100 text-neutral-700'">
+            {{ 'settingsCatalog.source.' + source | translate }}
+          </span>
+        }
+        @if (pending) {
+          <span class="rounded-md bg-primary-50 px-2 py-1 font-medium text-primary-900">
+            {{ (pending.operation === 'RESET' ? 'settings.field.restored' : 'settings.field.draft') | translate }}
+            · {{ format(value) }}
+          </span>
+        }
+      </span>
+    </span>
+    <svg class="size-5 shrink-0 text-neutral-500 transition-transform group-open:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m6 9 6 6 6-6" />
+    </svg>
+  </summary>
+  <div class="mt-3 space-y-2 text-neutral-600 wrap-anywhere">
+    <p>{{ help() | translate }}</p>
+    @if (row.id) {
+      @if (row.feature; as feature) {
+        <app-feature-impact [state]="feature" [entries]="entries()" [queues]="queues()" />
+      } @else {
+        <p>{{ 'settingsCatalog.impact.' + row.impact | translate }}</p>
+      }
+      @if (canEdit()) {
+        <fieldset class="my-3 min-w-0 space-y-3 text-neutral-900" [attr.aria-describedby]="errorId()">
+          <legend class="sr-only">{{ name }}</legend>
+          @switch (row.kind) {
+            @case ('BOOLEAN') {
+              <label class="inline-flex cursor-pointer items-center gap-2 py-1">
+                <input #flag type="checkbox" [id]="fieldId()" [checked]="value?.flag === true"
+                  (change)="set({ flag: flag.checked })" [attr.aria-invalid]="!!issue()" [attr.aria-describedby]="errorId()"
+                  class="size-5 shrink-0 rounded accent-primary-700 focus-visible:ring-2 focus-visible:ring-primary-500" />
+                {{ name }}
+              </label>
+            }
+            @case ('NUMBER') {
+              @if (row.id === 'EXPIRATION_IF_NOT_STARTED') {
+                <div class="grid max-w-[32rem] grid-cols-2 gap-3 sm:grid-cols-4">
+                  @for (unit of units; track unit.name; let i = $index) {
+                    <label class="min-w-0 text-sm font-medium">
+                      {{ 'settings.field.' + unit.name | translate }}
+                      <input #part type="number" step="1" min="0" [max]="unit.max" required
+                        [id]="fieldId() + '-' + unit.name" [value]="parts()[i] ?? ''"
+                        (input)="setUnit(i, part.valueAsNumber)" [attr.aria-invalid]="!!issue()" [attr.aria-describedby]="errorId()"
+                        class="mt-1 block w-full min-w-0 rounded-lg border border-neutral-300 px-3 py-2 focus:ring-2 focus:ring-primary-500" />
+                    </label>
+                  }
+                </div>
+                <p class="text-xs text-neutral-600">{{ 'examSchedule.errors.interval' | translate }}</p>
+              } @else if (row.id === 'IN_CORRECT' || row.id === 'NOT_ANSWERED') {
+                <select #penalty [id]="fieldId()" [attr.aria-label]="name" [value]="value?.number"
+                  [attr.aria-invalid]="!!issue()" [attr.aria-describedby]="errorId()" (change)="set({ number: +penalty.value })"
+                  class="rounded-lg border border-neutral-300 bg-white px-3 py-2 focus:ring-2 focus:ring-primary-500">
+                  <option value="0">0 {{ 'settingsCatalog.unit.points' | translate }}</option>
+                  <option value="-1">−1 {{ 'settingsCatalog.unit.point' | translate }}</option>
+                </select>
+              } @else {
+                <label class="flex flex-wrap items-center gap-2">
+                  <span class="sr-only">{{ name }}</span>
+                  <input #amount type="number" step="1" required [id]="fieldId()" [min]="row.minimum" [max]="row.maximum"
+                    [value]="value?.number ?? ''" (input)="set({ number: amount.value === '' ? null : amount.valueAsNumber })"
+                    [attr.aria-invalid]="!!issue()" [attr.aria-describedby]="errorId()"
+                    class="w-40 max-w-full rounded-lg border border-neutral-300 px-3 py-2 focus:ring-2 focus:ring-primary-500" />
+                  @if (row.unit) { {{ 'settingsCatalog.unit.' + row.unit | translate }} }
+                  <span class="text-xs text-neutral-600">{{ 'settings.field.range' | translate: { min: row.minimum, max: row.maximum } }}</span>
+                </label>
+              }
+            }
+            @case ('PUBLICATION') {
+              <select #mode [id]="fieldId()" [attr.aria-label]="name" (change)="selectMode(mode.value)"
+                [attr.aria-invalid]="!!issue()" [attr.aria-describedby]="errorId()"
+                class="max-w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 focus:ring-2 focus:ring-primary-500">
+                @for (option of modes(); track option) {
+                  <option [value]="option" [selected]="option === value?.mode">{{ 'settingsCatalog.mode.' + option | translate }}</option>
+                }
+              </select>
+            }
+            @case ('LANGUAGES') {
+              <ol class="max-w-[32rem] space-y-1">
+                @for (code of languages(); track code; let i = $index) {
+                  @let language = 'settingsCatalog.language.' + code | translate;
+                  @let selected = enabled().includes(code);
+                  <li class="flex flex-wrap items-center justify-between gap-2">
+                    <label class="inline-flex items-center gap-2 py-1">
+                      <input #choice type="checkbox" [id]="fieldId() + '-' + code" [checked]="selected"
+                        [disabled]="code === requiredLanguage() || (selected && enabled().length === 1)"
+                        (change)="toggle(code, choice.checked)" class="size-5 shrink-0 rounded accent-primary-700 focus-visible:ring-2 focus-visible:ring-primary-500" />
+                      {{ language }}
+                      @if (code === requiredLanguage()) {
+                        <span class="text-xs text-neutral-600">{{ 'settings.field.required' | translate }}</span>
+                      }
+                    </label>
+                    @if (selected) {
+                      <span class="inline-flex gap-1">
+                        <button type="button" [disabled]="i === 0" (click)="move(i, -1)"
+                          [attr.aria-label]="('settings.field.up' | translate) + ' · ' + language"
+                          class="size-9 rounded-lg border border-neutral-300 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-40">↑</button>
+                        <button type="button" [disabled]="i === enabled().length - 1" (click)="move(i, 1)"
+                          [attr.aria-label]="('settings.field.down' | translate) + ' · ' + language"
+                          class="size-9 rounded-lg border border-neutral-300 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-40">↓</button>
+                      </span>
+                    }
+                  </li>
+                }
+              </ol>
+            }
+          }
+          @if (issue(); as problem) {
+            <p [id]="errorId()" role="alert" class="text-sm text-red-800">{{ problem | translate }}</p>
+          }
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium">
+            @if (row.hasOverride && pending?.operation !== 'RESET') {
+              <button type="button" data-action="restore" (click)="edited.emit({ id: row.id, operation: 'RESET' }); summary.focus()"
+                class="rounded py-1.5 text-primary-800 hover:underline focus-visible:ring-2 focus-visible:ring-primary-500">
+                {{ 'settings.field.restore' | translate }}
+              </button>
+            } @else if (!row.hasOverride && !pending) {
+              <button type="button" data-action="pin" (click)="pin(); summary.focus()"
+                class="rounded py-1.5 text-primary-800 hover:underline focus-visible:ring-2 focus-visible:ring-primary-500">
+                {{ 'settings.field.pin' | translate }}
+              </button>
+            }
+            @if (pending) {
+              <button type="button" data-action="discard" (click)="edited.emit(null); summary.focus()"
+                class="rounded py-1.5 text-neutral-700 hover:underline focus-visible:ring-2 focus-visible:ring-primary-500">
+                {{ 'settings.field.discard' | translate }}
+              </button>
+            }
+          </div>
+          @if (pinned()) {
+            <p class="text-sm text-amber-900">{{ 'settings.field.pinned' | translate }}</p>
+          }
+        </fieldset>
+      }
+      <p>{{ 'settings.inherited' | translate }} · {{ format(row.inherited) }}
+        @if (row.inheritedSource) { ({{ 'settingsCatalog.source.' + row.inheritedSource | translate }}) }
+      </p>
+      @if (row.source === 'LOCKED' && row.hasOverride) {
+        <p class="text-amber-900">{{ 'settings.shadowed' | translate }}</p>
+      }
+      @if (row.access === 'RESTART') {
+        <p>{{ 'settings.active' | translate }} ·
+          @if (observed() !== null) {
+            {{ format({ number: observed(), flag: null, mode: null, languages: null }) }}
+          } @else {
+            {{ 'settings.mixed' | translate }}
+          }
+        </p>
+        <p>{{ 'settings.restart' | translate }}</p>
+      }
+    }
+    <p class="text-xs font-medium">{{ 'settingsCatalog.consumer.' + row.consumer | translate }}
+      @if (row.access !== 'SECRET') { · <code>{{ row.key }}</code> }
+    </p>
+  </div>
+</details>

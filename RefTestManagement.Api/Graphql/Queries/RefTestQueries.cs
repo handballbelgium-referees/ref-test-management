@@ -1,10 +1,14 @@
+using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Types;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
+using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
@@ -43,6 +47,7 @@ public static partial class RefTestQueries
     /// <param name="sessionTokenService">Protects and resolves participant session credentials.</param>
     /// <param name="jobEnqueueService">Service for enqueuing and canceling job notifications.</param>
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
+    /// <param name="timeProvider">Server clock shared with start and expiration processing.</param>
     /// <returns>The participant RefTest if found and valid; otherwise, throws an exception.</returns>
     /// <exception cref="RefTestNotFoundException"></exception>
     /// <exception cref="InvalidRefTestStatusException"></exception>
@@ -50,13 +55,15 @@ public static partial class RefTestQueries
     [Error<RefTestNotFoundException>]
     [Error<InvalidRefTestStatusException>]
     [Error<RefTestExpiredException>]
+    [CacheControl(MaxAge = 0, Scope = CacheControlScope.Private)]
     public static async Task<ParticipantRefTestDto?> GetRefTestByTokenAsync(
         string token,
         RefTestManagementContext context,
         [Service] RefTestExpirationConfiguration configuration,
         [Service] IRefTestSessionTokenService sessionTokenService,
         [Service] IJobEnqueueService jobEnqueueService,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [Service] TimeProvider? timeProvider = null)
     {
         if (!RefTest.IsValidTokenFormat(token) && !RefTestSessionTokenService.HasSessionTokenFormat(token))
             throw new RefTestNotFoundException();
@@ -68,11 +75,11 @@ public static partial class RefTestQueries
         if (refTest is null)
             throw new RefTestNotFoundException();
 
-        if (refTest.IsAnonymized)
-            throw new InvalidRefTestStatusException("This RefTest's consent has been withdrawn");
+        refTest.EnsureParticipantAccess();
+        var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
-        if (!refTest.IsExpired(configuration.ExpirationIfNotStarted))
-            return refTest.ToParticipantDto();
+        if (!refTest.IsExpired(configuration.ExpirationIfNotStarted, now))
+            return await refTest.ToParticipantDtoAsync(now, configuration.ExpirationIfNotStarted, context, cancellationToken);
 
         // Enqueue a specific job to handle this expired test
         var action = refTest.Status == RefTestStatus.InProgress
@@ -99,14 +106,19 @@ public static partial class RefTestQueries
     /// Get all RefTest titles
     /// </summary>
     /// <param name="context">The database context for accessing RefTest titles and related entities.</param>
+    /// <param name="sorting">Current client sort order.</param>
+    /// <param name="features">Live staff lookup restrictions.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
     /// <returns>A list of RefTestTitleDto objects.</returns>
     [Authorize(Policy = Permissions.RefTests.ViewTitles)]
     [UsePaging]
     [UseProjection]
     [UseFiltering<RefTestTitleFilterType>]
     [UseSorting<RefTestTitleSortType>]
-    public static IQueryable<RefTestTitleDto> GetRefTestTitles(RefTestManagementContext context, ISortingContext sorting)
+    public static async Task<IQueryable<RefTestTitleDto>> GetRefTestTitles(RefTestManagementContext context,
+        ISortingContext sorting, [Service] FeatureAccess features, CancellationToken cancellationToken)
     {
+        await MutationErrorHandling.RequireFeaturesAsync(features, 1, cancellationToken, SettingId.FeatureSuggestTitles);
         OrderByIdAsDefaultOrTieBreaker(sorting, (RefTestTitleDto x) => x.Id);
         return context.RefTestTitles
             .AsNoTracking()
@@ -123,13 +135,16 @@ public static partial class RefTestQueries
     [UseProjection]
     [UseFiltering<RefTestFilterType>]
     [UseSorting<RefTestSortType>]
-    public static IQueryable<RefTestDto> GetRefTests(RefTestManagementContext context, ISortingContext sorting)
+    public static async Task<IQueryable<RefTestDto>> GetRefTests(RefTestManagementContext context, ISortingContext sorting,
+        System.Security.Claims.ClaimsPrincipal user, [Service] Microsoft.AspNetCore.Authorization.IAuthorizationService authorization)
     {
+        // Protect existing numeric filters and sorts as well as direct field selection.
+        var results = await authorization.AuthorizeAsync(user, null, RefTestType.ViewDetailsPolicy);
         OrderByIdAsDefaultOrTieBreaker(sorting, (RefTestDto x) => x.Id);
         return context.RefTests
             .AsNoTracking()
             .Include(x => x.Title)
-            .Select(RefTestMappings.ToDto);
+            .Select(RefTestMappings.ForList(results.Succeeded));
     }
 
     /// <summary>
@@ -162,23 +177,68 @@ public static partial class RefTestQueries
     /// </summary>
     /// <param name="number">The number of the question to search for.</param>
     /// <param name="ihfRulesQuestionsService">The service for accessing IHF rules questions.</param>
+    /// <param name="features">Live staff lookup restrictions.</param>
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
     /// <returns>A list of questions matching the specified number.</returns>
     [Authorize(Policy = Permissions.Questions.Search)]
-    public static Task<List<Question>> SearchQuestionsByNumber(string? number,
-        [Service] IIhfRulesQuestionsService ihfRulesQuestionsService, CancellationToken cancellationToken)
-        => ihfRulesQuestionsService.SearchQuestionsByNumberAsync(number, cancellationToken);
+    public static async Task<List<Question>> SearchQuestionsByNumber(string? number,
+        [Service] IIhfRulesQuestionsService ihfRulesQuestionsService, [Service] FeatureAccess features,
+        CancellationToken cancellationToken)
+    {
+        await MutationErrorHandling.RequireFeaturesAsync(features, 1, cancellationToken, SettingId.FeatureSearchQuestions);
+        return await ihfRulesQuestionsService.SearchQuestionsByNumberAsync(number, cancellationToken);
+    }
 
     /// <summary>
     /// Get questions by number
     /// </summary>
     /// <param name="numbers">The list of question numbers to retrieve.</param>
     /// <param name="ihfRulesQuestionsService">The service for accessing IHF rules questions.</param>
+    /// <param name="features">Live staff lookup restrictions.</param>
     /// <param name="cancellationToken"></param>
     /// <returns></returns>
     [Authorize(Policy = Permissions.Questions.View)]
-    public static Task<List<Question>> GetQuestionsByNumber(List<string> numbers,
-        [Service] IIhfRulesQuestionsService ihfRulesQuestionsService, CancellationToken cancellationToken)
-        => ihfRulesQuestionsService.GetQuestionsByNumberAsync(numbers, cancellationToken);
+    public static async Task<List<Question>> GetQuestionsByNumber(List<string> numbers,
+        [Service] IIhfRulesQuestionsService ihfRulesQuestionsService, [Service] FeatureAccess features,
+        CancellationToken cancellationToken)
+    {
+        await MutationErrorHandling.RequireFeaturesAsync(features, 1, cancellationToken, SettingId.FeatureLookupQuestions);
+        return await ihfRulesQuestionsService.GetQuestionsByNumberAsync(numbers, cancellationToken);
+    }
 
+}
+
+public sealed record StaffScheduleRead(long Version, AttemptScheduleRead Schedule, RefTestStatus Status,
+    bool IndividualScope);
+
+public static class StaffScheduleReads
+{
+    /// <summary>
+    /// Coalesce schedule and editability requests across a page. An active linked attempt
+    /// only enters individual scope once the first start has frozen the shared defaults.
+    /// </summary>
+    [DataLoader]
+    public static async Task<IReadOnlyDictionary<Guid, StaffScheduleRead>> GetStaffScheduleById(
+        IReadOnlyList<Guid> ids, IDbContextFactory<RefTestManagementContext> factory,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await factory.CreateDbContextAsync(cancellationToken);
+        var rows = context.RefTests.AsNoTracking()
+            .Where(t => ids.Contains(t.Id) && !t.IsAnonymized)
+            .Select(t => new
+            {
+                t.Id,
+                t.Version,
+                t.Status,
+                Schedule = new AttemptScheduleRead(t.CreatedAt, t.ScheduledAt, t.StartBeforeUtc,
+                    t.ScheduleTimeZoneId, t.ScheduledInvitationMode, t.InvitationAtUtc,
+                    t.ScheduleValiditySeconds, t.SendInvitationsAutomatically),
+                IndividualScope = t.ExamSessionEntryId == null ||
+                    context.ExamSessionEntries.Any(e => e.Id == t.ExamSessionEntryId &&
+                        e.Disposition == ExamEntryDisposition.Active && e.Failure == null &&
+                        context.ExamSessions.Any(s => s.Id == e.SessionId && s.RosterLockedAtUtc != null))
+            });
+        return await rows.ToDictionaryAsync(row => row.Id, row => new StaffScheduleRead(
+            row.Version, row.Schedule, row.Status, row.IndividualScope), cancellationToken);
+    }
 }

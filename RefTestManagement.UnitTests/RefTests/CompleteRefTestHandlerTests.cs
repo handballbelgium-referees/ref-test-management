@@ -14,7 +14,9 @@ public sealed class CompleteRefTestHandlerTests
     private static RefTest InProgress(bool sendResults, DateTime startedAt)
     {
         var refTest = RefTest.Create(Guid.NewGuid(), "Ada", "Lovelace", "ada@example.org", 2, 30, ["q1", "q2"],
-            sendInvitationAutomatically: false, sendResultsAutomatically: sendResults, now: startedAt);
+            sendInvitationAutomatically: false, sendResultsAutomatically: sendResults, now: startedAt,
+            scoringPolicy: RefTestScoringPolicy.Confirm(new(), startedAt));
+        refTest.FreezePublication(RefTestPublicationDefaults.Freeze(false, startedAt));
         refTest.AcceptPrivacyNotice("v1", startedAt);
         refTest.Start("v1", startedAt);
         return refTest;
@@ -28,7 +30,7 @@ public sealed class CompleteRefTestHandlerTests
     }
 
     [Fact]
-    public async Task CompletionScoresStagesTheDelayedResultEmailSavesOnceThenPublishes()
+    public async Task CompletionScoresStagesTheDelayedResultIntentSavesOnceThenPublishes()
     {
         var refTest = InProgress(sendResults: true, Now.AddMinutes(-10));
         var unitOfWork = new FakeUnitOfWork();
@@ -39,7 +41,8 @@ public sealed class CompleteRefTestHandlerTests
         Assert.Equal(RefTestStatus.Completed, refTest.Status);
         Assert.Equal(Now, refTest.CompletedAt);
         Assert.Equal(["q2"], refTest.WrongQuestionIds);
-        Assert.Equal([$"result:{refTest.Id}:{Now.AddMinutes(15):O}", "save"], unitOfWork.Log);
+        Assert.Equal(PublicationContent.Score, refTest.PublicationState?.Content);
+        Assert.Equal([$"intent:{refTest.Id}:Score:{Now.AddMinutes(15):O}", "save"], unitOfWork.Log);
         Assert.Equal(1, recorder.Count);
     }
 
@@ -52,6 +55,7 @@ public sealed class CompleteRefTestHandlerTests
 
         await handler.HandleAsync(refTest, ["a1"], null, RefTestCompletionSource.Participant, unitOfWork, CancellationToken.None);
 
+        Assert.Equal(PublicationContent.Score, refTest.PublicationState?.Content);
         Assert.Equal(["save"], unitOfWork.Log);
     }
 
@@ -69,6 +73,7 @@ public sealed class CompleteRefTestHandlerTests
 
         Assert.Equal(RefTestStatus.InProgress, participant.Status);
         Assert.Equal(RefTestStatus.Completed, expired.Status);
+        Assert.Equal(PublicationContent.Score, expired.PublicationState?.Content);
     }
 
     [Fact]
@@ -87,7 +92,7 @@ public sealed class CompleteRefTestHandlerTests
     private sealed class FakeScoring : IIhfRulesQuestionsService
     {
         public Task<ScoreCalculation> CalculateScoreAsync(IReadOnlyList<string> questionIds,
-            IReadOnlyList<string> selectedAnswerIds, CancellationToken cancellationToken = default) =>
+            IReadOnlyList<string> selectedAnswerIds, ScoringPolicy policy, CancellationToken cancellationToken = default) =>
             Task.FromResult(new ScoreCalculation(1, 1, 2, 2, 50, ["q2"], ["a2"]));
 
         public Task<List<string>> GetRandomQuestionIdsAsync(int count, CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -102,11 +107,14 @@ public sealed class CompleteRefTestHandlerTests
     {
         public List<string> Log { get; } = [];
 
-        public Task StageResultEmailAsync(ResultEmailPayload payload, DateTime? executeAfter, CancellationToken cancellationToken)
+        public Task StageResultDeliveryAsync(ResultDeliveryIntent intent, CancellationToken cancellationToken)
         {
-            Log.Add($"result:{payload.RefTestId}:{executeAfter:O}");
+            Log.Add($"intent:{intent.RefTestId}:{intent.Content}:{intent.DueAtUtc:O}");
             return Task.CompletedTask;
         }
+
+        public Task StageResultEmailAsync(ResultEmailPayload payload, DateTime? executeAfter, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
 
         public Task SaveChangesAsync(CancellationToken cancellationToken)
         {
@@ -120,7 +128,8 @@ public sealed class CompleteRefTestHandlerTests
         public Task<RefTest?> DiscardChangesAsync(RefTest refTest, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task CancelPendingJobsAsync(Guid refTestId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task CancelPendingResultEmailsAsync(Guid refTestId, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken,
+            InvitationIntent intent = InvitationIntent.Automatic) => throw new NotSupportedException();
         public Task StageApprovalNotificationAsync(ApprovalNotificationEmailPayload payload, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task StageApprovalDecisionEmailAsync(ApprovalDecisionEmailPayload payload, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task ClearPersonalDataExportRequestsAsync(string email, CancellationToken cancellationToken) => throw new NotSupportedException();

@@ -3,41 +3,61 @@
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <!-- Participant Info -->
       <app-details-card
+        [refTestId]="test.id"
+        [canReset]="canReset()"
+        [canRevive]="canRevive()"
         [name]="test.name"
         [email]="test.email"
         [status]="test.status"
         [isAnonymized]="test.isAnonymized"
         (edit)="operationManager.updateRefTestDetailsDialog.initiate(test)"
-        (reset)="operationManager.resetDialog.initiate()"
-        (revive)="operationManager.reviveDialog.initiate()"
+        (editUnavailable)="operationManager.updateRefTestDetailsDialog.cancel()"
+        (reset)="beginRetake('reset')"
+        (revive)="beginRetake('revive')"
       />
 
       <!-- Test Info -->
       <app-test-info-card
         [title]="test.title ?? undefined"
+        [canConfigure]="canConfigure()"
+        [canRotate]="canRotate()"
         [numberOfQuestions]="test.numberOfQuestions"
         [maxTimeInMinutes]="test.maxTimeInMinutes"
         [language]="test.language"
         [status]="test.status"
         [isAnonymized]="test.isAnonymized"
         (edit)="operationManager.updateRefTestConfigurationDialog.initiate(test)"
-        (regenerateToken)="operationManager.regenerateRefTestTokenDialog.initiate()"
+        (regenerateToken)="operationManager.regenerateRefTestTokenDialog.initiate(test)"
       />
 
       <!-- Status Info -->
-      <app-status-info-card
-        [invitationSent]="test.invitationSent"
-        [resultsSent]="test.resultsSent"
-        [sendInvitationsAutomatically]="test.sendInvitationsAutomatically"
-        [sendResultsAutomatically]="test.sendResultsAutomatically"
-        [status]="test.status"
-        [isAnonymized]="test.isAnonymized"
-        (edit)="operationManager.updateRefTestNotificationSettingsDialog.initiate(test)"
-      />
+      <div class="flex flex-col gap-2">
+        <app-status-info-card
+          class="flex-1"
+          [invitationSent]="test.invitationSent"
+          [canEdit]="canEditNotifications()"
+          [resultsSent]="test.resultsSent"
+          [sendInvitationsAutomatically]="test.sendInvitationsAutomatically"
+          [sendResultsAutomatically]="test.sendResultsAutomatically"
+          [status]="test.status"
+          [isAnonymized]="test.isAnonymized"
+          (edit)="operationManager.updateRefTestNotificationSettingsDialog.initiate(test)"
+        />
+        @if (canEditPublishedNotifications()) {
+          <button type="button" class="self-start rounded px-2 py-1 text-sm font-medium text-primary-700 hover:underline focus-visible:ring-2"
+            (click)="operationManager.updateRefTestNotificationSettingsDialog.initiate(test)">
+            {{ 'ref_tests.detail.edit_notification_settings.edit_button' | translate }}
+          </button>
+        }
+      </div>
 
       <!-- Timeline -->
       <app-timeline-card
         [scheduledAt]="test.scheduledAt ?? undefined"
+        [schedule]="test.schedule"
+        [canReschedule]="canReschedule()"
+        [canExtend]="canExtend()"
+        (reschedule)="canReschedule() && rescheduling.set(true)"
         [startedAt]="test.startedAt ?? undefined"
         [completedAt]="test.completedAt ?? undefined"
         [status]="test.status"
@@ -46,19 +66,21 @@
       />
     </div>
 
-    <!-- Scores Section -->
-    @if (hasScore()) {
-      <div class="mt-6">
-        <app-scores-card
-          [percentage]="test.percentage ?? 0"
-          [isPassed]="isPassed()"
-          [questionScore]="test.questionScore ?? 0"
-          [questionTotal]="test.questionTotal"
-          [answerScore]="test.answerScore ?? 0"
-          [answerTotal]="test.answerTotal ?? 0"
-        />
-      </div>
+    @if (canReschedule() && test.schedule && rescheduling()) {
+      <app-reschedule-dialog
+        [show]="rescheduling()"
+        [targetId]="test.id"
+        [version]="test.version"
+        [schedule]="test.schedule"
+        [durationMinutes]="test.maxTimeInMinutes"
+        (cancel)="rescheduling.set(false)"
+        (saved)="refreshSchedule(true)"
+        (refresh)="refreshSchedule()"
+      />
     }
+
+    <!-- Scores Section -->
+    <app-scores-card class="mt-6" [refTest]="test" [allowed]="canViewResults()" />
   }
 
   <!-- Update Details Dialog -->
@@ -104,6 +126,7 @@
   <!-- Regenerate Token Dialog -->
   <app-regenerate-token-dialog
     [loading]="operationManager.regenerateRefTestTokenDialog.loading()"
+    [invitationSent]="invitationSent()"
     [show]="operationManager.regenerateRefTestTokenDialog.show()"
     [bannerManager]="operationManager.regenerateRefTestTokenDialog.bannerManager()"
     (confirm)="confirmRegenerateToken()"
@@ -112,6 +135,10 @@
 
   <!-- Reset Ref Test Dialog -->
   <app-reset-ref-test-dialog
+    [published]="published()"
+    [invitationSent]="invitationSent()"
+    [reopening]="operationManager.reopening()"
+    [closedWindow]="closedWindow()"
     [loading]="operationManager.resetDialog.loading()"
     [show]="operationManager.resetDialog.show()"
     [bannerManager]="operationManager.resetDialog.bannerManager()"
@@ -121,10 +148,13 @@
 
   <!-- Revive Ref Test Dialog -->
   <app-revive-ref-test-dialog
+    [invitationSent]="invitationSent()"
+    [reopening]="operationManager.reopening()"
+    [closedWindow]="closedWindow()"
     [loading]="operationManager.reviveDialog.loading()"
     [show]="operationManager.reviveDialog.show()"
     [bannerManager]="operationManager.reviveDialog.bannerManager()"
-    (confirm)="confirmRevive()"
+    (confirm)="confirmRevive($event)"
     (cancel)="operationManager.reviveDialog.cancel()"
   />
 </div>

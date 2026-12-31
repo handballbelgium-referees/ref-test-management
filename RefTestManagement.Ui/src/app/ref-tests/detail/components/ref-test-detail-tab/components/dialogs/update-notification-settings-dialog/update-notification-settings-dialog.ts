@@ -1,7 +1,9 @@
 import {
   Component,
   computed,
+  DOCUMENT,
   effect,
+  inject,
   input,
   output,
   signal,
@@ -14,6 +16,7 @@ import {
   UpdateRefTestNotificationSettingsInput,
 } from '../../../../../../../../../graphql/generated';
 import { IsolatedBannerManager } from '../../../../../../../services/banner';
+import { FeatureCapabilities } from '../../../../../../../services/feature-capabilities';
 import { Banner } from '../../../../../../../shared/components/banner/banner';
 import { Dialog } from '../../../../../../../shared/components/dialog/dialog';
 
@@ -34,6 +37,7 @@ interface INotificationSettings {
   templateUrl: './update-notification-settings-dialog.html',
 })
 export class UpdateNotificationSettingsDialog {
+  private readonly features = inject(FeatureCapabilities);
   protected readonly settingsModel = signal<INotificationSettings>({
     id: '',
     sendInvitationsAutomatically: false,
@@ -58,20 +62,39 @@ export class UpdateNotificationSettingsDialog {
 
   protected readonly canEditInvitations = computed(() => {
     // Can update sendInvitationsAutomatically only if pending and invitation not yet sent
-    return this.settingsModel().status === 'PENDING' && !this.settingsModel().invitationSent;
+    return this.settingsModel().status === 'PENDING' && !this.settingsModel().invitationSent &&
+      (!!this.initialData()?.sendInvitationsAutomatically ||
+        (this.features.has('ChangeNotifications') && this.features.has('NewAutoInvitations')));
   });
 
   protected readonly canEditResults = computed(() => {
-    // Can update sendResultsAutomatically only if not expired and results not yet sent
-    return this.settingsModel().status !== 'EXPIRED' && !this.settingsModel().resultsSent;
+    // A score email may have been delivered while the review is still pending.
+    return this.settingsModel().status !== 'EXPIRED' && (!this.settingsModel().resultsSent ||
+      !!this.initialData()?.publication?.scorePublishedAtUtc) &&
+      (!!this.initialData()?.sendResultsAutomatically ||
+        (this.features.has('ChangeNotifications') && this.features.has('NewAutoResults')));
   });
 
+  protected readonly blocked = computed(() => {
+    const draft = this.settingsModel();
+    const initial = this.initialData();
+    return !this.show() || this.loading() || !initial || initial.id !== draft.id ||
+      (!this.canEditInvitations() && draft.sendInvitationsAutomatically !== initial.sendInvitationsAutomatically) ||
+      (!this.canEditResults() && draft.sendResultsAutomatically !== initial.sendResultsAutomatically);
+  });
+  protected readonly paused = computed(() =>
+    (this.settingsModel().sendInvitationsAutomatically && !this.initialData()?.sendInvitationsAutomatically &&
+      !this.features.has('DispatchInvitations')) ||
+    (this.settingsModel().sendResultsAutomatically && !this.initialData()?.sendResultsAutomatically &&
+      !this.features.has('DispatchResults')));
+
   constructor() {
-    effect(() => {
+    const body = inject(DOCUMENT).body;
+    effect(onCleanup => {
       if (this.show()) {
-        document.body.style.overflow = 'hidden';
-      } else {
-        document.body.style.overflow = '';
+        const overflow = body.style.overflow;
+        body.style.overflow = 'hidden';
+        onCleanup(() => { body.style.overflow = overflow; });
       }
     });
 
@@ -90,6 +113,7 @@ export class UpdateNotificationSettingsDialog {
   }
 
   protected onSave(): void {
+    if (this.blocked()) return;
     if (this.settingsForm().invalid()) {
       this.settingsForm().markAsTouched();
       return;

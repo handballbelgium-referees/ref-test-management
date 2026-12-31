@@ -1,4 +1,6 @@
 using ClosedXML.Excel;
+using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Services.Reports;
 
@@ -37,13 +39,14 @@ internal static class RefTestReportExcelRenderer
         {
             "Title", "First Name", "Last Name", "Started At", "Completed At", "Duration",
             "Language", "Question Score", "Question Total", "Answer Score", "Answer Total",
-            "Percentage", "Passed"
+            "Percentage", "scoringOutcome", "scoringThreshold"
         };
 
-        for (var i = 0; i < columnKeys.Length; i++)
+        string[] translationKeys = [.. columnKeys, "scoringPassed", "scoringFailed", "scoringUnknown", "scoringUngraded"];
+        for (var i = 0; i < translationKeys.Length; i++)
         {
             var row = i + 3;
-            var key = columnKeys[i];
+            var key = translationKeys[i];
             translationsSheet.Cell(row, 1).Value = key;
 
             for (var langIdx = 0; langIdx < enabledLanguages.Length; langIdx++)
@@ -68,8 +71,8 @@ internal static class RefTestReportExcelRenderer
         worksheet.Position = 1; // Make it the first sheet
 
         // Add instruction and language label translations to a Translations sheet
-        var instructionRow = columnKeys.Length + 3;
-        var labelRow = columnKeys.Length + 4;
+        var instructionRow = translationKeys.Length + 3;
+        var labelRow = translationKeys.Length + 4;
         translationsSheet.Cell(instructionRow, 1).Value = "LanguageInstruction";
         translationsSheet.Cell(labelRow, 1).Value = "Language";
 
@@ -110,7 +113,7 @@ internal static class RefTestReportExcelRenderer
         validation.IgnoreBlanks = true;
         validation.InCellDropdown = true;
 
-        // C1-M1: Dynamic instruction
+        // C1-N1: Dynamic instruction
         var instructionCell = worksheet.Cell(1, 3);
         if (enabledLanguages.Length == 1)
         {
@@ -126,63 +129,25 @@ internal static class RefTestReportExcelRenderer
         instructionCell.Style.Font.Italic = true;
         instructionCell.Style.Font.FontSize = 9;
         instructionCell.Style.Font.FontColor = XLColor.FromArgb(100, 100, 100);
-        worksheet.Range(1, 3, 1, 13).Merge();
+        worksheet.Range(1, 3, 1, columnKeys.Length).Merge();
 
-        // Rows 2 and 3 are left empty for spacing
+        // A zone label above the data keeps the translated column names and table layout intact.
+        worksheet.Range("D2:E2").Merge();
+        worksheet.Cell("D2").Value = BrusselsTime.ZoneId;
+        worksheet.Cell("D2").Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
         // Add dynamic headers (row 4) that change based on language selection
-        for (var col = 1; col <= 13; col++)
-        {
-            var cell = worksheet.Cell(4, col);
-
-            // Build a nested IF formula for each enabled language
-            if (enabledLanguages.Length == 1)
-            {
-                // Simple case: only one language
-                var columnRef = GetExcelColumnName(2); // Column B
-                cell.FormulaA1 = $"=Translations!{columnRef}{col + 2}";
-            }
-            else
-            {
-                // Build nested IF statements
-                var formula = "";
-                for (var langIdx = 0; langIdx < enabledLanguages.Length; langIdx++)
-                {
-                    var lang = enabledLanguages[langIdx];
-                    var langDisplayName = translationService.GetLanguageDisplayName(lang);
-                    var columnRef = GetExcelColumnName(langIdx + 2); // Column B=2, C=3, D=4, etc.
-
-                    if (langIdx == 0)
-                    {
-                        formula = $@"IF($B$1=""{langDisplayName}"",Translations!{columnRef}{col + 2}";
-                    }
-                    else if (langIdx == enabledLanguages.Length - 1)
-                    {
-                        // Last language - close with the final value
-                        formula +=
-                            $@",IF($B$1=""{langDisplayName}"",Translations!{columnRef}{col + 2},Translations!B{col + 2}))";
-                    }
-                    else
-                    {
-                        formula += $@",IF($B$1=""{langDisplayName}"",Translations!{columnRef}{col + 2}";
-                    }
-                }
-
-                // Add closing parentheses for all but the last IF (which already closed)
-                var closingParens = new string(')', enabledLanguages.Length - 2);
-                cell.FormulaA1 = $"={formula}{closingParens}";
-            }
-        }
+        for (var col = 1; col <= columnKeys.Length; col++)
+            worksheet.Cell(4, col).FormulaA1 = BuildLanguageFormula(translationService, enabledLanguages, col + 2);
 
         // Style headers
-        var headerRange = worksheet.Range(4, 1, 4, 13);
+        var headerRange = worksheet.Range(4, 1, 4, columnKeys.Length);
+        headerRange.Style.Alignment.WrapText = true;
+        worksheet.Row(4).Height = 32;
         headerRange.Style.Font.Bold = true;
         headerRange.Style.Fill.BackgroundColor = XLColor.LightGray;
         headerRange.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
         headerRange.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
-
-        // Convert UTC times to Central European Time (Brussels timezone)
-        var cetTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Central European Standard Time");
 
         // Add data
         for (var i = 0; i < refTestReportDataList.Count; i++)
@@ -195,20 +160,8 @@ internal static class RefTestReportExcelRenderer
             worksheet.Cell(row, 2).Value = refTestReportData.FirstName;
             worksheet.Cell(row, 3).Value = refTestReportData.LastName;
 
-            // DateTime fields - use the proper DateTime type
-            if (refTestReportData.StartedAt.HasValue)
-            {
-                var startedAtCet = TimeZoneInfo.ConvertTimeFromUtc(refTestReportData.StartedAt.Value, cetTimeZone);
-                worksheet.Cell(row, 4).Value = startedAtCet;
-                worksheet.Cell(row, 4).Style.DateFormat.Format = "dd-mm-yyyy hh:mm:ss";
-            }
-
-            if (refTestReportData.CompletedAt.HasValue)
-            {
-                var completedAtCet = TimeZoneInfo.ConvertTimeFromUtc(refTestReportData.CompletedAt.Value, cetTimeZone);
-                worksheet.Cell(row, 5).Value = completedAtCet;
-                worksheet.Cell(row, 5).Style.DateFormat.Format = "dd-mm-yyyy hh:mm:ss";
-            }
+            SetTimestamp(worksheet.Cell(row, 4), refTestReportData.StartedAt);
+            SetTimestamp(worksheet.Cell(row, 5), refTestReportData.CompletedAt);
 
             // Duration field - format as hh:mm:ss
             if (refTestReportData.Duration.HasValue)
@@ -242,16 +195,42 @@ internal static class RefTestReportExcelRenderer
                 worksheet.Cell(row, 12).Style.NumberFormat.Format = "0.00 \"%\"";
             }
 
-            // Boolean as text
-            worksheet.Cell(row, 13).Value = refTestReportData.Passed ? "Yes" : "No";
+            var verdictRow = Array.IndexOf(translationKeys, refTestReportData.VerdictKey) + 3;
+            worksheet.Cell(row, 13).FormulaA1 = BuildLanguageFormula(translationService, enabledLanguages, verdictRow);
+            worksheet.Cell(row, 13).Style.Alignment.WrapText = true;
+            if (refTestReportData.Outcome == ScoringOutcome.PolicyUnknown)
+                worksheet.Row(row).Height = 64;
+            if (refTestReportData.PassingPercentage is int threshold)
+            {
+                worksheet.Cell(row, 14).Value = threshold;
+                worksheet.Cell(row, 14).Style.NumberFormat.Format = "0 \"%\"";
+            }
         }
 
-        // Auto-fit columns
-        worksheet.Columns().AdjustToContents();
+        // Leave room for the longest verdict explanation after a language switch.
+        worksheet.Columns(1, 12).AdjustToContents();
+        foreach (var column in worksheet.Columns(1, 12))
+            column.Width = Math.Max(column.Width, 15);
+        worksheet.Column(13).Width = 36;
+        worksheet.Column(14).Width = 20;
+
+        worksheet.PageSetup.PageOrientation = XLPageOrientation.Landscape;
+        worksheet.PageSetup.FitToPages(1, 0);
+        worksheet.PageSetup.SetRowsToRepeatAtTop(4, 4);
 
         using var stream = new MemoryStream();
         workbook.SaveAs(stream);
         return stream.ToArray();
+    }
+
+    private static void SetTimestamp(IXLCell cell, DateTime? utc)
+    {
+        if (utc is not { } value) return;
+
+        // Excel stores local date serials. Keep them sortable and distinguish the repeated autumn hour.
+        var local = BrusselsTime.ToLocal(value);
+        cell.Value = local.DateTime;
+        cell.Style.DateFormat.Format = $"dd-mm-yyyy hh:mm:ss \"UTC{local:zzz}\"";
     }
 
     private static string GetExcelColumnName(int columnNumber)

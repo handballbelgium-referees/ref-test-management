@@ -1,6 +1,4 @@
 using Handball.Belgium.RefTestManagement.Application.Configurations;
-using Handball.Belgium.RefTestManagement.Application.Models;
-using Handball.Belgium.RefTestManagement.Application.Services;
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Auth0;
 using Handball.Belgium.RefTestManagement.Auth0.Services;
@@ -39,27 +37,11 @@ public static class HostingServiceCollectionExtensions
         var auditLogOptions = AddAuditLogging(services, configuration);
 
         services.AddDatabaseProvider(configuration);
-        services.AddValidatedConfiguration<EmailConfiguration>(configuration, "EmailConfiguration");
-
-        var languageConfig = configuration.GetSection("LanguageConfiguration").Get<LanguageConfiguration>() ??
-                             LanguageConfiguration.CreateDefault();
-        if (languageConfig.EnabledLanguages.Length == 0)
-            languageConfig = LanguageConfiguration.CreateDefault();
-        languageConfig.Validate();
-
-        if (string.IsNullOrEmpty(languageConfig.DefaultPhraseLanguage) ||
-            !languageConfig.EnabledLanguages.Contains(languageConfig.DefaultPhraseLanguage))
-            languageConfig.SetDefaultPhraseLanguage(languageConfig.EnabledLanguages[0]);
-
-        services.AddSingleton(languageConfig);
-        services.AddValidatedConfiguration<ScoreConfiguration>(configuration, "ScoreConfiguration");
+        var baseline = DeploymentSettings.Create(configuration, mode, services);
+        services.AddSingleton(baseline);
         services.AddValidatedConfiguration<ReportConfiguration>(configuration, "ReportConfiguration");
         services.AddValidatedConfiguration<PrivacyConfiguration>(
             configuration, "PrivacyConfiguration", value => value.Validate());
-        services.AddValidatedConfiguration<RefTestExpirationConfiguration>(
-            configuration, "RefTestExpirationConfiguration");
-        services.AddValidatedConfiguration<BackgroundJobConfiguration>(
-            configuration, "BackgroundJobConfiguration");
         var redisConfiguration = services.AddValidatedConfiguration<RedisConfiguration>(
             configuration, "RedisConfiguration", value => value.Validate());
         var stateConfiguration = services.AddValidatedConfiguration<StateConfiguration>(
@@ -82,6 +64,8 @@ public static class HostingServiceCollectionExtensions
             services.AddSingleton<IRefTestSessionService, RedisRefTestSessionService>();
 
         services.AddInfrastructureServices();
+        services.AddSingleton(sp => new SettingsStartup(sp.GetRequiredService<IServiceScopeFactory>(), mode));
+        services.AddHostedService<SettingsObservationService>();
         services.AddAuth0ManagementServices(configuration);
         AddIdentityPermissionSync(services, configuration);
         services.AddMemoryCache();
@@ -93,6 +77,7 @@ public static class HostingServiceCollectionExtensions
                 JobType.ApprovalNotificationEmail);
             services.AddHostedService<PermissionSyncService>();
             services.AddHostedService<RefTestExpirationService>();
+            services.AddHostedService<SessionPublicationService>();
             services.AddHostedService<PrivacyRetentionService>();
             services.AddHostedService<PersonalDataExportRequestCleanupService>();
             services.AddHostedService<PrivacyWithdrawalCleanupService>();
@@ -153,6 +138,10 @@ public static class HostingServiceCollectionExtensions
             opts.RetentionDays = section.GetValue("RetentionDays", 90);
 
             opts.ExcludeEntity<Job>();
+            opts.ExcludeEntity<MailDispatchReceipt>();
+            opts.ExcludeProperty("ProtectedRecipientKey");
+            // Process liveness is operational data. The settings aggregate itself remains audited.
+            opts.ExcludeEntity<Infrastructure.Persistence.SettingsHostObservation>();
             opts.ExcludeProperty("Token");
             opts.ExcludeProperty("KeyHash");
             opts.ExcludeProperty("ProtectedDeliveryKey");

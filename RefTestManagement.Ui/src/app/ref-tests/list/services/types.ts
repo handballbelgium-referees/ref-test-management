@@ -52,9 +52,48 @@ export type RefTestNode = NonNullable<
   NonNullable<NonNullable<GetRefTestsQuery['refTests']>['edges']>[number]
 >['node'];
 
+export type PerformanceFilter = Pick<IRefTestFilter,
+  'minQuestionScore' | 'maxQuestionScore' | 'minAnswerScore' | 'maxAnswerScore' |
+  'percentageRange' | 'minQuestions' | 'maxQuestions' | 'minMaxTimeInMinutes' | 'maxMaxTimeInMinutes'>;
+
+const resultFields = [
+  'minQuestionScore', 'maxQuestionScore', 'minAnswerScore', 'maxAnswerScore', 'percentageRange',
+  'resultsSent', 'language', 'isAnonymized',
+] as const;
+
+/** A permission change must also remove grade restrictions from counts, sorting and pagination. */
+export function authorizedListFilter(filter: IRefTestFilter, canViewResults: boolean): IRefTestFilter {
+  if (canViewResults) return filter;
+  const restrictedSort = ['questionScore', 'answerScore', 'percentage', 'resultsSent'].includes(filter.sortField);
+  if (!restrictedSort && resultFields.every(field => filter[field] === undefined)) return filter;
+  const allowed = { ...filter, pagingInfo: { first: filter.pagingInfo.first } };
+  for (const field of resultFields) delete allowed[field];
+  if (restrictedSort) {
+    allowed.sortField = 'completedAt';
+    allowed.sortDirection = 'DESC';
+  }
+  return allowed;
+}
+
 export interface IReportResult {
   success: boolean;
   refTestCount: number;
+  errorCode?: string | null;
+}
+
+/** Reuse the identifier after a transport failure only for the same set of recipients. */
+export class ResultEmailRequest {
+  private pending?: { targets: string; id: string };
+
+  idFor(ids: readonly string[]): string {
+    const targets = JSON.stringify([...ids].sort());
+    if (this.pending?.targets !== targets) this.pending = { targets, id: crypto.randomUUID() };
+    return this.pending.id;
+  }
+
+  clear(): void {
+    this.pending = undefined;
+  }
 }
 
 export interface IParticipantInfo {

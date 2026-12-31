@@ -1,4 +1,5 @@
 ﻿using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -20,7 +21,9 @@ public class RefTestResultsPdfService(ILogoService logoService, ITranslationServ
         List<string> wrongQuestionIds,
         List<string> wrongAnswerIds,
         List<Question> questionsWithCorrectAnswers,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ScoringOutcome outcome,
+        ScoringPolicy? policy)
     {
         var logo = await logoService.GetLogoBytesAsync(cancellationToken);
         
@@ -36,7 +39,7 @@ public class RefTestResultsPdfService(ILogoService logoService, ITranslationServ
                 {
                     // Header only on the first page
                     column.Item().Element(c => ComposeHeader(c, name, language, questionScore, answerScore,
-                        totalQuestions, answerTotal, percentage, logo));
+                        totalQuestions, answerTotal, percentage, logo, outcome, policy));
 
                     // Content
                     column.Item().Element(c => ComposeContent(c, language, questionsWithCorrectAnswers,
@@ -56,7 +59,8 @@ public class RefTestResultsPdfService(ILogoService logoService, ITranslationServ
     }
 
     private void ComposeHeader(IContainer container, string name, string language, int questionScore,
-        int answerScore, int totalQuestions, int answerTotal, double percentage, byte[]? logo)
+        int answerScore, int totalQuestions, int answerTotal, double percentage, byte[]? logo,
+        ScoringOutcome outcome, ScoringPolicy? policy)
     {
         var translations = translationService.GetPdfResultsTranslations(language);
         
@@ -110,7 +114,7 @@ public class RefTestResultsPdfService(ILogoService logoService, ITranslationServ
                     infoColumn.Item().PaddingTop(4).Text(text =>
                     {
                         text.Span(translations["percentage"] + ": ").Bold().FontSize(11);
-                        text.Span($"{percentage:F2} %").FontSize(11);
+                        text.Span(ParticipantResultText.Percentage(percentage, language)).FontSize(11);
                     });
 
                     infoColumn.Item().PaddingTop(4).Text(text =>
@@ -119,11 +123,37 @@ public class RefTestResultsPdfService(ILogoService logoService, ITranslationServ
                         text.Span($"{translations["questions"]}: {questionScore} / {totalQuestions} \t\t\t");
                         text.Span($"{translations["answers"]}: {answerScore} / {answerTotal}");
                     });
+
+                    infoColumn.Item().PaddingTop(6).Text(ParticipantResultText.Verdict(translations, outcome))
+                        .Bold().FontSize(11);
+                    if (policy is { Rules: var rules })
+                    {
+                        string Flag(bool value) => translations[value ? "scoringYes" : "scoringNo"];
+                        infoColumn.Item().PaddingTop(4).Text(
+                            $"{translations["scoringThreshold"]}: {rules.PassingPercentage} %").Bold();
+                        infoColumn.Item().PaddingTop(4).Text(
+                            $"{translations["scoringCorrect"]}: +{rules.Correct}   ·   " +
+                            $"{translations["scoringWrong"]}: {rules.InCorrect}   ·   " +
+                            $"{translations["scoringMissed"]}: {rules.NotAnswered}");
+                        infoColumn.Item().PaddingTop(2).Text(
+                            $"{translations["scoringNegative"]}: {Flag(rules.NegativeScore)}   ·   " +
+                            $"{translations["scoringSelectAll"]}: {Flag(rules.PenalizeGuessingStrategy)}");
+                    }
                 });
             });
 
             column.Item().PaddingVertical(10);
         });
+    }
+
+    // Keep official text visible if the bank has no translation in the attachment's language.
+    private static string Phrase(IDictionary<string, string> values, string language)
+    {
+        if (values.TryGetValue(language, out var translated) && !string.IsNullOrWhiteSpace(translated))
+            return translated;
+        if (values.TryGetValue("en", out var english) && !string.IsNullOrWhiteSpace(english))
+            return english;
+        return values.Values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? string.Empty;
     }
 
     private void ComposeContent(IContainer container, string language, List<Question> questions,
@@ -139,9 +169,7 @@ public class RefTestResultsPdfService(ILogoService logoService, ITranslationServ
             foreach (var question in questions)
             {
                 var isQuestionCorrect = !wrongQuestionIds.Contains(question.Id);
-                var questionText = question.Phrase.TryGetValue(language, out var questionValue)
-                    ? questionValue
-                    : string.Empty;
+                var questionText = Phrase(question.Phrase, language);
 
                 column.Item().PaddingBottom(16).ShowEntire().Element(cardContainer =>
                 {
@@ -194,9 +222,7 @@ public class RefTestResultsPdfService(ILogoService logoService, ITranslationServ
                             // Answers - Simple and clear approach
                             foreach (var answer in question.Answers)
                             {
-                                var answerText = answer.Phrase.TryGetValue(language, out var answerValue)
-                                    ? answerValue
-                                    : string.Empty;
+                                var answerText = Phrase(answer.Phrase, language);
                                 var isUserSelected = selectedAnswerIds.Contains(answer.Id);
                                 var isWrongAnswer = wrongAnswerIds.Contains(answer.Id);
                                 var isCorrectAnswer = answer.IsCorrect;

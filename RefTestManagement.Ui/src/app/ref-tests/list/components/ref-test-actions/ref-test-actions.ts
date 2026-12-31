@@ -1,11 +1,10 @@
-import { Component, input, output, signal } from '@angular/core';
+import { Component, effect, inject, input, output, signal } from '@angular/core';
 import { TranslatePipe } from '@ngx-translate/core';
-import { HasPermission } from '../../../../auth/directives/has-permission.directive';
-import { Permissions } from '../../../../auth/models/permissions';
+import { RefTestOperationManager } from '../../services/ref-test-operation-manager';
 
 @Component({
   selector: 'app-ref-test-actions',
-  imports: [TranslatePipe, HasPermission],
+  imports: [TranslatePipe],
   templateUrl: './ref-test-actions.html',
   styleUrl: './ref-test-actions.css',
   host: {
@@ -14,7 +13,7 @@ import { Permissions } from '../../../../auth/models/permissions';
 })
 export class RefTestActions {
   protected readonly menuOpen = signal(false);
-  protected readonly Permissions = Permissions;
+  protected readonly allowed = inject(RefTestOperationManager).allowed;
 
   readonly selectedCount = input.required<number>();
   readonly hasCompletedRefTestsSelected = input.required<boolean>();
@@ -42,6 +41,12 @@ export class RefTestActions {
   protected readonly approveSelected = output<void>();
   protected readonly rejectSelected = output<void>();
 
+  constructor() {
+    effect(() => {
+      if (!this.selectedCount()) this.menuOpen.set(false);
+    });
+  }
+
   protected toggleMenu(): void {
     this.menuOpen.set(!this.menuOpen());
   }
@@ -49,48 +54,48 @@ export class RefTestActions {
   protected onSendInvitations(event: Event): void {
     event.stopPropagation();
     this.menuOpen.set(false);
-    this.sendInvitations.emit();
+    if (this.allowed().invitations) this.sendInvitations.emit();
   }
 
   protected onSendResults(event: Event): void {
     event.stopPropagation();
     this.menuOpen.set(false);
-    this.sendResults.emit();
+    if (this.allowed().results) this.sendResults.emit();
   }
 
   protected onDeleteSelected(event: Event): void {
     event.stopPropagation();
     this.menuOpen.set(false);
-    this.deleteSelected.emit();
+    if (this.allowed().delete) this.deleteSelected.emit();
   }
 
   protected onGenerateReport(event: Event): void {
     event.stopPropagation();
     this.menuOpen.set(false);
-    this.generateReport.emit();
+    if (this.allowed().report) this.generateReport.emit();
   }
 
   protected onResetSelected(event: Event): void {
     event.stopPropagation();
     this.menuOpen.set(false);
-    this.resetSelected.emit();
+    if (this.allowed().reset) this.resetSelected.emit();
   }
 
   protected onReviveSelected(event: Event): void {
     event.stopPropagation();
     this.menuOpen.set(false);
-    this.reviveSelected.emit();
+    if (this.allowed().revive) this.reviveSelected.emit();
   }
 
   protected onApproveSelected(event: Event): void {
     event.stopPropagation();
     this.menuOpen.set(false);
-    this.approveSelected.emit();
+    if (this.allowed().approve) this.approveSelected.emit();
   }
 
   protected onRejectSelected(event: Event): void {
     event.stopPropagation();
     this.menuOpen.set(false);
-    this.rejectSelected.emit();
+    if (this.allowed().reject) this.rejectSelected.emit();
   }
 }

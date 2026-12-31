@@ -1,0 +1,51 @@
+mutation PreviewApplicationSettings($input: PreviewApplicationSettingsInput!) {
+  previewApplicationSettings(input: $input) {
+    confirmation
+    expiresAtUtc
+    errorCode
+    errorId
+    queues {
+      observedAtUtc
+      categories { id pending held processing }
+    }
+    featureChanges {
+      id
+      direct
+      before {
+        subgroup
+        configured
+        available
+        requires
+        anyOf
+        blockedBy
+        timing
+        existing
+        queue
+        queueId
+      }
+      after {
+        subgroup
+        configured
+        available
+        requires
+        anyOf
+        blockedBy
+        timing
+        existing
+        queue
+        queueId
+      }
+    }
+    changes {
+      id
+      operation
+      current { number flag mode languages }
+      requested { number flag mode languages }
+      projected { number flag mode languages }
+      source
+      impact
+      consumer
+      pinsInheritedValue
+    }
+  }
+}

@@ -1,0 +1,135 @@
+@if (show()) {
+  <div
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+    (click)="!busy() && cancel.emit()"
+  >
+    <div
+      appDialog
+      class="flex max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white shadow-xl"
+      (click)="$event.stopPropagation()"
+      [attr.aria-busy]="busy()"
+    >
+      <div class="shrink-0 border-b border-neutral-200 px-4 py-4 sm:px-6">
+        <h2 #heading tabindex="-1" (keydown.shift.tab)="wrapFocus($event, primary)"
+          class="flex items-center gap-2 text-xl font-bold text-neutral-900">
+          <svg class="size-6 shrink-0 text-primary-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="16" rx="2" />
+            <path stroke-linecap="round" d="M7 3v4m10-4v4M3 10h18M8 15h2m4 0h2" />
+          </svg>
+          {{ (session() ? 'scheduleEdit.session' : 'scheduleEdit.individual') | translate }}
+        </h2>
+        <p class="mt-1 text-sm text-neutral-600">{{ (session() ? 'scheduleEdit.all' : 'scheduleEdit.one') | translate }}</p>
+      </div>
+
+      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-6 sm:px-6 scrollbar-hide">
+        @if (error()) {
+          <p #notice role="alert" tabindex="-1" (keydown.shift.tab)="wrapFocus($event, primary)"
+            class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900">
+            {{ error() | translate }}
+          </p>
+        }
+        @if (review(); as preview) {
+          @let change = preview.change;
+          <div
+            #notice
+            tabindex="-1"
+            (keydown.shift.tab)="wrapFocus($event, primary)"
+            role="status"
+            aria-atomic="true"
+            class="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900"
+          >
+            <p>{{ 'scheduleEdit.counts' | translate: {
+              affected: change.affectedCount, excluded: change.excludedCount, delivered: change.deliveredCount
+            } }}</p>
+            @if (change.deliveredCount > 0) {
+              <p id="delivered-warning" class="mt-2 flex items-start gap-2 font-semibold">
+                <svg class="size-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3z" />
+                </svg>
+                {{ 'scheduleEdit.warning' | translate }}
+              </p>
+            }
+            @if (change.isOverride) {
+              <p class="mt-2">{{ 'scheduleEdit.override' | translate }}</p>
+            }
+          </div>
+          <div class="grid gap-4 sm:grid-cols-2">
+            @for (window of [change.previous, change.proposed]; track $index) {
+              @if (window) {
+                <section class="min-w-0 rounded-lg border border-neutral-200 bg-neutral-50 p-4">
+                  <h3 class="mb-3 font-semibold text-neutral-900">
+                    {{ ($first ? 'scheduleEdit.previous' : 'scheduleEdit.proposed') | translate }}
+                  </h3>
+                  <app-schedule-summary [schedule]="window" />
+                </section>
+              }
+            }
+          </div>
+          @if (draft().immediate) {
+            <p class="text-sm text-neutral-600">{{ 'examSchedule.estimate' | translate }}</p>
+          }
+          <p class="text-sm text-neutral-700">{{ 'examSchedule.duration' | translate: { minutes: durationMinutes() } }} {{ 'examSchedule.finish' | translate }}</p>
+          @if (change.reopeningRequired) {
+            <div class="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+              <p class="flex items-start gap-2 font-semibold" role="alert">
+                <svg aria-hidden="true" class="size-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3z" />
+                </svg>
+                {{ 'publicationWarnings.reopen' | translate }}
+              </p>
+              @if (change.answerKeyExposed) {
+                <p>{{ 'publicationWarnings.exposed' | translate }}</p>
+              }
+              <label class="flex items-start gap-2 font-medium">
+                <input #acknowledge type="checkbox" class="mt-0.5 size-4 shrink-0 focus-visible:ring-2 focus-visible:ring-primary-600"
+                  [disabled]="busy()" [checked]="acknowledged()" (change)="acknowledged.set(acknowledge.checked)" />
+                {{ 'publicationWarnings.acknowledge' | translate }}
+              </label>
+            </div>
+          }
+        } @else {
+          <app-exam-schedule
+            [(draft)]="draft"
+            [automaticInvitations]="mayAutomate()"
+            [currentOpening]="schedule().opensAtUtc"
+            [durationMinutes]="durationMinutes()"
+            [disabled]="busy()"
+          />
+        }
+      </div>
+      <div class="flex shrink-0 flex-wrap justify-end gap-3 border-t border-neutral-200 p-4 sm:px-6">
+        <button
+          type="button"
+          class="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+          [disabled]="busy()"
+          (click)="cancel.emit()"
+        >
+          {{ 'common.cancel' | translate }}
+        </button>
+        @if (review()) {
+          <button
+            type="button"
+            class="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+            [disabled]="busy()"
+            (click)="edit()"
+          >
+            {{ 'scheduleEdit.edit' | translate }}
+          </button>
+        }
+        <button
+          #primary
+          type="button"
+          class="flex items-center gap-2 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+          [disabled]="!allowed() || busy() || (!!review()?.change?.reopeningRequired && !acknowledged())"
+          [attr.aria-describedby]="review()?.change?.deliveredCount ? 'delivered-warning' : null"
+          (click)="submit()"
+        >
+          @if (busy()) {
+            <span aria-hidden="true" class="size-4 shrink-0 rounded-full border-b-2 border-white motion-safe:animate-spin"></span>
+          }
+          {{ (busy() ? 'common.processing' : review() ? 'common.save' : 'scheduleEdit.review') | translate }}
+        </button>
+      </div>
+    </div>
+  </div>
+}

@@ -12,7 +12,7 @@
     [attr.aria-label]="label() || ('common.time_picker.label' | translate)"
     aria-haspopup="dialog"
     [attr.aria-expanded]="isOpen()"
-    [attr.aria-controls]="isOpen() ? 'time-picker-dialog' : null"
+    [attr.aria-controls]="isOpen() ? dialogId : null"
     class="datepicker-input w-full py-2 pr-10 pl-3 border border-neutral-200 rounded-lg text-sm text-neutral-900 bg-white cursor-pointer hover:border-neutral-400 focus:outline-2 focus:outline-primary-600 focus:outline-offset-2 focus:border-primary-600"
   />
 
@@ -45,7 +45,7 @@
       (click)="$event.stopPropagation()"
       role="dialog"
       aria-modal="true"
-      id="time-picker-dialog"
+      [id]="dialogId"
       [attr.aria-label]="'common.time_picker.label' | translate"
       (keydown)="onDialogKeydown($event)"
     >
@@ -57,9 +57,12 @@
 <!-- Desktop dropdown -->
 @if (isOpen() && openMode() === 'desktop') {
   <div
-    class="absolute z-50 mt-1 right-0 w-64 bg-white border border-neutral-200 rounded-2xl shadow-xl select-none p-3"
+    [style.left.px]="position().left"
+    [style.top.px]="position().top"
+    [style.max-height.px]="position().height"
+    class="fixed z-50 overflow-y-auto w-64 bg-white border border-neutral-200 rounded-2xl shadow-xl select-none p-3"
     role="dialog"
-    id="time-picker-dialog"
+    [id]="dialogId"
     [attr.aria-label]="'common.time_picker.label' | translate"
   >
     <ng-container *ngTemplateOutlet="panelContent" />

@@ -30,7 +30,7 @@ public class RefTestEmailMutationLoggingTests
             ThrowingJobEnqueueService.ForInvitation(new InvalidOperationException("SMTP rejected john.doe@example.com")),
             loggerFactory,
             HttpContextAccessorWith("trace-invite"),
-            TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken, features: FeatureCreationTests.Access());
 
         Assert.Equal(1, result.Failed);
         Assert.Single(result.Errors);
@@ -54,11 +54,35 @@ public class RefTestEmailMutationLoggingTests
             ThrowingJobEnqueueService.ForResult(new InvalidOperationException("SMTP rejected john.doe@example.com")),
             loggerFactory,
             HttpContextAccessorWith("trace-result"),
-            TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken, features: FeatureCreationTests.Access());
 
         Assert.Equal(1, result.Failed);
         Assert.Single(result.Errors);
         AssertLoggedFailure(loggerProvider, "trace-result", "SendResultsAsync");
+    }
+
+    [Fact]
+    public async Task SendReportAsync_StaleReviewRequestsFreshConfirmationWithoutQueueingOrLogging()
+    {
+        using var database = SqliteTestDatabase.Create();
+        await using var context = database.CreateContext();
+        using var loggerProvider = new CapturingLoggerProvider();
+        using var loggerFactory = CreateLoggerFactory(loggerProvider);
+        var result = await RefTestEmailMutations.SendReportAsync(
+            new SendReportInput([Guid.NewGuid()], ["PDF"]),
+            new RefTestReportDataSource(context),
+            new ThrowingReportEmailJobQueue(new InvalidOperationException("Unexpected queue call")),
+            new ReportConfiguration { RecipientEmails = ["staff@example.invalid"] },
+            loggerFactory,
+            HttpContextAccessorWith("trace-report"),
+            TestContext.Current.CancellationToken, features: FeatureCreationTests.Access());
+
+        Assert.False(result.Success);
+        Assert.Equal("REPORT_FORMATS_STALE", result.ErrorCode);
+        Assert.Contains("request a new report", result.Message);
+        Assert.Equal(0, result.RefTestCount);
+        Assert.Empty(loggerProvider.Exceptions);
+        Assert.Empty(loggerProvider.Messages);
     }
 
     [Fact]
@@ -78,10 +102,9 @@ public class RefTestEmailMutationLoggingTests
             new ThrowingReportEmailJobQueue(
                 new InvalidOperationException("SMTP rejected john.doe@example.com")),
             new ReportConfiguration { RecipientEmails = ["staff@example.org"] },
-            new ScoreConfiguration(),
             loggerFactory,
             HttpContextAccessorWith("trace-report"),
-            TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken, features: FeatureCreationTests.Access());
 
         Assert.False(result.Success);
         Assert.Equal("Failed to enqueue report job. Please try again later.", result.Message);
@@ -171,6 +194,9 @@ public class RefTestEmailMutationLoggingTests
             wrongAnswerIds: ["a2"],
             language: "en",
             source: RefTestCompletionSource.Participant);
+        var cutover = DateTime.UtcNow;
+        refTest.AdoptPublication(new(new(PublicationMode.Immediate, PublicationMode.Manual), false,
+            PublicationOrigin.Upgrade, cutover, 1), new(Guid.NewGuid(), new(cutover, PublicationTrigger.Adoption, null)), false);
         context.RefTests.Add(refTest);
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         return refTest.Id;
@@ -203,6 +229,7 @@ public class RefTestEmailMutationLoggingTests
             DateTime? executeAfter = null,
             bool saveChanges = true,
             IJobPersistenceContext? unitOfWorkContext = null,
+            InvitationIntent intent = InvitationIntent.Automatic,
             CancellationToken cancellationToken = default) =>
             Task.FromException(_invitationException ?? new NotSupportedException());
 

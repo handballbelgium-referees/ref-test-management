@@ -1,4 +1,17 @@
-query GetRefTestById($id: ID!, $skipQuestions: Boolean! = false) {
+fragment StaffSchedule on StaffSchedule {
+  mode
+  invitationAtUtc
+  opensAtUtc
+  startBeforeUtc
+  timeZoneId
+  validitySeconds
+}
+
+query GetRefTestById(
+  $id: ID!
+  $skipQuestions: Boolean! = false
+  $includeScheduleAction: Boolean! = false
+) {
   refTest(id: $id) {
     __typename
     ... on RefTest {
@@ -13,12 +26,40 @@ query GetRefTestById($id: ID!, $skipQuestions: Boolean! = false) {
       email
       invitationSent
       resultsSent
+      publication {
+        policy {
+          score
+          review
+          origin
+          frozenAtUtc
+          revision
+        }
+        examSessionId
+        cycle
+        closedAtUtc
+        nextCheckUtc
+        answerKeyExposed
+        scorePublishedAtUtc
+        reviewPublishedAtUtc
+        scoreTrigger
+        reviewTrigger
+        scoreCycle
+        reviewCycle
+        scoreBlock
+        reviewBlock
+        needsReview
+      }
       sendInvitationsAutomatically
       sendResultsAutomatically
       status
       numberOfQuestions
       maxTimeInMinutes
       scheduledAt
+      version
+      schedule {
+        ...StaffSchedule
+      }
+      canReschedule @include(if: $includeScheduleAction)
       startedAt
       completedAt
       questionScore
@@ -26,7 +67,19 @@ query GetRefTestById($id: ID!, $skipQuestions: Boolean! = false) {
       questionTotal
       answerTotal
       percentage
-      selectedAnswerIds
+      scoringOutcome
+      scoringPolicy {
+        passingPercentage
+        correct
+        inCorrect
+        notAnswered
+        negativeScore
+        penalizeGuessingStrategy
+        origin
+        frozenAtUtc
+        version
+      }
+      selectedAnswerIds @skip(if: $skipQuestions)
       rejectionReason
       isAnonymized
       anonymizedAt
@@ -46,6 +99,17 @@ query GetRefTestById($id: ID!, $skipQuestions: Boolean! = false) {
     }
     ... on RefTestNotFoundError {
       message
+    }
+  }
+}
+
+# The edit control requires an additional grant. Keep read-only detail requests unchanged.
+query GetRefTestEditability($id: ID!) {
+  refTest(id: $id) {
+    __typename
+    ... on RefTest {
+      id
+      canEditParticipantDetails
     }
   }
 }

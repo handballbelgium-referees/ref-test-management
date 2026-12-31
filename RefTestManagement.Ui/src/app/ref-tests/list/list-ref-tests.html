@@ -9,6 +9,8 @@
   <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
     <!-- Top Actions Bar -->
     <app-ref-test-list-toolbar
+      [canCreate]="canCreate()"
+      [customizable]="columnVisibility.customizable()"
       [visibleColumns]="columnVisibility.visibleColumns()"
       [showColumnMenu]="columnVisibility.showColumnMenu()"
       [searchTerm]="filterState.filter().searchTerm"
@@ -21,6 +23,8 @@
     <!-- Filters and Sorting -->
     <div class="mb-6">
       <app-ref-test-filters-card
+        [canSuggestTitles]="canSuggestTitles()"
+        [canViewResults]="canViewResults()"
         [filter]="filterState.filter()"
         [statusCounts]="dataService.statusCounts()"
         (statusFilterChange)="setStatusFilter($event)"
@@ -36,9 +40,27 @@
     </div>
 
     <!-- Actions Bar -->
+    @if (dataService.manualUpdates()) {
+      <p role="status" class="mb-4 text-sm text-neutral-700">{{ 'examDirectory.manualUpdates' | translate }}</p>
+    }
+    @if (features.status() === 'unavailable' || operationManager.invitationsPaused()) {
+      <p role="status" class="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+        {{ (operationManager.invitationsPaused() ? 'featureAccess.paused' : 'featureAccess.unavailable') | translate }}
+      </p>
+    }
+    @if (showCheckboxes() && !operationManager.bulk() && refTests().length > 1) {
+      <p role="status" class="mb-4 text-sm text-neutral-700">
+        {{ (operationManager.canSelectMany() ? 'featureAccess.reportsOnly' : 'featureAccess.singleOnly') | translate }}
+      </p>
+    }
+    @if (missingResultAccess()) {
+      <p role="status" class="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+        {{ 'scoring.sendAccess' | translate }}
+      </p>
+    }
     <app-ref-test-actions
       [selectedCount]="selectionManager.selectedCount()"
-      [hasCompletedRefTestsSelected]="hasCompletedRefTestsSelected()"
+      [hasCompletedRefTestsSelected]="canSendResults() && hasCompletedRefTestsSelected()"
       [hasPendingRefTestsSelected]="hasPendingRefTestsSelected()"
       [hasInProgressOrCompletedRefTestsSelected]="hasInProgressOrCompletedRefTestsSelected()"
       [hasExpiredRefTestsSelected]="hasExpiredRefTestsSelected()"
@@ -54,7 +76,7 @@
       [approvingRefTests]="operationManager.approveDialog.loading()"
       [rejectingRefTests]="operationManager.rejectDialog.loading()"
       (sendInvitations)="operationManager.sendInvitationsDialog.initiate()"
-      (sendResults)="operationManager.sendResultsDialog.initiate()"
+      (sendResults)="canSendResults() && operationManager.sendResultsDialog.initiate()"
       (deleteSelected)="operationManager.deleteDialog.initiate()"
       (generateReport)="operationManager.generateReportDialog.initiate()"
       (resetSelected)="operationManager.resetDialog.initiate()"
@@ -109,6 +131,7 @@
       @if (refTests().length === 0) {
         @if (!queryError()) {
           <app-ref-test-empty-state
+            [canCreate]="canCreate()"
             [filtered]="isFiltered()"
             (createClick)="navigateToCreate()"
             (clearFiltersClick)="clearFilters()"
@@ -117,10 +140,11 @@
       } @else {
         <!-- Desktop Table View -->
         <app-ref-test-table
+          [class]="operationManager.canSelectMany() ? '' : '[&_thead_input[type=checkbox]]:hidden'"
           [refTests]="refTests()"
           [visibleColumns]="columnVisibility.visibleColumns()"
           [filter]="filterState.filter()"
-          [passingPercentage]="passingPercentage()"
+          [canViewResults]="canViewResults()"
           [allSelected]="allSelected()"
           [someSelected]="someSelected()"
           [selectedIds]="selectionManager.selectedIds()"
@@ -133,9 +157,10 @@
 
         <!-- Mobile Card View -->
         <app-ref-test-mobile-list
+          [class]="operationManager.canSelectMany() ? '' : '[&>div>div:has(>input[type=checkbox])]:hidden'"
           [refTests]="refTests()"
           [visibleColumns]="columnVisibility.visibleColumns()"
-          [passingPercentage]="passingPercentage()"
+          [canViewResults]="canViewResults()"
           [allSelected]="allSelected()"
           [someSelected]="someSelected()"
           [selectedCount]="selectedCount()"
@@ -179,7 +204,7 @@
   <!-- Send Results Dialog -->
   <app-send-results-dialog
     [loading]="operationManager.sendResultsDialog.loading()"
-    [show]="operationManager.sendResultsDialog.show()"
+    [show]="canSendResults() && operationManager.sendResultsDialog.show()"
     [bannerManager]="operationManager.sendResultsDialog.bannerManager()"
     [summary]="resultsSummary()"
     (confirm)="confirmSendResults()"
@@ -200,6 +225,7 @@
 
   <!-- Generate Report Dialog -->
   <app-generate-report-dialog
+    [formats]="operationManager.reportFormats()"
     [loading]="operationManager.generateReportDialog.loading()"
     [show]="operationManager.generateReportDialog.show()"
     [summary]="reportSummary()"
@@ -211,6 +237,7 @@
 
   <!-- Reset Dialog -->
   <app-reset-ref-tests-dialog
+    [choices]="operationManager.resetChoices()"
     [loading]="operationManager.resetDialog.loading()"
     [show]="operationManager.resetDialog.show()"
     [refTests]="refTestsToReset()"

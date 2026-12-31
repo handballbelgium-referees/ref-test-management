@@ -1,14 +1,153 @@
 using System.Security.Claims;
+using System.Text.Json;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Security;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using static Handball.Belgium.RefTestManagement.UnitTests.AuthorizationSchemaTests;
+using static Handball.Belgium.RefTestManagement.UnitTests.ExamSessionFixture;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public class LivePermissionTests
 {
+    [Theory]
+    [InlineData(Permissions.Settings.View, Permissions.Settings.Edit)]
+    [InlineData(Permissions.Settings.Edit, Permissions.Settings.View)]
+    public async Task CachedSuperadminStillNeedsEachCurrentSettingsGrant(string required, string other)
+    {
+        var provider = new FakeSync(granted: [other]);
+        var verifier = CreateVerifier(provider, "2");
+        var user = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("sub", "synthetic-editor"),
+             new Claim(TaskPermissionHandler.PermissionClaimType, Permissions.Superadmin)], "test"));
+        var context = new AuthorizationHandlerContext([new LivePermissionRequirement(required)], user, null);
+        await new LivePermissionHandler(verifier).HandleAsync(context);
+        Assert.False(context.HasSucceeded);
+        Assert.Equal(1, provider.CallCount);
+        Assert.True(await verifier.HasPermissionAsync(user, other, Cancellation));
+        Assert.Equal(2, provider.CallCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reschedule_review_and_confirmation_require_every_live_grant(bool session)
+    {
+        await using var host = await ExamSessionMutationHost.StartAsync();
+        host.Fixture.Now = new DateTimeOffset(2031, 2, 1, 8, 0, 0, TimeSpan.Zero);
+        var id = await SeedScheduleTargetAsync(host, session);
+        var operation = session ? "rescheduleExamSession" : "rescheduleRefTest";
+        string[] required = session
+            ? [Permissions.RefTests.RescheduleExamSession, Permissions.RefTests.ViewExamSession, Permissions.RefTests.ViewList]
+            : [Permissions.RefTests.Reschedule, Permissions.RefTests.ViewDetail];
+        var inputType = char.ToUpperInvariant(operation[0]) + operation[1..] + "Input";
+        var query = $$"""
+            mutation($input: {{inputType}}!) {
+              edit: {{operation}}(input: $input) {
+                scheduleChangePayload {
+                  errorCode previewFingerprint applied refreshFailed isOverride affectedCount deliveredCount excludedCount
+                  previous { opensAtUtc }
+                  proposed { opensAtUtc startBeforeUtc timeZoneId }
+                }
+              }
+            }
+            """;
+
+        Task<JsonDocument> SubmitAsync(string? previewFingerprint, params string[] permissions)
+        {
+            var schedule = new
+            {
+                mode = "DISABLED", timeZoneId = "Europe/Brussels",
+                opensAt = "2031-02-11T09:00:00+01:00", startBefore = "2031-02-18T09:00:00+01:00"
+            };
+            var input = new { id, expectedVersion = 1L, schedule, previewFingerprint };
+            return ExecuteGraphQlWithVariablesAsync(host.Client, query, new { input }, Cancellation, permissions);
+        }
+
+        static JsonElement Change(JsonDocument response)
+        {
+            Assert.Empty(GraphQlErrors(response));
+            return response.RootElement.GetProperty("data").GetProperty("edit").GetProperty("scheduleChangePayload");
+        }
+
+        async Task DeniedAsync(string? fingerprint, params string[] permissions)
+        {
+            using var response = await SubmitAsync(fingerprint, permissions);
+            Assert.Contains(GraphQlErrors(response), error =>
+                error.GetProperty("extensions").GetProperty("code").GetString() is "AUTH_NOT_AUTHORIZED" or "AUTH_NOT_AUTHENTICATED");
+            Assert.False(response.RootElement.TryGetProperty("data", out var data) && data.ValueKind != JsonValueKind.Null
+                && data.GetProperty("edit").ValueKind != JsonValueKind.Null);
+        }
+
+        await DeniedAsync(null);
+        await DeniedAsync(null, Permissions.RefTests.Create, Permissions.RefTests.Approve,
+            Permissions.RefTests.UpdateConfiguration, Permissions.RefTests.ViewList);
+        foreach (var missing in required)
+            await DeniedAsync(null, required.Where(permission => permission != missing).ToArray());
+
+        using var preview = await SubmitAsync(null, required);
+        var review = Change(preview);
+        Assert.Equal(JsonValueKind.Null, review.GetProperty("errorCode").ValueKind);
+        Assert.False(review.GetProperty("applied").GetBoolean());
+        Assert.Equal(1, review.GetProperty("affectedCount").GetInt32());
+        Assert.Equal(0, review.GetProperty("deliveredCount").GetInt32());
+        Assert.Equal(host.Fixture.Now, review.GetProperty("previous").GetProperty("opensAtUtc").GetDateTimeOffset());
+        var proposed = review.GetProperty("proposed");
+        Assert.Equal(host.Fixture.Now.AddDays(10), proposed.GetProperty("opensAtUtc").GetDateTimeOffset());
+        Assert.Equal(host.Fixture.Now.AddDays(17), proposed.GetProperty("startBeforeUtc").GetDateTimeOffset());
+        Assert.Equal("Europe/Brussels", proposed.GetProperty("timeZoneId").GetString());
+        var fingerprint = review.GetProperty("previewFingerprint").GetString();
+        Assert.False(string.IsNullOrEmpty(fingerprint));
+
+        // The user still holds cached claims. A revoked grant must block the write even after a valid review.
+        foreach (var revoked in required)
+        {
+            host.Revoked.Add(revoked);
+            await DeniedAsync(fingerprint, required);
+            await DeniedAsync(fingerprint, Permissions.RefTests.All);
+            host.Revoked.Clear();
+        }
+        await using var db = host.Fixture.CreateDbContext();
+        Assert.Equal(1L, (await db.RefTests.AsNoTracking().SingleAsync(Cancellation)).Version);
+        using var confirmed = await SubmitAsync(fingerprint, session ? Permissions.Superadmin : Permissions.RefTests.All);
+        var applied = Change(confirmed);
+        Assert.True(applied.GetProperty("applied").GetBoolean());
+        Assert.False(applied.GetProperty("refreshFailed").GetBoolean());
+        Assert.Equal(host.Fixture.Now.AddDays(10).UtcDateTime,
+            (await db.RefTests.AsNoTracking().SingleAsync(Cancellation)).ScheduledAt);
+
+        using var repeated = await SubmitAsync(fingerprint, required);
+        Assert.Equal("REFTEST_SCHEDULE_CONFLICT", Change(repeated).GetProperty("errorCode").GetString());
+    }
+
+    private static async Task<string> SeedScheduleTargetAsync(ExamSessionMutationHost host, bool session)
+    {
+        if (session)
+        {
+            using var result = await host.SubmitAsync("createExamSession", ExamSessionMutationHost.CreateInput(),
+                Permissions.RefTests.All);
+            Assert.Empty(GraphQlErrors(result));
+            return result.RootElement.GetProperty("data").GetProperty("createExamSession")
+                .GetProperty("examSessionReceipt").GetProperty("sessionId").GetString()!;
+        }
+
+        await using var db = host.Fixture.CreateDbContext();
+        var title = RefTestTitle.Create("Standalone");
+        db.AddRange(title, RefTest.Create(title.Id, Participant.FirstName, Participant.LastName, Participant.Email,
+            1, 30, ["q"], false, false, now: host.Fixture.Now.UtcDateTime));
+        await db.SaveChangesAsync(Cancellation);
+        using var list = await ExecuteGraphQlAsync(host.Client, "query { refTests { nodes { id } } }",
+            Cancellation, Permissions.RefTests.ViewList);
+        Assert.Empty(GraphQlErrors(list));
+        return list.RootElement.GetProperty("data").GetProperty("refTests").GetProperty("nodes")[0]
+            .GetProperty("id").GetString()!;
+    }
+
     [Theory]
     [InlineData("ref-tests:create", "ref-tests:create", true)]
     [InlineData("REF-TESTS:CREATE", "ref-tests:create", true)]

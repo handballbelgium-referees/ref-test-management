@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
@@ -21,7 +22,10 @@ public sealed record CreateRefTestsCommand(
     DateTime? ScheduledAt,
     bool RequiresApproval,
     string CreatorName,
-    string CreatorEmail);
+    string CreatorEmail,
+    RefTestScheduleRequest? Schedule = null,
+    ScoringReview? Scoring = null,
+    PublicationReview? Publication = null, string? ExpectedCreationMarker = null);
 
 /// <summary>The step at which a participant's RefTest could not be created.</summary>
 public enum CreateRefTestsFailureStage
@@ -56,153 +60,61 @@ public sealed record CreateRefTestsOutcome(
 public sealed class CreateRefTestsHandler(
     IIhfRulesQuestionsService questionsService,
     IRefTestSubscriptionService subscriptionService,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    ISettingsReader? settingsReader,
+    bool canOverrideScoring = false, bool canOverridePublication = false)
 {
     public async Task<CreateRefTestsOutcome> HandleAsync(
         CreateRefTestsCommand command,
         IRefTestUnitOfWork unitOfWork,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<(Guid Id, string? Value)>>? resolveTitle = null)
     {
-        var failures = new List<CreateRefTestsFailure>();
-        var sharedQuestionIds = await ResolveSharedQuestionIdsAsync(command, cancellationToken);
-        var refTests = await BuildRefTestsAsync(command, sharedQuestionIds, failures, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        // An unauthorized override must not reveal whether the feature is available.
+        if (command.Scoring?.Override is not null && !canOverrideScoring)
+            throw new ScoringException(ScoringError.Forbidden);
+        if (command.Publication?.Override is not null && !canOverridePublication)
+            throw new PublicationException(PublicationError.Forbidden);
+        if (settingsReader is null)
+            throw new SettingsValidationException(FeatureAccess.Unavailable);
 
-        if (refTests.Count == 0)
-            return new CreateRefTestsOutcome([], failures);
+        var values = (await settingsReader.ReadAsync(cancellationToken)).Values;
+        FeaturePolicy.RequireCreation(values.Features, false, command.Participants.Count, command.RequiresApproval,
+            command.SpecificQuestionNumbers is not null, command.RandomQuestionsForEachUser,
+            command.SendAutomatedInvitations, command.SendAutomatedResults, command.ScheduledAt,
+            command.Schedule, values.ValiditySeconds, command.Scoring?.Override is not null,
+            command.Publication?.Override is not null);
+        var effective = ExamCreationDefaults.From(values, false);
+        effective.EnsureReviewed(command.ExpectedCreationMarker);
+        var now = timeProvider.GetUtcNow().UtcDateTime;
+        var policy = RefTestScoringPolicy.Confirm(effective.Scoring, now, command.Scoring, canOverrideScoring);
+        var publication = RefTestPublicationDefaults.Confirm(false, now, command.Publication, canOverridePublication,
+            effective.Publication);
+        var schedule = RefTestSchedulePolicy.ResolveCreation(command.Schedule, command.ScheduledAt,
+            command.SendAutomatedInvitations, now, TimeSpan.FromSeconds(effective.ValiditySeconds));
 
-        if (command.RequiresApproval)
+        // Resolving a title by name can persist it. Validate the entire schedule first.
+        if (resolveTitle is not null)
         {
-            var discard = unitOfWork.BeginJobStaging();
-            try
-            {
-                await unitOfWork.StageApprovalNotificationAsync(ApprovalPayload(command, refTests), cancellationToken);
-            }
-            catch (Exception ex) when (IsFailure(ex, cancellationToken))
-            {
-                discard();
-                failures.AddRange(refTests.Select(refTest =>
-                    new CreateRefTestsFailure(Participant(refTest), CreateRefTestsFailureStage.ApprovalNotification, ex)));
-                return new CreateRefTestsOutcome([], failures);
-            }
+            var title = await resolveTitle(cancellationToken);
+            command = command with { TitleId = title.Id, TitleValue = title.Value };
         }
-        else if (command.SendAutomatedInvitations)
-        {
-            await StageInvitationsAsync(refTests, unitOfWork, failures, cancellationToken);
-            if (refTests.Count == 0)
-                return new CreateRefTestsOutcome([], failures);
-        }
+
+        var builder = new RefTestBatchBuilder(questionsService);
+        var shared = await builder.ResolveSharedQuestionIdsAsync(command, cancellationToken);
+        var batch = await builder.PrepareAsync(command, shared, unitOfWork, cancellationToken, schedule, now,
+            policy, publication, notifyApprovers: values.Features.Available(SettingId.FeatureNotifyApprovers));
+        var outcome = new CreateRefTestsOutcome(
+            [.. batch.Created.Select(row => row.Attempt)],
+            [.. batch.Failures.Select(row => row.Failure)]);
+        if (outcome.Created.Count == 0)
+            return outcome;
 
         // Payloads were built before the save: RefTest ids are domain-generated, not database-generated.
-        unitOfWork.AddRefTests(refTests);
+        unitOfWork.AddRefTests(outcome.Created);
         await unitOfWork.SaveChangesAsync(cancellationToken);
-
-        foreach (var refTest in refTests)
-            await subscriptionService.PublishRefTestCreatedAsync(
-                refTest.Id, refTest.FullName, refTest.Email,
-                command.TitleId, command.TitleValue,
-                refTest.InvitationSentAt.HasValue, refTest.ResultsSentAt.HasValue,
-                refTest.SendInvitationsAutomatically, refTest.SendResultsAutomatically,
-                refTest.Status, refTest.NumberOfQuestions, refTest.MaxTimeInMinutes,
-                refTest.FirstName, refTest.LastName, refTest.CreatedAt, refTest.ScheduledAt,
-                cancellationToken);
-
-        return new CreateRefTestsOutcome(refTests, failures);
+        await batch.PublishAsync(subscriptionService, command.TitleValue, cancellationToken);
+        return outcome;
     }
-
-    /// <summary>
-    /// Question IDs shared by every RefTest. Specific question numbers take precedence over
-    /// <see cref="CreateRefTestsCommand.RandomQuestionsForEachUser"/>.
-    /// </summary>
-    private async Task<List<string>> ResolveSharedQuestionIdsAsync(
-        CreateRefTestsCommand command,
-        CancellationToken cancellationToken)
-    {
-        if (command.SpecificQuestionNumbers is not null)
-            return await questionsService.GetQuestionIdsByNumberAsync(
-                [.. command.SpecificQuestionNumbers], cancellationToken);
-
-        if (!command.RandomQuestionsForEachUser)
-            return await questionsService.GetRandomQuestionIdsAsync(command.NumberOfQuestions, cancellationToken);
-
-        return [];
-    }
-
-    private async Task<List<RefTest>> BuildRefTestsAsync(
-        CreateRefTestsCommand command,
-        List<string> sharedQuestionIds,
-        List<CreateRefTestsFailure> failures,
-        CancellationToken cancellationToken)
-    {
-        var now = timeProvider.GetUtcNow().UtcDateTime;
-        var created = new List<RefTest>();
-
-        foreach (var participant in command.Participants)
-        {
-            try
-            {
-                var questionIds = command.RandomQuestionsForEachUser
-                    ? await questionsService.GetRandomQuestionIdsAsync(command.NumberOfQuestions, cancellationToken)
-                    : sharedQuestionIds;
-
-                created.Add(RefTest.Create(
-                    command.TitleId,
-                    participant.FirstName, participant.LastName, participant.Email,
-                    command.NumberOfQuestions, command.MaxTimeInMinutes,
-                    questionIds,
-                    command.SendAutomatedInvitations, command.SendAutomatedResults,
-                    requiresApproval: command.RequiresApproval,
-                    scheduledAt: command.ScheduledAt,
-                    creatorName: command.CreatorName,
-                    creatorEmail: command.CreatorEmail,
-                    now: now));
-            }
-            catch (Exception ex) when (IsFailure(ex, cancellationToken))
-            {
-                failures.Add(new CreateRefTestsFailure(participant, CreateRefTestsFailureStage.Build, ex));
-            }
-        }
-
-        return created;
-    }
-
-    /// <summary>
-    /// Stages one invitation per RefTest. A RefTest whose invitation cannot be staged is dropped,
-    /// together with any job it partly staged, so it is not saved without its invitation.
-    /// </summary>
-    private static async Task StageInvitationsAsync(
-        List<RefTest> refTests,
-        IRefTestUnitOfWork unitOfWork,
-        List<CreateRefTestsFailure> failures,
-        CancellationToken cancellationToken)
-    {
-        foreach (var refTest in refTests.ToList())
-        {
-            var discard = unitOfWork.BeginJobStaging();
-            try
-            {
-                await unitOfWork.StageInvitationEmailAsync(refTest, refTest.ScheduledAt, cancellationToken);
-            }
-            catch (Exception ex) when (IsFailure(ex, cancellationToken))
-            {
-                discard();
-                refTests.Remove(refTest);
-                failures.Add(new CreateRefTestsFailure(
-                    Participant(refTest), CreateRefTestsFailureStage.Invitation, ex, refTest.Id));
-            }
-        }
-    }
-
-    private static ApprovalNotificationEmailPayload ApprovalPayload(
-        CreateRefTestsCommand command,
-        List<RefTest> refTests) =>
-        new(command.CreatorName, command.CreatorEmail, command.TitleValue,
-            [.. refTests.Select(rt => new ApprovalNotificationRefTestItem(
-                rt.Id, rt.FirstName, rt.LastName, rt.Email, rt.ScheduledAt))]);
-
-    private static RefTestParticipant Participant(RefTest refTest) =>
-        new(refTest.FirstName, refTest.LastName, refTest.Email);
-
-    /// <summary>A per-participant failure, as opposed to the caller cancelling the whole request.</summary>
-    private static bool IsFailure(Exception ex, CancellationToken cancellationToken) =>
-        ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested;
 }

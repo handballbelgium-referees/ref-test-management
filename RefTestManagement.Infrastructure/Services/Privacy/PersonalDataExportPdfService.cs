@@ -4,6 +4,7 @@ using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Services;
 using Handball.Belgium.RefTestManagement.AuditLog;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -20,7 +21,8 @@ public sealed class PersonalDataExportPdfService(
     ITranslationService translationService,
     LanguageConfiguration languageConfiguration,
     ILogoService logoService,
-    int maxPartBytes = 8 * 1024 * 1024) : IPersonalDataExportPdfService
+    int maxPartBytes = 8 * 1024 * 1024,
+    ISettingsReader? settingsReader = null) : IPersonalDataExportPdfService
 {
     /// <summary>
     /// Brevo's transactional email request limit is 20 MiB. Keep an individual PDF part below
@@ -39,6 +41,8 @@ public sealed class PersonalDataExportPdfService(
         if (maxPartBytes <= 0)
             throw new ArgumentOutOfRangeException(nameof(maxPartBytes));
 
+        // Measure and render every part using the same ordered set, including split documents.
+        var languages = await languageConfiguration.ForRenderingAsync(settingsReader, CancellationToken.None);
         var logo = await logoService.GetLogoBytesAsync();
         var eventsByStream = document.AuditEvents
             .GroupBy(auditEvent => auditEvent.StreamId, StringComparer.Ordinal)
@@ -70,6 +74,7 @@ public sealed class PersonalDataExportPdfService(
                 currentSections,
                 int.MaxValue,
                 int.MaxValue,
+                languages,
                 logo);
 
             if (candidate.Length <= maxPartBytes)
@@ -94,6 +99,7 @@ public sealed class PersonalDataExportPdfService(
                 generatedSections[index],
                 partNumber,
                 generatedSections.Count,
+                languages,
                 logo);
 
             if (content.Length > maxPartBytes)
@@ -151,11 +157,12 @@ public sealed class PersonalDataExportPdfService(
         IReadOnlyList<PdfSection> sections,
         int partNumber,
         int partCount,
+        IReadOnlyList<string> languages,
         byte[]? logo)
     {
         var pdf = Document.Create(container =>
         {
-            foreach (var language in languageConfiguration.EnabledLanguages)
+            foreach (var language in languages)
             {
                 var translations = translationService.GetPdfPersonalDataExportTranslations(language);
                 var culture = GetCulture(language);
@@ -289,6 +296,13 @@ public sealed class PersonalDataExportPdfService(
                 if (section.IncludeStoredFields)
                     AddRefTestFields(column, section.RefTest, translations, culture);
 
+                // Repeat this on continuations so a split audit section also explains its omissions.
+                if (section.RefTest.PriorResultWithheld)
+                    column.Item().PaddingVertical(6).Text(translations["historyWithheld"]).SemiBold();
+                if (section.RefTest.CompletedAt.HasValue && section.RefTest.Published != PublicationContent.FullReview)
+                    column.Item().PaddingVertical(6).Text(translations[section.RefTest.Published == PublicationContent.Score
+                        ? "reviewWithheld" : "resultWithheld"]).SemiBold();
+
                 if (section.AuditEvents.Count == 0)
                     return;
 
@@ -317,18 +331,39 @@ public sealed class PersonalDataExportPdfService(
         AddField(column, translations["startedAt"], FormatDate(refTest.StartedAt, culture, translations));
         AddField(column, translations["completedAt"], FormatDate(refTest.CompletedAt, culture, translations));
         AddField(column, translations["expiredAt"], FormatDate(refTest.ExpiredAt, culture, translations));
+        if (refTest.Published is PublicationContent.Score or PublicationContent.FullReview)
+            AddResultFields(column, refTest, translations, culture);
+        AddField(column, translations["language"], refTest.Language ?? translations["notRecorded"]);
+        AddField(column, translations["privacyNoticeVersion"],
+            refTest.PrivacyNoticeVersion ?? translations["notRecorded"]);
+        AddField(column, translations["privacyNoticeAcceptedAt"],
+            FormatDate(refTest.PrivacyNoticeAcceptedAt, culture, translations));
+        AddField(column, translations["opensAt"], refTest.Window.Format(refTest.Window.OpensAtUtc, culture.Name));
+        AddField(column, translations["startBefore"], refTest.Window.Format(refTest.Window.StartBeforeUtc, culture.Name));
+    }
+
+    private static void AddResultFields(
+        ColumnDescriptor column,
+        PersonalDataExportRefTestData refTest,
+        IReadOnlyDictionary<string, string> translations,
+        CultureInfo culture)
+    {
         AddField(column, translations["questionScore"],
             FormatNumber(refTest.QuestionScore, culture, translations));
         AddField(column, translations["answerScore"], FormatNumber(refTest.AnswerScore, culture, translations));
         AddField(column, translations["answerTotal"], FormatNumber(refTest.AnswerTotal, culture, translations));
         AddField(column, translations["percentage"],
             refTest.Percentage?.ToString("F2", culture) ?? translations["notRecorded"]);
-        AddField(column, translations["language"], refTest.Language ?? translations["notRecorded"]);
-        AddField(column, translations["privacyNoticeVersion"],
-            refTest.PrivacyNoticeVersion ?? translations["notRecorded"]);
-        AddField(column, translations["privacyNoticeAcceptedAt"],
-            FormatDate(refTest.PrivacyNoticeAcceptedAt, culture, translations));
-        AddField(column, translations["scheduledAt"], FormatDate(refTest.ScheduledAt, culture, translations));
+        AddField(column, translations["scoringThreshold"], refTest.PassingPercentage is int threshold
+            ? (threshold / 100d).ToString("P0", culture)
+            : translations["notRecorded"]);
+        AddField(column, translations["scoringOutcome"], refTest.Outcome switch
+        {
+            ScoringOutcome.Passed => translations["scoringPassed"],
+            ScoringOutcome.Failed => translations["scoringFailed"],
+            ScoringOutcome.PolicyUnknown => translations["scoringUnknown"],
+            _ => translations["scoringUngraded"]
+        });
     }
 
     private static void ComposeAuditEvent(
@@ -401,12 +436,12 @@ public sealed class PersonalDataExportPdfService(
             _ => translations["actorOther"]
         };
 
-    private static string FormatDate(
+    internal static string FormatDate(
         DateTime? value,
         CultureInfo culture,
         IReadOnlyDictionary<string, string> translations) =>
         value is { } date
-            ? $"{DateTime.SpecifyKind(date, DateTimeKind.Utc).ToString("g", culture)} UTC"
+            ? BrusselsTime.Format(date, culture, "g")
             : translations["notRecorded"];
 
     private static string FormatNumber(
@@ -446,12 +481,22 @@ public sealed class PersonalDataExportPdfService(
         }
     }
 
+    // Only stored RefTest dates have UTC semantics. User text and original zone metadata
+    // must survive the export even when a value happens to look like a timestamp.
+    private static readonly HashSet<string> AuditDateFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "createdAt", "startedAt", "completedAt", "expiredAt", "scheduledAt", "anonymizedAt",
+        "privacyNoticeAcceptedAt", "invitationSentAt", "resultsSentAt", "opensAtUtc",
+        "startBeforeUtc", "invitationAtUtc", "frozenAtUtc", "timestamp", "redactedAt"
+    };
+
     private static void AddJsonDetails(
         List<(string? Label, string Value)> details,
         string? parentLabel,
         string key,
         JsonElement value,
-        IReadOnlyDictionary<string, string> translations)
+        IReadOnlyDictionary<string, string> translations,
+        bool dateChange = false)
     {
         var keyLabel = translations.TryGetValue($"detail.{key}", out var localizedKey)
             ? localizedKey
@@ -466,7 +511,9 @@ public sealed class PersonalDataExportPdfService(
             foreach (var property in value.EnumerateObject())
             {
                 count++;
-                AddJsonDetails(details, label, property.Name, property.Value, translations);
+                var isDateChange = AuditDateFields.Contains(key)
+                    && property.Name is "old" or "new" or "oldValue" or "newValue";
+                AddJsonDetails(details, label, property.Name, property.Value, translations, isDateChange);
             }
 
             if (count == 0)
@@ -474,9 +521,22 @@ public sealed class PersonalDataExportPdfService(
             return;
         }
 
-        details.Add((label, value.ValueKind == JsonValueKind.String
-            ? FormatJsonString(value.GetString() ?? string.Empty)
-            : value.GetRawText()));
+        if (value.ValueKind != JsonValueKind.String)
+        {
+            details.Add((label, value.GetRawText()));
+            return;
+        }
+
+        var text = value.GetString() ?? string.Empty;
+        // Audit values retain ISO precision, including ticks and the offset of a repeated hour.
+        if ((dateChange || AuditDateFields.Contains(key))
+            && DateTimeOffset.TryParseExact(text, "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK",
+                CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant))
+        {
+            text = BrusselsTime.Format(instant, CultureInfo.InvariantCulture, "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF");
+        }
+
+        details.Add((label, FormatJsonString(text)));
     }
 
     private static string FormatJsonString(string value) =>

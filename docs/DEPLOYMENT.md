@@ -143,6 +143,294 @@ See Microsoft's [SQL Server Linux container quickstart](https://learn.microsoft.
 
 Never put credentials, plans, state, database passwords, or certificate bytes in the repository.
 
+## Exam scheduling rollout
+
+Release the migration, API, worker and UI as one compatible version. An older worker can
+misinterpret the new invitation payload. An older API can ignore the start deadline.
+
+### Rehearse on isolated data
+
+1. Use a fresh, disposable database per provider and synthetic participants. Disable
+   external delivery and identity synchronization. Check the effective provider and
+   destination before any write. Follow [migration setup](CONFIGURATION.md#exam-scheduling-migration)
+   and the [disposable server settings](CONFIGURATION.md#exam-sessions-migration).
+2. Check for pending model changes and list migrations for the matching provider project.
+   Expect `AddExamSessions` followed by `AddExamScheduling`. For releases including
+   `AddRefTestScoring` and `AddResultPublication`, complete the [scoring](#scoring-cutover)
+   and [publication](#result-publication-cutover) steps before starting any host.
+   Test an empty upgrade, then
+   upgrade a populated copy and repeat. Compare counts, settings, links, results and the
+   index on `Status`, `IsAnonymized` and `StartBeforeUtc`. Rehearse downgrade to
+   `AddExamSessions` and reapply only on a throwaway copy.
+3. Run `ExamSchedulePersistenceTests` and `ExamSessionPersistenceTests` on each provider.
+   Run both full suites as well. The backend `ExamScheduleWorkflowTests` uses the GraphQL
+   schema, SQLite and queued jobs with a controlled clock, test identities and intercepted
+   mail requests. The Angular `exam-schedule-workflow.spec.ts` uses application routes
+   and generated operations with simulated GraphQL responses. Neither verifies a live
+   identity provider or inbox.
+4. With an organizer, a restricted staff identity and two separate participant profiles,
+   verify [the example window](../README.md#scheduling-an-exam). Check early access, a
+   single first start, approval at cutoff, rescheduling a waiting sibling and a running
+   timer with extra time. Compare totals across roster pages. Review the four languages
+   in the staff screens, participant screens and captured invitations.
+
+### Deploy and verify
+
+1. Where data exists, take a backup and verify a restore on an isolated copy. Record
+   aggregate counts of pending, running and completed attempts and outstanding mail.
+   Pause writes and outgoing jobs. Drain in-flight deliveries and stop all old writers,
+   including combined API and worker hosts. Reconcile uncertain provider outcomes.
+2. Check UTC clock synchronization and IANA time-zone data on every host. Confirm that
+   the API and worker share the [Data Protection key ring](SECURITY.md#data-protection-key-ring)
+   used by existing links and retries. Keep keys available through the upgrade.
+3. Keep all combined hosts and workers stopped. Install the compatible API and worker
+   together. Run the [one-shot migration](CONFIGURATION.md#applying-migrations) for the
+   configured provider, even for a normally combined deployment. Verify migration history,
+   the index and counts. Blocking network delivery alone still lets a worker claim jobs
+   and spend retries.
+4. Start an isolated instance in `Hosting:Mode=Api` with public traffic still paused.
+   Verify [staff grants](SECURITY.md#suggested-roles) and sample effective deadlines on
+   legacy scheduled and unscheduled attempts. Use synthetic cases on the rehearsal copy
+   to check old links and refused starts without changing participant records.
+5. Before enabling dispatch, use a read-only aggregate over the queue at a single UTC
+   instant. Count pending and reclaimable processing jobs separately by job type. Include
+   only due, unlocked rows below `BackgroundJobConfiguration:MaxAttempts`, allowing for
+   one more attempt on a reclaimed lease. Compare invitation counts with approved, unsent,
+   non-anonymized pending attempts whose dispatch is due and start deadline is still ahead.
+   Investigate differences, stale revisions, old jobs without send intent and uncertain
+   deliveries. Keep [payloads and credentials](PRIVACY.md#exam-schedules-and-invitations)
+   out of logs. Queue counts alone cannot establish deliverability.
+6. Only when the checks agree and dispatch is authorized, start the split worker or
+   replace the isolated API with the combined `Hosting:Mode=All` instance. Resume writes.
+   Check the first batches for unexpected deferrals, failures and duplicate deliveries.
+   Enable the UI after the API and worker are ready.
+
+### Stop and recover
+
+Hold the release if any provider or acceptance check remains unverified, eligibility differs
+between components, mail goes to a stale target, access controls regress or data is exposed.
+Pause writes and dispatch first. Before any new windows or payloads are persisted, reverting
+the binaries while retaining the additive schema is an option only after verifying old
+readers and writers against a restored copy. Once new data exists, reconcile accepted mail,
+preserve the queue and fix forward. A down migration discards timing data and cannot undo
+an accepted email. Never run that rehearsal against a shared or production database.
+
+## Scoring cutover
+
+Deploy matching UI, API, worker and migration binaries. Rehearse on isolated copies
+first. Verify the provider, database, migration history and a tested recovery copy.
+Check that the chosen provider's migrations include `AddRefTestScoring` immediately
+after `AddExamScheduling` in both the API and worker outputs.
+
+### Prepare and drain
+
+1. Inventory attempts by status, session links, missing policies where available and
+   pending result and report jobs. Compare the six effective [scoring settings](CONFIGURATION.md#scoreconfiguration)
+   on every old API and worker with the operator's record. Resolve any differences.
+   Keep the verified values available for the one-shot job, including zeros and false.
+2. Pause creation, new starts, staff changes and unrelated queue producers. Allow
+   participants to resume and submit. Keep expiration processing running until all
+   active timers, including extensions, finish on the old version. Resolve failed
+   completions there. Keep withdrawn records excluded.
+3. When upgrading to publication, pause delivery and retain pending mail and reports
+   for the compatible worker. Reconcile in-flight requests. Stop old workers and writers,
+   verify zero runnable exams in progress and take a consistent recovery copy.
+   Preserve the queue. Do not complete or delete exams to get past the check.
+
+### Apply and verify
+
+For a verified empty store, the ordinary [migration](CONFIGURATION.md#applying-migrations)
+is sufficient. For a populated store, set the verified provider, connection and
+all six scoring settings explicitly on the migration worker. Run the following from
+the new worker's published directory while the application is offline.
+
+```text
+dotnet RefTestManagement.Worker.dll --migrate --initialize-scoring
+```
+
+This applies the schema and then [adopts the verified rules](CONFIGURATION.md#scoring-policy-migration)
+in a separate serializable transaction. Check the aggregate `ScoringPolicyUpgrade`
+audit counts against the inventory and confirm all historical grades and queue
+counts are unchanged. Repeating the command with the same settings should produce
+no new adoption event. A running exam or conflicting session rules block adoption.
+Keep traffic closed and investigate any failure. A successful schema migration by
+itself does not prove readiness. For a release including `AddResultPublication`,
+continue with [publication adoption](#result-publication-cutover) before starting hosts.
+
+Start the new API and worker with traffic still paused. A combined host applies
+schema migrations automatically. Both hosting modes check for missing policies
+before serving work. Keep old writers stopped. Test a cached client and a tab left
+open across the upgrade. Retire stale assets and require a reload because old
+screens can calculate a verdict using today's defaults. On the rehearsal copy,
+verify a fresh draft, a roster addition, a completed exam, a worker delivery to a
+test sink and regeneration of a historical report. Verify the
+[scoring grant](SECURITY.md#assigning-scoring-permissions) separately. Before
+release, validate the deployed IHF scoring contract and mail handoff in an
+authorized controlled environment.
+
+### Delayed jobs and recovery
+
+New result jobs identify the completion and look up the current recipient at
+delivery. The worker rechecks the claim and result before provider handoff.
+Review rejected legacy jobs individually. A legacy report needs identifiable
+historical completions matching the stored rows. Its old pass flags are ignored.
+A quarantined report must be regenerated from current authorized data. Reconcile
+any uncertain mail acceptance with the provider before authorizing a fresh send.
+A reset, withdrawal or deletion cannot recall mail already accepted by a provider.
+
+Before reopening, recover from a failed cutover by restoring the verified copy
+with the matching previous binaries. After new writes, pause and reconcile them,
+protect recorded grades and prefer a forward fix. Never drop live policy columns,
+overwrite new results with an older backup or replay delivered mail.
+
+## Result publication cutover
+
+Deploy matching migration, API, UI and worker builds together. An old API or sender
+can bypass a hold. Keep incompatible instances and automatic restarts disabled.
+
+1. **Rehearse offline.** Use synthetic data, captured mail and disposable stores
+   for SQL Server, PostgreSQL, SQLite and MySQL. Check each provider's own migration
+   history and pending model changes. Exercise empty and populated upgrades from
+   `AddRefTestScoring` to `AddResultPublication`. Only on an isolated copy before
+   any release, rehearse a downgrade to `AddRefTestScoring` and reapply. Verify
+   recovery from backup separately.
+2. **Prepare the maintenance window.** Check UTC clock agreement, protection keys,
+   [defaults](CONFIGURATION.md#result-publication) and [staff grants](SECURITY.md#assigning-publication-permissions).
+   Inventory active attempts, historical completions missing IDs, mixed sittings,
+   prior deliveries and outstanding result, report and export jobs. Pause creation,
+   new starts and staff changes. Allow running exams, extensions and grading to finish.
+   Postpone if timers remain. Quiesce workers, resolve in-flight provider acceptance,
+   stop old APIs and take a verified recovery copy with the queue intact.
+3. **Adopt offline.** Set the verified provider and connection on the migration
+   worker. Complete [scoring initialization](#scoring-cutover) first if needed.
+   An empty store needs only the [schema migration](CONFIGURATION.md#applying-migrations).
+   For an existing store run this one-shot command from the new worker's published
+   directory, including for a normally combined host.
+
+   ```text
+   dotnet RefTestManagement.Worker.dll --migrate --initialize-publication
+   ```
+
+4. **Reconcile.** Compare `PublicationUpgrade` audit counts (`sessionCount`,
+   `attemptCount`, `reviewCount`, `ambiguousCount`) with the inventory and
+   [adoption rules](CONFIGURATION.md#result-publication-migration). Verify that
+   timers, grades and pending jobs survived. Repeat the command with unchanged
+   settings. Expect no new disclosures, adoption event or notification. Investigate
+   ambiguous history and missing bindings before allowing sends.
+5. **Verify before resuming.** Both runtime hosts check readiness. Keep traffic
+   paused and start the compatible UI and API in `Api` mode with shared state.
+   Check a cached client's raw responses for withheld grades and answers. Retire
+   obsolete assets. After delivery is authorized, start the matching `Worker` or
+   replace the isolated API with the combined `All` host. Only `Worker` and `All`
+   process closes and delivery. On the rehearsal system exercise both topologies
+   with one pending score and one delayed review. Revisit through valid invitations,
+   verify a later close after an extension and inspect captured mail and exports.
+   Resume traffic only after these checks pass.
+
+### Publication monitoring and recovery
+
+During a rolling restart, an existing worker can close a sitting between the
+new host's session and attempt readiness reads. If readiness fails during a
+release, keep the new instance out of rotation and retry against fresh state.
+If the failure persists, investigate the stored bindings before considering
+offline adoption. Never run the initializer against an active deployment.
+
+Use restricted, read-only aggregate checks. Retain counts and age bands only. Keep
+identifiers, addresses, tokens, grades, answers, payloads and exception text out
+of dashboards and incident notes.
+
+| Watch | Investigate and recover |
+| --- | --- |
+| Open sittings with overdue `NextPublicationCheckUtc` | Check worker health, clocks, running attempts and expiration failures. The 15-second sweep takes up to 32 sittings and can defer a failed check for two minutes. Restart the compatible worker to catch up. Never force a close by editing timestamps. |
+| Completed scores and reviews still held, grouped by blocking reason | Separate manual holds and open sittings from repeated processing failures. Check the last start deadline, extension, grace and successful grading. Route manual decisions to authorized staff. |
+| Failed jobs, overdue queued deliveries, stranded `InFlight` and `Reconciliation` intents | Check live claims and provider acceptance. A confirmed rejection can retry within queue limits. Uncertain acceptance blocks further dispatch for that completion. Preserve the evidence and escalate unresolved cases. Never replay accepted mail or clear a hold to force a send. |
+| `PersonalDataExportFollowUpRequired` events and unresolved privacy cases | Have the designated privacy contact reconcile [follow-up](SECURITY.md#export-follow-up) against the restricted case record. A flag can precede a failed delivery. |
+
+During an incident pause affected writes and delivery, including combined hosts.
+Before new writes or disclosure, recover the verified copy in isolation and repeat
+the upgrade. Once results have been published, preserve releases, cycles, receipts,
+audit and delivery intents. Reconcile outstanding work and roll forward. A stale
+restore can re-expose withheld content or resend accepted mail.
+
+## Application settings rollout
+
+Follow the [settings runbook](APPLICATION-SETTINGS.md#rollout-and-verification)
+before enabling edits. For a clean installation, run the existing
+[migration-only command](CONFIGURATION.md#applying-migrations) once to apply
+`AddApplicationSettings` and `AddFeatureDeliveryControls`. Start matching versions with the same inherited
+editable defaults, locks and expected role list. The API's checked-in example
+does not provision the separate Worker. Verify the Worker environment independently.
+
+Withhold settings edit grants during rollout. Confirm zero overrides on first
+installation, correct role counts and two matching host observations. Compare
+against the external deployment inventory. Restart Workers or combined hosts
+after polling or batch changes and verify that every worker reports both values.
+Restarting only the API in a split deployment cannot activate these settings.
+
+If the page is unavailable, see [recovery and binary rollback](APPLICATION-SETTINGS.md#recovery).
+An explicit deployment lock can enforce a verified default on every host when
+the store is readable. Drain version 3 planning jobs before moving to an older
+binary. Keep the additive tables and audit history.
+
+## Feature toggle cutover
+
+1. Rehearse on isolated data with synthetic exams and captured mail. Verify a restore
+   of the database and protection key ring. Record the version, settings revision,
+   override and lock counts, host roles, due work and outstanding claims. Keep sensitive
+   values and individual identifiers out of deployment evidence.
+2. Withhold edit access, stop new optional requests and drain old producers and
+   senders, including combined hosts. Keep essential exams, privacy and publication
+   processing available. If this is infeasible, arrange a quiet cutover window first.
+   An older consumer can ignore a pause, reject a new override or mishandle a new job.
+3. Run the [provider migration](CONFIGURATION.md#feature-delivery-controls-migration)
+   once. Check history for the selected provider and preservation of ordinary overrides,
+   existing jobs, attempts and due times. Use matching migration, API, worker and UI
+   versions. Initially omit the new keys so existing capabilities stay enabled.
+4. Verify identical inherited controls, locks, expected roles and shared protection
+   keys. Check [staff report destinations](CONFIGURATION.md#reportconfiguration)
+   independently on each process. Confirm fresh, compatible observations and no drift.
+   A combined installation normally reports one `All`. With two APIs and two Workers
+   in Shared mode expect four matching observations. Wait for
+   [stable reports](APPLICATION-SETTINGS.md#worker-activation) before enabling edits
+   or optional delivery.
+5. Check viewer and editor grants separately. With an authorized operator, save
+   a low-impact choice such as hiding column preferences. Verify both fresh staff
+   capabilities and the audit event, then restore inheritance. Check every replica.
+   In rehearsal also pause and resume each delivery category against a local test
+   sink. Exercise a short report pause between polls, a changed format, worker
+   restart, an uncertain handoff and erasure. Confirm held work cannot starve expiry
+   or privacy jobs.
+6. Reopen intake and delivery when all producers and consumers are compatible.
+   Monitor aggregate queue age, held and invalidated work, acceptance and
+   [unresolved deliveries](FEATURE-TOGGLES.md#resolve-a-partial-or-uncertain-send).
+   Verify issued attempts can finish and authorized staff can still release results.
+
+### Feature recovery and rollback
+
+Prefer a reviewed reset or the last approved choices on compatible hosts. If the
+editor is unavailable and the store is readable, quiesce optional handoff, apply
+verified deployment values and explicit locks on every host and restart together.
+Wait for stable observation and compare direct endpoints. Inspect saved values
+masked by locks before unlocking. For a corrupt or unavailable store use the
+[settings recovery procedure](APPLICATION-SETTINGS.md#recovery).
+
+**Emergency report pause.** Stop report intake and drain in-flight admissions
+on all replicas first. Quiesce handoff, enforce the deployment pause consistently,
+then allow compatible workers to process invalidation under that pause. Verify all
+unsent earlier requests are invalidated and no older producer can commit late.
+Keep intake closed until this is proven. A short environment change can escape
+observation. Only a committed settings transition records the durable pause revision.
+
+**Before returning to an older binary**, pause optional intake and handoff.
+Reconcile accepted, uncertain and partial sends. Settle incompatible queued work,
+including version 2 staff reports and any version 3 planning jobs the target cannot
+read. On compatible binaries restore every feature override to inheritance. Check
+that the stored format, IDs, payload length and lock list fit the target reader.
+Remove unsupported deployment keys and locks from the older deployment. Keep the
+additive schema, pause revision, receipts, key ring and audit history. Never run a
+live down migration. If any restriction, report invalidation or outstanding
+commitment would be lost, keep compatible binaries running and repair forward.
+
 ## Deployment gates
 
 - Azure App Service: configured Web App names, runtime settings, database connectivity, and

@@ -1,5 +1,7 @@
+import { DOCUMENT } from '@angular/common';
 import { DestroyRef, Service, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Router } from '@angular/router';
 import {
   EMPTY,
   Observable,
@@ -11,9 +13,15 @@ import {
   distinctUntilChanged,
   filter,
   finalize,
+  from,
+  fromEvent,
   map,
+  merge,
   of,
+  switchMap,
   take,
+  takeUntil,
+  takeWhile,
   tap,
   timer,
 } from 'rxjs';
@@ -31,8 +39,8 @@ import {
   WithdrawConsentMutation,
 } from '../../../../../graphql/generated';
 import { runMutation } from '../../../shared/utils/apollo-utils';
-import { toSnakeCase } from '../../../shared/utils/string-utils';
-import { Question as QuestionModel } from './ref-test.models';
+import { hasRefTestStartIntent, returnToRefTestWelcome } from '../../ref-test-token-state';
+import { Question as QuestionModel, RefTestResult } from './ref-test.models';
 import { RefTestStore } from './ref-test.store';
 
 type StartRefTestPayload = StartRefTestMutation['startRefTest'];
@@ -43,6 +51,35 @@ type ParticipantRefTestByToken = Extract<
 >;
 type WithdrawConsentPayload = WithdrawConsentMutation['withdrawConsent'];
 
+function accessDenied(error: unknown): boolean {
+  const failure = error as {
+    statusCode?: number;
+    status?: number;
+    errors?: { extensions?: { code?: string } }[];
+  } | null;
+  return [401, 403].includes(failure?.statusCode ?? failure?.status ?? 0) ||
+    !!failure?.errors?.some(e => ['AUTH_NOT_AUTHORIZED', 'AUTH_NOT_AUTHENTICATED', 'FORBIDDEN']
+      .includes(e.extensions?.code ?? ''));
+}
+
+// Keep completion and a later token lookup identical without retaining the token response's
+// participant data or questions in the score snapshot.
+function participantResult(refTest: NonNullable<CompleteRefTestPayload>): RefTestResult {
+  return {
+    scoreAvailability: refTest.scoreAvailability ?? 'UNAVAILABLE',
+    reviewAvailability: refTest.reviewAvailability ?? 'UNAVAILABLE',
+    questionScore: refTest.questionScore,
+    questionTotal: refTest.questionTotal,
+    answerScore: refTest.answerScore,
+    answerTotal: refTest.answerTotal,
+    percentage: refTest.percentage,
+    scoringOutcome: refTest.scoringOutcome,
+    passingPercentage: refTest.passingPercentage,
+    sendResultsAutomatically: refTest.sendResultsAutomatically,
+    resultsSent: refTest.resultsSent,
+  };
+}
+
 type SaveProgressRequest = {
   immediate: boolean;
   result?: Subject<boolean>;
@@ -52,6 +89,8 @@ type SaveProgressRequest = {
 export class RefTestFacade {
   private readonly _destroyRef = inject(DestroyRef);
   private readonly _store = inject(RefTestStore);
+  private readonly _router = inject(Router);
+  private readonly _document = inject(DOCUMENT);
 
   private readonly _startRefTestGQL = inject(StartRefTestGQL);
   private readonly _completeRefTestGQL = inject(CompleteRefTestGQL);
@@ -62,7 +101,12 @@ export class RefTestFacade {
   private readonly _withdrawConsentGQL = inject(WithdrawConsentGQL);
 
   private readonly _saveProgressTrigger = new Subject<SaveProgressRequest>();
-  private _sessionStarted = false;
+  private readonly _releaseSession = new Subject<void>();
+  private readonly _identityChanged = new Subject<void>();
+  private readonly _lockEnded = new Subject<void>();
+  private _lockRecovery: 'reacquire' | 'stop' | null = null;
+  private _sessionToken?: string;
+  private readonly _refreshResults = new Subject<void>();
   private _submission?: { token: string; selectedAnswerIds: string[]; language: string };
   private _submissionInProgress = false;
   private _submissionReconciliationInProgress = false;
@@ -80,101 +124,165 @@ export class RefTestFacade {
       });
   }
 
-  acquireSessionAndStart(token: string): void {
-    if (this._sessionStarted) return;
-    this._sessionStarted = true;
-
-    this._store.loading.set(true);
-
-    this._getRefTestByTokenGQL
-      .fetch({
-        variables: { token },
-        fetchPolicy: 'network-only',
-      })
-      .pipe(
-        tap((result) => {
-          const refTest = result.data?.refTestByToken;
-          if (!refTest) {
-            this._store.loading.set(false);
-            this._store.error.set('general');
-            return;
-          }
-
-          if (refTest.__typename !== 'ParticipantRefTest') {
-            this._store.loading.set(false);
-            this._store.error.set(toSnakeCase(refTest.__typename));
-            return;
-          }
-
-          if (refTest.status === 'COMPLETED') {
-            this.restoreCompleted(token, refTest);
-            this._store.loading.set(false);
-            return;
-          }
-
-          this.acquireSessionLockAndStart(token);
-        }),
-        catchError(() => {
-          this._store.loading.set(false);
-          this._store.error.set('general');
-          return EMPTY;
-        }),
-        takeUntilDestroyed(this._destroyRef),
-      )
-      .subscribe();
-  }
-
-  private acquireSessionLockAndStart(token: string): void {
-    const sessionId = crypto.randomUUID();
-
-    this._refTestSessionLockGQL
-      .subscribe({ variables: { token, sessionId } })
-      .pipe(
-        map((result) => result.data?.refTestSessionLock?.status),
-        distinctUntilChanged(),
-        tap((status) => {
-          if (status === 'ACQUIRED') this.start(token);
-          else if (status === 'BLOCKED') {
-            this._store.loading.set(false);
-            this._store.error.set('session_already_active');
-          }
-        }),
-        catchError(() => {
-          this._store.loading.set(false);
-          this._store.error.set('general');
-          return EMPTY;
-        }),
-        takeUntilDestroyed(this._destroyRef),
-      )
-      .subscribe();
-  }
-
-  start(token: string): void {
-    this._store.error.set(null);
-
-    runMutation<StartRefTestMutation, StartRefTestPayload | null>(
-      this._startRefTestGQL.mutate({ variables: { input: { token } } }),
-      this._destroyRef,
-      {
-        onStart: () => this._store.loading.set(true),
-        onSuccess: (data) => {
-          if (data) this.handleStart(token, data);
-        },
-        onError: () => this._store.error.set('general'),
-        onComplete: () => this._store.loading.set(false),
-      },
-      (r) => r.data?.startRefTest ?? null,
+  private lookup(token: string) {
+    // Neither a cached snapshot nor a request begun in the previous route can authorize a start.
+    return this._getRefTestByTokenGQL.fetch({
+      variables: { token },
+      fetchPolicy: 'no-cache',
+      context: { queryDeduplication: false },
+    }).pipe(
+      filter(result => !('loading' in result && result.loading)),
+      take(1),
+      map(result => {
+        if (result.error) throw result.error;
+        return result.data?.refTestByToken;
+      }),
+      defaultIfEmpty(null),
     );
   }
 
-  private handleStart(token: string, data?: StartRefTestPayload): void {
-    const errors = data?.errors;
-    if (errors && errors.length > 0) {
-      this._store.error.set(toSnakeCase(errors[0].__typename!));
+  acquireSessionAndStart(token: string): void {
+    if (this._sessionToken === token) return;
+    if (this._sessionToken) {
+      this._identityChanged.next();
+      this._releaseSession.next();
+      this._store.reset();
+      this._lockRecovery = null;
+      this._submission = undefined;
+    }
+    this._sessionToken = token;
+
+    this._store.loading.set(true);
+
+    const requestedStart = hasRefTestStartIntent(this._router);
+    this.lookup(token)
+      .pipe(
+        catchError(() => of(null)),
+        takeUntil(this._releaseSession),
+        takeUntilDestroyed(this._destroyRef),
+      )
+      .subscribe((refTest) => {
+        if (refTest?.__typename !== 'ParticipantRefTest') {
+          this.returnToWelcome(token);
+          return;
+        }
+
+        if (refTest.status === 'COMPLETED' && refTest.availability === 'COMPLETED') {
+          this.restoreCompleted(token, refTest);
+          this._store.loading.set(false);
+          return;
+        }
+
+        // A reloaded session is not permission to start a pending exam. Conversely a
+        // running exam with no saved answer is resumable even after the start cutoff.
+        if (
+          (refTest.status === 'IN_PROGRESS' && refTest.availability === 'RUNNING') ||
+          (requestedStart && refTest.status === 'PENDING' && refTest.availability === 'READY')
+        ) {
+          this.acquireSessionLockAndStart(token);
+        } else {
+          this.returnToWelcome(token);
+        }
+      });
+  }
+
+  private returnToWelcome(token: string): void {
+    this._releaseSession.next();
+    this._store.startRefused.set(true);
+    void returnToRefTestWelcome(this._router, token).catch(() => false).then((navigated) => {
+      if (!navigated && !this._destroyRef.destroyed) {
+        this._store.error.set('general');
+        this._store.loading.set(false);
+      }
+    });
+  }
+
+  private acquireSessionLockAndStart(token: string, recovering = false): void {
+    const sessionId = crypto.randomUUID();
+    let acquired = false;
+
+    this._refTestSessionLockGQL
+      .subscribe({ variables: { token, sessionId }, fetchPolicy: 'no-cache' })
+      .pipe(
+        map((result) => result.data?.refTestSessionLock?.status),
+        distinctUntilChanged(),
+        tap({
+          next: status => {
+            if (status === 'ACQUIRED') {
+              acquired = true;
+              if (!recovering) this.start(token);
+              else {
+                this._store.error.set(null);
+                this._store.loading.set(false);
+              }
+            } else if (status === 'BLOCKED') this.blockSession();
+            else this.returnToWelcome(token);
+          },
+          // A server-side lease loss or revocation completes the stream without an error.
+          // Observe it upstream of local teardown so leaving or submitting cannot restart it.
+          complete: () => {
+            if (this._store.completed() || this._store.withdrawalQueued() ||
+                this._submissionInProgress || this._submissionReconciliationInProgress) return;
+            if (!this._store.startTime()) return this.returnToWelcome(token);
+            this._store.loading.set(true);
+            // A recovered lease can be lost again much later. Only stop an acquisition
+            // loop if the replacement stream closed before it ever granted a lease.
+            this._lockRecovery = recovering && !acquired ? 'stop' : 'reacquire';
+            this._lockEnded.next();
+          },
+        }),
+        catchError(() => {
+          if (!this._store.startTime()) this.returnToWelcome(token);
+          else {
+            this._lockRecovery = 'reacquire';
+            this._store.error.set('general');
+            this._store.loading.set(false);
+          }
+          return EMPTY;
+        }),
+        takeUntil(this._releaseSession),
+        takeUntilDestroyed(this._destroyRef),
+      )
+      .subscribe();
+  }
+
+  private blockSession(): void {
+    this._releaseSession.next();
+    this._store.reset();
+    this._store.startRefused.set(true);
+    this._store.error.set('session_already_active');
+  }
+
+  private start(token: string): void {
+    this._store.error.set(null);
+    this._startRefTestGQL.mutate({
+      variables: { input: { token } },
+      fetchPolicy: 'no-cache',
+      useMutationLoading: false,
+    }).pipe(
+      filter(result => !result.loading),
+      take(1),
+      map(result => result.error ? null : result.data?.startRefTest),
+      defaultIfEmpty(null),
+      catchError(() => of(null)),
+      takeUntil(this._releaseSession),
+      takeUntilDestroyed(this._destroyRef),
+    ).subscribe(data => this.handleStart(token, data));
+  }
+
+  private handleStart(token: string, data?: StartRefTestPayload | null): void {
+    const refTest = data?.participantRefTest;
+    const started = Date.parse(refTest?.startedAt ?? '');
+    const now = Date.parse(refTest?.serverTimeUtc ?? '');
+    if (
+      data?.errors?.length || refTest?.status !== 'IN_PROGRESS' ||
+      refTest.availability !== 'RUNNING' || !refTest.questions?.length ||
+      !Number.isFinite(started) || !Number.isFinite(now)
+    ) {
+      // The window, consent or status may have changed after the initial read.
+      this.returnToWelcome(token);
       return;
     }
-    const refTest = data?.participantRefTest;
-    if (!refTest?.questions) return;
 
     this._store.token.set(token);
 
@@ -196,18 +304,75 @@ export class RefTestFacade {
       questions,
     );
 
-    const maxTime = refTest.maxTimeInMinutes;
-    const startTime = refTest.startedAt ? new Date(refTest.startedAt) : new Date();
-    this._store.setTimer(startTime, maxTime);
-
+    this._store.setTimer(new Date(started), refTest.maxTimeInMinutes, now);
+    this._store.loading.set(false);
     this.subscribeToTimeExtension(token);
+    this.revalidateTimer(token, started);
+  }
+
+  /** A sleeping tab may miss an extension, auto-completion or loss of access. */
+  private revalidateTimer(token: string, started: number): void {
+    const view = this._document.defaultView;
+    if (!view) return;
+    const refresh = merge(
+      fromEvent(view, 'focus'),
+      fromEvent(view, 'online'),
+      fromEvent(this._document, 'visibilitychange'),
+    ).pipe(filter(() => !this._document.hidden && !this._store.loading()));
+    merge(refresh, this._lockEnded).pipe(
+      switchMap(() => this.lookup(token).pipe(catchError(() => of(null)))),
+      takeUntil(this._releaseSession),
+      takeUntilDestroyed(this._destroyRef),
+    ).subscribe(test => {
+      // Transport failures carry no decision. A submission owns its own reconciliation.
+      if (this._submissionInProgress || this._submissionReconciliationInProgress ||
+          this._store.completed() || this._store.withdrawalQueued()) return;
+      if (!test) {
+        if (this._lockRecovery) {
+          this._store.error.set('general');
+          this._store.loading.set(false);
+        }
+        return;
+      }
+      if (test.__typename === 'ParticipantRefTest' &&
+          test.status === 'COMPLETED' && test.availability === 'COMPLETED') {
+        this.restoreCompleted(token, test);
+        return;
+      }
+      if (test.__typename !== 'ParticipantRefTest' || test.status !== 'IN_PROGRESS' ||
+          Date.parse(test.startedAt ?? '') !== started) {
+        // A typed expiry is final, after the submission grace. A revoked credential or
+        // a different attempt must not retain this attempt's questions or timer either.
+        this._store.reset();
+        this._submission = undefined;
+        this._store.loading.set(true);
+        this.returnToWelcome(token);
+        return;
+      }
+      const now = Date.parse(test.serverTimeUtc);
+      if (!Number.isFinite(now)) return;
+      const minutes = Math.max(test.maxTimeInMinutes, this._store.maxTimeInMinutes());
+      this._store.setTimer(new Date(started), minutes, now);
+      // IN_PROGRESS + CLOSED still allows final submission. Keep the local answer set
+      // and use the same one-shot guard as the timer tick instead of replacing it.
+      if (test.availability === 'CLOSED' && this._store.timeRemainingSeconds() === 0 &&
+          this._store.beginAutoSubmit()) this.submit();
+      else if (this._lockRecovery) {
+        // Check a repeated closure for a final result too, but do not loop on a lost lease.
+        if (this._lockRecovery === 'stop') return this.blockSession();
+        this._lockRecovery = null;
+        this._store.loading.set(true);
+        this.acquireSessionLockAndStart(token, true);
+      }
+    });
   }
 
   submit(): void {
     if (
       this._submissionInProgress ||
       this._submissionReconciliationInProgress ||
-      this._store.completed()
+      this._store.completed() ||
+      this._store.withdrawalQueued()
     ) {
       return;
     }
@@ -224,7 +389,8 @@ export class RefTestFacade {
     runMutation<CompleteRefTestMutation, CompleteRefTestPayload>(
       this._completeRefTestGQL.mutate({
         variables: { input: submission },
-      }),
+        fetchPolicy: 'no-cache',
+      }).pipe(takeUntil(this._releaseSession)),
       this._destroyRef,
       {
         onStart: () => {
@@ -236,12 +402,17 @@ export class RefTestFacade {
           this._store.loading.set(true);
         },
         onSuccess: (refTest) => {
+          if (this._store.withdrawalQueued()) return;
           // A null payload means the server rejected the submission (an expired time limit, or
           // input it refused), not that nothing happened. Without this the participant sees the
           // spinner stop and no change at all.
           if (refTest) {
-            this._store.complete(refTest);
+            this._releaseSession.next();
+            this._store.complete(participantResult(refTest));
             this._submission = undefined;
+            this.monitorPublication(token, refTest.id);
+            // Only a credential-bound query can supply the released answer key.
+            if (this._store.result()?.reviewAvailability === 'RELEASED') this.refreshResults();
           } else this.reconcileSubmission(token);
         },
         onError: () => this.reconcileSubmission(token),
@@ -255,6 +426,17 @@ export class RefTestFacade {
   }
 
   private restoreCompleted(token: string, refTest: ParticipantRefTestByToken): void {
+    this._releaseSession.next();
+    this.installResult(token, refTest);
+    this._store.loading.set(false);
+    this._store.error.set(null);
+    this._submission = undefined;
+    this.monitorPublication(token, refTest.id);
+  }
+
+  private installResult(token: string, refTest: ParticipantRefTestByToken): void {
+    this._store.restoreCompletedResult(token, participantResult(refTest));
+    if (this._store.result()?.reviewAvailability !== 'RELEASED') return;
     const questions =
       refTest.questions
         ?.filter((q) => !!q)
@@ -273,49 +455,98 @@ export class RefTestFacade {
             }) as QuestionModel,
         ) ?? [];
 
-    this._store.restoreCompletedReview(questions, refTest.selectedAnswerIds ?? []);
-    this._store.restoreCompletedResult(token, {
-      questionScore: refTest.questionScore,
-      questionTotal: refTest.questionTotal,
-      answerScore: refTest.answerScore,
-      answerTotal: refTest.answerTotal,
-      percentage: refTest.percentage,
-      sendResultsAutomatically: refTest.sendResultsAutomatically,
-      resultsSent: refTest.resultsSent,
+    const complete = questions.length > 0 && questions.length === refTest.numberOfQuestions &&
+      questions.every(q => q.answers.length > 0 && q.answers.every(a => typeof a.isCorrect === 'boolean'));
+    if (complete) this._store.restoreCompletedReview(questions, refTest.selectedAnswerIds ?? []);
+    else this._store.refreshFailed.set(true);
+  }
+
+  refreshResults(): void {
+    this._refreshResults.next();
+  }
+
+  private monitorPublication(token: string, id: string): void {
+    const view = this._document.defaultView;
+    if (!view) return;
+    const pending = () => {
+      const state = this._store.result();
+      return state?.scoreAvailability === 'PENDING' || state?.reviewAvailability === 'PENDING' ||
+        (state?.reviewAvailability === 'RELEASED' && !this._store.questions().length);
+    };
+    // At most six automatic reads. The original invitation still works after polling ends.
+    const poll = from([15, 30, 60, 120, 240, 300]).pipe(
+      concatMap(seconds => timer(seconds * 1000)),
+      takeWhile(pending),
+      filter(() => !this._store.refreshing()),
+    );
+    merge(this._refreshResults, fromEvent(view, 'online'), fromEvent(view, 'focus'),
+      fromEvent(this._document, 'visibilitychange'), pending() ? poll : EMPTY).pipe(
+      switchMap(() => {
+        if (this._document.hidden || this._store.token() !== token || !this._store.completed()) return EMPTY;
+        this._store.refreshing.set(true);
+        this._store.refreshFailed.set(false);
+        return this.lookup(token).pipe(
+          catchError((error: unknown) => {
+            if (accessDenied(error)) this.discardResult(token);
+            return of(null);
+          }),
+          finalize(() => this._store.refreshing.set(false)),
+        );
+      }),
+      takeUntil(this._releaseSession),
+      takeUntilDestroyed(this._destroyRef),
+    ).subscribe(test => {
+      if (this._store.token() !== token || !this._store.completed()) return;
+      if (!test) {
+        this._store.refreshFailed.set(true);
+        return;
+      }
+      if (test.__typename !== 'ParticipantRefTest' || test.id !== id ||
+          test.status !== 'COMPLETED' || test.availability !== 'COMPLETED') {
+        this.discardResult(token);
+        return;
+      }
+      this.installResult(token, test);
     });
-    this._store.error.set(null);
+  }
+
+  private discardResult(token: string): void {
+    this._identityChanged.next();
     this._submission = undefined;
+    this._store.reset();
+    this._store.loading.set(true);
+    this.returnToWelcome(token);
   }
 
   private reconcileSubmission(token: string): void {
+    if (this._store.withdrawalQueued()) return;
     this._submissionReconciliationInProgress = true;
     this._store.error.set(null);
     this._store.loading.set(true);
 
-    this._getRefTestByTokenGQL
-      .fetch({
-        variables: { token },
-        fetchPolicy: 'network-only',
-      })
+    this.lookup(token)
       .pipe(
-        map((result) => result.data?.refTestByToken),
         tap((refTest) => {
           if (
             refTest?.__typename === 'ParticipantRefTest' &&
-            refTest.status === 'COMPLETED'
+            refTest.status === 'COMPLETED' && refTest.availability === 'COMPLETED'
           ) {
             this.restoreCompleted(token, refTest);
+          } else if (refTest && (refTest.__typename !== 'ParticipantRefTest' || refTest.status !== 'IN_PROGRESS')) {
+            this.discardResult(token);
           } else {
             this._store.error.set('submit_failed');
           }
         }),
-        catchError(() => {
-          this._store.error.set('submit_failed');
+        catchError((error: unknown) => {
+          if (accessDenied(error)) this.discardResult(token);
+          else this._store.error.set('submit_failed');
           return EMPTY;
         }),
+        takeUntil(this._releaseSession),
         finalize(() => {
           this._submissionReconciliationInProgress = false;
-          this._store.loading.set(false);
+          if (!this._store.startRefused()) this._store.loading.set(false);
         }),
         takeUntilDestroyed(this._destroyRef),
       )
@@ -331,10 +562,11 @@ export class RefTestFacade {
     const token = this._store.token();
     const lang = this._store.currentLanguage();
 
-    if (!token) return of(true);
+    if (!token || this._store.completed() || this._store.withdrawalQueued()) return of(true);
 
     return this._saveRefTestProgressGQL
       .mutate({
+        fetchPolicy: 'no-cache',
         variables: {
           input: {
             token,
@@ -373,10 +605,12 @@ export class RefTestFacade {
 
   private subscribeToTimeExtension(token: string): void {
     this._refTestTimeExtendedGQL
-      .subscribe({ variables: { token } })
+      .subscribe({ variables: { token }, fetchPolicy: 'no-cache' })
       .pipe(
         map((r) => r.data?.refTestTimeExtended?.newMaxTimeInMinutes),
         tap((minutes) => minutes && this._store.extendTime(minutes)),
+        catchError(() => EMPTY),
+        takeUntil(this._releaseSession),
         takeUntilDestroyed(this._destroyRef),
       )
       .subscribe();
@@ -389,20 +623,30 @@ export class RefTestFacade {
     this._store.withdrawError.set(false);
 
     runMutation<WithdrawConsentMutation, WithdrawConsentPayload | null>(
-      this._withdrawConsentGQL.mutate({ variables: { input: { token } } }),
+      this._withdrawConsentGQL.mutate({ variables: { input: { token } }, fetchPolicy: 'no-cache' })
+        .pipe(takeUntil(this._identityChanged)),
       this._destroyRef,
       {
         onStart: () => this._store.withdrawing.set(true),
         onSuccess: (payload) => {
           const errors = payload?.errors;
+          if (errors?.some(error => error.__typename === 'RefTestNotFoundError')) {
+            this.discardResult(token);
+            return;
+          }
           if (!payload?.boolean || (errors && errors.length > 0)) {
             this._store.withdrawError.set(true);
             return;
           }
-          this._store.showWithdrawDialog.set(false);
+          this._releaseSession.next();
+          this._submission = undefined;
+          this._store.reset();
           this._store.withdrawalQueued.set(true);
         },
-        onError: () => this._store.withdrawError.set(true),
+        onError: error => {
+          if (accessDenied(error)) this.discardResult(token);
+          else this._store.withdrawError.set(true);
+        },
         onComplete: () => this._store.withdrawing.set(false),
       },
       (r) => r.data?.withdrawConsent ?? null,

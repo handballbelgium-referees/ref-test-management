@@ -7,6 +7,13 @@ using Handball.Belgium.RefTestManagement.Domain.RefTests.Events;
 
 namespace Handball.Belgium.RefTestManagement.Domain.RefTests;
 
+/// <summary>Exact historical times for display and audit before conversion to whole-second storage.</summary>
+public sealed record LegacySchedule(InvitationMode Mode, DateTime OpensAtUtc, DateTime StartBeforeUtc)
+{
+    public DateTime? InvitationAtUtc => Mode == InvitationMode.AtOpening ? OpensAtUtc : null;
+    public string TimeZoneId => "UTC";
+}
+
 /// <summary>
 /// Who is completing a RefTest. The only thing this decides is whether the participant's time
 /// limit is enforced.
@@ -92,6 +99,19 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
     public Guid TitleId { get; private set; }
     public RefTestTitle? Title { get; init; }
+
+    /// <summary>Null for standalone and historical attempts. Sharing a title never establishes membership.</summary>
+    public Guid? ExamSessionEntryId { get; private set; }
+
+    internal void LinkExamSessionEntry(Guid entryId)
+    {
+        if (ExamSessionEntryId.HasValue || PublicationPolicy != null || IsAnonymized ||
+            Status is not (RefTestStatus.Pending or RefTestStatus.PendingApproval))
+            throw new InvalidOperationException("The attempt cannot be assigned to this roster entry.");
+
+        ExamSessionEntryId = entryId;
+    }
+
     public string FirstName { get; private set; }
     public string LastName { get; private set; }
 
@@ -125,6 +145,134 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
     public int QuestionTotal => QuestionIds.Count;
     public int? AnswerTotal { get; private set; }
     public double? Percentage { get; private set; }
+    public ScoringPolicy? ScoringPolicy { get; private set; }
+    public bool? Passed { get; private set; }
+    public Guid? CompletionId { get; private set; }
+
+    public PublicationPolicy? PublicationPolicy { get; private set; }
+    /// <summary>Same as CompletionId for new grades. Adopted historical grades retain a separate key.</summary>
+    public Guid? PublicationKey { get; private set; }
+    public DateTime? ScorePublishedAtUtc { get; private set; }
+    public PublicationTrigger? ScorePublicationTrigger { get; private set; }
+    public long? ScorePublicationCycle { get; private set; }
+    public DateTime? ReviewPublishedAtUtc { get; private set; }
+    public PublicationTrigger? ReviewPublicationTrigger { get; private set; }
+    public long? ReviewPublicationCycle { get; private set; }
+    /// <summary>Historical delivery evidence was ambiguous and needs staff reconciliation.</summary>
+    public bool PublicationNeedsReview { get; private set; }
+
+    [NotMapped]
+    public PublicationState? PublicationState
+    {
+        get
+        {
+            if (Status != RefTestStatus.Completed || CompletedAt == null || PublicationKey is not { } key ||
+                PublicationPolicy is not { } policy || policy.InSession != ExamSessionEntryId.HasValue ||
+                (CompletionId == null && ScorePublicationTrigger != PublicationTrigger.Adoption))
+                return null;
+
+            var state = new PublicationState(key,
+                ReadStamp(ScorePublishedAtUtc, ScorePublicationTrigger, ScorePublicationCycle),
+                ReadStamp(ReviewPublishedAtUtc, ReviewPublicationTrigger, ReviewPublicationCycle));
+            return state.IsValidFor(CompletionId ?? key, policy) ? state : null;
+        }
+    }
+
+    // A partially populated stamp must fail validation rather than look like an unreleased item.
+    private static PublicationStamp? ReadStamp(DateTime? atUtc, PublicationTrigger? trigger, long? cycle) =>
+        atUtc == null && trigger == null && cycle == null ? null : new(atUtc ?? default, trigger ?? default, cycle);
+
+    /// <summary>Freeze creation settings after linking the roster entry, if any.</summary>
+    public void FreezePublication(PublicationPolicy policy)
+    {
+        RequireUnboundPublication(policy);
+        if (Status is not (RefTestStatus.Pending or RefTestStatus.PendingApproval))
+            throw new InvalidOperationException("Only a new attempt can freeze publication settings.");
+        PublicationPolicy = policy;
+
+        // The builder links successful roster rows after staging. Complete the pending creation
+        // snapshot in this transaction without emitting a second audit event for the same action.
+        if (_domainEvents.FirstOrDefault() is RefTestCreatedEvent created)
+            _domainEvents[0] = created with { PublicationPolicy = policy };
+    }
+
+    /// <summary>Initialize a pre-upgrade attempt once without inventing a grade or completion ID.</summary>
+    public void AdoptPublication(PublicationPolicy policy, PublicationState? state, bool needsReview)
+    {
+        RequireUnboundPublication(policy);
+        if (Status == RefTestStatus.Completed)
+        {
+            if (CompletedAt == null || state?.Score?.Trigger != PublicationTrigger.Adoption ||
+                !state.IsValidFor(CompletionId ?? state.CompletionKey, policy) ||
+                state.Review is { Trigger: not PublicationTrigger.Adoption } || (needsReview && state.Review != null))
+                throw new InvalidOperationException("Invalid historical publication state.");
+            StorePublication(state);
+        }
+        else if (state != null || needsReview || CompletionId != null || CompletedAt != null ||
+                 (!policy.InSession && policy.Origin != PublicationOrigin.Upgrade))
+            throw new InvalidOperationException("Invalid publication settings for an unfinished attempt.");
+
+        PublicationPolicy = policy;
+        PublicationNeedsReview = needsReview;
+        RaiseDomainEvent(new RefTestPublicationAdoptedEvent(policy, state?.Content ?? PublicationContent.None));
+    }
+
+    private void RequireUnboundPublication(PublicationPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        if (IsAnonymized || policy.InSession != ExamSessionEntryId.HasValue || PublicationPolicy != null ||
+            PublicationKey != null || HasPublicationData)
+            throw new InvalidOperationException("This attempt cannot accept a publication policy.");
+    }
+
+    private bool HasPublicationData => PublicationNeedsReview ||
+        ScorePublishedAtUtc != null || ScorePublicationTrigger != null || ScorePublicationCycle != null ||
+        ReviewPublishedAtUtc != null || ReviewPublicationTrigger != null || ReviewPublicationCycle != null;
+
+    /// <summary>Bind the current completion and append releases without replacing any published fact.</summary>
+    public void ApplyPublication(PublicationState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        var current = PublicationState;
+        if (IsAnonymized || Status != RefTestStatus.Completed || CompletedAt == null ||
+            PublicationPolicy is not { } policy || policy.InSession != ExamSessionEntryId.HasValue ||
+            (current == null && (PublicationKey != null || HasPublicationData)) ||
+            !state.IsValidFor(CompletionId ?? current?.CompletionKey ?? Guid.Empty, policy) ||
+            !PreservesRelease(current?.Score, state.Score) || !PreservesRelease(current?.Review, state.Review))
+            throw new InvalidOperationException("Publication must preserve the current completion and its releases.");
+
+        var score = current?.Score is null ? state.Score : null;
+        var review = current?.Review is null ? state.Review : null;
+        StorePublication(state);
+        if ((review ?? score) is { } release)
+            RaiseDomainEvent(new RefTestPublishedEvent(state.CompletionKey, score?.Trigger, review?.Trigger, release.Cycle)
+                { OccurredAt = release.AtUtc });
+    }
+
+    private static bool PreservesRelease(PublicationStamp? prior, PublicationStamp? next) =>
+        prior != null ? prior == next : next?.Trigger != PublicationTrigger.Adoption;
+
+    private void StorePublication(PublicationState state)
+    {
+        PublicationKey = state.CompletionKey;
+        ScorePublishedAtUtc = state.Score?.AtUtc;
+        ScorePublicationTrigger = state.Score?.Trigger;
+        ScorePublicationCycle = state.Score?.Cycle;
+        ReviewPublishedAtUtc = state.Review?.AtUtc;
+        ReviewPublicationTrigger = state.Review?.Trigger;
+        ReviewPublicationCycle = state.Review?.Cycle;
+    }
+
+    /// <summary>Bind verified rules to an outstanding legacy attempt without rewriting its history.</summary>
+    public void AdoptScoringPolicy(ScoringPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        if (IsAnonymized || ScoringPolicy != null || Status is RefTestStatus.Completed or RefTestStatus.InProgress)
+            throw new InvalidOperationException("This attempt cannot adopt a scoring policy.");
+        ScoringPolicy = policy;
+        RaiseDomainEvent(new ScoringPolicyAdoptedEvent(policy));
+    }
+
     public IReadOnlyList<string> SelectedAnswerIds { get; private set; } = [];
     public IReadOnlyList<string> WrongQuestionIds { get; private set; } = [];
     public IReadOnlyList<string> WrongAnswerIds { get; private set; } = [];
@@ -151,10 +299,24 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
     public string CreatorEmail { get; private set; } = string.Empty;
 
     /// <summary>
-    /// The date/time from which this RefTest can be started. Set during approval when
-    /// SendInvitationsAutomatically is true — the invitation email fires at this time.
+    /// Opening instant. Historically this was also the invitation time. The existing column
+    /// remains the source for list filtering and sorting, including older unscheduled rows.
     /// </summary>
     public DateTime? ScheduledAt { get; private set; }
+
+    public DateTime? StartBeforeUtc { get; private set; }
+    public DateTime? InvitationAtUtc { get; private set; }
+    public InvitationMode? ScheduledInvitationMode { get; private set; }
+    public string? ScheduleTimeZoneId { get; private set; }
+    public long? ScheduleValiditySeconds { get; private set; }
+    public long? ScheduleRevision { get; private set; }
+
+    /// <summary>Legacy rows have no fixed schedule, even if they have an opening.</summary>
+    [NotMapped]
+    public RefTestSchedule? Schedule => StartBeforeUtc is { } cutoff
+        ? new RefTestSchedule(ScheduledInvitationMode!.Value, InvitationAtUtc, ScheduledAt!.Value,
+            cutoff, ScheduleTimeZoneId!, ScheduleValiditySeconds)
+        : null;
 
     [NotMapped]
     public TimeSpan? Duration => CompletedAt.HasValue && StartedAt.HasValue
@@ -175,7 +337,9 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         DateTime? scheduledAt = null,
         string creatorName = "",
         string creatorEmail = "",
-        DateTime? now = null)
+        DateTime? now = null,
+        RefTestSchedule? schedule = null,
+        ScoringPolicy? scoringPolicy = null)
     {
         if (string.IsNullOrWhiteSpace(firstName))
             throw new ArgumentException("First name is required", nameof(firstName));
@@ -192,6 +356,10 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         if (maxTimeInMinutes <= 0)
             throw new ArgumentException("Max time must be greater than 0", nameof(maxTimeInMinutes));
 
+        if (schedule is not null && (scheduledAt.HasValue ||
+            sendInvitationAutomatically != (schedule.Mode != InvitationMode.Disabled)))
+            throw new RefTestValidationException("Conflicting schedule or automatic invitation settings.");
+
         var refTest = new RefTest(titleId, firstName, lastName, email, numberOfQuestions, maxTimeInMinutes,
             [.. questionIds ?? []], sendInvitationAutomatically, sendResultsAutomatically)
         {
@@ -199,17 +367,56 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
             ScheduledAt = scheduledAt,
             CreatorName = creatorName,
             CreatorEmail = creatorEmail,
+            ScoringPolicy = scoringPolicy,
             CreatedAt = Clock(now)
         };
+
+        if (schedule is not null)
+            refTest.ReplaceSchedule(schedule);
 
         refTest.RaiseDomainEvent(new RefTestCreatedEvent(
             firstName, lastName, email,
             TitleId: titleId,
             numberOfQuestions, maxTimeInMinutes,
             sendInvitationAutomatically, sendResultsAutomatically,
-            requiresApproval));
+            requiresApproval, scoringPolicy));
 
         return refTest;
+    }
+
+    /// <summary>
+    /// Persist the complete snapshot without changing approval, participant credentials or progress.
+    /// The delivery revision is independent of the optimistic concurrency version of the row.
+    /// </summary>
+    public void ReplaceSchedule(RefTestSchedule schedule)
+    {
+        ArgumentNullException.ThrowIfNull(schedule);
+        if (IsAnonymized || Status is not (RefTestStatus.Pending or RefTestStatus.PendingApproval or RefTestStatus.Rejected))
+            throw new InvalidRefTestStatusException("Only an unstarted RefTest can be rescheduled.");
+
+        if (Schedule?.HasSameTiming(schedule) != true)
+            ScheduleRevision = checked((ScheduleRevision ?? 0) + 1);
+        ScheduledAt = schedule.OpensAtUtc;
+        StartBeforeUtc = schedule.StartBeforeUtc;
+        InvitationAtUtc = schedule.InvitationAtUtc;
+        ScheduledInvitationMode = schedule.Mode;
+        ScheduleTimeZoneId = schedule.TimeZoneId;
+        ScheduleValiditySeconds = schedule.ValiditySeconds;
+        SendInvitationsAutomatically = schedule.Mode != InvitationMode.Disabled;
+    }
+
+    /// <summary>
+    /// Record an explicit staff edit, including the original effective window of a legacy attempt.
+    /// The audit interceptor attributes the event to the current staff principal at commit.
+    /// </summary>
+    public void ChangeSchedule(RefTestSchedule previous, RefTestSchedule replacement, DateTime nowUtc,
+        bool isOverride = false, LegacySchedule? legacy = null)
+    {
+        ArgumentNullException.ThrowIfNull(previous);
+        ReplaceSchedule(replacement);
+        if (previous != replacement || legacy != null)
+            RaiseDomainEvent(new RefTestScheduleChangedEvent(previous, replacement, ScheduleRevision!.Value, isOverride, legacy)
+                { OccurredAt = nowUtc });
     }
 
     public void Approve(DateTime? now = null)
@@ -221,8 +428,11 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
             throw new InvalidRefTestStatusException(
                 "Only RefTests in PendingApproval or Rejected status can be approved");
 
+        var at = Clock(now);
+        if (at >= StartBeforeUtc)
+            throw new RefTestExpiredException();
         Status = RefTestStatus.Pending;
-        CreatedAt = Clock(now);
+        CreatedAt = at;
         RejectionReason = null;
         // ScheduledAt is preserved as set by the creator
         RaiseDomainEvent(new RefTestApprovedEvent());
@@ -260,8 +470,16 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         ProtectedInvitationToken = protectedToken;
     }
 
+    /// <summary>A credential must not reveal approval or withdrawal state to its holder.</summary>
+    public void EnsureParticipantAccess()
+    {
+        if (IsAnonymized || Status is RefTestStatus.PendingApproval or RefTestStatus.Rejected)
+            throw new RefTestNotFoundException();
+    }
+
     public void AcceptPrivacyNotice(string noticeVersion, DateTime? now = null)
     {
+        EnsureParticipantAccess();
         if (string.IsNullOrWhiteSpace(noticeVersion))
             throw new RefTestValidationException("Privacy notice version is required");
 
@@ -271,7 +489,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         RaiseDomainEvent(new RefTestPrivacyNoticeAcceptedEvent(noticeVersion, FirstName, LastName, Email));
     }
 
-    public void Start(string requiredPrivacyNoticeVersion, DateTime? now = null)
+    public void Start(string requiredPrivacyNoticeVersion, DateTime? now = null, TimeSpan? expirationIfNotStarted = null)
     {
         var at = Clock(now);
         if (IsAnonymized)
@@ -280,9 +498,13 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         if (Status != RefTestStatus.Pending)
             throw new InvalidRefTestStatusException("RefTest can only be started from Pending status");
 
-        if (ScheduledAt.HasValue && ScheduledAt.Value > at)
+        var opening = ScheduledAt ?? CreatedAt;
+        if (opening > at)
             throw new RefTestValidationException(
-                $"This ref test is not yet available. It can be started from {ScheduledAt.Value:yyyy-MM-dd HH:mm} UTC");
+                $"This ref test is not yet available. It can be started from {opening:yyyy-MM-dd HH:mm} UTC");
+
+        if (expirationIfNotStarted is { } validity ? IsExpired(validity, at) : at >= StartBeforeUtc)
+            throw new RefTestExpiredException();
 
         if (PrivacyNoticeVersion != requiredPrivacyNoticeVersion || !PrivacyNoticeAcceptedAt.HasValue)
             throw new RefTestValidationException("The current privacy notice must be accepted before starting");
@@ -329,6 +551,21 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         if (source == RefTestCompletionSource.Participant && HasPassedDeadline(now))
             throw new InvalidRefTestStatusException("The time limit for this RefTest has passed");
 
+        if (PublicationKey.HasValue || HasPublicationData)
+            throw new InvalidRefTestStatusException("The RefTest already has a publication history.");
+
+        // Legacy imports have no snapshot. Live completion requires one before contacting IHF.
+        // Validate the points before mutating anything so an integration failure remains retryable.
+        if (ScoringPolicy is { } policy)
+        {
+            var grade = policy.Grade(answerScore, answerTotal);
+            percentage = grade.Percentage;
+            Passed = grade.Passed;
+            CompletionId = Guid.NewGuid();
+            if (PublicationPolicy is not null)
+                PublicationKey = CompletionId;
+        }
+
         Status = RefTestStatus.Completed;
         CompletedAt = Clock(now);
         QuestionScore = questionScore;
@@ -342,7 +579,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
         RaiseDomainEvent(new RefTestCompletedEvent(
             questionScore, answerScore, answerTotal, percentage,
-            FirstName, LastName, Email));
+            FirstName, LastName, Email, Passed, ScoringPolicy));
     }
 
     public void SendResults(DateTime? now = null)
@@ -364,8 +601,15 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         RaiseDomainEvent(new RefTestExpiredEvent());
     }
 
+    /// <summary>Window and status eligibility only. Starting still requires valid credentials and consent.</summary>
+    public bool CanStartAt(DateTime now, TimeSpan expirationIfNotStarted) =>
+        !IsAnonymized && Status == RefTestStatus.Pending && (ScheduledAt ?? CreatedAt) <= now
+        && !IsExpired(expirationIfNotStarted, now);
+
     public bool IsExpired(TimeSpan expirationIfNotStarted, DateTime? now = null)
     {
+        if (IsAnonymized)
+            return false;
         var at = Clock(now);
 
         return Status switch
@@ -373,7 +617,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
             RefTestStatus.InProgress when StartedAt.HasValue =>
                 RefTestExpirationRules.IsInProgressDue(StartedAt.Value, MaxTimeInMinutes, at),
             RefTestStatus.Pending =>
-                RefTestExpirationRules.IsPendingDue(CreatedAt, expirationIfNotStarted, at),
+                RefTestExpirationRules.IsPendingDue(CreatedAt, expirationIfNotStarted, at, ScheduledAt, StartBeforeUtc),
             _ => false
         };
     }
@@ -475,14 +719,21 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
             Status == RefTestStatus.Pending &&
             !InvitationSentAt.HasValue)
         {
-            SendInvitationsAutomatically = sendInvitationsAutomatically.Value;
+            if (oldSendInvite != sendInvitationsAutomatically.Value && Schedule is { } schedule)
+            {
+                var mode = sendInvitationsAutomatically.Value ? InvitationMode.AsSoonAsEligible : InvitationMode.Disabled;
+                ReplaceSchedule(new RefTestSchedule(mode, null, schedule.OpensAtUtc, schedule.StartBeforeUtc,
+                    schedule.TimeZoneId, schedule.ValiditySeconds));
+            }
+            else
+                SendInvitationsAutomatically = sendInvitationsAutomatically.Value;
         }
 
-        // Can update sendResultsAutomatically only if results not yet sent and not expired
+        // A score receipt is not a full review receipt. A participant may still be owed a second stage.
         if (sendResultsAutomatically.HasValue &&
             !IsAnonymized &&
             Status != RefTestStatus.Expired &&
-            !ResultsSentAt.HasValue)
+            (!ResultsSentAt.HasValue || PublicationKey.HasValue))
         {
             SendResultsAutomatically = sendResultsAutomatically.Value;
         }
@@ -516,14 +767,23 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
     #region Reset Methods
 
-    public void SoftReset(bool regenerateToken = false)
+    /// <summary>Validate before cancelling any jobs or clearing any answers.</summary>
+    public void EnsureCanReset()
     {
         if (IsAnonymized)
             throw new InvalidRefTestStatusException("Cannot reset a RefTest whose consent has been withdrawn");
 
+        if (HasPublicationData)
+            throw new InvalidRefTestStatusException("A published result must be preserved. Create a new RefTest instead.");
+
         if (Status != RefTestStatus.InProgress && Status != RefTestStatus.Completed)
             throw new InvalidRefTestStatusException(
                 "Cannot reset a pending or expired test - it's already in initial state when state is pending, when expired use revive instead");
+    }
+
+    public void SoftReset(bool regenerateToken = false)
+    {
+        EnsureCanReset();
 
         // Clear progress data
         Status = RefTestStatus.Pending;
@@ -536,6 +796,9 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         AnswerScore = null;
         AnswerTotal = null;
         Percentage = null;
+        Passed = null;
+        CompletionId = null;
+        PublicationKey = null;
         SelectedAnswerIds = [];
         WrongQuestionIds = [];
         WrongAnswerIds = [];
@@ -561,12 +824,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
     public void HardReset(DateTime? now = null)
     {
-        if (IsAnonymized)
-            throw new InvalidRefTestStatusException("Cannot hard reset a RefTest whose consent has been withdrawn");
-
-        if (Status != RefTestStatus.InProgress && Status != RefTestStatus.Completed)
-            throw new InvalidRefTestStatusException(
-                "Cannot hard reset a pending or expired test - use update operations instead when status is pending, when expired use revive instead");
+        EnsureCanReset();
 
         // Clear all progress and history
         Status = RefTestStatus.Pending;
@@ -581,12 +839,15 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         AnswerScore = null;
         AnswerTotal = null;
         Percentage = null;
+        Passed = null;
+        CompletionId = null;
+        PublicationKey = null;
         SelectedAnswerIds = [];
         WrongQuestionIds = [];
         WrongAnswerIds = [];
         Language = null;
 
-        // Reset timestamps - IMPORTANT: This resets the expiration timer for the RefTestExpirationService
+        // Only a legacy unscheduled attempt derives its new deadline from this creation anchor.
         CreatedAt = Clock(now);
 
         // Always regenerate token for security
@@ -594,19 +855,25 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         RaiseDomainEvent(new RefTestHardResetEvent());
     }
 
-    public void Revive(DateTime? now = null)
+    /// <summary>Validate before cancelling any jobs or issuing a replacement token.</summary>
+    public void EnsureCanRevive()
     {
         if (IsAnonymized)
             throw new InvalidRefTestStatusException("Cannot revive a RefTest whose consent has been withdrawn");
 
         if (Status != RefTestStatus.Expired)
             throw new InvalidRefTestStatusException("Can only revive expired tests");
+    }
+
+    public void Revive(DateTime? now = null)
+    {
+        EnsureCanRevive();
 
         Status = RefTestStatus.Pending;
         IssueToken();
         ExpiredAt = null;
 
-        // Reset CreatedAt so the expiration timer starts fresh
+        // Preserve the fresh timer for a legacy unscheduled attempt.
         CreatedAt = Clock(now);
 
         // Clear invitation sent flag so a new invitation will be sent with the new token
@@ -708,6 +975,14 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
     public bool HasPassedDeadline(DateTime? now = null) =>
         StartedAt.HasValue &&
         RefTestExpirationRules.IsInProgressDue(StartedAt.Value, MaxTimeInMinutes, Clock(now));
+
+    /// <summary>
+    /// A participant may read the exam only while the timer is running. The submission
+    /// grace covers answers in flight, without granting more time to read questions.
+    /// </summary>
+    public bool CanResumeAt(DateTime now) =>
+        !IsAnonymized && Status == RefTestStatus.InProgress && StartedAt is { } start &&
+        now < start.AddMinutes(MaxTimeInMinutes);
 
     // ponytail: falls back to the system clock when a caller passes no time; make `now` required
     // once every caller (including tests) supplies TimeProvider time.

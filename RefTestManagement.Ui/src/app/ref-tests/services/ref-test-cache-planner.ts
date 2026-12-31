@@ -2,6 +2,7 @@ import {
   GetRefTestsQuery,
   RefTestStatus,
 } from '../../../../graphql/generated';
+import { brusselsDateRange, parseTimestamp } from '../../shared/utils/brussels-time';
 import { PERCENTAGE_RANGES } from '../list/services/constants';
 import { IRefTestFilter } from '../list/services/types';
 
@@ -12,6 +13,22 @@ export type RefTestCacheSnapshot = {
 };
 
 export type RefTestCacheListStatus = RefTestStatus | undefined;
+
+/** Result transitions have no ordering key. A payload cannot distinguish an old completion
+ * from a repeat attempt, so both transitions require an authoritative read. */
+export function invalidatesResult(eventType: string): boolean {
+  return eventType === 'RefTestCompleted' || eventType === 'RefTestReset';
+}
+
+/** Relay connections share cache keys across projections. Reject a late result-bearing
+ * response when only the operational list is authorized. */
+export function hasResultFields(data: GetRefTestsQuery): boolean {
+  return data.refTests?.edges?.some(({ node }) =>
+    'scoringOutcome' in node || 'scoringPolicy' in node || 'percentage' in node ||
+    'questionScore' in node || 'answerScore' in node || 'answerTotal' in node || 'questionTotal' in node ||
+    'resultsSent' in node || 'language' in node || 'rejectionReason' in node || 'isAnonymized' in node,
+  ) ?? false;
+}
 
 type FilterMatch = boolean | undefined;
 /** Cached CreatedAt values (by RefTest id) the server replaced; they cannot place a row. */
@@ -67,6 +84,13 @@ export function planRefTestCacheUpdate({
   filter,
   staleCreatedAt,
 }: RefTestCachePlanInput): RefTestCachePlan {
+  // Resolve the same bounds as the list query once for all status counts.
+  const countFilter = { ...filter };
+  for (const field of ['started', 'completed', 'scheduled'] as const) {
+    const range = brusselsDateRange(filter[`${field}After`], filter[`${field}Before`]);
+    countFilter[`${field}After`] = range?.gte;
+    countFilter[`${field}Before`] = range?.lt;
+  }
   const countDeltas = getListCountDeltas(
     id,
     before,
@@ -74,7 +98,7 @@ export function planRefTestCacheUpdate({
     beforeIsAbsent,
     afterIsAbsent,
     cachedLists,
-    filter,
+    countFilter,
   );
   if (beforeIsAbsent) {
     // A create event has no server edge cursor. Do not advertise a new total for a row
@@ -369,7 +393,7 @@ function matchesDateRange(
   if (value === undefined) return undefined;
   if (typeof value !== 'string') return false;
 
-  const valueTime = Date.parse(value);
+  const valueTime = parseTimestamp(value);
   const afterTime = after ? Date.parse(after) : undefined;
   const beforeTime = before ? Date.parse(before) : undefined;
   if (
@@ -382,7 +406,7 @@ function matchesDateRange(
 
   return (
     (afterTime === undefined || valueTime >= afterTime) &&
-    (beforeTime === undefined || valueTime <= beforeTime)
+    (beforeTime === undefined || valueTime < beforeTime)
   );
 }
 

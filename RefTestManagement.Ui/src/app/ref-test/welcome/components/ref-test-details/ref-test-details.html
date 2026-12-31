@@ -1,6 +1,26 @@
-<div class="mb-8 space-y-4">
+<div class="mb-8 space-y-4 wrap-anywhere">
+  <dl class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+    <div class="rounded-lg bg-neutral-50 p-3 border border-neutral-200">
+      <dt class="mb-1 text-xs font-medium text-neutral-600">{{ 'examAccess.opens' | translate }}</dt>
+      <dd class="text-base font-semibold text-neutral-900">
+        <time [attr.datetime]="refTest().opensAtUtc">{{ window().opening }}</time>
+      </dd>
+    </div>
+    <div class="rounded-lg bg-neutral-50 p-3 border border-neutral-200">
+      <dt class="mb-1 text-xs font-medium text-neutral-600">{{ 'examAccess.before' | translate }}</dt>
+      <dd class="text-base font-semibold text-neutral-900">
+        <time [attr.datetime]="refTest().startBeforeUtc">{{ window().deadline }}</time>
+      </dd>
+    </div>
+    @if (refTest().availability === 'WAITING' || refTest().availability === 'READY') {
+      <div class="sm:col-span-2">
+        <dt class="sr-only">{{ 'ref_test.time_limit' | translate }}</dt>
+        <dd class="text-sm text-neutral-700">{{ 'examAccess.finish' | translate }}</dd>
+      </div>
+    }
+  </dl>
   <div class="rounded-lg bg-neutral-50 p-3 border border-neutral-200">
-    <p class="mb-1 text-xs font-medium text-neutral-500">
+    <p class="mb-1 text-xs font-medium text-neutral-600">
       {{ 'ref_test.participant_name' | translate }}
     </p>
     <p class="text-base font-semibold text-neutral-900">
@@ -9,7 +29,7 @@
   </div>
 
   <div class="rounded-lg bg-neutral-50 p-3 border border-neutral-200">
-    <p class="mb-1 text-xs font-medium text-neutral-500">
+    <p class="mb-1 text-xs font-medium text-neutral-600">
       {{ 'ref_test.participant_email' | translate }}
     </p>
     <p class="text-base font-semibold text-neutral-900">
@@ -19,7 +39,7 @@
 
   <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
     <div class="rounded-lg bg-neutral-50 p-3 border border-neutral-200">
-      <p class="mb-1 text-xs font-medium text-neutral-500">
+      <p class="mb-1 text-xs font-medium text-neutral-600">
         {{ 'ref_test.number_of_questions' | translate }}
       </p>
       <p class="text-2xl font-bold text-primary-600">
@@ -28,14 +48,14 @@
     </div>
 
     <div class="rounded-lg bg-neutral-50 p-3 border border-neutral-200">
-      <p class="mb-1 text-xs font-medium text-neutral-500">
+      <p class="mb-1 text-xs font-medium text-neutral-600">
         {{ 'ref_test.time_limit' | translate }}
       </p>
       <p class="text-2xl font-bold text-primary-600">
         @if (refTest().maxTimeInMinutes) {
-        {{ refTest().maxTimeInMinutes }} {{ 'ref_test.minutes' | translate }}
+          {{ refTest().maxTimeInMinutes }} {{ 'ref_test.minutes' | translate }}
         } @else {
-        {{ 'ref_test.no_limit' | translate }}
+          {{ 'ref_test.no_limit' | translate }}
         }
       </p>
     </div>

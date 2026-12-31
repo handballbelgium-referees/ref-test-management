@@ -1,0 +1,11 @@
+mutation PublishExamSessionResults($input: PublishExamSessionResultsInput!) {
+  publishExamSessionResults(input: $input) {
+    publicationConfirmation {
+      scoresReleased
+      reviewsReleased
+      notifications
+      replayed
+      refreshFailed
+    }
+  }
+}

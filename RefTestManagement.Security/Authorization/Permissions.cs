@@ -1,7 +1,7 @@
 namespace Handball.Belgium.RefTestManagement.Security;
 
 /// <summary>
-/// Task-based permission constants. Each constant maps 1:1 to a protected GraphQL operation.
+/// Task-based permission constants for protected operations and conditional grants.
 /// Wildcards (e.g. <see cref="RefTests.All"/>) grant all permissions in the namespace.
 /// <see cref="Superadmin"/> bypasses all permission checks.
 /// </summary>
@@ -14,6 +14,12 @@ public static class Permissions
     {
         // Mutations
         public const string Create = "ref-tests:create";
+        public const string ConfigureScoring = "ref-tests:configure-scoring";
+        public const string ConfigurePublication = "ref-tests:configure-publication";
+        public const string PublishResults = "ref-tests:publish-results";
+        public const string CreateExamSession = "ref-tests:create-exam-session";
+        public const string AddExamSessionEntries = "ref-tests:add-exam-session-entries";
+        public const string RetryExamSessionEntries = "ref-tests:retry-exam-session-entries";
         public const string Approve = "ref-tests:approve";
         public const string Delete = "ref-tests:delete";
         public const string UpdateDetails = "ref-tests:update-details";
@@ -23,12 +29,16 @@ public static class Permissions
         public const string RegenerateToken = "ref-tests:regenerate-token";
         public const string Reset = "ref-tests:reset";
         public const string Revive = "ref-tests:revive";
+        public const string Reschedule = "ref-tests:reschedule";
+        public const string RescheduleExamSession = "ref-tests:reschedule-exam-session";
         public const string SendInvitations = "ref-tests:send-invitations";
         public const string SendResults = "ref-tests:send-results";
         public const string SendReport = "ref-tests:send-report";
 
         // Queries & subscriptions
         public const string ViewList = "ref-tests:view-list";
+        public const string ViewExamSessions = "ref-tests:view-exam-sessions";
+        public const string ViewExamSession = "ref-tests:view-exam-session";
         public const string ViewDetail = "ref-tests:view-detail";
         public const string ViewDetailQuestions = "ref-tests:view-detail-questions";
         public const string ViewTitles = "ref-tests:view-titles";
@@ -54,12 +64,27 @@ public static class Permissions
         public const string All = "audit-logs:*";
     }
 
+    public static class Settings
+    {
+        public const string View = "settings:view";
+        public const string Edit = "settings:edit";
+
+        /// <summary>Wildcard — grants all settings:* permissions.</summary>
+        public const string All = "settings:*";
+    }
+
     /// <summary>
     /// All individual (non-wildcard) permissions. Used to register authorization policies.
     /// </summary>
     public static readonly IReadOnlyList<string> All =
     [
         RefTests.Create,
+        RefTests.ConfigureScoring,
+        RefTests.ConfigurePublication,
+        RefTests.PublishResults,
+        RefTests.CreateExamSession,
+        RefTests.AddExamSessionEntries,
+        RefTests.RetryExamSessionEntries,
         RefTests.Approve,
         RefTests.Delete,
         RefTests.UpdateDetails,
@@ -69,15 +94,21 @@ public static class Permissions
         RefTests.RegenerateToken,
         RefTests.Reset,
         RefTests.Revive,
+        RefTests.Reschedule,
+        RefTests.RescheduleExamSession,
         RefTests.SendInvitations,
         RefTests.SendResults,
         RefTests.SendReport,
         RefTests.ViewList,
+        RefTests.ViewExamSessions,
+        RefTests.ViewExamSession,
         RefTests.ViewDetail,
         RefTests.ViewDetailQuestions,
         RefTests.ViewTitles,
         Questions.Search,
         Questions.View,
         AuditLogs.View,
+        Settings.View,
+        Settings.Edit,
     ];
 }

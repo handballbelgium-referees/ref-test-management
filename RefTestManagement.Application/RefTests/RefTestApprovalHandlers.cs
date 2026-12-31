@@ -21,9 +21,12 @@ public sealed record RejectRefTestsOutcome(
 /// <summary>
 /// Approves RefTests awaiting approval. An approved RefTest that sends invitations automatically
 /// gets a fresh token and an invitation job; if that job cannot be staged the approval is undone
-/// for that RefTest only. Every creator is sent one decision email, and everything is saved once.
+/// for that RefTest only. Enabled decision notices are staged per creator in the same save.
 /// </summary>
-public sealed class ApproveRefTestsHandler(IRefTestSubscriptionService subscriptionService, TimeProvider timeProvider)
+public sealed class ApproveRefTestsHandler(
+    IRefTestSubscriptionService subscriptionService,
+    TimeProvider timeProvider,
+    RefTestExpirationConfiguration? expiration = null, bool notify = false)
 {
     public async Task<ApproveRefTestsOutcome> HandleAsync(
         IReadOnlyList<Guid> ids,
@@ -35,7 +38,7 @@ public sealed class ApproveRefTestsHandler(IRefTestSubscriptionService subscript
         var approved = new List<RefTest>();
         var oldStatuses = new Dictionary<Guid, RefTestStatus>();
         var failures = new List<RefTestDecisionFailure>();
-        var now = timeProvider.GetUtcNow().UtcDateTime;
+        var validity = (expiration ?? new RefTestExpirationConfiguration()).ExpirationIfNotStarted;
 
         foreach (var id in ids)
         {
@@ -50,13 +53,23 @@ public sealed class ApproveRefTestsHandler(IRefTestSubscriptionService subscript
                     throw new InvalidOperationException("A RefTest can only be approved once per request.");
 
                 var oldStatus = refTest.Status;
+                // Legacy approval can refresh the start window, but cannot reopen a closed sitting.
+                if (refTest.ExamSessionEntryId.HasValue &&
+                    await unitOfWork.GetPublicationSessionAsync(refTest, cancellationToken) is not { PublicationClosedAtUtc: null })
+                    throw new RefTestExpiredException();
+                var now = timeProvider.GetUtcNow().UtcDateTime;
+                // Approve changes CreatedAt. Resolve legacy scheduled deadlines against the
+                // original anchor and reject a closed window before issuing a new credential.
+                RefTestSchedulePolicy.PrepareApproval(refTest, now, validity);
                 refTest.Approve(now);
 
                 if (refTest.SendInvitationsAutomatically)
                 {
+                    RefTestSchedulePolicy.EnsureCanInvite(refTest, now, validity);
                     refTest.RegenerateToken();
                     stagingInvitation = true;
-                    await unitOfWork.StageInvitationEmailAsync(refTest, refTest.ScheduledAt, cancellationToken);
+                    var planned = RefTestWindow.PlannedInvitationAt(refTest);
+                    await unitOfWork.StageInvitationEmailAsync(refTest, planned > now ? planned : now, cancellationToken);
                     stagingInvitation = false;
                 }
 
@@ -84,13 +97,25 @@ public sealed class ApproveRefTestsHandler(IRefTestSubscriptionService subscript
         if (approved.Count == 0)
             return new ApproveRefTestsOutcome(approved, failures);
 
-        await StageDecisionEmailsAsync(approved, approverName, isApproved: true, rejectionReason: null,
-            unitOfWork, cancellationToken);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+        try
+        {
+            if (notify)
+                await StageDecisionEmailsAsync(approved, approverName, isApproved: true, rejectionReason: null,
+                    unitOfWork, cancellationToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        catch
+        {
+            // A later operation can reuse the same context. Drop the unsaved outbox rows
+            // and every approved attempt's transient credentials and events together.
+            foreach (var attempt in approved)
+                await unitOfWork.DiscardChangesAsync(attempt, CancellationToken.None);
+            throw;
+        }
 
         foreach (var refTest in approved)
             await subscriptionService.PublishRefTestApprovedAsync(
-                refTest.Id, oldStatuses[refTest.Id], refTest.Status, now, refTest.CreatedAt, cancellationToken);
+                refTest.Id, oldStatuses[refTest.Id], refTest.Status, refTest.CreatedAt, refTest.CreatedAt, cancellationToken);
 
         return new ApproveRefTestsOutcome(approved, failures);
     }
@@ -124,10 +149,10 @@ public sealed class ApproveRefTestsHandler(IRefTestSubscriptionService subscript
 }
 
 /// <summary>
-/// Rejects RefTests awaiting approval with a required reason. Every creator is sent one decision
-/// email, and everything is saved once.
+/// Rejects RefTests awaiting approval with a required reason. Enabled decision notices share the save.
 /// </summary>
-public sealed class RejectRefTestsHandler(IRefTestSubscriptionService subscriptionService, TimeProvider timeProvider)
+public sealed class RejectRefTestsHandler(IRefTestSubscriptionService subscriptionService, TimeProvider timeProvider,
+    bool notify = false)
 {
     public async Task<RejectRefTestsOutcome> HandleAsync(
         IReadOnlyList<Guid> ids,
@@ -160,8 +185,9 @@ public sealed class RejectRefTestsHandler(IRefTestSubscriptionService subscripti
             return new RejectRefTestsOutcome(rejected, failures);
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
-        await ApproveRefTestsHandler.StageDecisionEmailsAsync(rejected, approverName, isApproved: false,
-            rejectionReason: reason, unitOfWork, cancellationToken);
+        if (notify)
+            await ApproveRefTestsHandler.StageDecisionEmailsAsync(rejected, approverName, isApproved: false,
+                rejectionReason: reason, unitOfWork, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         foreach (var refTest in rejected)

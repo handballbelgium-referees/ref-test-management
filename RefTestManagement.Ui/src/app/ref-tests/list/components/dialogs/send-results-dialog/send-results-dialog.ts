@@ -1,4 +1,5 @@
-import { Component, computed, effect, input, output } from '@angular/core';
+import { Component, computed, effect, inject, input, output } from '@angular/core';
+import { FeatureCapabilities } from '../../../../../services/feature-capabilities';
 import { TranslatePipe } from '@ngx-translate/core';
 import { IsolatedBannerManager } from '../../../../../services/banner';
 import { Banner } from '../../../../../shared/components/banner/banner';
@@ -18,6 +19,7 @@ interface IResultsSummary {
   },
 })
 export class SendResultsDialog {
+  protected readonly features = inject(FeatureCapabilities);
   readonly loading = input.required<boolean>();
   readonly show = input.required<boolean>();
   readonly summary = input.required<IResultsSummary>();

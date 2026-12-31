@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Services;
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
@@ -49,6 +51,9 @@ public sealed class PersonalDataExportDeliveryTests
                     ? "Ada@Example.org"
                     : ParticipantEmail;
                 var refTest = CreateRefTestForStatus(title.Id, status, email);
+                if (status == RefTestStatus.Pending)
+                    refTest.ReplaceSchedule(new RefTestSchedule(InvitationMode.Disabled, null,
+                        Now.AddDays(10), Now.AddDays(11), "Europe/Brussels"));
                 seed.RefTests.Add(refTest);
                 expectedIds.Add(status, refTest.Id);
                 tokens.Add(refTest.GetIssuedToken());
@@ -178,11 +183,17 @@ public sealed class PersonalDataExportDeliveryTests
         Assert.DoesNotContain(document.RefTests, refTest => refTest.Email == "other@example.org");
         Assert.DoesNotContain(document.RefTests, refTest => refTest.FirstName == "Erased");
 
+        var scheduled = Assert.Single(document.RefTests, rt => rt.Id == expectedIds[RefTestStatus.Pending]);
+        Assert.Equal(new RefTestWindow(Now.AddDays(10), Now.AddDays(11), "Europe/Brussels"), scheduled.Window);
         var completed = Assert.Single(document.RefTests, refTest => refTest.CompletedAt is not null);
+        Assert.Equal(new RefTestWindow(completed.CreatedAt, completed.CreatedAt.AddDays(7), "UTC"), completed.Window);
         Assert.Equal(12, completed.NumberOfQuestions);
         Assert.Equal(8, completed.QuestionScore);
         Assert.Equal(9, completed.AnswerScore);
         Assert.Equal(10, completed.AnswerTotal);
+        Assert.Equal(ScoringOutcome.PolicyUnknown, completed.Outcome);
+        Assert.Null(completed.PassingPercentage);
+        Assert.Equal(ScoringOutcome.Ungraded, scheduled.Outcome);
         Assert.Equal("v2", completed.PrivacyNoticeVersion);
         Assert.NotNull(completed.PrivacyNoticeAcceptedAt);
 
@@ -1447,6 +1458,54 @@ public sealed class PersonalDataExportDeliveryTests
         Assert.True(failureData.RootElement.GetProperty("terminal").GetBoolean());
     }
 
+    [Theory]
+    [InlineData("en")]
+    [InlineData("nl")]
+    [InlineData("fr")]
+    [InlineData("de")]
+    public void PdfDatesUseTheBrusselsOffsetAtEachInstantAndKeepMissingValues(string language)
+    {
+        var culture = CultureInfo.GetCultureInfo(language);
+        var translations = new TranslationService().GetPdfPersonalDataExportTranslations(language);
+        var winter = new DateTime(2026, 12, 31, 23, 30, 0, DateTimeKind.Unspecified);
+        var summer = new DateTime(2026, 7, 1, 22, 30, 0, DateTimeKind.Utc);
+
+        Assert.Equal($"{winter.AddHours(1).ToString("g", culture)} Europe/Brussels (UTC+01:00)",
+            PersonalDataExportPdfService.FormatDate(winter, culture, translations));
+        Assert.Equal($"{summer.AddHours(2).ToString("g", culture)} Europe/Brussels (UTC+02:00)",
+            PersonalDataExportPdfService.FormatDate(summer, culture, translations));
+        Assert.Equal(translations["notRecorded"],
+            PersonalDataExportPdfService.FormatDate(null, culture, translations));
+    }
+
+    [Fact]
+    public void PdfAuditDatesDistinguishRepeatedHoursAndPreserveOriginalMetadata()
+    {
+        const string data = """
+            {
+              "old":{"opensAtUtc":"2026-10-25T00:30:00.1234567Z","timeZoneId":"UTC"},
+              "new":{"opensAtUtc":"2026-10-25T03:30:00+02:00","invitationAtUtc":null},
+              "scheduledAt":{"old":"2026-07-01T22:30:00","new":"[REDACTED]"},
+              "scoringPolicy":{"FrozenAtUtc":"2026-12-31T23:15:00Z"},
+              "startBeforeUtc":"2026-10-25",
+              "unmapped":"2026-10-25T01:30:00Z"
+            }
+            """;
+        var details = PersonalDataExportPdfService.FormatAuditDetails(data,
+            new TranslationService().GetPdfPersonalDataExportTranslations("en"));
+        var values = details.Select(detail => detail.Value).ToArray();
+
+        Assert.Contains("2026-10-25T02:30:00.1234567 Europe/Brussels (UTC+02:00)", values);
+        Assert.Contains("2026-10-25T02:30:00 Europe/Brussels (UTC+01:00)", values);
+        Assert.Contains("2026-07-02T00:30:00 Europe/Brussels (UTC+02:00)", values);
+        Assert.Contains("2027-01-01T00:15:00 Europe/Brussels (UTC+01:00)", values);
+        Assert.Contains("UTC", values);
+        Assert.Contains("null", values);
+        Assert.Contains("[REDACTED]", values);
+        Assert.Contains("2026-10-25", values);
+        Assert.Contains("2026-10-25T01:30:00Z", values);
+    }
+
     [Fact]
     public void PdfAuditDetailsAreLocalizedAndPreserveEveryValue()
     {
@@ -1586,7 +1645,7 @@ public sealed class PersonalDataExportDeliveryTests
             Language: "en",
             PrivacyNoticeVersion: "v2",
             PrivacyNoticeAcceptedAt: null,
-            ScheduledAt: null);
+            Window: new RefTestWindow(Now, Now.AddDays(7), "UTC"));
         var auditEvents = Enumerable.Range(1, 4)
             .Select(version => new PersonalDataExportAuditEventData(
                 streamId,
@@ -1650,7 +1709,7 @@ public sealed class PersonalDataExportDeliveryTests
                     Language: "en",
                     PrivacyNoticeVersion: "v2",
                     PrivacyNoticeAcceptedAt: Now,
-                    ScheduledAt: null)
+                    Window: new RefTestWindow(Now, Now.AddDays(7), "UTC"))
             ],
             [
                 new PersonalDataExportAuditEventData(
@@ -1730,7 +1789,7 @@ public sealed class PersonalDataExportDeliveryTests
             Language: "fr",
             PrivacyNoticeVersion: "v2",
             PrivacyNoticeAcceptedAt: Now,
-            ScheduledAt: null);
+            Window: new RefTestWindow(Now, Now.AddDays(7), "Europe/Brussels"));
         var document = new PersonalDataExportDocumentData(
             ParticipantEmail,
             [refTest],
@@ -1794,7 +1853,7 @@ public sealed class PersonalDataExportDeliveryTests
             Convert.ToBase64String(frenchPdf));
     }
 
-    private static PersonalDataExportRequest CreateVerifiedRequest(string email)
+    internal static PersonalDataExportRequest CreateVerifiedRequest(string email)
     {
         var request = PersonalDataExportRequest.Create(
             email,
@@ -1953,6 +2012,11 @@ public sealed class PersonalDataExportDeliveryTests
                 refTest.Start("v2");
                 refTest.Complete(8, 9, 10, 80, ["answer-1"], ["question-2"], ["answer-2"], "fr");
                 refTest.SendResults();
+                // This legacy fixture models a previously delivered review. Delivery alone grants no access.
+                var cutover = DateTime.UtcNow;
+                var adopted = new PublicationStamp(cutover, PublicationTrigger.Adoption, null);
+                refTest.AdoptPublication(RefTestPublicationDefaults.Adopt(false, true, cutover),
+                    new PublicationState(Guid.NewGuid(), adopted, adopted), false);
                 break;
             case RefTestStatus.Expired:
                 refTest.Expire();
@@ -1979,7 +2043,7 @@ public sealed class PersonalDataExportDeliveryTests
             sendInvitationAutomatically: false,
             sendResultsAutomatically: false);
 
-    private static Job DeliveryJob(Guid requestId)
+    internal static Job DeliveryJob(Guid requestId)
     {
         var payload = JsonSerializer.Serialize(
             new PersonalDataExportDeliveryEmailPayload(requestId),
@@ -1987,7 +2051,7 @@ public sealed class PersonalDataExportDeliveryTests
         return Job.Create(JobType.PersonalDataExportDeliveryEmail, payload);
     }
 
-    private static PersonalDataExportDeliveryEmailJobHandler CreateHandler(
+    internal static PersonalDataExportDeliveryEmailJobHandler CreateHandler(
         RefTestManagementContext context,
         RecordingPdfService pdfService,
         RecordingEmailService emailService,
@@ -1998,6 +2062,7 @@ public sealed class PersonalDataExportDeliveryTests
             pdfService,
             emailService,
             configuration,
+            new RefTestExpirationConfiguration(),
             loggerFactory.CreateLogger<PersonalDataExportDeliveryEmailJobHandler>());
 
     private static IHttpContextAccessor StaffHttpContextAccessor() => new HttpContextAccessor
@@ -2012,7 +2077,7 @@ public sealed class PersonalDataExportDeliveryTests
         }
     };
 
-    private sealed class RecordingPdfService : IPersonalDataExportPdfService
+    internal sealed class RecordingPdfService : IPersonalDataExportPdfService
     {
         public PersonalDataExportDocumentData? Document { get; private set; }
         public Exception? Failure { get; init; }
@@ -2028,13 +2093,13 @@ public sealed class PersonalDataExportDeliveryTests
         }
     }
 
-    private sealed class NullLogoService : ILogoService
+    internal sealed class NullLogoService : ILogoService
     {
         public Task<byte[]?> GetLogoBytesAsync(CancellationToken cancellationToken = default) => Task.FromResult<byte[]?>(null);
         public Task<string> GetLogoAsBase64Async(CancellationToken cancellationToken = default) => Task.FromResult(string.Empty);
     }
 
-    private sealed class RecordingEmailService : IEmailService
+    internal sealed class RecordingEmailService : IEmailService
     {
         public Exception? Failure { get; set; }
         public List<string> Recipients { get; } = [];
@@ -2074,6 +2139,8 @@ public sealed class PersonalDataExportDeliveryTests
             string token,
             int numberOfQuestions,
             int maxTimeInMinutes,
+            RefTestWindow window,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<bool> SendRefTestResultsAsync(
@@ -2090,33 +2157,39 @@ public sealed class PersonalDataExportDeliveryTests
             List<string> wrongAnswerIds,
             List<Question> questionsWithCorrectAnswers,
             bool scheduleEmail,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            CancellationToken cancellationToken,
+            ScoringOutcome outcome,
+            ScoringPolicy? policy,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck) => throw new NotSupportedException();
 
-        public Task SendReportEmailAsync(
+        public Task<bool> SendReportEmailAsync(
             string recipientEmail,
-            byte[] excelReport,
-            byte[] pdfReport,
-            string timestamp,
+            byte[]? excelReport,
+            byte[]? pdfReport,
+            DateTimeOffset reportDate,
             int refTestCount,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            CancellationToken cancellationToken,
+            Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null) => throw new NotSupportedException();
 
-        public Task SendApprovalNotificationAsync(
+        public Task<bool> SendApprovalNotificationAsync(
             string approverName,
             string approverEmail,
             string creatorName,
             string? titleValue,
-            List<(string FullName, string Email, DateTime? ScheduledAt)> refTestItems,
+            List<(string FullName, string Email, RefTestWindow Window)> refTestItems,
             string baseUrl,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task SendApprovalDecisionAsync(
+        public Task<bool> SendApprovalDecisionAsync(
             string creatorName,
             string creatorEmail,
             string approverName,
             bool isApproved,
             string? rejectionReason,
             string? titleValue,
-            List<(string FullName, string Email, DateTime? ScheduledAt)> refTestItems,
+            List<(string FullName, string Email, RefTestWindow Window)> refTestItems,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<bool> SendPersonalDataExportVerificationAsync(

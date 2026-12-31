@@ -8,6 +8,7 @@ import { RefTestEmptyState } from './ref-test-empty-state';
   imports: [RefTestEmptyState],
   template: `
     <app-ref-test-empty-state
+      [canCreate]="canCreate"
       [filtered]="filtered"
       (createClick)="onCreate()"
       (clearFiltersClick)="onClearFilters()"
@@ -15,6 +16,7 @@ import { RefTestEmptyState } from './ref-test-empty-state';
   `,
 })
 class EmptyStateHost {
+  canCreate = true;
   filtered = false;
   created = 0;
   cleared = 0;
@@ -55,6 +57,15 @@ describe('RefTestEmptyState', () => {
   });
 
   afterEach(() => TestBed.resetTestingModule());
+
+  it('keeps the empty list but removes the creation prompt when unavailable', () => {
+    const fixture = TestBed.createComponent(EmptyStateHost);
+    fixture.componentInstance.canCreate = false;
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('No RefTests found');
+    expect(fixture.nativeElement.textContent).not.toContain('Create your first RefTest');
+    expect(fixture.nativeElement.querySelector('button')).toBeNull();
+  });
 
   it('offers filter recovery instead of first-item creation copy for filtered results', async () => {
     const fixture: ComponentFixture<EmptyStateHost> = TestBed.createComponent(EmptyStateHost);

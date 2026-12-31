@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Application.Abstractions;
@@ -12,6 +13,22 @@ public interface IRefTestUnitOfWork
 {
     /// <summary>Loads the RefTests with the given ids that exist, tracked for update.</summary>
     Task<IReadOnlyList<RefTest>> GetRefTestsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
+    /// <summary>Return the tracked sitting for an active roster member. Only standalone attempts return null.</summary>
+    Task<ExamSession?> GetPublicationSessionAsync(RefTest attempt, CancellationToken cancellationToken) =>
+        attempt.ExamSessionEntryId.HasValue ? throw new NotSupportedException() : Task.FromResult<ExamSession?>(null);
+
+    /// <summary>Load the durable close for the current cycle before recording a warned reopening.</summary>
+    Task<SessionPublicationCycle> GetClosedCycleAsync(ExamSession session, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    /// <summary>Load tracked delivery evidence for this completion, including unsent stages.</summary>
+    Task<IReadOnlyList<ResultDeliveryIntent>> GetResultDeliveriesAsync(Guid completionKey, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    /// <summary>Stage a scoped delivery in the same save as the release or explicit send request.</summary>
+    Task StageResultDeliveryAsync(ResultDeliveryIntent intent, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
 
     void AddRefTests(IEnumerable<RefTest> refTests);
 
@@ -35,7 +52,8 @@ public interface IRefTestUnitOfWork
     Task CancelPendingResultEmailsAsync(Guid refTestId, CancellationToken cancellationToken);
 
     /// <summary>Stages the invitation email job for <paramref name="refTest"/>; nothing is saved.</summary>
-    Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken);
+    Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken,
+        InvitationIntent intent = InvitationIntent.Automatic);
 
     /// <summary>Stages the approval notification job; nothing is saved.</summary>
     Task StageApprovalNotificationAsync(ApprovalNotificationEmailPayload payload, CancellationToken cancellationToken);

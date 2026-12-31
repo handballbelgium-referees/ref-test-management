@@ -7,11 +7,9 @@ import { RefTestStore } from './ref-test.store';
 /**
  * Covers the participant-facing state the assessment runs on.
  *
- * This is the one flow in the product with no server-side safety net during the attempt: the
- * countdown, the answer set and the navigation gate all live in the browser until the participant
- * submits. A defect here does not throw — it quietly gives one participant more time than another,
- * or lets them read ahead, or loses an answer. So the assertions below are about the rules of the
- * assessment rather than about the mechanics of signals.
+ * The server decides the deadline. The browser displays the remaining time and tracks
+ * navigation and unsaved answers until submission. These tests cover the assessment
+ * rules, including the effect of tab throttling and device clock changes.
  */
 describe('RefTestStore', () => {
   const question = (id: string, ...answerIds: string[]): Question => ({
@@ -51,16 +49,41 @@ describe('RefTestStore', () => {
     it('derives the time left from the start time rather than counting ticks', () => {
       vi.useFakeTimers();
       const start = new Date('2026-01-01T10:00:00Z');
-      vi.setSystemTime(start);
-
-      store.setTimer(start, 30);
+      store.setTimer(start, 30, start.getTime());
       expect(store.timeRemainingSeconds()).toBe(30 * 60);
 
-      // Nothing ticks here. Only wall-clock time passes, as it would in a throttled tab.
-      vi.setSystemTime(new Date('2026-01-01T10:10:00Z'));
+      // No intervening updates, as in a throttled tab.
+      vi.advanceTimersByTime(10 * 60_000);
       store.updateRemainingTime();
 
       expect(store.timeRemainingSeconds()).toBe(20 * 60);
+    });
+
+    it('uses the server clock even when the device is skewed or adjusted during the test', () => {
+      vi.useFakeTimers();
+      const start = new Date('2026-01-01T10:00:00Z');
+      vi.setSystemTime(new Date('2025-12-30T00:00:00Z'));
+      store.setTimer(start, 30, start.getTime() + 10 * 60_000);
+      expect(store.timeRemainingSeconds()).toBe(20 * 60);
+
+      vi.advanceTimersByTime(3000);
+      vi.setSystemTime(new Date('2026-12-30T00:00:00Z'));
+      store.updateRemainingTime();
+      expect(store.timeRemainingSeconds()).toBe(20 * 60 - 3);
+      vi.setSystemTime(start);
+      store.updateRemainingTime();
+      expect(store.timeRemainingSeconds()).toBe(20 * 60 - 3);
+    });
+
+    it('catches up after sleep without gaining extra time from a delayed observation', () => {
+      vi.useFakeTimers();
+      const start = new Date('2026-01-01T10:00:00Z');
+      store.setTimer(start, 30, start.getTime());
+      store.setTimer(start, 30, start.getTime() + 12 * 60_000);
+      expect(store.timeRemainingSeconds()).toBe(18 * 60);
+      vi.advanceTimersByTime(1000);
+      store.setTimer(start, 30, start.getTime() + 11 * 60_000);
+      expect(store.timeRemainingSeconds()).toBe(18 * 60 - 1);
     });
 
     /**
@@ -70,10 +93,8 @@ describe('RefTestStore', () => {
     it('clamps at zero so a late tick still triggers auto-submit', () => {
       vi.useFakeTimers();
       const start = new Date('2026-01-01T10:00:00Z');
-      vi.setSystemTime(start);
-      store.setTimer(start, 10);
-
-      vi.setSystemTime(new Date('2026-01-01T10:45:00Z'));
+      store.setTimer(start, 10, start.getTime());
+      vi.advanceTimersByTime(45 * 60_000);
       store.updateRemainingTime();
 
       expect(store.timeRemainingSeconds()).toBe(0);
@@ -91,11 +112,10 @@ describe('RefTestStore', () => {
     it('credits extra time against the time already elapsed', () => {
       vi.useFakeTimers();
       const start = new Date('2026-01-01T10:00:00Z');
-      vi.setSystemTime(start);
-      store.setTimer(start, 10);
-
-      vi.setSystemTime(new Date('2026-01-01T10:09:00Z'));
+      store.setTimer(start, 10, start.getTime());
+      vi.advanceTimersByTime(9 * 60_000);
       store.extendTime(20);
+      store.extendTime(15);
 
       expect(store.timeRemainingSeconds()).toBe(11 * 60);
     });
@@ -265,35 +285,69 @@ describe('RefTestStore', () => {
       expect(store.beginAutoSubmit()).toBe(true);
     });
 
+    it('never promotes an absent release or a mail flag into permission to show a score or review', () => {
+      store.initQuestions(questions);
+      store.restoreProgress(['q1a1'], 2, questions);
+      store.complete({ resultsSent: true, percentage: 80, reviewAvailability: 'RELEASED' });
+      store.restoreCompletedReview(questions, ['q1a1']);
+      expect(store.questions()).toEqual([]);
+      expect(store.visitedQuestions().size).toBe(0);
+      expect(store.currentQuestionIndex()).toBe(0);
+      expect(store.getSelectedAnswerIds()).toEqual([]);
+      expect(store.showProgressRestored()).toBe(false);
+      expect(store.result()?.percentage).toBeUndefined();
+      expect(store.result()?.reviewAvailability).toBe('UNAVAILABLE');
+    });
+
     it('records the result and closes the confirmation dialog', () => {
       store.showSubmitDialog.set(true);
-      store.complete({ percentage: 85.5, sendResultsAutomatically: true });
+      store.complete({ scoreAvailability: 'RELEASED', percentage: 85.5, scoringOutcome: 'FAILED', passingPercentage: 90, sendResultsAutomatically: true });
 
       expect(store.completed()).toBe(true);
-      expect(store.result()?.percentage).toBe(85.5);
-      expect(store.sendResultsAutomatically()).toBe(true);
+      expect(store.result()).toMatchObject({
+        percentage: 85.5, scoringOutcome: 'FAILED', passingPercentage: 90, sendResultsAutomatically: true,
+      });
       expect(store.showSubmitDialog()).toBe(false);
     });
 
     it('defaults to not emailing results when the flag is absent', () => {
       store.complete({ percentage: 40 });
-      expect(store.sendResultsAutomatically()).toBe(false);
+      expect(store.result()?.sendResultsAutomatically).toBe(false);
     });
 
     it('restores a completed result with the token needed for later participant actions', () => {
       store.restoreCompletedResult('token-123', {
+        scoreAvailability: 'RELEASED',
         questionScore: 8,
         questionTotal: 10,
         answerScore: 15,
         answerTotal: 20,
-        percentage: 80,
+        percentage: 75,
+        scoringOutcome: 'PASSED',
+        passingPercentage: 75,
         sendResultsAutomatically: true,
       });
 
       expect(store.token()).toBe('token-123');
       expect(store.completed()).toBe(true);
-      expect(store.result()?.percentage).toBe(80);
-      expect(store.sendResultsAutomatically()).toBe(true);
+      expect(store.result()).toMatchObject({
+        percentage: 75, scoringOutcome: 'PASSED', passingPercentage: 75, sendResultsAutomatically: true,
+      });
+    });
+
+    it('never restores the first verdict, points or email flags after reset and recompletion', () => {
+      store.complete({
+        scoreAvailability: 'RELEASED', percentage: -25, answerScore: -1, answerTotal: 4, scoringOutcome: 'FAILED', passingPercentage: 75,
+        sendResultsAutomatically: true, resultsSent: true,
+      });
+      store.reset();
+      expect(store.result()).toBeNull();
+      store.complete({ scoreAvailability: 'RELEASED', percentage: 0, answerScore: 0, answerTotal: 5, scoringOutcome: 'PASSED', passingPercentage: 0 });
+      expect(store.result()).toEqual({
+        scoreAvailability: 'RELEASED',
+        percentage: 0, answerScore: 0, answerTotal: 5, scoringOutcome: 'PASSED', passingPercentage: 0,
+        sendResultsAutomatically: false,
+      });
     });
 
     /**
@@ -303,7 +357,9 @@ describe('RefTestStore', () => {
     it('clears every trace of the attempt on reset', () => {
       store.initQuestions(questions);
       store.selectAnswer('q1', 'q1a1');
-      store.setTimer(new Date(), 30);
+      const start = new Date('2026-01-01T10:00:00Z');
+      store.setTimer(start, 30, start.getTime());
+      store.startRefused.set(true);
       store.complete({ percentage: 90 });
       store.token.set('abc');
       store.withdrawalQueued.set(true);
@@ -317,6 +373,7 @@ describe('RefTestStore', () => {
       expect(store.withdrawalQueued()).toBe(false);
       expect(store.token()).toBe('');
       expect(store.startTime()).toBeNull();
+      expect(store.startRefused()).toBe(false);
       expect(store.timeRemainingSeconds()).toBe(0);
     });
   });

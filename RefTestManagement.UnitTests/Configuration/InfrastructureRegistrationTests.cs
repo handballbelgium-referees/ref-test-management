@@ -1,5 +1,6 @@
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Infrastructure.Extensions;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
@@ -24,6 +25,19 @@ public sealed class InfrastructureRegistrationTests
 
         Assert.All(ports, port => Assert.Equal(typeof(IEmailService).Namespace, port.Namespace));
         Assert.All(ports, port => Assert.Contains(port, registered));
+    }
+
+    [Fact]
+    public void SettingsStoreUsesTheScopedPersistenceAdapter()
+    {
+        var features = Assert.Single(new ServiceCollection().AddInfrastructureServices(),
+            d => d.ServiceType == typeof(Application.Settings.FeatureAccess));
+        Assert.Equal(ServiceLifetime.Scoped, features.Lifetime);
+        var descriptor = Assert.Single(new ServiceCollection().AddInfrastructureServices(),
+            d => d.ServiceType == typeof(ISettingsStore));
+
+        Assert.Equal(typeof(EfSettingsStore), descriptor.ImplementationType);
+        Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime);
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 query GetRefTests(
+  $includeResults: Boolean! = false
   $first: Int
   $after: String
   $where: RefTestFilterInput
@@ -18,7 +19,7 @@ query GetRefTests(
         name
         email
         invitationSent
-        resultsSent
+        resultsSent @include(if: $includeResults)
         sendInvitationsAutomatically
         sendResultsAutomatically
         status
@@ -26,16 +27,23 @@ query GetRefTests(
         numberOfQuestions
         maxTimeInMinutes
         scheduledAt
+        schedule {
+          ...StaffSchedule
+        }
         startedAt
         completedAt
-        questionScore
-        answerScore
-        questionTotal
-        answerTotal
-        percentage
-        language
-        rejectionReason
-        isAnonymized
+        questionScore @include(if: $includeResults)
+        answerScore @include(if: $includeResults)
+        questionTotal @include(if: $includeResults)
+        answerTotal @include(if: $includeResults)
+        percentage @include(if: $includeResults)
+        scoringOutcome @include(if: $includeResults)
+        scoringPolicy @include(if: $includeResults) {
+          passingPercentage
+        }
+        language @include(if: $includeResults)
+        rejectionReason @include(if: $includeResults)
+        isAnonymized @include(if: $includeResults)
       }
     }
     pageInfo {

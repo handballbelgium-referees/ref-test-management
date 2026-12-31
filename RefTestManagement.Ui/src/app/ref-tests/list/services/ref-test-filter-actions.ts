@@ -1,7 +1,7 @@
 import { inject, Service } from '@angular/core';
 import { RefTestStatus, SortEnumType } from '../../../../../graphql/generated';
 import { RefTestFilterState } from './ref-test-filter-state';
-import { SortField } from './types';
+import { PerformanceFilter, SortField } from './types';
 
 /**
  * Service responsible for handling filter actions and coordinating
@@ -60,17 +60,7 @@ export class RefTestFilterActions {
     this._onFilterChange?.();
   }
 
-  setPerformanceFilters(performance: {
-    minQuestionScore?: number;
-    maxQuestionScore?: number;
-    minAnswerScore?: number;
-    maxAnswerScore?: number;
-    percentageRange?: 'low' | 'medium' | 'high';
-    minQuestions?: number;
-    maxQuestions?: number;
-    minMaxTimeInMinutes?: number;
-    maxMaxTimeInMinutes?: number;
-  }): void {
+  setPerformanceFilters(performance: PerformanceFilter): void {
     this._filterState.setPerformanceFilters(performance);
     this._onFilterChange?.();
   }

@@ -1,4 +1,4 @@
-import { inject, Service } from '@angular/core';
+import { inject, Service, signal, untracked } from '@angular/core';
 import { ApolloCache, ApolloLink } from '@apollo/client';
 import { Apollo } from 'apollo-angular';
 import {
@@ -6,10 +6,15 @@ import {
   RefTestStatus,
 } from '../../../../graphql/generated';
 import { MutationCallbacks } from '../../shared/utils/apollo-utils';
-import { RefTestFilterState } from '../list/services/ref-test-filter-state';
+import { Permissions } from '../../auth/models/permissions';
+import { PermissionsService } from '../../auth/services/permissions';
+import { FeatureCapabilities } from '../../services/feature-capabilities';
+import { RefTestLocalStateManager } from '../list/services/ref-test-local-state-manager';
+import { RefTestSelectionManager } from '../list/services/ref-test-selection-manager';
 import { defer, from, Observable, Subject, tap } from 'rxjs';
 import {
   getRefTestCacheStatus,
+  invalidatesResult,
   planRefTestCacheUpdate,
   RefTestCacheSnapshot,
 } from './ref-test-cache-planner';
@@ -39,7 +44,6 @@ export type RefTestCacheRefresh = {
 type RefTestTransitionEventType =
   | 'RefTestApproved'
   | 'RefTestRejected'
-  | 'RefTestReset'
   | 'RefTestRevived';
 
 type PendingRefTestTransition = {
@@ -61,13 +65,11 @@ export type RefTestTransition = {
 };
 
 /**
- * Events whose transition replaces CreatedAt without reporting the new value: approval and
- * revival always do, and a reset event does not reveal whether it was a (replacing) hard reset.
+ * Approval and revival replace CreatedAt without always reporting its new value.
  */
 const CREATED_AT_REPLACING_EVENTS: ReadonlySet<string> = new Set([
   'RefTestApproved',
   'RefTestRevived',
-  'RefTestReset',
 ]);
 
 /** Applies RefTest subscription and deletion events to the production Apollo cache policy. */
@@ -75,7 +77,15 @@ const CREATED_AT_REPLACING_EVENTS: ReadonlySet<string> = new Set([
 export class RefTestCacheUpdater {
   private readonly _apollo = inject(Apollo);
   private readonly _cacheWriter = inject(RefTestCacheWriter);
-  private readonly _filterState = inject(RefTestFilterState);
+  private readonly _permissions = inject(PermissionsService);
+  private readonly _features = inject(FeatureCapabilities);
+  readonly canViewResults = this._cacheWriter.canViewResults;
+  readonly listFilter = this._cacheWriter.listFilter;
+  private readonly _revision = signal(0);
+  readonly revision = this._revision.asReadonly();
+  private readonly _localState = inject(RefTestLocalStateManager);
+  private readonly _selection = inject(RefTestSelectionManager);
+  private _scheduleRefreshPending = false;
   /** Local deletes awaiting their mutation response, which is their sole cache updater. */
   private readonly _pendingDeleteIds = new Set<string>();
   private readonly _processedSubscriptionDeleteIds = new Set<string>();
@@ -101,6 +111,72 @@ export class RefTestCacheUpdater {
 
   public readonly refreshRequests = this._refreshRequests.asObservable();
 
+  /** A request already running at invalidation cannot certify a new result. */
+  public readRevision(): number {
+    return this._scheduleRefreshPending ? -1 : untracked(this.revision);
+  }
+
+  /** Clear all retained snapshots. A permission poll can leave existing watches authorized
+   * with unchanged variables, so refresh those explicitly. A denial must never retry itself. */
+  public clearSchedules(revalidate = false): void {
+    this._scheduleRefreshPending = false;
+    this._deferredRefresh = null;
+    this._selection.clearSelection();
+    this.discardEvents();
+    if (revalidate) this.invalidateSchedules();
+    else this.discardPages();
+  }
+
+  private discardEvents(): void {
+    this._pendingSubscriptionEvents.length = 0;
+    this._pendingTransitions.clear();
+    this._subscriptionStatuses.clear();
+    this._staleCreatedAt.clear();
+  }
+
+  private discardPages(): void {
+    this._revision.update(value => value + 1);
+    this._localState.resetAllState();
+    this._cacheWriter.evictSchedules(this._apollo.client.cache);
+  }
+
+  public invalidateSchedules(): void {
+    this.discardPages();
+    // A pre-change response (including fetchMore) could otherwise repopulate stale pages.
+    if (this.hasListOrCountsReadInFlight() || this._detailQueriesLoading.size > 0) {
+      this._scheduleRefreshPending = true;
+      return;
+    }
+    this._scheduleRefreshPending = false;
+    this.requestRefresh({ lists: true, counts: true });
+    this.refreshActiveDetail();
+  }
+
+  /** Neither completion nor reset events identify the completion they supersede. Never merge
+   * their fields into a newer attempt, even if a legacy publisher still supplies the scores. */
+  public invalidateResults(): void {
+    this.discardEvents();
+    this.invalidateSchedules();
+  }
+
+  /** Transition events omit the version and permission-dependent eligibility fields. */
+  public refreshActiveDetail(): void {
+    if (!this._permissions.hasPermission(Permissions.RefTests.ViewDetail)) return;
+    for (const query of this._apollo.client.getObservableQueries('active')) {
+      if (query.queryName === 'GetRefTestById') {
+        // A refresh may narrow the active watch. Only a fresh no-cache watch can
+        // add questions after review is re-enabled or access is granted again.
+        void query.refetch({
+          skipQuestions: query.variables?.['skipQuestions'] !== false ||
+            !this._permissions.hasPermission(Permissions.RefTests.ViewDetailQuestions) ||
+            !this._features.has('StaffQuestionReview'),
+          includeScheduleAction: this._permissions.hasPermission(Permissions.RefTests.Reschedule) &&
+            this._features.has('MoveAttemptWindow'),
+        }).catch(() => this.clearSchedules());
+      }
+    }
+  }
+
   public markPendingDeletes(ids: readonly string[]): void {
     for (const id of ids) this._pendingDeleteIds.add(id);
   }
@@ -110,7 +186,7 @@ export class RefTestCacheUpdater {
   }
 
   /**
-   * Snapshots rows before a local approve, reject, reset or revive mutation. The mutation
+   * Snapshots rows before a local approve, reject or revive mutation. The mutation
    * response can normalize the new status before the matching event arrives, which would hide
    * the transition from the counters and list edges. The first matching event applied for a row
    * consumes its snapshot as the pre-transition state, so whichever arrives first yields exactly
@@ -182,6 +258,10 @@ export class RefTestCacheUpdater {
     detailBefore?: unknown,
     source: RefTestSubscriptionSource = 'detail',
   ): boolean {
+    if (invalidatesResult(event.__typename)) {
+      this.invalidateResults();
+      return true;
+    }
     return this.applySubscriptionEvent(this._apollo.client.cache, event, detailBefore, source);
   }
 
@@ -221,6 +301,10 @@ export class RefTestCacheUpdater {
   /** Replays events received before query data was available or while a read was in flight. */
   public replayPendingEvents(): void {
     if (this.hasListOrCountsReadInFlight()) return;
+    if (this._scheduleRefreshPending && this._detailQueriesLoading.size === 0) {
+      this.invalidateSchedules();
+      return;
+    }
     const pending = this._pendingSubscriptionEvents.splice(0);
     const cache = this._apollo.client.cache;
     this._replayingPendingEvents = true;
@@ -261,12 +345,14 @@ export class RefTestCacheUpdater {
     finish: () => void,
   ): Observable<T> {
     return new Observable<T>((subscriber) => {
+      const revision = this.readRevision();
       start();
       let finished = false;
       const finishRead = () => {
         if (finished) return;
         finished = true;
         finish();
+        if (revision !== this.readRevision()) this._cacheWriter.evictSchedules(this._apollo.client.cache);
         this.replayPendingEvents();
       };
 
@@ -312,7 +398,7 @@ export class RefTestCacheUpdater {
     }
 
     const cachedLists = this._cacheWriter.readCachedLists(cache);
-    const activeStatus = this._filterState.filter().status;
+    const activeStatus = this.listFilter().status;
     return (
       Boolean(cachedLists.get(activeStatus)?.refTests) && this._cacheWriter.hasCachedCounts(cache)
     );
@@ -414,23 +500,16 @@ export class RefTestCacheUpdater {
           __typename: 'RefTest',
           id: event.id,
         } as RefTestCacheSnapshot);
-    const planAfter =
-      after &&
-      event.__typename === 'RefTestReset' &&
-      !advanced &&
-      patch['invitationSent'] === undefined
-        ? { ...after, invitationSent: undefined }
-        : after;
     const planned = planRefTestCacheUpdate({
       cachedLists,
       id: event.id,
       before: previous,
-      after: planAfter,
+      after,
       patch,
       beforeIsAbsent,
       afterIsAbsent: isDeleted,
       isDeleted,
-      filter: this._filterState.filter(),
+      filter: this.listFilter(),
       staleCreatedAt: this._staleCreatedAt,
     });
     // A detail query can normalize the event target before replay, hiding membership/order changes.
@@ -487,8 +566,6 @@ export class RefTestCacheUpdater {
       case 'RefTestStarted':
       case 'RefTestExpired':
         return 'PENDING';
-      case 'RefTestCompleted':
-        return 'IN_PROGRESS';
       case 'RefTestRevived':
         return 'EXPIRED';
       case 'RefTestRejected':
@@ -496,8 +573,6 @@ export class RefTestCacheUpdater {
       case 'RefTestAnonymized':
       case 'RefTestDeleted':
         return getRefTestCacheStatus(event['status']);
-      case 'RefTestReset':
-        return getRefTestCacheStatus(event['oldStatus']);
       case 'RefTestApproved':
         return getRefTestCacheStatus(event['oldStatus']);
       default:
@@ -544,17 +619,6 @@ export class RefTestCacheUpdater {
         copy('status');
         copy('startedAt');
         break;
-      case 'RefTestCompleted':
-        copy('status');
-        copy('completedAt');
-        copy('questionScore');
-        copy('questionTotal');
-        copy('answerScore');
-        copy('answerTotal');
-        copy('percentage');
-        copy('language');
-        copy('selectedAnswerIds');
-        break;
       case 'RefTestExpired':
         copy('status');
         break;
@@ -562,7 +626,7 @@ export class RefTestCacheUpdater {
         patch['invitationSent'] = true;
         break;
       case 'RefTestResultSent':
-        patch['resultsSent'] = true;
+        if (this.canViewResults()) patch['resultsSent'] = true;
         break;
       case 'RefTestDeleted':
         break;
@@ -582,21 +646,6 @@ export class RefTestCacheUpdater {
         }
         break;
       }
-      case 'RefTestReset':
-        copy('status');
-        if (patch['status'] === undefined) patch['status'] = 'PENDING';
-        copy('createdAt');
-        copy('invitationSent');
-        patch['startedAt'] = null;
-        patch['completedAt'] = null;
-        patch['questionScore'] = null;
-        patch['answerScore'] = null;
-        patch['answerTotal'] = null;
-        patch['percentage'] = null;
-        patch['resultsSent'] = false;
-        patch['language'] = null;
-        patch['selectedAnswerIds'] = [];
-        break;
       case 'RefTestRevived':
         copy('status');
         if (patch['status'] === undefined) patch['status'] = 'PENDING';
@@ -610,7 +659,7 @@ export class RefTestCacheUpdater {
         copy('lastName');
         copy('email');
         copy('invitationSent');
-        copy('resultsSent');
+        if (this.canViewResults()) copy('resultsSent');
         copy('sendInvitationsAutomatically');
         copy('sendResultsAutomatically');
         copy('status');
@@ -637,7 +686,7 @@ export class RefTestCacheUpdater {
         break;
       case 'RefTestRejected':
         copy('status');
-        copy('reason', 'rejectionReason');
+        if (this.canViewResults()) copy('reason', 'rejectionReason');
         break;
       default:
         return null;

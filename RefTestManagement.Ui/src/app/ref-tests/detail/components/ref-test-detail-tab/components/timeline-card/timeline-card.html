@@ -1,5 +1,5 @@
 <div class="h-full bg-neutral-50 rounded-lg p-6 border border-neutral-200">
-  <div class="flex items-center justify-between mb-4">
+  <div class="flex flex-wrap gap-2 items-center justify-between mb-4">
     <h2 class="text-lg font-semibold text-neutral-900 flex items-center gap-2">
       <svg
         class="w-5 h-5 text-primary-600"
@@ -17,12 +17,25 @@
       </svg>
       {{ 'ref_tests.detail.timeline' | translate }}
     </h2>
-    @if (!isAnonymized() && status() === 'IN_PROGRESS') {
+    @if (canReschedule()) {
+      <button
+        *hasPermission="Permissions.RefTests.Reschedule"
+        type="button"
+        (click)="reschedule.emit()"
+        class="inline-flex items-center gap-2 rounded-lg border border-primary-600 px-3 py-2 text-sm font-medium text-primary-800 hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-2"
+      >
+        <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="m15 5 4 4M4 20l4.5-1L20 7.5a2.83 2.83 0 0 0-4-4L4.5 15z" />
+        </svg>
+        {{ 'scheduleEdit.individual' | translate }}
+      </button>
+    }
+    @if (canExtend() && !isAnonymized() && status() === 'IN_PROGRESS') {
       <button
         *hasPermission="Permissions.RefTests.ExtendTime"
         type="button"
         (click)="extendTime.emit()"
-        class="text-primary-600 hover:text-primary-700 transition-colors p-1"
+        class="rounded p-1 text-primary-600 transition-colors hover:text-primary-700 focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-2"
         [attr.aria-label]="'ref_tests.detail.extend_time.button' | translate"
         title="{{ 'ref_tests.detail.extend_time.button' | translate }}"
       >
@@ -37,8 +50,11 @@
       </button>
     }
   </div>
+  @if (schedule(); as window) {
+    <app-schedule-summary class="block mb-3" [schedule]="window" />
+  }
   <dl class="space-y-3">
-    @if (scheduledAt()) {
+    @if (!schedule() && scheduledAt()) {
       <div>
         <dt class="text-sm font-medium text-neutral-500">
           {{ 'ref_tests.detail.scheduled_at' | translate }}

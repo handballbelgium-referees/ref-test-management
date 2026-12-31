@@ -1,16 +1,18 @@
 import { registerLocaleData } from '@angular/common';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { HttpHeaders, provideHttpClient, withXhr } from '@angular/common/http';
 import {
   ApplicationConfig,
   ErrorHandler,
   inject,
+  Injector,
   isDevMode,
   LOCALE_ID,
   provideAppInitializer,
   provideBrowserGlobalErrorListeners,
   provideZonelessChangeDetection,
 } from '@angular/core';
-import { provideRouter } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationStart, provideRouter, Router } from '@angular/router';
 import { provideTranslateService } from '@ngx-translate/core';
 import { provideTranslateHttpLoader } from '@ngx-translate/http-loader';
 import { GlobalErrorHandler } from './services/global-error-handler';
@@ -25,9 +27,71 @@ import { provideApollo } from 'apollo-angular';
 import { HttpLink } from 'apollo-angular/http';
 import { Kind, OperationTypeNode } from 'graphql';
 import { createClient } from 'graphql-sse';
-import { forkJoin, from, Observable, of, switchMap, tap } from 'rxjs';
+import { EMPTY, filter, first, forkJoin, from, Observable, of, switchMap, takeUntil, takeWhile, tap, timeout } from 'rxjs';
 import { routes } from './app.routes';
 import { LanguageConfig } from './services/language-config';
+
+const settingsOperations = new Set([
+  'GetEnabledLanguages',
+  'GetExamCreationDefaults',
+  'GetApplicationSettings',
+  'PreviewApplicationSettings',
+  'ApplyApplicationSettings',
+]);
+
+const staffSubscriptions = new Set(['RefTestsUpdated', 'RefTestUpdated', 'ExamSessionsInvalidated']);
+const capabilityRefusals = new Set(['FEATURE_DISABLED', 'SETTINGS_UNAVAILABLE', 'REPORT_FORMATS_STALE']);
+
+function refused(value: unknown, depth = 0): boolean {
+  if (!value || typeof value !== 'object' || depth > 4) return false;
+  if ('errorCode' in value && typeof value.errorCode === 'string' && capabilityRefusals.has(value.errorCode)) {
+    return true;
+  }
+  // Mutation conventions may nest the result inside a payload and per-row failures in errors.
+  return Object.values(value).some((item) => refused(item, depth + 1));
+}
+
+async function loadCapabilities(injector: Injector) {
+  const { FeatureCapabilities } = await import('./services/feature-capabilities');
+  return injector.get(FeatureCapabilities);
+}
+
+function capabilityLink(injector: Injector): ApolloLink {
+  return new ApolloLink((operation, forward) => {
+    const name = operation.operationName ?? '';
+    if (staffSubscriptions.has(name)) {
+      return from(loadCapabilities(injector)).pipe(switchMap((features) => {
+        if (!features.has('StaffLiveUpdates')) return EMPTY;
+        const refresh = () => void features.refresh();
+        return forward(operation).pipe(
+          tap({ complete: refresh, error: refresh }),
+          takeUntil(features.staffUpdatesStopped$),
+          takeWhile(() => features.has('StaffLiveUpdates')),
+        );
+      }));
+    }
+
+    // Resolve lazily. Participant sessions and privacy subscriptions never depend on staff state.
+    const definition = getMainDefinition(operation.query);
+    const mutation = definition.kind === Kind.OPERATION_DEFINITION &&
+      definition.operation === OperationTypeNode.MUTATION;
+    const save = name === 'ApplyApplicationSettings';
+    const invalidate = () => void loadCapabilities(injector)
+      .then((features) => features.refresh(true)).catch(() => undefined);
+    return forward(operation).pipe(tap({
+      next: (result) => {
+        if (save || result.errors?.some((error) =>
+          capabilityRefusals.has(String(error.extensions?.['code']))) || (mutation && refused(result.data))) {
+          invalidate();
+        }
+      },
+      error: () => {
+        // A dropped save response does not establish whether the new settings committed.
+        if (save) invalidate();
+      },
+    }));
+  });
+}
 
 // Dynamic locale registration helper
 function registerDynamicLocales() {
@@ -116,6 +180,19 @@ export function createSseLink(
   );
 }
 
+/** Initialize one shared client only when an admitted subscription reaches the link. */
+export function lazySseLink(load: () => Promise<ReturnType<typeof createClient>>): ApolloLink {
+  let pending: Promise<ApolloLink> | undefined;
+  return new ApolloLink((operation, forward) => {
+    pending ??= load().then((client) => createSseLink(client)).catch((error: unknown) => {
+      pending = undefined;
+      throw error;
+    });
+    // Unsubscribing during initialization disconnects the observer before it can open a stream.
+    return from(pending).pipe(switchMap((link) => link.request(operation, forward)));
+  });
+}
+
 export function createAppApolloCache(): InMemoryCache {
   return new InMemoryCache({
     typePolicies: {
@@ -137,8 +214,20 @@ export const appConfig: ApplicationConfig = {
     provideRouter(routes),
     provideHttpClient(withXhr()),
     provideAppInitializer(() => {
+      // Start staff refreshes on the first staff-capable page without delaying routing or
+      // loading staff services for a participant invitation or a privacy confirmation.
+      const injector = inject(Injector);
+      inject(Router).events.pipe(
+        filter((event) => event instanceof NavigationStart &&
+          !/^\/(?:ref-test|privacy|cookies)(?:[/?#;]|$)/.test(event.url)),
+        first(),
+        takeUntilDestroyed(),
+      ).subscribe(() => void loadCapabilities(injector).catch(() => undefined));
+    }),
+    provideAppInitializer(() => {
       const languageConfigService = inject(LanguageConfig);
       return registerDynamicLocales().pipe(
+        timeout(15_000),
         switchMap(() => languageConfigService.initializeLanguages()),
       );
     }),
@@ -160,6 +249,7 @@ export const appConfig: ApplicationConfig = {
       () => {
         const httpLink = inject(HttpLink);
         const reporter = inject(ErrorReporter);
+        const injector = inject(Injector);
 
         // HTTP link for queries and mutations
         const http = httpLink.create({
@@ -170,26 +260,26 @@ export const appConfig: ApplicationConfig = {
         // One shared SSE client for all subscription operations.
         // retryAttempts: Infinity ensures it keeps reconnecting if the connection
         // drops (e.g. network blip or server restart).
-        const sseClient = createClient({
-          url: '/graphql',
-          credentials: 'include',
-          // Prevent the Angular Service Worker from intercepting SSE connections,
-          // which would break subscriptions in PWA mode.
-          headers: {
-            'ngsw-bypass': 'true',
-          },
-          retryAttempts: Infinity,
-          retry: async (retries: number) => {
-            // Exponential backoff capped at 10 s
-            await new Promise((resolve) =>
-              setTimeout(resolve, Math.min(1_000 * 2 ** retries, 10_000)),
-            );
-          },
+        const sseLink = lazySseLink(async () => {
+          return createClient({
+            url: '/graphql',
+            credentials: 'include',
+            // Prevent the Angular Service Worker from intercepting SSE connections,
+            // which would break subscriptions in PWA mode.
+            headers: {
+              'ngsw-bypass': 'true',
+            },
+            retryAttempts: Infinity,
+            retry: async (retries: number) => {
+              // Exponential backoff capped at 10 s
+              await new Promise((resolve) =>
+                setTimeout(resolve, Math.min(1_000 * 2 ** retries, 10_000)),
+              );
+            },
+          });
         });
 
-        const sseLink = createSseLink(sseClient);
-
-        // Retries automatically on network errors for everything. Queries also retry on
+        // The standard transport retries automatically on network errors. Queries also retry on
         // GraphQL execution errors since re-running a read is always safe, and so does
         // StartRefTest specifically (it just returns the already-started session). Other
         // mutations are left alone on GraphQL errors since they may not be idempotent.
@@ -206,7 +296,7 @@ export const appConfig: ApplicationConfig = {
           },
         });
 
-        // Every GraphQL and network failure passes through here on its way back up the chain, so
+        // Standard GraphQL and network failures pass through here on the way back up the chain, so
         // this is the one place that knows an operation failed. It only observes — returning a
         // value would retry the operation, which is RetryLink's job. Components still handle their
         // own errors; this exists so a failure nobody handled is not completely invisible.
@@ -236,7 +326,7 @@ export const appConfig: ApplicationConfig = {
           reporter.report(`graphql:${operation.operationName ?? 'anonymous'}`, reportedError);
         });
 
-        // Split link: use SSE for subscriptions, http (with retry) for everything else
+        // Standard transport uses SSE for subscriptions and HTTP with retry otherwise.
         const transport = ApolloLink.split(
           ({ query }) => {
             const definition = getMainDefinition(query);
@@ -252,10 +342,20 @@ export const appConfig: ApplicationConfig = {
         // errorLink sits above the split so subscription failures are reported too, and above
         // retryLink so an operation is reported once after its retries are exhausted rather than
         // once per failed attempt.
-        const link = ApolloLink.from([errorLink, transport]);
+        // Settings requests must never replay a write or expose responses via the error reporter.
+        // Apollo cache and query deduplication are disabled at the call site, before links run.
+        const link = ApolloLink.split(
+          ({ operationName }) => settingsOperations.has(operationName ?? ''),
+          httpLink.create({
+            uri: '/graphql',
+            withCredentials: true,
+            headers: new HttpHeaders({ 'Cache-Control': 'no-store', 'ngsw-bypass': 'true' }),
+          }),
+          ApolloLink.from([errorLink, transport]),
+        );
 
         return {
-          link,
+          link: ApolloLink.from([capabilityLink(injector), link]),
           cache: createAppApolloCache(),
         };
       },

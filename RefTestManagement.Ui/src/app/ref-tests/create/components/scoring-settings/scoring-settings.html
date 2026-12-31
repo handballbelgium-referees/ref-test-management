@@ -1,0 +1,124 @@
+@let value = rules();
+@let invalid = errors();
+<div class="min-w-0 space-y-4 text-sm wrap-anywhere"
+  [class]="readOnly() && draft() ? 'rounded-lg bg-primary-50 p-4 text-primary-900' : ''">
+  @if (sectionHeading()) {
+    <h2 class="text-lg font-bold">{{ 'scoring.title' | translate }}</h2>
+  } @else if (readOnly()) {
+    <h3 class="text-base font-bold">{{ 'scoring.title' | translate }}</h3>
+  }
+  @if (value && invalid) {
+    <div class="space-y-1">
+      <p class="font-semibold">{{ origin() | translate }}</p>
+      <p>{{ (policy() ? 'scoring.inherited' : 'scoring.freeze') | translate }}</p>
+    </div>
+    @if (editable()) {
+      <fieldset [disabled]="disabled()" class="min-w-0 space-y-4">
+        <legend class="sr-only">{{ 'scoring.title' | translate }}</legend>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <label class="flex items-start gap-3 text-neutral-700">
+            <input #custom type="checkbox" name="scoringCustom" [checked]="!!draft()?.override"
+              (change)="customize(custom.checked)"
+              class="mt-0.5 size-4 shrink-0 rounded border-2 border-neutral-300 text-primary-600 focus:ring-2 focus:ring-primary-500" />
+            {{ 'scoring.customize' | translate }}
+          </label>
+          @if (draft()?.override) {
+            <button type="button"
+              class="rounded-lg border border-primary-700 px-4 py-2 font-semibold text-primary-800 hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-50"
+              (click)="customize(false); custom.focus()">
+              {{ 'scoring.restore' | translate }}
+            </button>
+          }
+        </div>
+        @if (draft()?.override) {
+          <div class="grid min-w-0 gap-4 sm:grid-cols-2">
+            <label class="min-w-0 font-medium">
+              {{ 'scoring.threshold' | translate }}
+              <input #threshold type="number" name="passingPercentage" min="0" max="100" step="1" required
+                [value]="value.passingPercentage" (input)="change({ passingPercentage: threshold.valueAsNumber })"
+                [attr.aria-invalid]="invalid.threshold" [attr.aria-describedby]="invalid.threshold ? 'scoring-threshold-error' : null"
+                class="mt-1 w-full min-w-0 rounded-lg border border-neutral-300 bg-white px-3 py-2.5 focus:ring-2 focus:ring-primary-500" />
+            </label>
+            <div class="font-medium">
+              {{ 'scoring.correct' | translate }}
+              <p class="mt-1 py-2.5 font-bold">+{{ value.correct }}</p>
+            </div>
+            @for (penalty of penalties; track penalty.field) {
+              <label class="min-w-0 font-medium">
+                {{ penalty.label | translate }}
+                <select #amount [name]="penalty.field" [value]="value[penalty.field]"
+                  (change)="setPenalty(penalty.field, amount.value)"
+                  [attr.aria-invalid]="invalid[penalty.field]"
+                  [attr.aria-describedby]="invalid[penalty.field] ? 'scoring-penalty-error' : null"
+                  class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 focus:ring-2 focus:ring-primary-500">
+                  <option value="0">0</option>
+                  <option value="-1">−1</option>
+                </select>
+              </label>
+            }
+          </div>
+          <label class="flex items-start gap-3 text-neutral-700">
+            <input #negative type="checkbox" name="negativeScore" [checked]="value.negativeScore"
+              (change)="change({ negativeScore: negative.checked })"
+              [attr.aria-invalid]="invalid.negative" [attr.aria-describedby]="invalid.negative ? 'scoring-negative-error' : null"
+              class="mt-0.5 size-4 shrink-0 rounded border-2 border-neutral-300 text-primary-600 focus:ring-2 focus:ring-primary-500" />
+            {{ 'scoring.negative' | translate }}
+          </label>
+          <label class="flex items-start gap-3 text-neutral-700">
+            <input #all type="checkbox" name="penalizeGuessingStrategy" [checked]="value.penalizeGuessingStrategy"
+              (change)="change({ penalizeGuessingStrategy: all.checked })"
+              [attr.aria-invalid]="invalid.guessing" [attr.aria-describedby]="invalid.guessing ? 'scoring-guessing-error' : null"
+              class="mt-0.5 size-4 shrink-0 rounded border-2 border-neutral-300 text-primary-600 focus:ring-2 focus:ring-primary-500" />
+            {{ 'scoring.selectAll' | translate }}
+          </label>
+          <div aria-live="polite" aria-atomic="true" class="space-y-1 font-medium text-red-800"
+            [class]="invalid.threshold || invalid.inCorrect || invalid.notAnswered || invalid.guessing || invalid.negative
+              ? 'rounded-lg border border-red-200 bg-red-50 p-4' : ''">
+            @if (invalid.threshold) {
+              <p id="scoring-threshold-error">{{ 'scoring.thresholdError' | translate }}</p>
+            }
+            @if (invalid.inCorrect || invalid.notAnswered) {
+              <p id="scoring-penalty-error">{{ 'scoring.penaltyError' | translate }}</p>
+            }
+            @if (invalid.guessing) {
+              <p id="scoring-guessing-error">{{ 'scoring.guessingError' | translate }}</p>
+            }
+            @if (invalid.negative) {
+              <p id="scoring-negative-error">{{ 'scoring.negativeError' | translate }}</p>
+            }
+          </div>
+        }
+      </fieldset>
+    }
+    @if (!editable() || !draft()?.override) {
+      <dl class="grid min-w-0 gap-4 sm:grid-cols-2 [&_dt]:font-medium [&_dd]:mt-1"
+        [class]="readOnly() ? 'lg:grid-cols-3' : '[&_dt]:text-neutral-600'">
+        <div>
+          <dt>{{ 'scoring.threshold' | translate }}</dt>
+          <dd class="font-semibold">{{ value.passingPercentage }}%</dd>
+        </div>
+        <div>
+          <dt>{{ 'scoring.correct' | translate }}</dt>
+          <dd class="font-semibold">+{{ value.correct }}</dd>
+        </div>
+        @for (penalty of penalties; track penalty.field) {
+          <div>
+            <dt>{{ penalty.label | translate }}</dt>
+            <dd class="font-semibold">{{ value[penalty.field] }}</dd>
+          </div>
+        }
+        <div>
+          <dt>{{ 'scoring.negative' | translate }}</dt>
+          <dd class="font-semibold">{{ (value.negativeScore ? 'scoring.yes' : 'scoring.no') | translate }}</dd>
+        </div>
+        <div>
+          <dt>{{ 'scoring.selectAll' | translate }}</dt>
+          <dd class="font-semibold">{{ (value.penalizeGuessingStrategy ? 'scoring.yes' : 'scoring.no') | translate }}</dd>
+        </div>
+      </dl>
+    }
+    <p [class.text-neutral-700]="!readOnly() || !draft()">{{ 'scoring.help' | translate }}</p>
+  } @else {
+    <p role="status">{{ 'scoring.unavailable' | translate }}</p>
+  }
+</div>

@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { FeatureCapabilities } from '../../../../../../../services/feature-capabilities';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideTranslateService } from '@ngx-translate/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,10 +12,13 @@ describe('RegenerateTokenDialog', () => {
   let confirmed: ReturnType<typeof vi.fn<(v: unknown) => void>>;
   let cancelled: ReturnType<typeof vi.fn<() => void>>;
 
+  const disabled = signal<string[]>([]);
+  const features = { has: (action: string) => !disabled().includes(action) };
   beforeEach(() => {
+    disabled.set([]);
     TestBed.configureTestingModule({
       imports: [RegenerateTokenDialog],
-      providers: [provideTranslateService({ fallbackLang: 'en' })],
+      providers: [provideTranslateService({ fallbackLang: 'en' }), { provide: FeatureCapabilities, useValue: features }],
     });
     bannerManager = new IsolatedBannerManager();
     fixture = TestBed.createComponent(RegenerateTokenDialog);
@@ -34,6 +39,15 @@ describe('RegenerateTokenDialog', () => {
   afterEach(() => {
     document.body.style.overflow = '';
     TestBed.resetTestingModule();
+  });
+
+  it.each(['RotateLink', 'DispatchInvitations', 'RequestInvitations'])('protects the delivered link on loss of %s', action => {
+    fixture.componentRef.setInput('invitationSent', true);
+    disabled.set([action]);
+    fixture.detectChanges();
+    expect(footerButtons()[1].disabled).toBe(true);
+    fixture.componentInstance['submit']();
+    expect(confirmed).not.toHaveBeenCalled();
   });
 
   function footerButtons(): HTMLButtonElement[] {

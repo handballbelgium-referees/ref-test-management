@@ -1,0 +1,7 @@
+mutation RescheduleExamSession($input: RescheduleExamSessionInput!) {
+  rescheduleExamSession(input: $input) {
+    scheduleChangePayload {
+      ...ScheduleChange
+    }
+  }
+}

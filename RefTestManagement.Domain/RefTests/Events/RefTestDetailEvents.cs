@@ -76,6 +76,15 @@ public sealed record RefTestNotificationSettingsUpdatedEvent(
     };
 }
 
+/// <summary>Only timing and delivery settings belong in the change payload. The audit stream records the actor.</summary>
+public sealed record RefTestScheduleChangedEvent(
+    RefTestSchedule Previous, RefTestSchedule Current, long Revision, bool IsOverride = false,
+    LegacySchedule? Legacy = null) : DomainEventBase
+{
+    public override string ActionName => "RefTestScheduleChanged";
+    public override object GetChanges() => new { old = (object?)Legacy ?? Previous, @new = Current, Revision, IsOverride };
+}
+
 public sealed record RefTestTimeExtendedEvent(
     int AdditionalMinutes,
     int OldMaxTimeInMinutes,
@@ -94,4 +103,10 @@ public sealed record RefTestSoftResetEvent(bool TokenRegenerated) : DomainEventB
 {
     public override string ActionName => "RefTestSoftReset";
     public override object? GetChanges() => new { tokenRegenerated = TokenRegenerated };
+}
+
+public sealed record ScoringPolicyAdoptedEvent(ScoringPolicy Policy) : DomainEventBase
+{
+    public override string ActionName => "ScoringPolicyAdopted";
+    public override object GetChanges() => Policy;
 }

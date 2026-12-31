@@ -1,3 +1,4 @@
+using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Services;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services.Reports;
@@ -11,29 +12,39 @@ public class RefTestReportService(
     IEmailService emailService,
     LanguageConfiguration languageConfiguration,
     ILogoService logoService,
-    ITranslationService translationService)
+    ITranslationService translationService,
+    ISettingsReader? settingsReader = null)
     : IRefTestReportService
 {
-    public async Task SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails,
-        CancellationToken cancellationToken = default)
+    public async Task<bool> SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails,
+        DateTime reportCreatedAtUtc, CancellationToken cancellationToken,
+        Func<CancellationToken, Task<bool>> finalDeliverabilityCheck, ReportFormats formats = ReportFormats.Both)
     {
+        if (formats is not (ReportFormats.Pdf or ReportFormats.Excel or ReportFormats.Both))
+            throw new ArgumentOutOfRangeException(nameof(formats));
+
         if (recipientEmails.Length == 0)
         {
             ServiceLoggerMessages.LogNoReportRecipients(logger);
-            return;
+            return false;
         }
 
-        // Download logo once for all PDFs
-        var logo = await logoService.GetLogoBytesAsync(cancellationToken);
-
-        var excelReport = RefTestReportExcelRenderer.Render(refTests, languageConfiguration.EnabledLanguages, translationService);
-        var pdfReport = RefTestReportPdfRenderer.Render(refTests, languageConfiguration.EnabledLanguages, logo, translationService);
-
-        var timestamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
+        var languages = await languageConfiguration.ForRenderingAsync(settingsReader, cancellationToken);
+        var reportDate = BrusselsTime.ToLocal(reportCreatedAtUtc);
+        var excelReport = formats.HasFlag(ReportFormats.Excel)
+            ? RefTestReportExcelRenderer.Render(refTests, [.. languages], translationService)
+            : null;
+        var pdfReport = formats.HasFlag(ReportFormats.Pdf)
+            ? RefTestReportPdfRenderer.Render(refTests, [.. languages],
+                await logoService.GetLogoBytesAsync(cancellationToken), translationService, reportDate)
+            : null;
 
         foreach (var recipientEmail in recipientEmails)
         {
-            await emailService.SendReportEmailAsync(recipientEmail, excelReport, pdfReport, timestamp, refTests.Count, cancellationToken);
+            if (!await emailService.SendReportEmailAsync(recipientEmail, excelReport, pdfReport, reportDate,
+                    refTests.Count, cancellationToken, finalDeliverabilityCheck))
+                return false;
         }
+        return true;
     }
 }

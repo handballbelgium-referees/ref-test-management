@@ -7,6 +7,12 @@ namespace Handball.Belgium.RefTestManagement.Application.Abstractions;
 /// </summary>
 public interface IRefTestSubscriptionService
 {
+    /// <summary>Invalidate a committed attempt schedule without broadcasting its details.</summary>
+    Task PublishRefTestRescheduledAsync(Guid refTestId, CancellationToken cancellationToken = default);
+
+    /// <summary>Invalidate committed session defaults even when there are no active attempts.</summary>
+    Task PublishExamSessionRescheduledAsync(Guid sessionId, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Publish an event when a RefTest time is extended
     /// </summary>

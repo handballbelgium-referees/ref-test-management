@@ -6,19 +6,19 @@ import {
   ErrorHandler,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
-import { onlyCompleteData } from 'apollo-angular';
 import { catchError, exhaustMap, map, of, startWith, Subject, tap } from 'rxjs';
 import {
-  GetScoreConfigurationGQL,
   RefTestStatus,
   SortEnumType,
 } from '../../../../graphql/generated';
 import { Permissions } from '../../auth/models/permissions';
 import { PermissionsService } from '../../auth/services/permissions';
+import { FeatureCapabilities } from '../../services/feature-capabilities';
 import { Banner } from '../../shared/components/banner/banner';
 import { PullToRefresh } from '../../shared/components/pull-to-refresh/pull-to-refresh';
 import { RefTestData } from '../services/ref-test-data';
@@ -48,7 +48,7 @@ import { RefTestOperationManager } from './services/ref-test-operation-manager';
 import { RefTestQueryBuilder } from './services/ref-test-query-builder';
 import { RefTestSelectionManager } from './services/ref-test-selection-manager';
 import { RefTestUIHelpers } from './services/ref-test-ui-helpers';
-import { IResetOptions, RefTestNode, SortField } from './services/types';
+import { IResetOptions, RefTestNode, PerformanceFilter, SortField } from './services/types';
 
 /**
  * Main component for listing and managing reference tests.
@@ -82,6 +82,8 @@ import { IResetOptions, RefTestNode, SortField } from './services/types';
   templateUrl: './list-ref-tests.html',
   host: {
     class: 'block',
+    '(window:focus)': 'dataService.refreshSchedules()',
+    '(window:online)': 'dataService.refreshSchedules()',
   },
 })
 export class ListRefTests {
@@ -90,7 +92,6 @@ export class ListRefTests {
   // ========================================================================
   private readonly _router = inject(Router);
   private readonly _route = inject(ActivatedRoute);
-  private readonly _scoreConfigGQL = inject(GetScoreConfigurationGQL);
   private readonly _destroyRef = inject(DestroyRef);
   private readonly _errorHandler = inject(ErrorHandler);
 
@@ -105,6 +106,12 @@ export class ListRefTests {
   protected readonly columnVisibility = inject(ColumnVisibilityManager);
   protected readonly uiHelpers = inject(RefTestUIHelpers);
   private readonly _permissions = inject(PermissionsService);
+  protected readonly features = inject(FeatureCapabilities);
+  protected readonly canCreate = computed(() => this._permissions.hasPermission(Permissions.RefTests.Create) &&
+    this.features.has('CreateStandalone') &&
+    (this._permissions.hasPermission(Permissions.RefTests.Approve) || this.features.has('SubmitForApproval')));
+  protected readonly canSuggestTitles = computed(() => this._permissions.hasPermission(Permissions.RefTests.ViewTitles) &&
+    !this.dataService.accessLost() && this.features.has('SuggestTitles'));
 
   // ========================================================================
   // CONSTANTS
@@ -122,7 +129,7 @@ export class ListRefTests {
       exhaustMap(() =>
         this.dataService.fetchMore().pipe(
           tap((result) => {
-            if (result.data?.refTests) {
+            if (result.data?.refTests && this._queryData() && !this.dataService.accessLost()) {
               const baseIds = new Set(
                 (this._queryData()?.edges ?? [])
                   .map((e) => e?.node?.id)
@@ -159,17 +166,7 @@ export class ListRefTests {
   );
   protected readonly loadMoreError = signal(false);
 
-  /** True when the user has at least one bulk-action permission, making row selection meaningful. */
-  protected readonly showCheckboxes = computed(
-    () =>
-      this._permissions.hasPermission(Permissions.RefTests.SendInvitations) ||
-      this._permissions.hasPermission(Permissions.RefTests.SendResults) ||
-      this._permissions.hasPermission(Permissions.RefTests.SendReport) ||
-      this._permissions.hasPermission(Permissions.RefTests.Delete) ||
-      this._permissions.hasPermission(Permissions.RefTests.Reset) ||
-      this._permissions.hasPermission(Permissions.RefTests.Revive) ||
-      this._permissions.hasPermission(Permissions.RefTests.Approve),
-  );
+  protected readonly showCheckboxes = this.operationManager.canSelect;
 
   protected readonly canNavigate = computed(() =>
     this._permissions.hasPermission(Permissions.RefTests.ViewDetail),
@@ -180,17 +177,11 @@ export class ListRefTests {
   // ========================================================================
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // ========================================================================
-  // COMPUTED VALUES - Configuration
-  // ========================================================================
-
-  protected readonly passingPercentage = toSignal(
-    this._scoreConfigGQL.watch().valueChanges.pipe(
-      onlyCompleteData(),
-      map((result) => result.data.scoreConfiguration.passingPercentage),
-    ),
-    { initialValue: 0 },
-  );
+  protected readonly canViewResults = this.dataService.canViewResults;
+  // Confirmation distinguishes a first send from a resend using the protected resultsSent field.
+  protected readonly canSendResults = computed(() => this.operationManager.allowed().results);
+  protected readonly missingResultAccess = computed(() => !this.canViewResults() &&
+    this._permissions.hasPermission(Permissions.RefTests.SendResults) && this.hasCompletedRefTestsSelected());
 
   // ========================================================================
   // COMPUTED VALUES - Data
@@ -274,8 +265,13 @@ export class ListRefTests {
     this.allLoadedRefTests(),
   );
 
-  protected readonly refTestsToApproveOrReject =
-    this.selectionManager.createRefTestsToPendingApprovalComputed(() => this.allLoadedRefTests());
+  protected readonly refTestsToApproveOrReject = computed(() => {
+    const selected = this.selectionManager.selectedIds();
+    return this.allLoadedRefTests()
+      .filter((test) => selected.has(test.id) &&
+        (test.status === 'PENDING_APPROVAL' || test.status === 'REJECTED'))
+      .map(({ id, name, email, scheduledAt, schedule }) => ({ id, name, email, scheduledAt, schedule }));
+  });
 
   // ========================================================================
   // COMPUTED VALUES - Selection State (delegated to selection manager)
@@ -330,7 +326,7 @@ export class ListRefTests {
   // COMPUTED VALUES - Apollo Query Results
   // ========================================================================
 
-  protected readonly allLoadedRefTests = this.localStateManager.createApplyLocalStateComputed(
+  private readonly _loadedRows = this.localStateManager.createApplyLocalStateComputed(
     () => {
       const queryData = this._queryData();
       if (!queryData) return [];
@@ -343,14 +339,52 @@ export class ListRefTests {
         .map((edge) => edge.node);
     },
   );
+  protected readonly allLoadedRefTests = computed(() => this._queryData() ? this._loadedRows() : []);
 
   // ========================================================================
   // LIFECYCLE
   // ========================================================================
 
   constructor() {
+    this.operationManager.bindRows(this.allLoadedRefTests);
     // Subscribe to real-time updates
     this.dataService.subscribeToRefTestUpdates(this._destroyRef);
+
+    // Paged rows live outside Apollo. Clear them when a new set of results replaces the current one.
+    effect(() => {
+      if (!this._queryData()) untracked(() => this.resetPagination());
+    });
+    effect(() => {
+      const allowed = this.canViewResults();
+      untracked(() => {
+        this.resetPagination();
+        if (!allowed) this.filterState.clearResultFilters();
+      });
+    });
+
+    effect(() => {
+      if (this.dataService.accessLost() || this.queryError() && !this._queryData()) {
+        this.selectionManager.clearSelection();
+        this.localStateManager.resetAllState();
+        this.operationManager.cancelDialogs();
+      } else if (!this.loading() && !this.queryError()) {
+        this.operationManager.reconcileSelection(this.allLoadedRefTests());
+      }
+    });
+
+    effect(() => {
+      if (this.selectedCount() && (!this.showCheckboxes() ||
+          (this.selectedCount() > 1 && !this.operationManager.canSelectMany()))) {
+        this.selectionManager.clearSelection();
+        this.operationManager.cancelDialogs();
+      }
+    });
+    this._destroyRef.onDestroy(() => {
+      if (this._searchDebounceTimer) clearTimeout(this._searchDebounceTimer);
+      this.filterActions.setOnFilterChangeCallback(() => {});
+      this.localStateManager.resetAllState();
+      this.selectionManager.clearSelection();
+    });
 
     // Set callback for filter changes to reset pagination
     this.filterActions.setOnFilterChangeCallback(() => this.handleFilterChange());
@@ -467,6 +501,7 @@ export class ListRefTests {
   }
 
   protected setTitleFilter(titleId?: string): void {
+    if (titleId && !this.canSuggestTitles()) return;
     this.filterActions.setTitleFilter(titleId);
   }
 
@@ -490,17 +525,7 @@ export class ListRefTests {
     this.filterActions.setSorting(sortField, sortDirection);
   }
 
-  protected setPerformanceFilters(performance: {
-    minQuestionScore?: number;
-    maxQuestionScore?: number;
-    minAnswerScore?: number;
-    maxAnswerScore?: number;
-    percentageRange?: 'low' | 'medium' | 'high';
-    minQuestions?: number;
-    maxQuestions?: number;
-    minMaxTimeInMinutes?: number;
-    maxMaxTimeInMinutes?: number;
-  }): void {
+  protected setPerformanceFilters(performance: PerformanceFilter): void {
     this.filterActions.setPerformanceFilters(performance);
   }
 
@@ -526,6 +551,7 @@ export class ListRefTests {
   // ========================================================================
 
   protected navigateToCreate(): void {
+    if (!this.canCreate()) return;
     void this._router.navigate(['/ref-tests/create']);
   }
 
@@ -542,10 +568,15 @@ export class ListRefTests {
   // ========================================================================
 
   protected toggleSelectAll(): void {
+    if (!this.showCheckboxes() || (!this.operationManager.canSelectMany() && this.refTests().length > 1)) return;
     this.selectionManager.toggleSelectAll(this.refTests());
   }
 
   protected toggleRefTestSelection(refTestId: string): void {
+    if (!this.showCheckboxes() || !this.refTests().some(test => test.id === refTestId)) return;
+    if (!this.operationManager.canSelectMany() && !this.selectionManager.isSelected(refTestId)) {
+      this.selectionManager.clearSelection();
+    }
     this.selectionManager.toggleSelection(refTestId);
   }
 
@@ -590,6 +621,7 @@ export class ListRefTests {
   // ========================================================================
 
   protected confirmSendResults(): void {
+    if (!this.canSendResults()) return;
     this.operationManager.sendResultsDialog.confirm(this.allLoadedRefTests());
   }
 
@@ -598,6 +630,7 @@ export class ListRefTests {
   // ========================================================================
 
   protected confirmGenerateReport(): void {
+    if (!this._permissions.hasPermission(Permissions.RefTests.SendReport)) return;
     this.operationManager.generateReportDialog.confirm();
   }
 
@@ -606,7 +639,8 @@ export class ListRefTests {
   // ========================================================================
 
   protected confirmReset(options: IResetOptions): void {
-    this.operationManager.resetDialog.confirm(options);
+    if (!this._permissions.hasPermission(Permissions.RefTests.Reset)) return;
+    this.operationManager.resetDialog.confirm({ ...options, ids: this.refTestsToReset().map(row => row.id) });
   }
 
   // ========================================================================
@@ -614,7 +648,8 @@ export class ListRefTests {
   // ========================================================================
 
   protected confirmRevive(): void {
-    this.operationManager.reviveDialog.confirm();
+    if (!this._permissions.hasPermission(Permissions.RefTests.Revive)) return;
+    this.operationManager.reviveDialog.confirm(this.refTestsToRevive().map(row => row.id));
   }
 
   // ========================================================================

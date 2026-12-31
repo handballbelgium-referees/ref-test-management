@@ -1,4 +1,4 @@
-query GetRefTestByToken($token: String!) {
+query GetRefTestByToken($token: String!, $includePublication: Boolean! = true) {
   refTestByToken(token: $token) {
     __typename
     ... on ParticipantRefTest {
@@ -9,6 +9,14 @@ query GetRefTestByToken($token: String!) {
       maxTimeInMinutes
       resultsSent
       status
+      availability
+      scoreAvailability @include(if: $includePublication)
+      reviewAvailability @include(if: $includePublication)
+      serverTimeUtc
+      opensAtUtc
+      startBeforeUtc
+      timeZoneId
+      startedAt
       currentQuestionIndex
       selectedAnswerIds
       questionScore
@@ -16,6 +24,8 @@ query GetRefTestByToken($token: String!) {
       answerScore
       answerTotal
       percentage
+      scoringOutcome
+      passingPercentage
       sendResultsAutomatically
       questions {
         id

@@ -30,6 +30,7 @@
     <h3 class="mt-4 text-lg font-medium text-neutral-900">
       {{ 'ref_tests.list.empty.title' | translate }}
     </h3>
+    @if (canCreate()) {
     <p class="mt-2 text-sm text-neutral-600">
       {{ 'ref_tests.list.empty.subtitle' | translate }}
     </p>
@@ -40,5 +41,6 @@
     >
       {{ 'ref_tests.list.empty.action' | translate }}
     </button>
+    }
   }
 </div>

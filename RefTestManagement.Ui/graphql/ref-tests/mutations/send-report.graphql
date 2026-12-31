@@ -3,6 +3,7 @@ mutation sendReport($input: SendReportInput!) {
     sendReportResult {
       success
       message
+      errorCode
       refTestCount
     }
   }

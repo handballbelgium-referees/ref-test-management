@@ -10,13 +10,27 @@
 
   <!-- Time part — only shown once a date is selected -->
   @if (dateValue()) {
-    <div class="shrink-0 w-24">
-      <app-time-picker
-        [value]="timeValue()"
-        [label]="timeLabel()"
-        (valueChange)="onTimeChange($event)"
-        (clear)="onTimeClear()"
-      />
+    <div class="flex flex-wrap items-center gap-2">
+      <div class="w-28">
+        <app-time-picker
+          [value]="timeValue()"
+          [label]="timeLabel()"
+          (valueChange)="onTimeChange($event)"
+          (clear)="onTimeClear()"
+        />
+      </div>
+      @if (secondsLabel()) {
+        <select
+          #second
+          [attr.aria-label]="secondsLabel()"
+          (change)="onSecondChange(second.value)"
+          class="rounded-lg border border-neutral-200 bg-white px-2 py-2 text-sm text-neutral-900 focus:outline-2 focus:outline-offset-2 focus:outline-primary-600"
+        >
+          @for (value of seconds; track value) {
+            <option [value]="value" [selected]="value === secondValue()">{{ value }} s</option>
+          }
+        </select>
+      }
     </div>
   }
 </div>

@@ -22,6 +22,109 @@ public class JobClaimTests
     private static EfJobQueueStore Store(RefTestManagementContext context) =>
         new(context, NullLogger<EfJobQueueStore>.Instance);
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PauseBeforeOrAfterReclaimPreservesDueDateAndRetryBudget(bool pausedAtPoll)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var db = database.CreateContext();
+        var now = DateTime.UtcNow;
+        var job = Job.Create(JobType.InvitationEmail, "{}", now: now.AddHours(-2));
+        job.MarkAsProcessing(LockDuration, now.AddHours(-2));
+        job.MarkAsFailed("retry", MaxAttempts);
+        job.MarkAsProcessing(LockDuration, now.AddHours(-1));
+        db.Jobs.Add(job);
+        await db.SaveChangesAsync(ct);
+
+        var queue = Store(db);
+        var max = pausedAtPoll ? 2 : 3;
+        JobType[] paused = pausedAtPoll ? [job.JobType] : [];
+        Assert.Empty(await queue.FailExpiredFinalAttemptJobsAsync(now, max, 1, ct, paused));
+        var candidates = await queue.GetReadyJobIdsAsync(now, max, 1, ct, paused, maintenance: pausedAtPoll);
+        Assert.Equal(job.Id, Assert.Single(candidates));
+        var current = await queue.ClaimJobAsync(job.Id, max, LockDuration, ct, maintenance: pausedAtPoll);
+        Assert.NotNull(current);
+        Assert.True(current.Reclaimed);
+        Assert.Equal(pausedAtPoll ? 1 : 2, current.Attempts);
+        // Even a mid-poll resume cannot authorize handoff during the maintenance pass.
+        Assert.False(await FeatureDispatchPolicy.AllowAsync(current,
+            pausedAtPoll ? FeatureCreationTests.Access() : null, now, ct));
+        await queue.SaveChangesAsync(ct);
+        Assert.Equal(1, current.Attempts);
+        Assert.Equal(now.AddHours(-2), current.ExecuteAfter);
+        Assert.Equal(JobDisposition.Held, current.Disposition);
+        Assert.Empty(await queue.GetReadyJobIdsAsync(now, max, 1, ct, [job.JobType], maintenance: true));
+        Assert.Null(await queue.ClaimJobAsync(job.Id, max, LockDuration, ct, maintenance: true));
+
+        var resumed = await queue.ClaimJobAsync(job.Id, max, LockDuration, ct);
+        Assert.NotNull(resumed);
+        Assert.False(resumed.Reclaimed);
+        Assert.Equal(1, resumed.Attempts);
+        Assert.Null(resumed.HeldUntil);
+        Assert.True(await FeatureDispatchPolicy.AllowAsync(resumed, FeatureCreationTests.Access(), now, ct));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LegacyUnprovenAttemptRequiresReconciliationEvenWhenPaused(bool paused)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        var id = await SeedPendingJobAsync(database);
+        await using var db = database.CreateContext();
+        await db.Jobs.Where(j => j.Id == id).ExecuteUpdateAsync(s => s.SetProperty(j => j.Attempts, 1), ct);
+        Assert.Null(await Store(db).ClaimJobAsync(id, MaxAttempts, LockDuration, ct, maintenance: paused));
+        var stored = await db.Jobs.AsNoTracking().SingleAsync(ct);
+        Assert.Equal(JobStatus.Failed, stored.Status);
+        Assert.Equal(JobDisposition.ReconciliationRequired, stored.Disposition);
+        Assert.Equal("DISPATCH_UNCERTAIN", stored.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData(DispatchState.Reserved)]
+    [InlineData(DispatchState.Uncertain)]
+    public async Task InterruptedHandoffIsNeverClaimedForAnotherDelivery(DispatchState state)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var db = database.CreateContext();
+        var now = DateTime.UtcNow.AddHours(-1);
+        var job = Job.Create(JobType.ApprovalNotificationEmail, "{}", now: now);
+        job.MarkAsProcessing(LockDuration, now);
+        job.ProtectRecipientKey("opaque-binding");
+        var receipt = MailDispatchReceipt.Create(job.Id, new string('A', 64), now);
+        receipt.Transition(DispatchState.Reserved, now);
+        if (state == DispatchState.Uncertain)
+            receipt.Transition(state, now);
+        db.AddRange(job, receipt);
+        await db.SaveChangesAsync(ct);
+        Assert.Null(await Store(db).ClaimJobAsync(job.Id, 1, LockDuration, ct, maintenance: true));
+        Assert.Equal(JobDisposition.ReconciliationRequired, job.Disposition);
+        Assert.Equal(state, (await db.MailDispatchReceipts.AsNoTracking().SingleAsync(ct)).State);
+        Assert.Equal(0, job.Attempts);
+    }
+
+    [Fact]
+    public async Task CancellationClearsARecipientBindingFrozenOutsideTheTrackedClaim()
+    {
+        using var database = SqliteTestDatabase.Create();
+        var ct = TestContext.Current.CancellationToken;
+        var id = await SeedPendingJobAsync(database);
+        await using var db = database.CreateContext();
+        var queue = Store(db);
+        var job = await queue.ClaimJobAsync(id, MaxAttempts, LockDuration, ct);
+        Assert.NotNull(job);
+        await db.Jobs.Where(j => j.Id == id)
+            .ExecuteUpdateAsync(s => s.SetProperty(j => j.ProtectedRecipientKey, "opaque-binding"), ct);
+        Assert.Null(job.ProtectedRecipientKey);
+        job.RetireDelivery(JobDisposition.Obsolete, DateTime.UtcNow);
+        await queue.SaveChangesAsync(ct);
+        Assert.Null((await db.Jobs.AsNoTracking().SingleAsync(ct)).ProtectedRecipientKey);
+    }
+
     private static async Task<Guid> SeedPendingJobAsync(SqliteTestDatabase database)
     {
         await using var context = database.CreateContext();

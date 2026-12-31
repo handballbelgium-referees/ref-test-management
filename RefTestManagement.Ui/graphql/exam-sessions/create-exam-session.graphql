@@ -1,0 +1,20 @@
+fragment SubmissionReceipt on ExamSessionReceipt {
+  sessionId
+  version
+  accepted
+  failed
+  replayed
+  rows {
+    rowKey
+    entryId
+    failure
+  }
+}
+
+mutation CreateExamSession($input: CreateExamSessionInput!) {
+  createExamSession(input: $input) {
+    examSessionReceipt {
+      ...SubmissionReceipt
+    }
+  }
+}

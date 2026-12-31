@@ -2,6 +2,19 @@ using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 
+/// <summary>Availability at the server's observation time, independent of any saved answers.</summary>
+public enum ParticipantAvailability
+{
+    Closed,
+    Waiting,
+    Ready,
+    Running,
+    Completed
+}
+
+/// <summary>Publication of one part of a completed result, independent of email delivery.</summary>
+public enum ParticipantResultAvailability { Unavailable, Pending, Released }
+
 public sealed class ParticipantRefTestDto
 {
     public Guid Id { get; init; }
@@ -13,6 +26,14 @@ public sealed class ParticipantRefTestDto
     public int MaxTimeInMinutes { get; init; }
     public IReadOnlyList<string> QuestionIds { get; init; } = [];
 
+    public required DateTime ServerTimeUtc { get; init; }
+    public required DateTime OpensAtUtc { get; init; }
+    public required DateTime StartBeforeUtc { get; init; }
+    public required string TimeZoneId { get; init; }
+    public required ParticipantAvailability Availability { get; init; }
+    public ParticipantResultAvailability ScoreAvailability { get; init; }
+    public ParticipantResultAvailability ReviewAvailability { get; init; }
+
     public DateTime? StartedAt { get; init; }
     public RefTestStatus Status { get; init; }
     public int? CurrentQuestionIndex { get; init; }
@@ -23,6 +44,8 @@ public sealed class ParticipantRefTestDto
     public int? AnswerScore { get; init; }
     public int? AnswerTotal { get; init; }
     public double? Percentage { get; init; }
+    public int? PassingPercentage { get; init; }
+    public ScoringOutcome? ScoringOutcome { get; init; }
 
     public bool SendResultsAutomatically { get; init; }
     public bool ResultsSent { get; init; }

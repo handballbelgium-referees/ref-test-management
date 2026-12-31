@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Application.Abstractions;
 
@@ -16,5 +17,7 @@ public interface IRefTestResultsPdfService
         List<string> wrongQuestionIds,
         List<string> wrongAnswerIds,
         List<Question> questionsWithCorrectAnswers,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        ScoringOutcome outcome,
+        ScoringPolicy? policy);
 }

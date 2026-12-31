@@ -15,6 +15,11 @@ A web application for creating, distributing, and taking IHF (International Hand
 ## Table of Contents
 
 - [Features](#features)
+- [Running an exam session](#running-an-exam-session)
+- [Scheduling an exam](#scheduling-an-exam)
+- [Scoring and results](#scoring-and-results)
+- [Publishing results](#publishing-results)
+- [Application settings](#application-settings)
 - [Tech Stack](#tech-stack)
 - [Architecture](#architecture)
 - [Getting Started](#getting-started)
@@ -30,9 +35,11 @@ A web application for creating, distributing, and taking IHF (International Hand
 ### RefTest Lifecycle & Creation
 
 - Create multiple RefTests at once, pulling questions from an external IHF question bank
+- Group individual RefTests into an [exam session](#running-an-exam-session) with a reviewed roster and consolidated results
 - Optional randomized answer order per test, configurable time limits with auto-submit
-- Instant scoring with a configurable pass threshold and negative-marking strategy
-- PDF result reports (QuestPDF) and Excel/PDF system reports (ClosedXML)
+- Scoring rules fixed at creation, with a recorded pass mark and verdict for each graded exam
+- Separate release settings for scores and correct answers
+- PDF result reports (QuestPDF) and staff reports with PDF, Excel (ClosedXML) or both
 
 ### Approval Workflow
 
@@ -43,14 +50,14 @@ A web application for creating, distributing, and taking IHF (International Hand
 ### Update, Reset & Revive
 
 - Status-aware update rules — Pending/InProgress/Completed/Expired each allow different edits
-- Soft reset (keeps the audit trail) or hard reset (fresh timer) for retakes
+- Soft or hard reset for eligible unpublished attempts. Create a fresh RefTest after publication.
 - Revive expired tests with automatic token regeneration and invitation resend
 
 ### Email Automation
 
-- All email/PDF work runs through an async background job queue — instant API responses, automatic retry (3 attempts)
+- Background jobs prepare email and attachments. Uncertain result deliveries require reconciliation before a retry.
 - Multilingual templates (English, Dutch, French, German) for invitations, results, reports, and approval notifications
-- Delivery is tracked precisely — `InvitationSentAt`/`ResultsSentAt` are only set once the email is actually sent
+- `ResultsSentAt` tracks provider acceptance. Participants can see published results even when email is off.
 
 ### Real-Time Updates
 
@@ -60,7 +67,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 
 ### Authentication & Permissions
 
-- Auth0 or Keycloak OIDC (browser) + JWT Bearer (API), with a task-based permission model — one named permission per GraphQL operation
+- Auth0 or Keycloak OIDC (browser) + JWT Bearer (API), with task-based permissions on operations and protected fields
 - `superadmin` bypass and `namespace:*` wildcards; OR-semantics via a dynamic `anyof:` policy provider
 - Permissions are auto-synced on startup, so nothing needs manual registration: to the Auth0 API resource (Auth0) or as client roles on the API client (Keycloak)
 - Full reference: [docs/SECURITY.md](docs/SECURITY.md)
@@ -87,12 +94,249 @@ A web application for creating, distributing, and taking IHF (International Hand
 ### Internationalization
 
 - Full UI, email, and PDF translations in English, Dutch, French, and German
-- Enabled languages are configurable per deployment; language preference is stored in browser `localStorage`, not on the user's account
+- [Enabled languages](#application-settings) apply on the next app load. Language preference stays in browser `localStorage`.
 
 ### User Experience
 
 - Signal-based state management, standalone components, and multilingual participant/staff UX
 - Responsive card/table layouts, non-intrusive banner notifications, installable PWA
+
+## Running an exam session
+
+Use **Create session** for a sitting with a shared roster. **Create RefTests** still creates
+standalone attempts. A title can be reused across sittings. Existing tests and reports keep
+their original meaning, and a shared title never adds an older attempt to a session.
+
+1. On the home page, select **Create session**. Enter a recognizable
+   name without personal details, choose a title and set up to 200 questions, a time limit and
+   notifications. A fixed or shared random selection also applies to later additions and
+   retries. Random selection per participant draws independently.
+2. Enter up to 200 rows per submission and select **Review session**. Check the original
+   order, shared email warnings, [exam schedule](#scheduling-an-exam) and approval requirement. People can
+   share a mailbox. Use **Back to editing** to correct mistakes or cancel without saving.
+   **Confirm and create** saves the sitting. A linked participant's identity is then fixed.
+3. Check accepted and failed counts. An accepted row has its own RefTest and may still need
+   approval. Approvers use the existing RefTest list to approve or reject attempts. Each participant
+   uses an individual invitation link, accepts the privacy notice and starts a separate
+   timer without signing in.
+4. To find a sitting again, select **Browse sessions** and check the date and short ID. Bookmark
+   the staff detail page if needed. **Add participants** is available until the first
+   participant successfully starts. That permanently locks additions. Approval, opening
+   a link and consent alone leave the roster open. Reset, revival, withdrawal and deletion
+   cannot reopen it.
+5. Use **Load more sessions** or **Load more participants** to see additional rows. Pull
+   down to refresh the directory. On the session page, use **Refresh** and the last update
+   time to check progress. The summary covers the whole roster, including rows you have
+   yet to load. The roster uses the same table and mobile cards as the RefTest list.
+   Entries stay in submission order, with the batch time and row number available for
+   retries. Open an individual attempt for details when permitted. A roster lock
+   neither ends other timers nor publishes results.
+
+### Recovering a submission
+
+| What happened | What to do |
+|---|---|
+| Confirmation was interrupted | Use **Retry** on the same review to check the original request. If the browser was closed, check the directory and roster before submitting anything again. |
+| The receipt reports failed rows | Find the batch time and row number in the roster. Select **Retry entry**, re-enter the original details from your source list, review and confirm. This also works after reopening the browser and after lock. Successful attempts stay unchanged. |
+| A retry is temporarily unavailable | Refresh the roster and check the cooldown and deadline. The seven days run from the original submission. Once expired, a new reviewed row is possible only while additions remain open. |
+| A RefTest exists but an email did not arrive | Check approval and delivery in the existing RefTest workflow. Retrying a failed roster entry cannot resend an invitation for an existing test. |
+
+### Reading the totals
+
+The six attempt counts are pending approval, rejected, pending, in progress, completed
+and expired. Add **Not created** and **Excluded** to their sum to get the current roster
+size. Add removed entries to recover the historical confirmed count. A failed row stays
+uncreated after its retry deadline passes. A successful retry moves that row into an
+attempt status without increasing the roster size.
+
+Staff with result access see the mean of recorded percentages for eligible completed
+attempts. The graded count is the denominator. A recorded zero counts. Missing scores
+are omitted. **No graded results** appears when no eligible attempt has a recorded
+percentage. Withdrawn and otherwise anonymized entries are excluded from all six
+statuses and grading.
+
+See [staff permissions](docs/SECURITY.md#route-guards),
+[failed-entry privacy](docs/PRIVACY.md#exam-sessions-and-failed-roster-entries) and
+[upgrade and rollback](docs/CONFIGURATION.md#exam-sessions-migration).
+
+## Scheduling an exam
+
+The app, emails, PDF exports and Excel reports show dates and times in Brussels time
+(`Europe/Brussels`). Report emails, filenames and PDF headers use the time the report
+was queued, even on a retry. The **Started**, **Completed** and **Scheduled** filters
+include both selected days in full, even on days when the clocks change.
+
+Use **Exam schedule** in **Create session** or **Create RefTests**. Each sitting has its
+own schedule, even when two sittings use the same title.
+
+1. Enter dates and times in Brussels time. Both organizers and
+   participants see the Brussels offset for each date, regardless of their device settings.
+   If a clock change skips the time, choose another time. If the hour occurs twice, select
+   the intended UTC offset.
+2. Set **Exam opens**. **Open immediately** uses server time when you confirm. Until then,
+   the review shows an estimate. Alternatively, choose a date and time.
+3. Set **Start before** to a fixed deadline or choose **Time from opening**. The editor
+   starts with the current [application default](#application-settings), initially seven days.
+   Each day is 24 elapsed hours, even across a clock change.
+   The exam duration controls how long each participant can work once started.
+4. Choose when to invite. **As soon as eligible** can send before opening. **At opening**
+   waits until the exam opens. **At a scheduled time** accepts a time up to and including
+   opening. Turn off **Automatic invitations** to handle delivery manually. All four
+   options enforce the same start window.
+5. Review the dates, offsets and duration before confirming. If approval is required,
+   no invitation goes out before approval. A missed send time becomes due on approval
+   while the window is still valid. Approval does not give a new window.
+
+**Example** · In Europe/Brussels, invite on 1 February 2027 at 09:00, open on 11 February
+at 09:00 and allow seven days to start. Participants can start from 11 February at 09:00
+up to, but excluding, 18 February at 09:00. All three times are UTC+01:00. A 30-minute
+exam started at 08:59 on the 18th runs until 09:29, or 09:39 with an approved ten-minute
+extension. A second sitting can open on 12 February at 09:00 and close for starts on
+19 February at 09:00 without changing the first.
+
+An early visitor sees the times without questions or a running timer. They can use
+**Check again** or reopen their original invitation. At opening, they review the privacy
+notice, give consent and start without an account. Refreshing a running exam resumes the
+same timer, including when no answers have been saved.
+
+### Changing dates and recovering missed starts
+
+- Before anyone starts, use **Reschedule session** on the session detail page. This
+  updates the defaults and all eligible attempts across the roster. After the first start,
+  open an individual unstarted RefTest to change its dates. The defaults and other attempts
+  stay fixed. For a standalone RefTest, always use the individual action.
+- Select **Review changes**. Compare the current and proposed schedule and check the affected,
+  excluded and already delivered counts. If the data changed, refresh and review again.
+  **Notify everyone already invited** after saving. Their links still work and display the
+  revised times. The application sends no replacement message for a date change.
+- At the start deadline, new starts, approvals and invitations stop immediately. Set a
+  future deadline for an eligible attempt, then repeat any outstanding approval. A record
+  already marked expired needs **Revive**. A closed window requires a replacement on the
+  individual reset or revival, with the appropriate permissions.
+- Additions and recovered rows inherit the session's current dates. A closed window blocks
+  both without spending a retry. If nobody has started, reschedule the session and retry
+  within seven days of the original submission. Once locked, a session whose window has
+  closed cannot recover an entry that has no RefTest to reschedule.
+
+See [staff permissions](docs/SECURITY.md#suggested-roles),
+[deadlines and legacy settings](docs/CONFIGURATION.md#reftestexpirationconfiguration)
+and the [release checklist](docs/DEPLOYMENT.md#exam-scheduling-rollout).
+
+## Scoring and results
+
+Review the pass mark and marking rules before confirming a batch or exam session.
+Creators can use the [current scoring defaults](docs/CONFIGURATION.md#scoreconfiguration).
+Staff with [scoring permission](docs/SECURITY.md#assigning-scoring-permissions) can
+change the pass mark, wrong and missed answer penalties, negative marking and the
+penalty for selecting every answer. A correct selection always earns one point.
+
+Confirmation fixes the rules for the exam, including later roster additions and
+failed-entry retries. A change to the defaults affects fresh drafts. If the
+defaults changed during review, check and confirm the revised rules. If a response
+was lost, replay the identical session request with its original request ID. For a
+standalone batch, check the RefTest list before creating more tests.
+
+A score of 3 out of 4 passes at 70% or 75% and fails at 80%. The verdict uses the
+exact points before rounding. Tables and mobile cards show the score and totals together.
+The saved result determines the percentage color. Historical scores with unknown rules use a neutral color.
+On a RefTest's detail page, use the information button next to Test Scores to see
+the saved pass mark and rules. A historical score with unknown rules keeps its value and has no
+verdict. An ungraded attempt has no score. Publishing uses the saved outcome without regrading.
+
+## Publishing results
+
+In **Create RefTests** or **Create session**, check when the score and correct answers
+will be available. The **bold** choices are the built-in defaults. An em dash marks a combination
+the server rejects. Standalone tests finish independently even when they share questions.
+
+| Scope and score timing | Answers on completion | Answers by staff | Answers at session close |
+| --- | --- | --- | --- |
+| Standalone, on completion | Both together | **Score first, staff release answers later** | — |
+| Standalone, manual | — | Score first or both together | — |
+| Standalone, at close | — | — | — |
+| Session, on completion | — | Staff release answers after close | **Score first, answers at close** |
+| Session, manual | — | Score first or both together after close | Answers once both score and close are recorded |
+| Session, at close | — | Score at close, staff release answers later | Both at close |
+
+Confirmation fixes both choices through approval, additions and retries. Only
+[authorized creators](docs/SECURITY.md#assigning-publication-permissions) can override
+defaults. If defaults change during review, check and confirm the revised choices.
+A manual score can be released before a sitting closes. New session reviews always
+wait for closure. A manual step stays manual.
+
+### When a session closes
+
+The worker checks the latest of the session's default start deadline and all active
+individual deadlines, including overrides. It waits until that instant and until
+every running attempt finishes. No-shows do not keep a sitting open indefinitely.
+**Earliest possible close** is an estimate. Use the recorded close to verify release.
+
+For example, the default deadline is 14:00 Brussels time. A participant with a 14:15
+deadline starts at 14:12 and gets 30 minutes plus a 10-minute extension. If everyone
+else has finished, the sitting can close after a submission at 14:46. If the timer
+runs out at 14:52, the server waits through the 60-second submission grace and
+must finish grading before closing. A failed completion keeps the review pending.
+
+### Releasing a manual result
+
+1. Open **Result publication** on the standalone RefTest or the session detail page.
+   For a grouped attempt, use its session. Preview the score, answers or both.
+2. Check all pages, including blocked, excluded and previously published counts and
+   expected emails. With manual scores and automatic answers at close, publishing a
+   score after close also reveals the answers. Review this warning before proceeding.
+3. Choose **Confirm publication**. This permanently releases the eligible attempts
+   across all pages. Later completions need a new preview. If the preview expires or
+   changes, refresh and review again. If the response is lost, retry the same request.
+
+An eligible reschedule, revival or reset can reopen a closed sitting. Check the new
+deadline and whether anyone has already seen the key, then acknowledge the warning.
+Handle flagged bulk entries individually. Previously published results stay available
+while access remains valid. Outstanding reviews wait for the next close. The roster
+lock stays in force. Both reset types are blocked once a score is published. Create
+a new RefTest to preserve that attempt.
+
+### Returning as a participant
+
+After **Test completed**, check the score and answer review separately. A pending
+score carries no verdict. Use **Refresh results** to check again or reopen your
+original valid invitation and choose **Open results**, even after the start deadline.
+No sign-in is needed. If the browser session expires, use the invitation again. If
+the link has been replaced, contact the organizer. Refreshing never restarts the exam.
+
+With automatic email enabled, a released score can arrive first without attachments.
+A later review includes the correct answers in localized PDFs. If both become
+available before dispatch, one message covers both. Staff can
+[email published material](docs/CONFIGURATION.md#result-publication) separately.
+An email failure leaves the online result available.
+
+For existing installations, follow the [scoring cutover](docs/DEPLOYMENT.md#scoring-cutover)
+and [publication cutover](docs/DEPLOYMENT.md#result-publication-cutover) before reopening exams.
+
+## Application settings
+
+Open **Application settings** from the home page to search the catalog, compare saved
+and inherited values and check worker status. A viewer needs `settings:view`. Editors
+also need `settings:edit`. Choose **Review changes** and **Apply changes** to save
+several settings together. Use **Restore inherited value** to follow deployment
+configuration again.
+
+New exams use the current start window, scoring and publication defaults. Confirmed
+exams keep their policies. Language menus update on the next app load. Automatic
+result delays apply when planning new deliveries. Changes to polling and batch
+size need a Worker or combined host restart.
+
+Open **Feature toggles** on the same page to review 45 installation-wide controls.
+Existing features start enabled. Before confirming a change, check which other
+actions depend on it and how queued work will be handled. For example, staff can
+stop new exam creation while leaving issued exams, approvals and release available.
+Email requests and provider delivery have separate controls. Review the
+[mail safeguards](docs/FEATURE-TOGGLES.md#before-pausing-email) before pausing a category.
+
+On a clean installation, Azure environment settings and other deployment defaults
+remain in effect until an editor saves an override. An operator can enforce an
+inherited value with an explicit lock. Credentials such as the Brevo API key stay
+under deployment control. See the [settings guide](docs/APPLICATION-SETTINGS.md)
+for the complete matrix, access requirements and recovery steps.
 
 ## Tech Stack
 
@@ -103,7 +347,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 | Technology | Version | Purpose |
 | --- | --- | --- |
 | **.NET** | 11.0 | Runtime and framework for the Web API |
-| **Hot Chocolate** | 16.8.2 | GraphQL server with authorization, data loaders, and filtering |
+| **Hot Chocolate** | 16.8.3 | GraphQL server with authorization, data loaders, and filtering |
 | **Entity Framework Core** | 11.0.1 | ORM for data access and migrations |
 | **ClosedXML** | 0.105.1 | Excel report generation |
 | **QuestPDF** | 2026.9.2 | PDF report generation |
@@ -332,15 +576,18 @@ cd RefTestManagement.Ui && npm test             # frontend
 
 ## Background Services
 
-Five hosted services run in the API process in `All` mode, or in the separate Worker process in
+Job processing runs in the API process in `All` mode, or in the separate Worker process in
 split mode. The SQL job queue remains durable in either topology; split mode additionally requires
 shared Redis for subscriptions, participant session locks, and privacy challenge rate limits.
 
 | Service                    | Runs          | Purpose                                                                  |
 | -------------------------- | ------------- | ------------------------------------------------------------------------ |
-| `BackgroundJobService`     | poll every 5s | Processes the async job queue: invitation/result/report/approval emails  |
+| `SettingsObservationService` | startup and every 30s | Reports settings coverage from every API, Worker and combined host |
+| `BackgroundJobService`     | every 5s by default | Processes queued invitation, result, report and approval mail |
 | `RefTestExpirationService` | every 5 min   | Auto-expires pending tests, auto-completes overdue in-progress tests     |
+| `SessionPublicationService` | every 15s | Checks due sittings, records closure and publishes eligible results |
 | `PrivacyRetentionService`  | daily         | Anonymizes completed/expired RefTests past the retention period          |
+| `PrivacyWithdrawalCleanupService` | every 15 min by default | Reconciles withdrawals and clears expired verification and roster retry data |
 | `AuditLogCleanupService`   | every 24h     | Redacts personal data from audit events past the retention period        |
 | `PermissionSyncService`    | after startup | Syncs all permissions to the configured identity provider: Auth0 API resource or Keycloak API-client roles (additive, non-blocking) |
 
@@ -380,6 +627,8 @@ support development and do not provision cloud resources. See
 | [docs/KEYCLOAK.md](docs/KEYCLOAK.md)                                           | Keycloak identity provider setup and configuration         |
 | [docs/PRIVACY.md](docs/PRIVACY.md)                                             | GDPR data flows, retention, erasure, data-subject requests |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md)                                 | Full `appsettings.json` reference                          |
+| [docs/APPLICATION-SETTINGS.md](docs/APPLICATION-SETTINGS.md)                   | Editable defaults, deployment locks and worker activation |
+| [docs/FEATURE-TOGGLES.md](docs/FEATURE-TOGGLES.md)                             | Controls, protected workflows and mail recovery           |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)                                       | App Service and local deployment procedures               |
 | [docs/PROJECT-STRUCTURE.md](docs/PROJECT-STRUCTURE.md)                         | Annotated directory tree                                   |
 | [docs/ARCHITECTURE-DIAGRAM.md](docs/ARCHITECTURE-DIAGRAM.md)                   | Background job-queue flow in detail                        |

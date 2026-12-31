@@ -160,9 +160,9 @@
     <!-- Copyright Section -->
     <div class="bg-neutral-800 text-neutral-300">
       <div class="max-w-7xl mx-auto px-4 py-3">
-        <!-- Mobile: two fixed lines (copyright + version, credits + links). Desktop: one line. -->
-        <p class="text-[10px] sm:text-xs text-center text-balance leading-relaxed">
-          <span class="block sm:inline whitespace-nowrap max-[359px]:whitespace-normal">
+        <!-- Keep the two groups together when space permits. Longer translations can wrap. -->
+        <p class="flex flex-wrap items-center justify-center gap-x-2 text-[10px] sm:text-xs text-center leading-relaxed">
+          <span>
             <span class="text-neutral-300">{{
               'footer.copyright' | translate: { year: currentYear() }
             }}</span>
@@ -175,21 +175,23 @@
               >v{{ version }}</span
             >
           </span>
-          <span aria-hidden="true" class="hidden sm:inline text-neutral-600 mx-1.5">•</span>
-          <span class="block sm:inline whitespace-nowrap max-[359px]:whitespace-normal">
+          <span aria-hidden="true" class="hidden lg:inline text-neutral-600">•</span>
+          <span class="flex flex-wrap items-center justify-center gap-x-2">
             <span class="text-neutral-400 sm:text-xs">{{ 'footer.creator' | translate }}</span>
-            <span aria-hidden="true" class="text-neutral-600 mx-1 sm:mx-1.5">•</span>
-            <a
-              href="/privacy"
-              class="inline-block py-4 -my-4 sm:py-0 sm:my-0 text-neutral-300 hover:text-white underline underline-offset-2"
-              >{{ 'footer.privacy' | translate }}</a
-            >
-            <span aria-hidden="true" class="text-neutral-600 mx-1 sm:mx-1.5">•</span>
-            <a
-              href="/cookies"
-              class="inline-block py-4 -my-4 sm:py-0 sm:my-0 text-neutral-300 hover:text-white underline underline-offset-2"
-              >{{ 'footer.cookies' | translate }}</a
-            >
+            <span aria-hidden="true" class="hidden sm:inline text-neutral-600">•</span>
+            <span class="inline-flex items-center">
+              <a
+                href="/privacy"
+                class="py-4 sm:py-0 text-neutral-300 hover:text-white underline underline-offset-2"
+                >{{ 'footer.privacy' | translate }}</a
+              >
+              <span aria-hidden="true" class="text-neutral-600 mx-1 sm:mx-1.5">•</span>
+              <a
+                href="/cookies"
+                class="py-4 sm:py-0 text-neutral-300 hover:text-white underline underline-offset-2"
+                >{{ 'footer.cookies' | translate }}</a
+              >
+            </span>
           </span>
         </p>
       </div>

@@ -1,6 +1,12 @@
-subscription RefTestsUpdated {
+subscription RefTestsUpdated($includeResults: Boolean! = false) {
   refTestsUpdated {
     __typename
+    ... on RefTestRescheduled {
+      id
+    }
+    ... on ExamSessionRescheduled {
+      sessionId
+    }
     ... on RefTestStarted {
       id
       status
@@ -10,12 +16,6 @@ subscription RefTestsUpdated {
       id
       status
       completedAt
-      questionScore
-      questionTotal
-      answerScore
-      answerTotal
-      percentage
-      language
     }
     ... on RefTestExpired {
       id
@@ -58,7 +58,7 @@ subscription RefTestsUpdated {
       titleId
       titleValue
       invitationSent
-      resultsSent
+      resultsSent @include(if: $includeResults)
       sendInvitationsAutomatically
       sendResultsAutomatically
       status
@@ -79,7 +79,7 @@ subscription RefTestsUpdated {
     ... on RefTestRejected {
       id
       status
-      reason
+      reason @include(if: $includeResults)
       rejectedAt
     }
   }

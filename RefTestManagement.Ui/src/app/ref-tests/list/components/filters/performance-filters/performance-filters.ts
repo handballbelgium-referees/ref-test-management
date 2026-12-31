@@ -1,17 +1,6 @@
 import { Component, input, output } from '@angular/core';
 import { TranslatePipe } from '@ngx-translate/core';
-
-interface IPerformanceFilters {
-  minQuestionScore?: number;
-  maxQuestionScore?: number;
-  minAnswerScore?: number;
-  maxAnswerScore?: number;
-  percentageRange?: 'low' | 'medium' | 'high' | '';
-  minQuestions?: number;
-  maxQuestions?: number;
-  minMaxTimeInMinutes?: number;
-  maxMaxTimeInMinutes?: number;
-}
+import { PerformanceFilter } from '../../../services/types';
 
 @Component({
   selector: 'app-performance-filters',
@@ -30,6 +19,7 @@ interface IPerformanceFilters {
   `,
 })
 export class PerformanceFilters {
+  readonly canViewResults = input(false);
   readonly minQuestionScore = input<number | undefined>();
   readonly maxQuestionScore = input<number | undefined>();
   readonly minAnswerScore = input<number | undefined>();
@@ -40,7 +30,7 @@ export class PerformanceFilters {
   readonly minMaxTimeInMinutes = input<number | undefined>();
   readonly maxMaxTimeInMinutes = input<number | undefined>();
 
-  protected readonly performanceChange = output<Partial<IPerformanceFilters>>();
+  protected readonly performanceChange = output<PerformanceFilter>();
 
   protected onMinQuestionScoreChange(value: string): void {
     this.performanceChange.emit({ minQuestionScore: value ? Number(value) : undefined });
@@ -60,7 +50,7 @@ export class PerformanceFilters {
 
   protected onPercentageRangeChange(value: string): void {
     this.performanceChange.emit({
-      percentageRange: value as 'low' | 'medium' | 'high' | '',
+      percentageRange: value === 'low' || value === 'medium' || value === 'high' ? value : undefined,
     });
   }
 

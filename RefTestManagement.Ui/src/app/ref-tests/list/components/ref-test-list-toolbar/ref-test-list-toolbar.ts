@@ -17,6 +17,8 @@ import { Permissions } from '../../../../auth/models/permissions';
   },
 })
 export class RefTestListToolbar {
+  readonly canCreate = input.required<boolean>();
+  readonly customizable = input.required<boolean>();
   readonly visibleColumns = input.required<Set<string>>();
   readonly showColumnMenu = input.required<boolean>();
   readonly searchTerm = input.required<string>();

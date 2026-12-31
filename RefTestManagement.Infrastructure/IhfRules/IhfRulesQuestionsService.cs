@@ -1,14 +1,13 @@
-using System.Text.Json;
-using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Services;
+using System.Text.Json;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Infrastructure.IhfRules;
 
 public class IhfRulesQuestionsService(
     IIHFRulesQuestionsClient client,
-    LanguageConfiguration languageConfiguration,
-    ScoreConfiguration scoreConfiguration)
+    LanguageConfiguration languageConfiguration)
     : IIhfRulesQuestionsService
 {
     public async Task<List<string>> GetRandomQuestionIdsAsync(int count,
@@ -82,7 +81,10 @@ public class IhfRulesQuestionsService(
                     return new Answer(a.Id, answerTranslations)
                     {
                         Number = a.Number,
-                        IsCorrect = a.IsCorrect ?? false
+                        // The running exam omits this field. A review requires the official value.
+                        IsCorrect = includeIsCorrect
+                            ? a.IsCorrect ?? throw new InvalidDataException("Missing answer correctness.")
+                            : false
                     };
                 }).ToList() ?? [];
 
@@ -156,8 +158,12 @@ public class IhfRulesQuestionsService(
 
     public async Task<ScoreCalculation> CalculateScoreAsync(IReadOnlyList<string> questionIds,
         IReadOnlyList<string> selectedAnswerIds,
+        ScoringPolicy policy,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(policy);
+        // All five inputs are nullable upstream. Omitting zero or false would restore service defaults.
+        var scoreConfiguration = policy.Rules;
         var scoreConfigInput = new ScoreConfigurationInput
         {
             Correct = scoreConfiguration.Correct,
@@ -167,33 +173,28 @@ public class IhfRulesQuestionsService(
             PenalizeGuessingStrategy = scoreConfiguration.PenalizeGuessingStrategy
         };
 
-        var result =
-            await client.CalculateScore.ExecuteAsync(questionIds, selectedAnswerIds, scoreConfigInput,
-                cancellationToken);
-        if (result.Errors.Any())
-            throw new Exception(result.Errors[0].Message);
+        try
+        {
+            var result = await client.CalculateScore.ExecuteAsync(
+                questionIds, selectedAnswerIds, scoreConfigInput, cancellationToken);
+            if (!result.Errors.Any() && result.Data?.CalculateScore is { } score)
+            {
+                // IHF's percentage is localized display text. A partially correct question can
+                // earn points even though it appears in the official set of missed questions.
+                var (percentage, _) = policy.Grade(score.Score, score.Total);
+                return new ScoreCalculation(
+                    questionIds.Count(id => !score.WrongQuestionsIds.Contains(id)),
+                    score.Score, questionIds.Count, score.Total, percentage,
+                    [.. score.WrongQuestionsIds], [.. score.WrongAnswerIds]);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Transport and deserialization exceptions can include the upstream response.
+            // Neither the participant nor a retried expiration job should receive that data.
+            throw new ScoringUnavailableException();
+        }
 
-        if (result.Data?.CalculateScore is null)
-            throw new Exception("Failed to calculate score");
-
-        var scoreData = result.Data.CalculateScore;
-
-        var percentage = ScorePercentage.Parse(scoreData.Percentage);
-
-        // Calculate a question-based score (number of fully correct questions)
-        var questionScore = questionIds.Count(id => !scoreData.WrongQuestionsIds.Contains(id));
-
-        // Get an answer-based score from API (based on correct +1, incorrect -1, not answered 0)
-        var answerScore = scoreData.Score;
-
-        return new ScoreCalculation(
-            questionScore,
-            answerScore,
-            questionIds.Count,
-            scoreData.Total,
-            percentage,
-            scoreData.WrongQuestionsIds.ToList() ?? [],
-            scoreData.WrongAnswerIds.ToList() ?? []
-        );
+        throw new ScoringUnavailableException();
     }
 }

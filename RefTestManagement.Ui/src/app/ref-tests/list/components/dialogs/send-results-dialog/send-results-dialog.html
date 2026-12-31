@@ -1,7 +1,7 @@
 @if (show()) {
   <div
     class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4"
-    (click)="cancel.emit()"
+    (click)="!loading() && cancel.emit()"
   >
     <div
       appDialog
@@ -11,11 +11,14 @@
       <!-- Header -->
       <div class="px-6 py-4 border-b border-neutral-200">
         <h2 class="text-xl font-bold text-neutral-900">
-          {{ 'ref_tests.list.dialogs.send_results.title' | translate }}
+          {{ 'publicationWarnings.sendResults' | translate }}
         </h2>
         <p class="text-sm text-neutral-600 mt-1">
-          {{ 'ref_tests.list.dialogs.send_results.message' | translate }}
+          {{ 'publicationWarnings.delivery' | translate }}
         </p>
+        @if (!features.has('DispatchResults')) {
+          <p role="status" class="mt-2 text-sm font-medium text-amber-900">{{ 'featureAccess.paused' | translate }}</p>
+        }
       </div>
 
       <!-- Banner Container -->
@@ -88,13 +91,15 @@
         <button
           type="button"
           (click)="cancel.emit()"
+          [disabled]="loading()"
           class="px-4 py-2 text-sm font-medium text-neutral-700 bg-white border border-neutral-300 rounded-lg hover:bg-neutral-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500"
         >
           {{ 'ref_tests.list.dialogs.send_results.cancel' | translate }}
         </button>
         <button
           type="button"
-          (click)="confirm.emit()"
+          (click)="features.has('RequestResults') && confirm.emit()"
+          [disabled]="loading() || !totalCount() || !features.has('RequestResults')"
           class="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500"
         >
           @if (loading()) {

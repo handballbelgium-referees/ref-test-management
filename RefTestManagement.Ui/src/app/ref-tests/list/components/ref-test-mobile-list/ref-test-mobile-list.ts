@@ -1,7 +1,7 @@
 import { Component, input, output } from '@angular/core';
 import { TranslatePipe } from '@ngx-translate/core';
-import { RefTestNode } from '../../services/types';
 import { RefTestMobileCard } from '../ref-test-display/ref-test-mobile-card/ref-test-mobile-card';
+import type { RefTestDisplayItem, StatusDetails } from '../ref-test-display/ref-test-display';
 
 /**
  * Mobile list view for ref tests with select all header.
@@ -16,13 +16,17 @@ import { RefTestMobileCard } from '../ref-test-display/ref-test-mobile-card/ref-
   },
 })
 export class RefTestMobileList {
-  readonly refTests = input.required<RefTestNode[]>();
+  readonly refTests = input.required<readonly RefTestDisplayItem[]>();
+  readonly statusDetails = input<StatusDetails | null>(null);
+  /** Disable CSS hiding when the parent mounts only one layout and transfers focus. */
+  readonly autoHide = input(true);
+  readonly labelledBy = input<string | null>(null);
   readonly visibleColumns = input.required<Set<string>>();
-  readonly passingPercentage = input.required<number>();
-  readonly allSelected = input.required<boolean>();
-  readonly someSelected = input.required<boolean>();
-  readonly selectedCount = input.required<number>();
-  readonly selectedIds = input.required<Set<string>>();
+  readonly canViewResults = input(false);
+  readonly allSelected = input(false);
+  readonly someSelected = input(false);
+  readonly selectedCount = input(0);
+  readonly selectedIds = input<ReadonlySet<string>>(new Set());
   readonly showCheckboxes = input<boolean>(false);
   readonly canNavigate = input<boolean>(true);
 

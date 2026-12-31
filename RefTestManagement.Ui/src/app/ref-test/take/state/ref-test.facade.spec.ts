@@ -1,7 +1,8 @@
 import { TestBed } from '@angular/core/testing';
+import { Router } from '@angular/router';
 import { TranslateService } from '@ngx-translate/core';
 import { of, Subject, throwError } from 'rxjs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CompleteRefTestGQL,
   GetRefTestByTokenGQL,
@@ -11,6 +12,7 @@ import {
   StartRefTestGQL,
   WithdrawConsentGQL,
 } from '../../../../../graphql/generated';
+import { REF_TEST_RECHECK, REF_TEST_START_INTENT } from '../../ref-test-token-state';
 import { RefTestFacade } from './ref-test.facade';
 import { RefTestStore } from './ref-test.store';
 
@@ -22,6 +24,40 @@ describe('RefTestFacade', () => {
   let completeMutation: ReturnType<typeof vi.fn>;
   let saveProgressMutation: ReturnType<typeof vi.fn>;
   let getRefTestByTokenFetch: ReturnType<typeof vi.fn>;
+  let startMutation: ReturnType<typeof vi.fn>;
+  let sessionLock: ReturnType<typeof vi.fn>;
+  let navigate: ReturnType<typeof vi.fn>;
+  let startRequested: boolean;
+  let lockEvents: Subject<unknown>;
+  let extensionEvents: Subject<unknown>;
+
+  const running = {
+    id: 'ref-test',
+    numberOfQuestions: 1,
+    __typename: 'ParticipantRefTest',
+    status: 'IN_PROGRESS',
+    availability: 'RUNNING',
+    startedAt: '2027-02-18T07:59:00Z',
+    startBeforeUtc: '2027-02-18T08:00:00Z',
+    serverTimeUtc: '2027-02-18T08:09:00Z',
+    maxTimeInMinutes: 30,
+    currentQuestionIndex: null,
+    selectedAnswerIds: [],
+    questions: [{
+      id: 'question-1', phrase: { en: 'Question' },
+      answers: [{ id: 'answer-1', phrase: { en: 'Answer' } }],
+    }],
+  };
+  const ready = {
+    __typename: 'ParticipantRefTest',
+    status: 'PENDING',
+    availability: 'READY',
+    serverTimeUtc: '2027-02-18T07:59:00Z',
+    startBeforeUtc: running.startBeforeUtc,
+    questions: [],
+  };
+  const acquired = { data: { refTestSessionLock: { status: 'ACQUIRED' } } };
+  const blocked = { data: { refTestSessionLock: { status: 'BLOCKED' } } };
 
   beforeEach(() => {
     completeMutation = vi.fn().mockReturnValue(
@@ -56,34 +92,489 @@ describe('RefTestFacade', () => {
         },
       }),
     );
-    getRefTestByTokenFetch = vi.fn().mockReturnValue(
-      of({
-        data: {
-          refTestByToken: {
-            __typename: 'ParticipantRefTest',
-            status: 'IN_PROGRESS',
-          },
-        },
-      }),
-    );
+    getRefTestByTokenFetch = vi.fn().mockReturnValue(of({ data: { refTestByToken: running } }));
+    startRequested = false;
+    navigate = vi.fn().mockResolvedValue(true);
+    lockEvents = new Subject();
+    extensionEvents = new Subject();
+    sessionLock = vi.fn(() => lockEvents);
+    startMutation = vi.fn().mockReturnValue(of({
+      data: { startRefTest: { participantRefTest: running, errors: [] } },
+    }));
 
     TestBed.configureTestingModule({
       providers: [
         RefTestStore,
         RefTestFacade,
         { provide: TranslateService, useValue: { currentLang: () => 'en' } },
-        { provide: StartRefTestGQL, useValue: {} },
+        { provide: Router, useValue: {
+          currentNavigation: () => ({ extras: { info: startRequested ? REF_TEST_START_INTENT : undefined } }),
+          lastSuccessfulNavigation: () => null,
+          navigate,
+        } },
+        { provide: StartRefTestGQL, useValue: { mutate: startMutation } },
         { provide: CompleteRefTestGQL, useValue: { mutate: completeMutation } },
         { provide: GetRefTestByTokenGQL, useValue: { fetch: getRefTestByTokenFetch } },
         { provide: SaveRefTestProgressGQL, useValue: { mutate: saveProgressMutation } },
-        { provide: RefTestTimeExtendedGQL, useValue: {} },
-        { provide: RefTestSessionLockGQL, useValue: {} },
+        { provide: RefTestTimeExtendedGQL, useValue: { subscribe: () => extensionEvents } },
+        { provide: RefTestSessionLockGQL, useValue: { subscribe: sessionLock } },
         { provide: WithdrawConsentGQL, useValue: { mutate: withdrawalMutation } },
       ],
     });
 
     facade = TestBed.inject(RefTestFacade);
     store = TestBed.inject(RefTestStore);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  function expectRetryOnWelcome() {
+    expect(store.startRefused()).toBe(true);
+    expect(store.startTime()).toBeNull();
+    expect(store.questions()).toEqual([]);
+    expect(store.token()).toBe('');
+    expect(navigate).toHaveBeenCalledWith(['/ref-test/welcome'], {
+      replaceUrl: true,
+      state: { refTestSessionToken: sessionToken },
+      info: REF_TEST_RECHECK,
+    });
+  }
+
+  it.each([
+    ['a later opening', { ...ready, availability: 'WAITING' }],
+    ['a cutoff that has moved earlier', { ...ready, availability: 'CLOSED' }],
+    ['an expired session', { __typename: 'RefTestNotFoundError' }],
+    ['an elapsed start deadline before the expiry scan', { __typename: 'RefTestExpiredError' }],
+    ['a closed running attempt', { ...running, availability: 'CLOSED' }],
+  ])('rechecks %s on welcome without requesting the session lock', (_, refTestByToken) => {
+    startRequested = true;
+    getRefTestByTokenFetch.mockReturnValue(of({ data: { refTestByToken } }));
+    facade.acquireSessionAndStart(sessionToken);
+    expect(sessionLock).not.toHaveBeenCalled();
+    expect(startMutation).not.toHaveBeenCalled();
+    expectRetryOnWelcome();
+  });
+
+  it('does not replay the Start click on a direct visit to a pending session', () => {
+    getRefTestByTokenFetch.mockReturnValue(of({ data: { refTestByToken: ready } }));
+    facade.acquireSessionAndStart(sessionToken);
+    expect(sessionLock).not.toHaveBeenCalled();
+    expectRetryOnWelcome();
+  });
+
+  it('ignores a stale loading emission before requesting any lock or start', () => {
+    startRequested = true;
+    const response = new Subject<unknown>();
+    getRefTestByTokenFetch.mockReturnValue(response);
+    facade.acquireSessionAndStart(sessionToken);
+    response.next({ loading: true, data: { refTestByToken: ready } });
+    expect(sessionLock).not.toHaveBeenCalled();
+    response.next({ data: { refTestByToken: { ...ready, availability: 'WAITING' } } });
+    expect(sessionLock).not.toHaveBeenCalled();
+    expectRetryOnWelcome();
+  });
+
+  it('waits for the lock and server start before revealing questions or starting the clock', () => {
+    startRequested = true;
+    const response = new Subject<unknown>();
+    getRefTestByTokenFetch.mockReturnValue(of({ data: { refTestByToken: ready } }));
+    startMutation.mockReturnValue(response);
+    facade.acquireSessionAndStart(sessionToken);
+    facade.acquireSessionAndStart(sessionToken);
+    expect(getRefTestByTokenFetch).toHaveBeenCalledWith({
+      variables: { token: sessionToken }, fetchPolicy: 'no-cache', context: { queryDeduplication: false },
+    });
+    expect(sessionLock).toHaveBeenCalledOnce();
+    expect(startMutation).not.toHaveBeenCalled();
+    lockEvents.next(acquired);
+    lockEvents.next(acquired);
+    expect(startMutation).toHaveBeenCalledOnce();
+    expect(store.startTime()).toBeNull();
+    expect(store.questions()).toEqual([]);
+    response.next({ data: { startRefTest: { participantRefTest: running } } });
+    expect(store.startTime()?.getTime()).toBe(Date.parse(running.startedAt));
+    expect(store.questions()).toHaveLength(1);
+    expect(store.startRefused()).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it.each(['RefTestValidationError', 'InvalidRefTestStatusError', 'RefTestExpiredError'])(
+    'releases the acquired lock when the server refuses a start with %s',
+    (__typename) => {
+      startRequested = true;
+      getRefTestByTokenFetch.mockReturnValue(of({ data: { refTestByToken: ready } }));
+      startMutation.mockReturnValue(of({
+        data: { startRefTest: { participantRefTest: null, errors: [{ __typename }] } },
+      }));
+      facade.acquireSessionAndStart(sessionToken);
+      lockEvents.next(acquired);
+      expect(lockEvents.observed).toBe(false);
+      expect(extensionEvents.observed).toBe(false);
+      expectRetryOnWelcome();
+    },
+  );
+
+  it('releases the lock and allows recovery if the start response was lost', () => {
+    startMutation.mockReturnValue(throwError(() => new Error('unavailable')));
+    facade.acquireSessionAndStart(sessionToken);
+    lockEvents.next(acquired);
+    expect(lockEvents.observed).toBe(false);
+    expectRetryOnWelcome();
+  });
+
+  it('does not redirect a competing tab into another start request', () => {
+    facade.acquireSessionAndStart(sessionToken);
+    lockEvents.next(blocked);
+    expect(store.error()).toBe('session_already_active');
+    expect(store.loading()).toBe(false);
+    expect(store.startRefused()).toBe(true);
+    expect(startMutation).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('resumes with no saved answer after cutoff and applies extensions to the original timer', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2029-01-01T10:00:00Z'));
+    facade.acquireSessionAndStart(sessionToken);
+    expect(store.questions()).toEqual([]);
+    lockEvents.next(acquired);
+    expect(store.timeRemainingSeconds()).toBe(20 * 60);
+    expect(store.currentQuestionIndex()).toBe(0);
+    expect(store.getSelectedAnswerIds()).toEqual([]);
+    vi.advanceTimersByTime(60_000);
+    extensionEvents.next({ data: { refTestTimeExtended: { newMaxTimeInMinutes: 40 } } });
+    expect(store.timeRemainingSeconds()).toBe(29 * 60);
+  });
+
+  it.each(['online', 'focus'])('recovers missed extensions on %s and keeps unsaved answers', (event) => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    facade.acquireSessionAndStart(sessionToken);
+    lockEvents.next(acquired);
+    store.selectAnswer('question-1', 'answer-1');
+    getRefTestByTokenFetch.mockReturnValueOnce(of({ data: { refTestByToken: {
+      ...running, serverTimeUtc: '2027-02-18T08:14:00Z', maxTimeInMinutes: 45,
+    } } }));
+    window.dispatchEvent(new Event(event));
+    expect(store.timeRemainingSeconds()).toBe(30 * 60);
+    expect(store.getSelectedAnswerIds()).toEqual(['answer-1']);
+    expect(startMutation).toHaveBeenCalledOnce();
+  });
+
+  it('restores a completed review on reload without locking or starting the exam', () => {
+    getRefTestByTokenFetch.mockReturnValue(of({ data: { refTestByToken: {
+      ...released,
+      percentage: 80, scoringOutcome: 'POLICY_UNKNOWN', passingPercentage: null,
+    } } }));
+    facade.acquireSessionAndStart(sessionToken);
+    expect(store.completed()).toBe(true);
+    expect(store.result()).toMatchObject({ percentage: 80, scoringOutcome: 'POLICY_UNKNOWN', passingPercentage: null });
+    expect(store.result()).not.toHaveProperty('questions');
+    expect(store.getSelectedAnswerIds()).toEqual(['answer-1']);
+    expect(store.startTime()).toBeNull();
+    expect(sessionLock).not.toHaveBeenCalled();
+    expect(startMutation).not.toHaveBeenCalled();
+  });
+
+  function startAndSelectAnswer() {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    facade.acquireSessionAndStart(sessionToken);
+    lockEvents.next(acquired);
+    store.selectAnswer('question-1', 'answer-1');
+  }
+
+  const completed = {
+    ...running, status: 'COMPLETED', availability: 'COMPLETED',
+    scoreAvailability: 'RELEASED', reviewAvailability: 'PENDING',
+    percentage: 80, scoringOutcome: 'FAILED', passingPercentage: 85, selectedAnswerIds: [],
+  };
+
+  const released = {
+    ...completed, reviewAvailability: 'RELEASED', resultsSent: false, selectedAnswerIds: ['answer-1'],
+    questions: [{ ...running.questions[0], answers: [{ ...running.questions[0].answers[0], isCorrect: true }] }],
+  };
+  const pending = { ...released, scoreAvailability: 'PENDING', reviewAvailability: 'PENDING', resultsSent: true };
+  const read = (refTestByToken: unknown) => of({ data: { refTestByToken } });
+
+  it('clears the exam on submission and retries a failed immediate review without a second submit or lease', () => {
+    vi.useFakeTimers();
+    startAndSelectAnswer();
+    facade.triggerSave();
+    completeMutation.mockReturnValue(of({ data: { completeRefTest: { participantRefTest: released } } }));
+    getRefTestByTokenFetch.mockReturnValueOnce(throwError(() => new Error('offline'))).mockReturnValue(read(released));
+    facade.submit();
+    vi.advanceTimersByTime(600);
+    expect(store.refreshFailed()).toBe(true);
+    expect(store.result()?.percentage).toBe(80);
+    expect(store.questions()).toEqual([]);
+    expect(store.getSelectedAnswerIds()).toEqual([]);
+    expect(saveProgressMutation).not.toHaveBeenCalled();
+    expect(store.startTime()).toBeNull();
+    facade.refreshResults();
+    expect(store.refreshFailed()).toBe(false);
+    expect(store.getSelectedAnswerIds()).toEqual(['answer-1']);
+    vi.advanceTimersByTime(900_000);
+    expect(getRefTestByTokenFetch).toHaveBeenCalledTimes(3);
+    expect(sessionLock).toHaveBeenCalledOnce();
+    expect(completeMutation).toHaveBeenCalledOnce();
+  });
+
+  it('polls only when visible, backs off, then permits a later explicit refresh without a login', () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    getRefTestByTokenFetch.mockReturnValue(read(pending));
+    facade.acquireSessionAndStart(sessionToken);
+    expect(store.result()?.percentage).toBeUndefined();
+    expect(store.questions()).toEqual([]);
+    vi.advanceTimersByTime(15_000);
+    expect(getRefTestByTokenFetch).toHaveBeenCalledOnce();
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    vi.advanceTimersByTime(29_999);
+    expect(getRefTestByTokenFetch).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(1);
+    expect(getRefTestByTokenFetch).toHaveBeenCalledTimes(3);
+    vi.advanceTimersByTime(3_600_000);
+    expect(getRefTestByTokenFetch).toHaveBeenCalledTimes(7);
+    getRefTestByTokenFetch.mockReturnValue(read(completed));
+    window.dispatchEvent(new Event('online'));
+    expect(store.result()?.percentage).toBe(80);
+    expect(store.questions()).toEqual([]);
+    getRefTestByTokenFetch.mockReturnValue(read(released));
+    facade.refreshResults();
+    expect(store.getSelectedAnswerIds()).toEqual(['answer-1']);
+    expect(sessionLock).not.toHaveBeenCalled();
+    expect(startMutation).not.toHaveBeenCalled();
+  });
+
+  it('discards late and partial responses, including on an identity change', () => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const late = new Subject<unknown>();
+    getRefTestByTokenFetch.mockReturnValueOnce(read(pending)).mockReturnValueOnce(late)
+      .mockReturnValueOnce(read({ ...released, numberOfQuestions: 2 })).mockReturnValueOnce(read(released))
+      .mockReturnValueOnce(late).mockReturnValueOnce(read({ ...pending, id: 'second' }));
+    facade.acquireSessionAndStart(sessionToken);
+    facade.refreshResults();
+    facade.refreshResults();
+    expect(late.observed).toBe(false);
+    expect(store.refreshFailed()).toBe(true);
+    expect(store.questions()).toEqual([]);
+    window.dispatchEvent(new Event('focus'));
+    expect(store.questions()).toHaveLength(1);
+    facade.refreshResults();
+    expect(late.observed).toBe(true);
+    facade.acquireSessionAndStart('rts1.other');
+    expect(late.observed).toBe(false);
+    expect(store.questions()).toEqual([]);
+    expect(store.result()?.percentage).toBeUndefined();
+    expect(store.token()).toBe('rts1.other');
+  });
+
+  it.each(['expired', 'denied', 'rotated', 'withdrawn'])('forgets released material on %s access', reason => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    getRefTestByTokenFetch.mockReturnValueOnce(read(released)).mockReturnValueOnce(
+      reason === 'denied' ? throwError(() => ({ statusCode: 403 })) :
+        read({ __typename: reason === 'expired' ? 'RefTestExpiredError' : 'RefTestNotFoundError' }));
+    facade.acquireSessionAndStart(sessionToken);
+    if (reason === 'withdrawn') facade.withdrawConsent();
+    else facade.refreshResults();
+    expect(store.questions()).toEqual([]);
+    expect(store.result()).toBeNull();
+    expect(store.token()).toBe('');
+    expect(store.startRefused() || store.withdrawalQueued()).toBe(true);
+    window.dispatchEvent(new Event('online'));
+    expect(getRefTestByTokenFetch).toHaveBeenCalledTimes(reason === 'withdrawn' ? 1 : 2);
+  });
+
+  it('hides the old questions when the lock ends because staff reset the attempt', () => {
+    startAndSelectAnswer();
+    getRefTestByTokenFetch.mockReturnValueOnce(of({ data: { refTestByToken: ready } }));
+    lockEvents.complete();
+    expect(getRefTestByTokenFetch).toHaveBeenCalledTimes(2);
+    expectRetryOnWelcome();
+    expect(extensionEvents.observed).toBe(false);
+    expect(startMutation).toHaveBeenCalledOnce();
+  });
+
+  it('rechecks a revoked credential immediately when the server closes the lock', () => {
+    startAndSelectAnswer();
+    getRefTestByTokenFetch.mockReturnValueOnce(of({
+      data: { refTestByToken: { __typename: 'RefTestNotFoundError' } },
+    }));
+    lockEvents.complete();
+    expectRetryOnWelcome();
+    expect(sessionLock).toHaveBeenCalledOnce();
+  });
+
+  it('reacquires a lost lease for the same running attempt without starting again', () => {
+    startAndSelectAnswer();
+    const newLock = new Subject<unknown>();
+    sessionLock.mockReturnValueOnce(newLock);
+    lockEvents.complete();
+    expect(store.loading()).toBe(true);
+    expect(sessionLock).toHaveBeenCalledTimes(2);
+    newLock.next(acquired);
+    expect(store.loading()).toBe(false);
+    expect(store.getSelectedAnswerIds()).toEqual(['answer-1']);
+    expect(startMutation).toHaveBeenCalledOnce();
+    expect(navigate).not.toHaveBeenCalled();
+
+    getRefTestByTokenFetch.mockReturnValueOnce(of({ data: { refTestByToken: completed } }));
+    newLock.complete();
+    expect(store.completed()).toBe(true);
+    expect(store.loading()).toBe(false);
+    expect(sessionLock).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves local answers when a previously recovered lease is lost again', () => {
+    startAndSelectAnswer();
+    const firstRecovery = new Subject<unknown>();
+    const secondRecovery = new Subject<unknown>();
+    sessionLock.mockReturnValueOnce(firstRecovery).mockReturnValueOnce(secondRecovery);
+    lockEvents.complete();
+    firstRecovery.next(acquired);
+    firstRecovery.complete();
+    secondRecovery.next(acquired);
+    expect(store.getSelectedAnswerIds()).toEqual(['answer-1']);
+    expect(store.loading()).toBe(false);
+    expect(store.error()).toBeNull();
+    expect(sessionLock).toHaveBeenCalledTimes(3);
+    expect(startMutation).toHaveBeenCalledOnce();
+  });
+
+  it('does not recheck or redirect on a late lock completion during submission', () => {
+    startAndSelectAnswer();
+    const response = new Subject<unknown>();
+    completeMutation.mockReturnValue(response);
+    facade.submit();
+    lockEvents.complete();
+    response.next({ data: { completeRefTest: { participantRefTest: completed } } });
+    response.complete();
+    expect(store.completed()).toBe(true);
+    expect(store.result()).toMatchObject({ percentage: 80, scoringOutcome: 'FAILED', passingPercentage: 85 });
+    expect(store.result()).not.toHaveProperty('questions');
+    expect(getRefTestByTokenFetch).toHaveBeenCalledOnce();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('restores server auto-completion on focus after the tab was suspended', () => {
+    startAndSelectAnswer();
+    getRefTestByTokenFetch.mockReturnValueOnce(of({ data: { refTestByToken: completed } }));
+    window.dispatchEvent(new Event('focus'));
+    expect(store.completed()).toBe(true);
+    expect(store.result()).toMatchObject({ percentage: 80, scoringOutcome: 'FAILED', passingPercentage: 85 });
+    expect(store.getSelectedAnswerIds()).toEqual([]);
+    expect(store.startTime()).toBeNull();
+    expect(store.timeRemainingSeconds()).toBe(0);
+    expect(lockEvents.observed).toBe(false);
+    expect(extensionEvents.observed).toBe(false);
+    expect(completeMutation).not.toHaveBeenCalled();
+    expect(getRefTestByTokenFetch).toHaveBeenCalledTimes(2);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['online', 'RefTestExpiredError'],
+    ['focus', 'RefTestNotFoundError'],
+    ['online', 'InvalidRefTestStatusError'],
+  ])('stops a stale attempt on %s after %s', (event, __typename) => {
+    startAndSelectAnswer();
+    getRefTestByTokenFetch.mockReturnValueOnce(of({ data: { refTestByToken: { __typename } } }));
+    window.dispatchEvent(new Event(event));
+    expectRetryOnWelcome();
+    expect(lockEvents.observed).toBe(false);
+    expect(extensionEvents.observed).toBe(false);
+    expect(store.getSelectedAnswerIds()).toEqual([]);
+    expect(store.timeRemainingSeconds()).toBe(0);
+    expect(completeMutation).not.toHaveBeenCalled();
+  });
+
+  it('submits the local answers once during the server grace period after reconnect', () => {
+    startAndSelectAnswer();
+    const submission = new Subject<unknown>();
+    completeMutation.mockReturnValue(submission);
+    getRefTestByTokenFetch.mockReturnValue(of({ data: { refTestByToken: {
+      ...running, availability: 'CLOSED', serverTimeUtc: '2027-02-18T08:29:30Z', questions: [],
+    } } }));
+    window.dispatchEvent(new Event('online'));
+    window.dispatchEvent(new Event('focus'));
+    expect(completeMutation).toHaveBeenCalledOnce();
+    expect(completeMutation.mock.calls[0][0].variables.input.selectedAnswerIds).toEqual(['answer-1']);
+    expect(store.getSelectedAnswerIds()).toEqual(['answer-1']);
+    expect(store.timeRemainingSeconds()).toBe(0);
+    expect(store.beginAutoSubmit()).toBe(false);
+    submission.next({ data: { completeRefTest: { participantRefTest: completed } } });
+    expect(store.completed()).toBe(true);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('retains the active attempt on transient errors and revalidates on the next focus', () => {
+    startAndSelectAnswer();
+    getRefTestByTokenFetch
+      .mockReturnValueOnce(throwError(() => new Error('unavailable')))
+      .mockReturnValueOnce(of({ data: { refTestByToken: completed } }));
+    window.dispatchEvent(new Event('online'));
+    expect(store.getSelectedAnswerIds()).toEqual(['answer-1']);
+    expect(store.startTime()?.getTime()).toBe(Date.parse(running.startedAt));
+    expect(lockEvents.observed).toBe(true);
+    expect(navigate).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event('focus'));
+    expect(store.completed()).toBe(true);
+  });
+
+  it.each(['timer', 'submission'])('ignores a late %s reconciliation after queued withdrawal', (source) => {
+    startAndSelectAnswer();
+    const response = new Subject<unknown>();
+    getRefTestByTokenFetch.mockReturnValue(response);
+    if (source === 'timer') window.dispatchEvent(new Event('online'));
+    else facade.submit();
+    expect(response.observed).toBe(true);
+    facade.withdrawConsent();
+    expect(response.observed).toBe(false);
+    response.next({ data: { refTestByToken: completed } });
+    expect(store.withdrawalQueued()).toBe(true);
+    expect(store.completed()).toBe(false);
+    expect(store.result()).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it.each(['expired', 'forbidden'])('does not resubmit when reconciliation proves access is %s', reason => {
+    startAndSelectAnswer();
+    completeMutation.mockReturnValue(throwError(() => new Error('lost')));
+    getRefTestByTokenFetch.mockReturnValue(reason === 'expired' ?
+      read({ __typename: 'RefTestExpiredError' }) : throwError(() => ({ status: 403 })));
+    facade.submit();
+    expectRetryOnWelcome();
+    expect(store.getSelectedAnswerIds()).toEqual([]);
+    facade.submit();
+    expect(completeMutation).toHaveBeenCalledOnce();
+  });
+
+  it('clears a previously released review on a definitive withdrawal denial', () => {
+    getRefTestByTokenFetch.mockReturnValue(read(released));
+    facade.acquireSessionAndStart(sessionToken);
+    withdrawalMutation.mockReturnValue(of({ data: { withdrawConsent: {
+      boolean: false, errors: [{ __typename: 'RefTestNotFoundError' }],
+    } } }));
+    facade.withdrawConsent();
+    expectRetryOnWelcome();
+    expect(store.result()).toBeNull();
+  });
+
+  it('keeps an in-flight consent request active across completion for the same participant', () => {
+    startAndSelectAnswer();
+    const response = new Subject<unknown>();
+    withdrawalMutation.mockReturnValue(response);
+    facade.withdrawConsent();
+    getRefTestByTokenFetch.mockReturnValue(read(released));
+    window.dispatchEvent(new Event('online'));
+    expect(store.completed()).toBe(true);
+    response.next({ data: { withdrawConsent: { boolean: true, errors: [] } } });
+    expect(store.withdrawalQueued()).toBe(true);
+    expect(store.questions()).toEqual([]);
+    expect(store.result()).toBeNull();
   });
 
   it('shows the queued state only after the API accepts the durable request', () => {
@@ -94,6 +585,7 @@ describe('RefTestFacade', () => {
 
     expect(withdrawalMutation).toHaveBeenCalledWith({
       variables: { input: { token: sessionToken } },
+      fetchPolicy: 'no-cache',
     });
     expect(store.withdrawalQueued()).toBe(true);
     expect(store.showWithdrawDialog()).toBe(false);
@@ -190,6 +682,10 @@ describe('RefTestFacade', () => {
           refTestByToken: {
             __typename: 'ParticipantRefTest',
             status: 'COMPLETED',
+            availability: 'COMPLETED',
+            scoreAvailability: 'RELEASED',
+            reviewAvailability: 'RELEASED',
+            numberOfQuestions: 1,
             questions: [
               {
                 id: 'question-1',
@@ -211,6 +707,8 @@ describe('RefTestFacade', () => {
             answerScore: 1,
             answerTotal: 1,
             percentage: 100,
+            scoringOutcome: 'PASSED',
+            passingPercentage: 100,
             sendResultsAutomatically: false,
             resultsSent: false,
           },
@@ -232,7 +730,8 @@ describe('RefTestFacade', () => {
 
     expect(getRefTestByTokenFetch).toHaveBeenCalledWith({
       variables: { token: sessionToken },
-      fetchPolicy: 'network-only',
+      fetchPolicy: 'no-cache',
+      context: { queryDeduplication: false },
     });
     expect(store.completed()).toBe(true);
     expect(store.result()).toMatchObject({
@@ -241,6 +740,8 @@ describe('RefTestFacade', () => {
       answerScore: 1,
       answerTotal: 1,
       percentage: 100,
+      scoringOutcome: 'PASSED',
+      passingPercentage: 100,
     });
     expect(store.getSelectedAnswerIds()).toEqual(['answer-1']);
     expect(store.error()).toBeNull();

@@ -36,43 +36,52 @@
             <!-- Left Column -->
             <div class="space-y-6">
               <!-- Title Filter -->
-              <app-title-filter
-                [selectedTitleId]="filter().titleValue"
-                (titleChange)="onTitleChange($event)"
-              />
+              @if (canSuggestTitles()) {
+                <app-title-filter
+                  [selectedTitleId]="filter().titleValue"
+                  (titleChange)="onTitleChange($event)"
+                />
+              } @else if (filter().titleValue) {
+                <button type="button" class="rounded-lg border border-neutral-300 bg-white p-3 text-sm text-neutral-800"
+                  (click)="onTitleChange(undefined)">
+                  {{ filter().titleValue }} · {{ 'ref_tests.create.form.title.clear' | translate }}
+                </button>
+              }
 
-              <!-- Language Filter -->
-              <div class="bg-white rounded-lg p-4 border border-neutral-200">
-                <div class="flex items-center gap-2 mb-3">
-                  <svg
-                    class="w-5 h-5 text-primary-600"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
+              @if (canViewResults()) {
+                <!-- Language Filter -->
+                <div class="bg-white rounded-lg p-4 border border-neutral-200">
+                  <div class="flex items-center gap-2 mb-3">
+                    <svg
+                      class="w-5 h-5 text-primary-600"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                    >
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129"
+                      />
+                    </svg>
+                    <label for="language-filter" class="text-sm font-semibold text-neutral-900">
+                      {{ 'ref_tests.list.filters.language_label' | translate }}
+                    </label>
+                  </div>
+                  <select
+                    id="language-filter"
+                    [value]="filter().language ?? ''"
+                    (change)="onLanguageChange($any($event.target).value)"
+                    class="w-full pl-3 pr-8 py-2 bg-white border border-neutral-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent text-sm appearance-none"
                   >
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129"
-                    />
-                  </svg>
-                  <label for="language-filter" class="text-sm font-semibold text-neutral-900">
-                    {{ 'ref_tests.list.filters.language_label' | translate }}
-                  </label>
+                    <option value="">{{ 'ref_tests.list.filters.language_all' | translate }}</option>
+                    @for (lang of availableLanguages(); track lang.code) {
+                      <option [value]="lang.code">{{ lang.name }}</option>
+                    }
+                  </select>
                 </div>
-                <select
-                  id="language-filter"
-                  [value]="filter().language ?? ''"
-                  (change)="onLanguageChange($any($event.target).value)"
-                  class="w-full pl-3 pr-8 py-2 bg-white border border-neutral-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent text-sm appearance-none"
-                >
-                  <option value="">{{ 'ref_tests.list.filters.language_all' | translate }}</option>
-                  @for (lang of availableLanguages(); track lang.code) {
-                    <option [value]="lang.code">{{ lang.name }}</option>
-                  }
-                </select>
-              </div>
+              }
 
               <!-- Date Filters -->
               <div class="flex flex-col gap-4">
@@ -151,82 +160,87 @@
                     </select>
                   </div>
 
-                  <!-- Results Status -->
+                  @if (canViewResults()) {
+                    <!-- Results Status -->
+                    <div>
+                      <label
+                        for="results-filter"
+                        class="block text-xs font-medium text-neutral-600 mb-1.5"
+                      >
+                        {{ 'ref_tests.list.filters.results_label' | translate }}
+                      </label>
+                      <select
+                        id="results-filter"
+                        [value]="filter().resultsSent === undefined ? '' : filter().resultsSent"
+                        (change)="onResultsChange($any($event.target).value)"
+                        class="w-full pl-3 pr-8 py-2 bg-white border border-neutral-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent text-sm appearance-none"
+                      >
+                        <option value="">
+                          {{ 'ref_tests.list.filters.results_all' | translate }}
+                        </option>
+                        <option value="true">
+                          {{ 'ref_tests.list.filters.results_sent' | translate }}
+                        </option>
+                        <option value="false">
+                          {{ 'ref_tests.list.filters.results_not_sent' | translate }}
+                        </option>
+                      </select>
+                    </div>
+                  }
+                </div>
+              </div>
+
+              @if (canViewResults()) {
+                <!-- Privacy Status -->
+                <div class="bg-white rounded-lg p-4 border border-neutral-200">
+                  <div class="flex items-center gap-2 mb-3">
+                    <svg
+                      class="w-5 h-5 text-primary-600"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                    >
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
+                      />
+                    </svg>
+                    <h3 class="text-sm font-semibold text-neutral-900">
+                      {{ 'ref_tests.list.filters.privacy_status' | translate }}
+                    </h3>
+                  </div>
                   <div>
                     <label
-                      for="results-filter"
+                      for="anonymized-filter"
                       class="block text-xs font-medium text-neutral-600 mb-1.5"
                     >
-                      {{ 'ref_tests.list.filters.results_label' | translate }}
+                      {{ 'ref_tests.list.filters.anonymized_label' | translate }}
                     </label>
                     <select
-                      id="results-filter"
-                      [value]="filter().resultsSent === undefined ? '' : filter().resultsSent"
-                      (change)="onResultsChange($any($event.target).value)"
+                      id="anonymized-filter"
+                      [value]="filter().isAnonymized === undefined ? '' : filter().isAnonymized"
+                      (change)="onIsAnonymizedChange($any($event.target).value)"
                       class="w-full pl-3 pr-8 py-2 bg-white border border-neutral-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent text-sm appearance-none"
                     >
                       <option value="">
-                        {{ 'ref_tests.list.filters.results_all' | translate }}
+                        {{ 'ref_tests.list.filters.anonymized_all' | translate }}
                       </option>
                       <option value="true">
-                        {{ 'ref_tests.list.filters.results_sent' | translate }}
+                        {{ 'ref_tests.list.filters.anonymized_yes' | translate }}
                       </option>
                       <option value="false">
-                        {{ 'ref_tests.list.filters.results_not_sent' | translate }}
+                        {{ 'ref_tests.list.filters.anonymized_no' | translate }}
                       </option>
                     </select>
                   </div>
                 </div>
-              </div>
-
-              <!-- Privacy Status -->
-              <div class="bg-white rounded-lg p-4 border border-neutral-200">
-                <div class="flex items-center gap-2 mb-3">
-                  <svg
-                    class="w-5 h-5 text-primary-600"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-                    />
-                  </svg>
-                  <h3 class="text-sm font-semibold text-neutral-900">
-                    {{ 'ref_tests.list.filters.privacy_status' | translate }}
-                  </h3>
-                </div>
-                <div>
-                  <label
-                    for="anonymized-filter"
-                    class="block text-xs font-medium text-neutral-600 mb-1.5"
-                  >
-                    {{ 'ref_tests.list.filters.anonymized_label' | translate }}
-                  </label>
-                  <select
-                    id="anonymized-filter"
-                    [value]="filter().isAnonymized === undefined ? '' : filter().isAnonymized"
-                    (change)="onIsAnonymizedChange($any($event.target).value)"
-                    class="w-full pl-3 pr-8 py-2 bg-white border border-neutral-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent text-sm appearance-none"
-                  >
-                    <option value="">
-                      {{ 'ref_tests.list.filters.anonymized_all' | translate }}
-                    </option>
-                    <option value="true">
-                      {{ 'ref_tests.list.filters.anonymized_yes' | translate }}
-                    </option>
-                    <option value="false">
-                      {{ 'ref_tests.list.filters.anonymized_no' | translate }}
-                    </option>
-                  </select>
-                </div>
-              </div>
+              }
 
               <!-- Performance Filters -->
               <app-performance-filters
+                [canViewResults]="canViewResults()"
                 [minQuestionScore]="filter().minQuestionScore"
                 [maxQuestionScore]="filter().maxQuestionScore"
                 [minAnswerScore]="filter().minAnswerScore"
@@ -236,7 +250,7 @@
                 [maxQuestions]="filter().maxQuestions"
                 [minMaxTimeInMinutes]="filter().minMaxTimeInMinutes"
                 [maxMaxTimeInMinutes]="filter().maxMaxTimeInMinutes"
-                (performanceChange)="onPerformanceChange($event)"
+                (performanceChange)="performanceFilterChange.emit($event)"
               />
             </div>
           </div>
@@ -246,9 +260,37 @@
   </div>
 
   <!-- Sorting Panel -->
-  <app-sorting-panel
-    [sortField]="filter().sortField"
-    [sortDirection]="filter().sortDirection"
-    (sortingChange)="onSortingChange($event)"
-  />
+  @if (canViewResults()) {
+    <app-sorting-panel
+      [sortField]="filter().sortField"
+      [sortDirection]="filter().sortDirection"
+      (sortingChange)="onSortingChange($event)"
+    />
+  } @else {
+    <details class="overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm">
+      <summary class="cursor-pointer px-4 py-3 text-sm font-medium text-neutral-900 hover:bg-neutral-50">
+        {{ 'ref_tests.list.sorting.title' | translate }}
+      </summary>
+      <div class="grid gap-4 border-t border-neutral-200 bg-neutral-50 p-4 sm:grid-cols-2">
+        <label class="text-sm font-medium text-neutral-700">
+          {{ 'ref_tests.list.sorting.sortBy' | translate }}
+          <select #field [value]="filter().sortField" (change)="sortPublicField(field.value)"
+            class="mt-2 w-full appearance-none rounded-lg border border-neutral-300 bg-white py-2 pr-8 pl-3 focus:ring-2 focus:ring-primary-500">
+            @for (option of publicSorts; track option.field) {
+              <option [value]="option.field">{{ option.key | translate }}</option>
+            }
+          </select>
+        </label>
+        <label class="text-sm font-medium text-neutral-700">
+          {{ 'ref_tests.list.sorting.direction' | translate }}
+          <select #direction [value]="filter().sortDirection"
+            (change)="onSortingChange({ field: filter().sortField, direction: direction.value === 'ASC' ? 'ASC' : 'DESC' })"
+            class="mt-2 w-full appearance-none rounded-lg border border-neutral-300 bg-white py-2 pr-8 pl-3 focus:ring-2 focus:ring-primary-500">
+            <option value="DESC">{{ 'ref_tests.list.sorting.desc' | translate }}</option>
+            <option value="ASC">{{ 'ref_tests.list.sorting.asc' | translate }}</option>
+          </select>
+        </label>
+      </div>
+    </details>
+  }
 </div>

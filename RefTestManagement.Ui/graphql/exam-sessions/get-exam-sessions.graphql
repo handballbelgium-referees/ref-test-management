@@ -1,0 +1,23 @@
+query GetExamSessions($after: String) {
+  examSessions(first: 20, after: $after) {
+    nodes {
+      id
+      name
+      title
+      createdAtUtc
+      rosterLockedAtUtc
+    }
+    totalCount
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}
+
+# An update invalidates totals. No participant or result fields are needed.
+subscription ExamSessionsInvalidated {
+  refTestsUpdated {
+    __typename
+  }
+}

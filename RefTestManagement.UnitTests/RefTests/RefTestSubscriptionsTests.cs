@@ -1,12 +1,16 @@
 using System.Security.Claims;
+using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Publication;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Subscriptions;
 using Handball.Belgium.RefTestManagement.Api.Services;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate;
+using HotChocolate.Execution;
 using HotChocolate.Subscriptions;
+using HotChocolate.Types;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
@@ -152,6 +156,130 @@ public sealed class RefTestSubscriptionsTests
         Assert.Equal(4, eventSender.Messages.Count(message =>
             message.Message is RefTestSubscriptionMessage envelope &&
             envelope.EventType == nameof(RefTestStartedEvent)));
+    }
+
+    [Fact]
+    public async Task ScheduleInvalidationsOnlyCarryTheChangedIdentifierOnStaffTopics()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var sender = new RecordingTopicEventSender();
+        var service = new RefTestSubscriptionService(sender, NullLogger<RefTestSubscriptionService>.Instance);
+        var attempt = Guid.NewGuid();
+        var session = Guid.NewGuid();
+        await service.PublishRefTestRescheduledAsync(attempt, ct);
+        await service.PublishExamSessionRescheduledAsync(session, ct);
+
+        Assert.Equal(3, sender.Messages.Count);
+        foreach (var (topic, message) in sender.Messages)
+        {
+            var envelope = Assert.IsType<RefTestSubscriptionMessage>(message);
+            Assert.Single(envelope.Payload.EnumerateObject());
+            if (envelope.EventType == nameof(ExamSessionRescheduledEvent))
+            {
+                Assert.Equal(RefTestSubscriptionService.GlobalTopic, topic);
+                var change = Assert.IsType<ExamSessionRescheduled>(RefTestSubscriptions.RefTestsUpdated(envelope));
+                Assert.Equal(session, change.SessionId);
+                Assert.Throws<InvalidOperationException>(() => RefTestSubscriptions.RefTestUpdated(envelope));
+            }
+            else
+            {
+                Assert.Equal(attempt, Assert.IsType<RefTestRescheduled>(
+                    RefTestSubscriptions.RefTestUpdated(envelope)).Id);
+                Assert.Equal(attempt, Assert.IsType<RefTestRescheduled>(
+                    RefTestSubscriptions.RefTestsUpdated(envelope)).Id);
+            }
+        }
+        Assert.Equal(attempt, GetPublishedEvent<RefTestRescheduledEvent>(sender, attempt.ToString()).Id);
+        Assert.Equal(attempt, GetPublishedEvent<RefTestRescheduledEvent>(sender, RefTestSubscriptionService.GlobalTopic).Id);
+        Assert.Equal(session, GetPublishedEvent<ExamSessionRescheduledEvent>(sender, RefTestSubscriptionService.GlobalTopic).SessionId);
+    }
+
+    [Fact]
+    public async Task PublicationRefreshKeepsSessionMembershipOffTheListAndSendsOnlyIds()
+    {
+        var sender = new RecordingTopicEventSender();
+        var session = Guid.NewGuid();
+        var attempts = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        await PublicationPayloads.RefreshAsync(sender, new PublicationScope(session, true, ReleaseAction.Both),
+            attempts, TestContext.Current.CancellationToken);
+
+        Assert.Equal(3, sender.Messages.Count);
+        foreach (var (topic, message) in sender.Messages)
+        {
+            var envelope = Assert.IsType<RefTestSubscriptionMessage>(message);
+            Assert.Single(envelope.Payload.EnumerateObject());
+            if (topic == RefTestSubscriptionService.GlobalTopic)
+            {
+                var change = Assert.IsType<ExamSessionPublicationChanged>(RefTestSubscriptions.RefTestsUpdated(envelope));
+                Assert.Equal(session, change.SessionId);
+                Assert.Throws<InvalidOperationException>(() => RefTestSubscriptions.RefTestUpdated(envelope));
+            }
+            else
+            {
+                var change = Assert.IsType<RefTestPublicationChanged>(RefTestSubscriptions.RefTestUpdated(envelope));
+                Assert.Equal(change.Id.ToString(), topic);
+                Assert.Contains(change.Id, attempts);
+                Assert.Throws<InvalidOperationException>(() => RefTestSubscriptions.RefTestsUpdated(envelope));
+            }
+        }
+
+        Assert.Equal(attempts.Select(id => id.ToString()).Prepend(RefTestSubscriptionService.GlobalTopic),
+            sender.Messages.Select(message => message.Topic));
+    }
+
+    [Fact]
+    public async Task StandalonePublicationRefreshUsesTheSameIdOnBothStaffTopics()
+    {
+        var sender = new RecordingTopicEventSender();
+        var id = Guid.NewGuid();
+        await PublicationPayloads.RefreshAsync(sender, new PublicationScope(id, false, ReleaseAction.Score),
+            [id], TestContext.Current.CancellationToken);
+        Assert.Equal(2, sender.Messages.Count);
+        foreach (var topic in new[] { RefTestSubscriptionService.GlobalTopic, id.ToString() })
+        {
+            var message = Assert.Single(sender.Messages, item => item.Topic == topic).Message;
+            var envelope = Assert.IsType<RefTestSubscriptionMessage>(message);
+            Assert.Single(envelope.Payload.EnumerateObject());
+            Assert.Equal(new RefTestPublicationChanged(id), RefTestSubscriptions.RefTestUpdated(envelope));
+            Assert.Equal(new RefTestPublicationChanged(id), RefTestSubscriptions.RefTestsUpdated(envelope));
+        }
+    }
+
+    [Fact]
+    public async Task PublicationSubscriptionSchemaExposesOnlyAuthorizedIdsAndProtectsResultFields()
+    {
+        await using var provider = AuthorizationSchemaTests.BuildApiSchemaProvider();
+        var executors = provider.GetRequiredService<IRequestExecutorProvider>();
+        var executor = await executors.GetExecutorAsync(Assert.Single(executors.SchemaNames),
+            TestContext.Current.CancellationToken);
+        var attempt = executor.Schema.Types.GetType<IComplexTypeDefinition>(nameof(RefTestPublicationChanged));
+        var session = executor.Schema.Types.GetType<IComplexTypeDefinition>(nameof(ExamSessionPublicationChanged));
+        var id = Assert.Single(attempt.Fields, f => !f.IsIntrospectionField);
+        var sessionId = Assert.Single(session.Fields, f => !f.IsIntrospectionField);
+        Assert.Equal("id", id.Name);
+        Assert.Equal("sessionId", sessionId.Name);
+        Assert.Contains(id.Directives, directive => directive.Definition.Name == "authorize");
+        Assert.Contains(sessionId.Directives, directive => directive.Definition.Name == "authorize");
+
+        var completed = executor.Schema.Types.GetType<IComplexTypeDefinition>(nameof(RefTestCompleted));
+        foreach (var field in new[] { "questionScore", "questionTotal", "answerScore", "answerTotal",
+                     "percentage", "language", "selectedAnswerIds" })
+            Assert.Contains(completed.Fields[field].Directives, directive => directive.Definition.Name == "authorize");
+    }
+
+    [Fact]
+    public async Task ScheduleSubscriptionSchemaExposesOnlyTheApplicableId()
+    {
+        await using var provider = AuthorizationSchemaTests.BuildApiSchemaProvider();
+        var executors = provider.GetRequiredService<IRequestExecutorProvider>();
+        var executor = await executors.GetExecutorAsync(Assert.Single(executors.SchemaNames),
+            TestContext.Current.CancellationToken);
+        var attempt = executor.Schema.Types.GetType<IComplexTypeDefinition>(nameof(RefTestRescheduled));
+        var session = executor.Schema.Types.GetType<IComplexTypeDefinition>(nameof(ExamSessionRescheduled));
+        Assert.Equal("id", Assert.Single(attempt.Fields, f => !f.IsIntrospectionField).Name);
+        var id = Assert.Single(session.Fields, f => !f.IsIntrospectionField);
+        Assert.Equal("sessionId", id.Name);
+        Assert.Contains(id.Directives, directive => directive.Definition.Name == "authorize");
     }
 
     [Fact]
@@ -343,14 +471,17 @@ public sealed class RefTestSubscriptionsTests
             subscriptionService.PublishRefTestDeletedAsync(Guid.NewGuid(), RefTestStatus.Pending, cancelled.Token));
     }
 
-    private sealed class FailingTopicEventSender : ITopicEventSender
+    internal sealed class FailingTopicEventSender : ITopicEventSender
     {
+        public int Calls { get; private set; }
+
         public ValueTask SendAsync<TMessage>(
             string topicName,
             TMessage message,
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            Calls++;
             throw new InvalidOperationException("Redis is unavailable");
         }
 

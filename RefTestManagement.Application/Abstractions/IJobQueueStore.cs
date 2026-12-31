@@ -6,12 +6,17 @@ public sealed record ExpiredFinalAttemptJob(Guid JobId, JobType JobType, int Att
 
 public interface IJobQueueStore
 {
-    /// <summary>Reads eligible IDs in execution order without loading job payloads.</summary>
+    /// <summary>
+    /// Select eligible IDs before applying the batch limit. Maintenance selects only paused
+    /// categories, so expiry, receipt recovery and result planning can still make progress.
+    /// </summary>
     Task<IReadOnlyList<Guid>> GetReadyJobIdsAsync(
         DateTime now,
         int maxAttempts,
         int batchSize,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        JobType[]? pausedTypes = null,
+        bool maintenance = false);
 
     /// <summary>
     /// Fails expired processing leases that have no attempts left. The returned jobs were
@@ -21,16 +26,20 @@ public interface IJobQueueStore
         DateTime now,
         int maxAttempts,
         int batchSize,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        JobType[]? pausedTypes = null,
+        Func<JobType, CancellationToken, Task<bool>>? canExhaustLease = null);
 
     /// <summary>
-    /// Atomically claims an eligible job or returns null when another worker owns it.
+    /// Atomically claims an eligible job. Returns null for a conflicting lease or when a
+    /// previous handoff needs reconciliation before another attempt can be considered.
     /// </summary>
     Task<Job?> ClaimJobAsync(
         Guid jobId,
         int maxAttempts,
         TimeSpan lockDuration,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        bool maintenance = false);
 
     /// <summary>Saves changes made to a claimed job by its handler or the worker.</summary>
     Task SaveChangesAsync(CancellationToken cancellationToken);

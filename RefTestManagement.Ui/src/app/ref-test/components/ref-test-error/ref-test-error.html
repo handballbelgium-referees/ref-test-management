@@ -35,9 +35,23 @@
       >
         {{ 'ref_test.error.title' | translate }}
       </h2>
-      <p class="text-neutral-600 text-base md:text-lg leading-relaxed">
-        {{ 'ref_test.error.' + errorType() | translate }}
+      <p class="text-neutral-600 text-base md:text-lg leading-relaxed" role="alert">
+        @if (errorType() === 'ref_test_not_found_error') {
+          {{ 'examAccess.link' | translate }}
+        } @else {
+          {{ 'ref_test.error.' + errorType() | translate }}
+        }
       </p>
+      @if (allowRetry()) {
+        <button
+          type="button"
+          (click)="retry.emit()"
+          data-testid="check-availability"
+          class="rounded-lg bg-primary-600 px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-primary-700 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
+        >
+          {{ 'examAccess.check' | translate }}
+        </button>
+      }
     </div>
   </div>
 </div>

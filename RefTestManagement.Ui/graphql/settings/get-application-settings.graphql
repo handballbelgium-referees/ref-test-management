@@ -1,0 +1,50 @@
+query GetApplicationSettings {
+  applicationSettings {
+    revision
+    requiredLanguage
+    queues {
+      observedAtUtc
+      categories { id pending held processing }
+    }
+    entries {
+      key
+      group
+      access
+      consumer
+      id
+      kind
+      minimum
+      maximum
+      unit
+      impact
+      source
+      inheritedSource
+      hasOverride
+      feature {
+        subgroup
+        configured
+        available
+        requires
+        anyOf
+        blockedBy
+        timing
+        existing
+        queue
+        queueId
+      }
+      effective { number flag mode languages }
+      inherited { number flag mode languages }
+    }
+    hosts {
+      canEdit
+      drift
+      expected
+      reporting
+      workers
+      appliedWorkers
+      activeBatchSize
+      activePollingIntervalSeconds
+      pendingRestart
+    }
+  }
+}

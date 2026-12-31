@@ -3,19 +3,28 @@ namespace Handball.Belgium.RefTestManagement.Infrastructure.Services;
 public class TranslationService : ITranslationService
 {
     // Cache translation dictionaries (allocated once)
-    private readonly Dictionary<string, Dictionary<string, string>> _emailInvitationTranslations = InitializeEmailInvitationTranslations();
-    private readonly Dictionary<string, Dictionary<string, string>> _emailResultsTranslations = InitializeEmailResultsTranslations();
+    private readonly Dictionary<string, Dictionary<string, string>> _emailInvitationTranslations =
+        WithWindowLabels(InitializeEmailInvitationTranslations());
+    private readonly Dictionary<string, Dictionary<string, string>> _emailResultsTranslations =
+        WithScoringLabels(InitializeEmailResultsTranslations());
     private readonly Dictionary<string, Dictionary<string, string>> _emailReportTranslations = InitializeEmailReportTranslations();
-    private readonly Dictionary<string, Dictionary<string, string>> _emailApprovalNotificationTranslations = InitializeEmailApprovalNotificationTranslations();
-    private readonly Dictionary<string, Dictionary<string, string>> _emailApprovalApprovedTranslations = InitializeEmailApprovalApprovedTranslations();
-    private readonly Dictionary<string, Dictionary<string, string>> _emailApprovalRejectedTranslations = InitializeEmailApprovalRejectedTranslations();
+    private readonly Dictionary<string, Dictionary<string, string>> _emailApprovalNotificationTranslations =
+        WithWindowLabels(InitializeEmailApprovalNotificationTranslations());
+    private readonly Dictionary<string, Dictionary<string, string>> _emailApprovalApprovedTranslations =
+        WithWindowLabels(InitializeEmailApprovalApprovedTranslations());
+    private readonly Dictionary<string, Dictionary<string, string>> _emailApprovalRejectedTranslations =
+        WithWindowLabels(InitializeEmailApprovalRejectedTranslations());
     private readonly Dictionary<string, Dictionary<string, string>> _emailPersonalDataExportVerificationTranslations = InitializeEmailPersonalDataExportVerificationTranslations();
     private readonly Dictionary<string, Dictionary<string, string>> _emailPersonalDataExportDeliveryTranslations = InitializeEmailPersonalDataExportDeliveryTranslations();
     private readonly Dictionary<string, Dictionary<string, string>> _emailPrivacyWithdrawalVerificationTranslations = InitializeEmailPrivacyWithdrawalVerificationTranslations();
-    private readonly Dictionary<string, Dictionary<string, string>> _pdfResultsTranslations = InitializePdfResultsTranslations();
-    private readonly Dictionary<string, Dictionary<string, string>> _pdfPersonalDataExportTranslations = InitializePdfPersonalDataExportTranslations();
-    private readonly Dictionary<string, Dictionary<string, string>> _pdfReportTranslations = InitializePdfReportTranslations();
-    private readonly Dictionary<string, Dictionary<string, string>> _reportColumnTranslations = InitializeReportColumnTranslations();
+    private readonly Dictionary<string, Dictionary<string, string>> _pdfResultsTranslations =
+        WithScoringLabels(InitializePdfResultsTranslations());
+    private readonly Dictionary<string, Dictionary<string, string>> _pdfPersonalDataExportTranslations =
+        WithScoringLabels(WithWindowLabels(InitializePdfPersonalDataExportTranslations()));
+    private readonly Dictionary<string, Dictionary<string, string>> _pdfReportTranslations =
+        WithScoringLabels(InitializePdfReportTranslations());
+    private readonly Dictionary<string, Dictionary<string, string>> _reportColumnTranslations =
+        WithScoringLabels(InitializeReportColumnTranslations());
     private readonly Dictionary<string, string> _languageDisplayNames = InitializeLanguageDisplayNames();
 
     public IReadOnlyDictionary<string, string> GetEmailInvitationTranslations(string language)
@@ -142,6 +151,58 @@ public class TranslationService : ITranslationService
         };
     }
 
+    // Keep every result surface consistent, including reports regenerated in another language.
+    private static Dictionary<string, Dictionary<string, string>> WithScoringLabels(
+        Dictionary<string, Dictionary<string, string>> translations)
+    {
+        foreach (var (language, labels) in translations)
+        {
+            (labels["scoringOutcome"], labels["scoringThreshold"], labels["scoringPassed"],
+                labels["scoringFailed"], labels["scoringUngraded"], labels["scoringUnknown"]) = language switch
+            {
+                "nl" => ("Resultaat", "Slaaggrens", "Geslaagd", "Niet geslaagd", "Niet beoordeeld",
+                    "Resultaat niet beschikbaar omdat de oorspronkelijke beoordelingsregels onbekend zijn."),
+                "fr" => ("Résultat", "Seuil de réussite", "Réussi", "Échoué", "Non évalué",
+                    "Résultat indisponible car les règles de notation d’origine sont inconnues."),
+                "de" => ("Ergebnis", "Bestehensgrenze", "Bestanden", "Nicht bestanden", "Nicht bewertet",
+                    "Ergebnis nicht verfügbar, da die ursprünglichen Bewertungsregeln unbekannt sind."),
+                _ => ("Outcome", "Pass mark", "Passed", "Failed", "Ungraded",
+                    "Verdict unavailable because the original scoring rules are unknown.")
+            };
+            (labels["scoringCorrect"], labels["scoringWrong"], labels["scoringMissed"],
+                labels["scoringNegative"], labels["scoringSelectAll"], labels["scoringYes"], labels["scoringNo"]) = language switch
+            {
+                "nl" => ("Juist antwoord gekozen", "Fout antwoord gekozen", "Juist antwoord gemist",
+                    "Negatieve punten per vraag toegestaan", "Nul punten bij selectie van alle antwoorden", "Ja", "Nee"),
+                "fr" => ("Bonne réponse cochée", "Mauvaise réponse cochée", "Bonne réponse omise",
+                    "Points négatifs autorisés par question", "Zéro point si toutes les réponses sont cochées", "Oui", "Non"),
+                "de" => ("Richtige Antwort gewählt", "Falsche Antwort gewählt", "Richtige Antwort ausgelassen",
+                    "Minuspunkte pro Frage erlaubt", "Null Punkte bei Auswahl aller Antworten", "Ja", "Nein"),
+                _ => ("Correct selection", "Wrong selection", "Missed correct answer",
+                    "Negative points allowed per question", "Zero points when all answers are selected", "Yes", "No")
+            };
+        }
+
+        return translations;
+    }
+
+    private static Dictionary<string, Dictionary<string, string>> WithWindowLabels(
+        Dictionary<string, Dictionary<string, string>> translations)
+    {
+        foreach (var (language, labels) in translations)
+        {
+            (labels["startWindow"], labels["opensAt"], labels["startBefore"]) = language switch
+            {
+                "nl" => ("Startperiode", "Opent op", "Start vóór"),
+                "fr" => ("Plage de début", "Ouverture", "Commencez avant"),
+                "de" => ("Startzeitraum", "Geöffnet ab", "Start vor"),
+                _ => ("Start window", "Opens", "Start before")
+            };
+        }
+
+        return translations;
+    }
+
     private static Dictionary<string, Dictionary<string, string>> InitializeEmailInvitationTranslations()
     {
         return new Dictionary<string, Dictionary<string, string>>
@@ -154,8 +215,9 @@ public class TranslationService : ITranslationService
                 ["timeLimit"] = "Time Limit",
                 ["minutes"] = "minutes",
                 ["greeting"] = "Hello",
-                ["inviteText"] = "You have been invited to take the RefTest. Click the button below to start your RefTest:",
-                ["startButton"] = "Start RefTest"
+                ["inviteText"] = "You’re invited to take the RefTest. Check the current start times on the welcome screen.",
+                ["finishRule"] = "Once you start, you can use your full time, including approved extensions, even after the start deadline.",
+                ["startButton"] = "Open RefTest"
             },
             ["nl"] = new()
             {
@@ -165,8 +227,9 @@ public class TranslationService : ITranslationService
                 ["timeLimit"] = "Tijdslimiet",
                 ["minutes"] = "minuten",
                 ["greeting"] = "Hallo",
-                ["inviteText"] = "Je bent uitgenodigd om deel te nemen aan de RefTest. Klik op de knop hieronder om je RefTest te starten:",
-                ["startButton"] = "RefTest Starten"
+                ["inviteText"] = "Je bent uitgenodigd voor de RefTest. Controleer de actuele starttijden op het welkomstscherm.",
+                ["finishRule"] = "Zodra je bent begonnen, krijg je de volledige tijd, inclusief goedgekeurde verlengingen, ook als de starttermijn verstrijkt.",
+                ["startButton"] = "RefTest openen"
             },
             ["fr"] = new()
             {
@@ -176,8 +239,9 @@ public class TranslationService : ITranslationService
                 ["timeLimit"] = "Limite de Temps",
                 ["minutes"] = "minutes",
                 ["greeting"] = "Bonjour",
-                ["inviteText"] = "Vous êtes invité à participer au RefTest. Cliquez sur le bouton ci-dessous pour commencer votre RefTest:",
-                ["startButton"] = "Démarrer le RefTest"
+                ["inviteText"] = "Vous êtes invité à passer le RefTest. Vérifiez les horaires sur l’écran d’accueil.",
+                ["finishRule"] = "Une fois le test commencé, vous disposez de toute la durée prévue, y compris les prolongations accordées, même après l’heure limite de début.",
+                ["startButton"] = "Ouvrir le RefTest"
             },
             ["de"] = new()
             {
@@ -187,8 +251,9 @@ public class TranslationService : ITranslationService
                 ["timeLimit"] = "Zeitlimit",
                 ["minutes"] = "Minuten",
                 ["greeting"] = "Hallo",
-                ["inviteText"] = "Sie wurden eingeladen, am RefTest teilzunehmen. Klicken Sie auf die Schaltfläche unten, um Ihren RefTest zu starten:",
-                ["startButton"] = "RefTest starten"
+                ["inviteText"] = "Sie sind zum RefTest eingeladen. Prüfen Sie die aktuellen Startzeiten auf der Begrüßungsseite.",
+                ["finishRule"] = "Nach dem Start steht Ihnen die volle Prüfungszeit einschließlich genehmigter Verlängerungen zu, auch wenn die Startfrist abläuft.",
+                ["startButton"] = "RefTest öffnen"
             }
         };
     }
@@ -203,6 +268,7 @@ public class TranslationService : ITranslationService
                 ["passed"] = "PASSED",
                 ["notPassed"] = "NOT PASSED",
                 ["score"] = "Your Score",
+                ["scoreOnlyText"] = "Thank you for taking the RefTest. This email contains your score only.",
                 ["questions"] = "Q",
                 ["answers"] = "A",
                 ["percentage"] = "Percentage",
@@ -210,7 +276,7 @@ public class TranslationService : ITranslationService
                 ["failedMessage"] = "📚 Keep studying and good luck next time!",
                 ["greeting"] = "Dear",
                 ["passedText"] = "Congratulations! You have successfully passed the RefTest! Your knowledge of handball regulations is excellent.",
-                ["failedText"] = "Thank you for taking the RefTest. A score of 80% or higher is required to pass. Please review the rules and try again.",
+                ["failedText"] = "Thank you for taking the RefTest. Please review the rules and try again.",
                 ["pdfNote"] = "📎 <strong>Detailed results are available in the attached PDF documents</strong>"
             },
             ["nl"] = new()
@@ -219,6 +285,7 @@ public class TranslationService : ITranslationService
                 ["passed"] = "GESLAAGD",
                 ["notPassed"] = "NIET GESLAAGD",
                 ["score"] = "Jouw Score",
+                ["scoreOnlyText"] = "Bedankt voor je deelname aan de RefTest. Deze e-mail bevat alleen je score.",
                 ["questions"] = "V",
                 ["answers"] = "A",
                 ["percentage"] = "Percentage",
@@ -226,7 +293,7 @@ public class TranslationService : ITranslationService
                 ["failedMessage"] = "📚 Blijf studeren en veel succes volgende keer!",
                 ["greeting"] = "Beste",
                 ["passedText"] = "Gefeliciteerd! Je bent geslaagd voor de RefTest! Je kennis van handbalregels is uitstekend.",
-                ["failedText"] = "Bedankt voor het deelnemen aan de RefTest. Een score van 80% of hoger is vereist om te slagen. Bekijk de regels en probeer het opnieuw.",
+                ["failedText"] = "Bedankt voor het deelnemen aan de RefTest. Bekijk de regels en probeer het opnieuw.",
                 ["pdfNote"] = "📎 <strong>Gedetailleerde resultaten zijn beschikbaar in de bijgevoegde PDF-documenten</strong>"
             },
             ["fr"] = new()
@@ -235,6 +302,7 @@ public class TranslationService : ITranslationService
                 ["passed"] = "RÉUSSI",
                 ["notPassed"] = "NON RÉUSSI",
                 ["score"] = "Votre Score",
+                ["scoreOnlyText"] = "Merci d’avoir passé le RefTest. Ce courriel contient uniquement votre score.",
                 ["questions"] = "Q",
                 ["answers"] = "R",
                 ["percentage"] = "Pourcentage",
@@ -242,7 +310,7 @@ public class TranslationService : ITranslationService
                 ["failedMessage"] = "📚 Continuez à étudier et bonne chance la prochaine fois !",
                 ["greeting"] = "Bonjour",
                 ["passedText"] = "Félicitations! Vous avez réussi le RefTest ! Votre connaissance des règles de handball est excellente.",
-                ["failedText"] = "Merci d'avoir participé au RefTest. Un score de 80% ou plus est requis pour réussir. Veuillez réviser les règles et réessayer.",
+                ["failedText"] = "Merci d'avoir participé au RefTest. Veuillez réviser les règles et réessayer.",
                 ["pdfNote"] = "📎 <strong>Les résultats détaillés sont disponibles dans les documents PDF joints</strong>"
             },
             ["de"] = new()
@@ -251,6 +319,7 @@ public class TranslationService : ITranslationService
                 ["passed"] = "BESTANDEN",
                 ["notPassed"] = "NICHT BESTANDEN",
                 ["score"] = "Ihre Punktzahl",
+                ["scoreOnlyText"] = "Vielen Dank für Ihre Teilnahme am RefTest. Diese E-Mail enthält nur Ihr Ergebnis.",
                 ["questions"] = "F",
                 ["answers"] = "A",
                 ["percentage"] = "Prozentsatz",
@@ -258,7 +327,7 @@ public class TranslationService : ITranslationService
                 ["failedMessage"] = "📚 Lernen Sie weiter und viel Glück beim nächsten Mal!",
                 ["greeting"] = "Hallo",
                 ["passedText"] = "Herzlichen Glückwunsch! Sie haben das RefTest bestanden! Ihre Kenntnisse der Handballregeln sind ausgezeichnet.",
-                ["failedText"] = "Vielen Dank, dass Sie am RefTest teilgenommen haben. Eine Punktzahl von 80% oder höher ist erforderlich zum Bestehen. Bitte überprüfen Sie die Regeln und versuchen Sie es erneut.",
+                ["failedText"] = "Vielen Dank, dass Sie am RefTest teilgenommen haben. Bitte überprüfen Sie die Regeln und versuchen Sie es erneut.",
                 ["pdfNote"] = "📎 <strong>Detaillierte Ergebnisse sind in den beigefügten PDF-Dokumenten verfügbar</strong>"
             }
         };
@@ -272,36 +341,48 @@ public class TranslationService : ITranslationService
             {
                 ["displayName"] = "English",
                 ["introText"] = "This is an automatically generated report containing RefTest data.",
+                ["subject"] = "RefTest Report",
                 ["reportDate"] = "Report Date",
                 ["numberOfRefTests"] = "Number of RefTests",
                 ["attachmentText"] = "The report is attached in both Excel (.xlsx) and PDF formats.",
+                ["excelAttachmentText"] = "The report is attached as an Excel workbook (.xlsx).",
+                ["pdfAttachmentText"] = "The report is attached as a PDF.",
                 ["reportDetails"] = "Report Details"
             },
             ["nl"] = new()
             {
                 ["displayName"] = "Nederlands",
                 ["introText"] = "Dit is een automatisch gegenereerd rapport met RefTest-gegevens.",
+                ["subject"] = "RefTest Rapport",
                 ["reportDate"] = "Rapportdatum",
                 ["numberOfRefTests"] = "Aantal RefTests",
-                ["attachmentText"] = "Het rapport is bijgevoegd in zowel Excel- (.xlsx) als PDF-formaat.",
+                ["attachmentText"] = "U vindt het rapport als Excel-bestand (.xlsx) en als pdf in de bijlage.",
+                ["excelAttachmentText"] = "U vindt het rapport als Excel-bestand (.xlsx) in de bijlage.",
+                ["pdfAttachmentText"] = "U vindt het rapport als pdf in de bijlage.",
                 ["reportDetails"] = "Rapportdetails"
             },
             ["fr"] = new()
             {
                 ["displayName"] = "Français",
                 ["introText"] = "Ceci est un rapport généré automatiquement contenant des données RefTest.",
+                ["subject"] = "Rapport RefTest",
                 ["reportDate"] = "Date du Rapport",
                 ["numberOfRefTests"] = "Nombre de RefTests",
                 ["attachmentText"] = "Le rapport est joint aux formats Excel (.xlsx) et PDF.",
+                ["excelAttachmentText"] = "Le rapport est joint au format Excel (.xlsx).",
+                ["pdfAttachmentText"] = "Le rapport est joint au format PDF.",
                 ["reportDetails"] = "Détails du Rapport"
             },
             ["de"] = new()
             {
                 ["displayName"] = "Deutsch",
                 ["introText"] = "Dies ist ein automatisch generierter Bericht mit RefTest-Daten.",
+                ["subject"] = "RefTest Bericht",
                 ["reportDate"] = "Berichtsdatum",
                 ["numberOfRefTests"] = "Anzahl der RefTests",
-                ["attachmentText"] = "Der Bericht ist sowohl im Excel- (.xlsx) als auch im PDF-Format beigefügt.",
+                ["attachmentText"] = "Im Anhang finden Sie den Bericht als Excel-Datei (.xlsx) und als PDF.",
+                ["excelAttachmentText"] = "Im Anhang finden Sie den Bericht als Excel-Datei (.xlsx).",
+                ["pdfAttachmentText"] = "Im Anhang finden Sie den Bericht als PDF.",
                 ["reportDetails"] = "Berichtsdetails"
             }
         };
@@ -320,7 +401,6 @@ public class TranslationService : ITranslationService
                 ["title"] = "Title",
                 ["tableNameHeader"] = "Name",
                 ["tableEmailHeader"] = "Email",
-                ["tableScheduledAtHeader"] = "Scheduled At",
                 ["reviewButton"] = "Review Pending Tests",
                 ["footerNote"] = "You are receiving this email because you have approval rights in RefTest Management."
             },
@@ -333,7 +413,6 @@ public class TranslationService : ITranslationService
                 ["title"] = "Titel",
                 ["tableNameHeader"] = "Naam",
                 ["tableEmailHeader"] = "E-mail",
-                ["tableScheduledAtHeader"] = "Gepland Op",
                 ["reviewButton"] = "Openstaande tests beoordelen",
                 ["footerNote"] = "U ontvangt deze e-mail omdat u goedkeuringsrechten heeft in RefTest Management."
             },
@@ -346,7 +425,6 @@ public class TranslationService : ITranslationService
                 ["title"] = "Titre",
                 ["tableNameHeader"] = "Nom",
                 ["tableEmailHeader"] = "E-mail",
-                ["tableScheduledAtHeader"] = "Planifié Le",
                 ["reviewButton"] = "Examiner les tests en attente",
                 ["footerNote"] = "Vous recevez cet e-mail car vous disposez de droits d'approbation dans RefTest Management."
             },
@@ -359,7 +437,6 @@ public class TranslationService : ITranslationService
                 ["title"] = "Titel",
                 ["tableNameHeader"] = "Name",
                 ["tableEmailHeader"] = "E-Mail",
-                ["tableScheduledAtHeader"] = "Geplant Am",
                 ["reviewButton"] = "Ausstehende Tests prüfen",
                 ["footerNote"] = "Sie erhalten diese E-Mail, weil Sie Genehmigungsrechte in RefTest Management haben."
             }
@@ -374,8 +451,9 @@ public class TranslationService : ITranslationService
             {
                 ["subject"] = "Your RefTests Have Been Approved",
                 ["heading"] = "RefTests Approved ✅",
-                ["introText"] = "Great news! The following RefTests you created have been approved and are now ready.",
+                ["introText"] = "The following RefTests you created have been approved.",
                 ["approvedBy"] = "Approved by",
+                ["title"] = "Title",
                 ["tableNameHeader"] = "Name",
                 ["tableEmailHeader"] = "Email",
                 ["footerNote"] = "You are receiving this email because you created these RefTests."
@@ -384,8 +462,9 @@ public class TranslationService : ITranslationService
             {
                 ["subject"] = "Uw RefTests zijn goedgekeurd",
                 ["heading"] = "RefTests goedgekeurd ✅",
-                ["introText"] = "Goed nieuws! De volgende RefTests die u heeft aangemaakt zijn goedgekeurd en klaar voor gebruik.",
+                ["introText"] = "De volgende RefTests die u hebt aangemaakt, zijn goedgekeurd.",
                 ["approvedBy"] = "Goedgekeurd door",
+                ["title"] = "Titel",
                 ["tableNameHeader"] = "Naam",
                 ["tableEmailHeader"] = "E-mail",
                 ["footerNote"] = "U ontvangt deze e-mail omdat u deze RefTests heeft aangemaakt."
@@ -394,8 +473,9 @@ public class TranslationService : ITranslationService
             {
                 ["subject"] = "Vos RefTests ont été approuvés",
                 ["heading"] = "RefTests approuvés ✅",
-                ["introText"] = "Bonne nouvelle ! Les RefTests suivants que vous avez créés ont été approuvés et sont maintenant prêts.",
+                ["introText"] = "Les RefTests suivants que vous avez créés ont été approuvés.",
                 ["approvedBy"] = "Approuvé par",
+                ["title"] = "Titre",
                 ["tableNameHeader"] = "Nom",
                 ["tableEmailHeader"] = "E-mail",
                 ["footerNote"] = "Vous recevez cet e-mail car vous avez créé ces RefTests."
@@ -404,8 +484,9 @@ public class TranslationService : ITranslationService
             {
                 ["subject"] = "Ihre RefTests wurden genehmigt",
                 ["heading"] = "RefTests genehmigt ✅",
-                ["introText"] = "Gute Neuigkeiten! Die folgenden RefTests, die Sie erstellt haben, wurden genehmigt und sind jetzt bereit.",
+                ["introText"] = "Die folgenden von Ihnen erstellten RefTests wurden genehmigt.",
                 ["approvedBy"] = "Genehmigt von",
+                ["title"] = "Titel",
                 ["tableNameHeader"] = "Name",
                 ["tableEmailHeader"] = "E-Mail",
                 ["footerNote"] = "Sie erhalten diese E-Mail, weil Sie diese RefTests erstellt haben."
@@ -423,6 +504,7 @@ public class TranslationService : ITranslationService
                 ["heading"] = "RefTests Rejected ❌",
                 ["introText"] = "Unfortunately, the following RefTests you created have been rejected.",
                 ["rejectedBy"] = "Rejected by",
+                ["title"] = "Title",
                 ["reason"] = "Reason",
                 ["tableNameHeader"] = "Name",
                 ["tableEmailHeader"] = "Email",
@@ -434,6 +516,7 @@ public class TranslationService : ITranslationService
                 ["heading"] = "RefTests afgewezen ❌",
                 ["introText"] = "Helaas zijn de volgende RefTests die u heeft aangemaakt afgewezen.",
                 ["rejectedBy"] = "Afgewezen door",
+                ["title"] = "Titel",
                 ["reason"] = "Reden",
                 ["tableNameHeader"] = "Naam",
                 ["tableEmailHeader"] = "E-mail",
@@ -445,6 +528,7 @@ public class TranslationService : ITranslationService
                 ["heading"] = "RefTests refusés ❌",
                 ["introText"] = "Malheureusement, les RefTests suivants que vous avez créés ont été refusés.",
                 ["rejectedBy"] = "Refusé par",
+                ["title"] = "Titre",
                 ["reason"] = "Raison",
                 ["tableNameHeader"] = "Nom",
                 ["tableEmailHeader"] = "E-mail",
@@ -456,6 +540,7 @@ public class TranslationService : ITranslationService
                 ["heading"] = "RefTests abgelehnt ❌",
                 ["introText"] = "Leider wurden die folgenden RefTests, die Sie erstellt haben, abgelehnt.",
                 ["rejectedBy"] = "Abgelehnt von",
+                ["title"] = "Titel",
                 ["reason"] = "Grund",
                 ["tableNameHeader"] = "Name",
                 ["tableEmailHeader"] = "E-Mail",
@@ -646,6 +731,9 @@ public class TranslationService : ITranslationService
             ["en"] = new()
             {
                 ["title"] = "Personal data export",
+                ["resultWithheld"] = "Your score and related audit details are withheld until publication. This request has been flagged for privacy follow-up.",
+                ["reviewWithheld"] = "Your answer review and related audit details are withheld until publication. This request has been flagged for privacy follow-up.",
+                ["historyWithheld"] = "Some earlier results could not be verified. Related audit details are withheld and this request has been flagged for privacy follow-up.",
                 ["recipientEmail"] = "Verified email address",
                 ["refTest"] = "RefTest record",
                 ["firstName"] = "First name",
@@ -734,6 +822,9 @@ public class TranslationService : ITranslationService
             ["nl"] = new()
             {
                 ["title"] = "Export van persoonsgegevens",
+                ["resultWithheld"] = "Uw score en de bijbehorende logboekgegevens blijven verborgen tot de publicatie. Uw verzoek is gemarkeerd voor opvolging door het privacyteam.",
+                ["reviewWithheld"] = "De beoordeling van uw antwoorden en de bijbehorende logboekgegevens blijven verborgen tot de publicatie. Uw verzoek is gemarkeerd voor opvolging door het privacyteam.",
+                ["historyWithheld"] = "Sommige eerdere resultaten konden niet worden geverifieerd. De bijbehorende logboekgegevens zijn verborgen en uw verzoek is gemarkeerd voor opvolging door het privacyteam.",
                 ["recipientEmail"] = "Geverifieerd e-mailadres",
                 ["refTest"] = "RefTest-record",
                 ["firstName"] = "Voornaam",
@@ -822,6 +913,9 @@ public class TranslationService : ITranslationService
             ["fr"] = new()
             {
                 ["title"] = "Exportation de données personnelles",
+                ["resultWithheld"] = "Votre score et les données du journal d’audit associées restent masqués jusqu’à leur publication. Votre demande a été signalée pour suivi par l’équipe chargée de la protection des données.",
+                ["reviewWithheld"] = "Le corrigé de vos réponses et les données du journal d’audit associées restent masqués jusqu’à leur publication. Votre demande a été signalée pour suivi par l’équipe chargée de la protection des données.",
+                ["historyWithheld"] = "Certains résultats antérieurs n’ont pas pu être vérifiés. Les données du journal d’audit associées sont masquées et votre demande a été signalée pour suivi par l’équipe chargée de la protection des données.",
                 ["recipientEmail"] = "Adresse e-mail vérifiée",
                 ["refTest"] = "Dossier RefTest",
                 ["firstName"] = "Prénom",
@@ -910,6 +1004,9 @@ public class TranslationService : ITranslationService
             ["de"] = new()
             {
                 ["title"] = "Export personenbezogener Daten",
+                ["resultWithheld"] = "Ihr Ergebnis und die zugehörigen Protokolldaten bleiben bis zur Veröffentlichung ausgeblendet. Ihre Anfrage wurde zur Nachverfolgung durch das Datenschutzteam markiert.",
+                ["reviewWithheld"] = "Die Auswertung Ihrer Antworten und die zugehörigen Protokolldaten bleiben bis zur Veröffentlichung ausgeblendet. Ihre Anfrage wurde zur Nachverfolgung durch das Datenschutzteam markiert.",
+                ["historyWithheld"] = "Einige frühere Ergebnisse konnten nicht überprüft werden. Die zugehörigen Protokolldaten sind ausgeblendet und Ihre Anfrage wurde zur Nachverfolgung durch das Datenschutzteam markiert.",
                 ["recipientEmail"] = "Bestätigte E-Mail-Adresse",
                 ["refTest"] = "RefTest-Datensatz",
                 ["firstName"] = "Vorname",

@@ -34,7 +34,10 @@ The application requires an affirmative acceptance of the current privacy-notice
 Beyond the service providers above, participant data is disclosed to people inside Handball Belgium as part of running an assessment. Art. 13(1)(e) requires these recipient categories to be named:
 
 - **Assessment administrators.** Staff who create, schedule, and manage assessments see the participant's name, email address, scheduled time, status, and score in the application, and receive batch report emails summarising assessment results.
-- **Approvers.** Where an assessment requires approval, the designated approvers receive an approval-request email and an approval-decision email. Both carry the participant's name, email address, and scheduled time.
+- **Approvers and creators.** When an assessment requires approval, designated approvers
+  receive the request and the assessment creator receives the decision. Both messages use
+  the name, email address, opening and start deadline of each participant still eligible
+  for that notification at dispatch.
 
 No participant data is disclosed to any other recipient, and none is sold or used for marketing.
 
@@ -70,6 +73,71 @@ Erasure is a two-step, irreversible process:
 2. **Permanent delete.** The RefTest row itself is removed entirely. Personal data is redacted from its audit trail first, so nothing identifying is left behind; the (now redacted) trail then follows the normal audit-log retention schedule (see `AuditLogConfiguration.RetentionDays`) rather than being force-deleted.
 
 The standard administrative `deleteRefTests` operation and the participant-facing `withdrawConsent` operation both use this same erasure path. `withdrawConsent` performs step 1; `deleteRefTests` performs step 1 followed by step 2, so a staff delete leaves no personal data whether or not the RefTest was already anonymized. An already delivered email cannot be recalled from a participant's inbox.
+
+### Exam schedules and invitations
+
+The opening, start deadline, time zone and invitation timing belong to the assessment.
+The [individual invitation](SECURITY.md#the-participant-invitation-token) shows the
+participant their current window before consent without exposing the roster or questions.
+Opening the link does not start the exam. A change of dates preserves that link. An old
+email can still show the previous dates, so notify each affected participant privately
+and direct them to their original link. Never send a roster or a group of invitation links.
+
+New invitation jobs store an attempt ID, a credential hash, a schedule revision when
+available and the automatic or manual send intent. They omit the recipient's name, address
+and usable link. Older jobs may still contain recipient fields. The worker reads the current
+details and protected credential from the attempt and rechecks eligibility before dispatch.
+Treat the queue and identifiers as sensitive. Inspect aggregate counts during
+[rollout](DEPLOYMENT.md#exam-scheduling-rollout) and keep payloads out of diagnostics.
+
+The personal-data export shows the effective opening and start deadline with their zone and
+offsets at preparation time. The audit trail records schedule changes, including previous and
+new dates and the staff actor. The existing export redaction and audit retention rules apply.
+Once an invitation has been accepted by the provider, changing dates or withdrawing consent
+cannot recall it.
+
+### Exam sessions and failed roster entries
+
+A successful roster entry refers to its RefTest. The RefTest holds the participant's identity
+and individual invitation data. Keep names and contact details out of session labels.
+The first committed start permanently closes the roster to additions. A reset, erasure or
+deletion cannot reopen it.
+
+If creation fails, there is no RefTest or participant credential for that entry. For **seven days
+from the original submission**, the application keeps two pseudonymous values on the entry.
+One is a time-limited, protected digest of the original participant details and roster identifiers.
+It lets staff retry the same place by re-entering those details, including after a restart.
+The other is the normalized email lookup digest used for mailbox withdrawal. Both are personal
+data. Neither stores a readable name or address. Repeated mismatches trigger a per-entry cooldown.
+An unavailable protection key prevents a retry and does not prevent withdrawal.
+The first mismatch blocks another attempt for five seconds. The delay doubles up to five
+minutes and stops at the original retry deadline. A closed exam window blocks recovery
+without counting a mismatch. Rescheduling cannot extend the seven-day retention period.
+
+A retry cannot extend the deadline or replace a participant. Success or verified withdrawal
+clears both values, the deadline, the rejection count and the cooldown. At expiry the application
+rejects retries and stops issuing challenges for that entry immediately. The withdrawal cleanup
+worker clears expired values and throttle state in pages of up to 500 entries per cycle, oldest
+deadline first. Physical removal can lag expiry if the worker is down or has a backlog.
+The [cleanup interval](CONFIGURATION.md#privacychallengeconfiguration) defaults to 15 minutes.
+Changing it or the lifetime of an emailed verification key leaves the seven-day deadline unchanged.
+
+The staff workflow keeps review details in memory and requests session data without writing
+to the shared client cache. After reopening the page, organizers use the original submission
+time and row number to find a failed entry and supply the details again. The saved receipt
+contains opaque row and entry identifiers and outcomes. It cannot restore the submitted
+names or email addresses. Treat the organizer's source list as personal data as well.
+
+For a linked RefTest, the erasure transaction also updates its roster entry. A committed
+participant withdrawal is recorded separately from routine anonymization. Staff deletion leaves
+a removed entry unless a prior withdrawal already applies. The remaining entry preserves the
+roster position and prevents replay from recreating an attempt. Membership audit events carry
+identifiers and action or failure codes. They omit participant details and retry material.
+The [session totals](../README.md#reading-the-totals) count withdrawn and otherwise
+anonymized entries as excluded. A withdrawal of a failed entry moves it out of the
+uncreated count without creating a test. Staff deletion after withdrawal preserves
+that withdrawal count. Only staff with [result access](SECURITY.md#reftests) see the
+separate withdrawal and anonymization totals.
 
 ### Known limits of erasure
 
@@ -114,13 +182,14 @@ is available at `/privacy/withdrawal-request`. It uses the GraphQL mutations
 `requestPrivacyWithdrawal` and `confirmPrivacyWithdrawal` for mailbox-verified withdrawal without
 an account or invitation token. The request operation wraps the email address in its `input`
 object, and the confirmation operation wraps the one-time key in its `input` object. The request
-trims and case-insensitively matches the address
-against non-anonymized RefTests, and returns the same
+trims and case-insensitively matches the address against non-anonymized RefTests and
+unexpired failed roster entries, including entries in a retry cooldown. It returns the same
 `privacyWithdrawalRequestAcknowledgement.acknowledged: true` response whether or not anything
 matches. Only a matching address is queued for a one-time verification email. The response never
 includes RefTest records or participant details.
-Challenge and batch audit events contain only matching/target counts and delivery-attempt details;
-they do not contain the recipient address or raw one-time key.
+When only failed entries match, the validated address from the request is used solely for the
+temporary challenge. Challenge audits count matching RefTests and failed entries separately.
+Challenge and batch audit data omit the recipient address and raw one-time key.
 
 Matching uses a nullable indexed 32-byte SHA-256 key of the UTF-8 form produced by the canonical
 `Trim().ToUpperInvariant()` email normalizer. The key is derived/pseudonymous personal data, not
@@ -128,7 +197,8 @@ anonymization or confidentiality; it is maintained with every RefTest email chan
 during erasure. The schema migration only adds the column and index: the API backfills existing
 non-anonymized rows in bounded batches using the same application helper and optimistic concurrency
 token before each indexed lookup. The lookup does not proceed until no eligible row has a missing
-key, and it verifies the full normalized email in application code after the digest lookup.
+key. For RefTests the application also checks the full normalized email after the digest lookup.
+Failed entries have only the lookup digest. Control of the mailbox must still be verified.
 
 For rollout, stop old application instances and other writers that do not maintain this key before
 applying the provider migration and deploying the new application. Keep account-free withdrawal
@@ -146,8 +216,11 @@ participant explicitly selects Confirm. Email scanners and prefetchers therefore
 the request. The UI makes no participant lookup and does not reveal whether the submitted address
 matched a record.
 
-The server accepts an unexpired, unused key only once and commits any required batch targets and
-durable worker job before returning
+The server accepts an unexpired, unused key only once. In one serializable transaction it checks
+both sets of matches again, withdraws live failed entries immediately, clears any expired checks
+and queues work only for actual RefTests. If a retry already created a RefTest, that attempt
+falls under the normal withdrawal process. A failure-only confirmation needs no batch or job.
+The transaction commits before the server returns
 `privacyWithdrawalConfirmationResult.accepted: true`. If no matching records remain, the key is
 durably consumed without new work. That acknowledgement means processing is queued when there is
 work to do, not that anonymization is complete. Invalid, expired, reused, and rate-limited attempts
@@ -158,6 +231,9 @@ are not accepted. Request and confirmation attempts are separately rate-limited 
 
 ### Self-service invitation-token withdrawal (any status, including completed)
 
+An invitation or session credential covers only its own RefTest. It does not withdraw other
+attempts or failed entries associated with the same mailbox.
+
 A participant can request withdrawal of consent using only their invitation link, via the explicitly confirmed "withdraw consent" action on the welcome, in-progress, and results pages. The server verifies the invitation-token hash and atomically commits a one-RefTest withdrawal target and its durable worker job; no second email or mailbox check is involved. The page then acknowledges that processing is queued, not that anonymization has finished. an unfinished target suppresses duplicate work while a batch job is processable or its retry is waiting for backoff. If a job is missing or terminal and a target is due, either participant request flow or scheduled privacy cleanup reconciles the same batch and commits at most one replacement job; active leases and completed batches are left alone. Target failures use durable increasing backoff and stop after five attempts, with only a sanitized failure category retained for operational follow-up. Once every target is complete or exhausted, the batch is terminal; an exhausted target also fails the batch job through the existing job-queue failure/monitoring path. Completed target IDs are removed after that terminal failure is durable. The worker uses the same erasure path as bulk withdrawal and publishes the anonymization update only after the erasure transaction commits. The action is available regardless of RefTest status, including `Completed`, because anonymizing no longer destroys the record or its audit trail outright — the completion timestamp, score, and the fact that the RefTest happened remain visible to staff (with the name/email redacted); only a subsequent, separate request permanently deletes the row. A participant or controller may request permanent deletion of an already-anonymized RefTest at any time via the standard erasure process; since it no longer holds personal data, no further identity verification is needed for that step.
 
 ### Staff-assisted requests (correction, erasure, and export support)
@@ -166,7 +242,7 @@ A participant can request withdrawal of consent using only their invitation link
 2. For requests handled by staff, verify the requester's identity using a proportionate method before disclosing, correcting, or erasing data. Do not ask for more personal data than necessary.
 3. Locate the RefTest using the authorized administration interface; access to participant details requires the relevant `ref-tests` permission.
 4. If the participant cannot use self-service or asks for information outside its scope, prepare a secure copy of the relevant data and send it only after identity verification.
-5. For corrections, update the minimum necessary fields through the administration interface.
+5. For corrections, update the minimum necessary fields through the administration interface. A linked exam participant's name and email are fixed even before the first start. Refer corrections for linked identities to the controller instead of substituting a participant.
 6. For erasure or withdrawal of consent (any status, if the participant no longer has their token or prefers not to use self-service), delete the RefTest using the administration interface. A staff delete anonymizes the record and removes the row in a single action, leaving a redacted audit trail behind as proof that the erasure happened.
 7. Reply without undue delay and normally within one month. Record the action taken and any lawful reason for a refusal or extension.
 8. Where a processor received relevant data, follow the processor's documented deletion or request-handling process.

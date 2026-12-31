@@ -54,7 +54,16 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<IRefTestPrivacyErasureService, RefTestPrivacyErasureService>();
         services.AddScoped<IRefTestSubscriptionService, RefTestSubscriptionService>();
         services.AddScoped<IIhfRulesQuestionsService, IhfRulesQuestionsService>();
+        services.AddScoped<ISettingsStore, EfSettingsStore>();
+        services.AddScoped<IReviewedSettingsStore>(sp => (EfSettingsStore)sp.GetRequiredService<ISettingsStore>());
+        services.AddScoped<ISettingsQueueReader>(sp => (EfSettingsStore)sp.GetRequiredService<ISettingsStore>());
+        services.AddScoped<ISettingsReader, Application.Settings.EffectiveSettingsReader>();
+        services.AddSingleton<SettingsHostStore>();
+        services.AddScoped(sp => new Application.Settings.FeatureAccess(
+            sp.GetRequiredService<ISettingsStore>(), sp.GetRequiredService<SettingsHostStore>().StatusAsync));
         services.AddScoped<IRefTestUnitOfWork, EfRefTestUnitOfWork>();
+        services.AddScoped<IResultDeliveryTiming>(sp => (EfRefTestUnitOfWork)sp.GetRequiredService<IRefTestUnitOfWork>());
+        services.AddExamSessionServices();
         services.AddScoped<IPrivacyNoticeAcceptanceUnitOfWork, EfPrivacyNoticeAcceptanceUnitOfWork>();
         services.AddScoped<IJobQueueStore, EfJobQueueStore>();
         services.AddScoped<IPersonalDataExportRequestCleanup, EfPersonalDataExportRequestCleanup>();
@@ -62,7 +71,6 @@ public static class InfrastructureServiceCollectionExtensions
         // Privacy challenges and participant credentials. Token protection is a singleton because
         // Data Protection keys are process-wide; the request services are scoped to the DbContext.
         services.AddSingleton<IPersonalDataExportKeyProtection, PersonalDataExportKeyProtection>();
-        services.AddSingleton<IRefTestInvitationTokenProtection, RefTestInvitationTokenProtection>();
         services.AddSingleton<IRefTestSessionTokenService, RefTestSessionTokenService>();
         services.AddScoped<IPersonalDataExportRequestService, PersonalDataExportRequestService>();
         services.AddScoped<IPrivacyWithdrawalRequestService, PrivacyWithdrawalRequestService>();
@@ -71,6 +79,18 @@ public static class InfrastructureServiceCollectionExtensions
         // TryAdd: a multi-replica host registers its distributed lock first.
         services.TryAddSingleton<IRefTestSessionService, RefTestSessionService>();
 
+        return services;
+    }
+
+    internal static IServiceCollection AddExamSessionServices(this IServiceCollection services)
+    {
+        services.TryAddScoped<MailDispatchReceiptStore>();
+        services.TryAddSingleton<IRefTestInvitationTokenProtection, RefTestInvitationTokenProtection>();
+        services.AddSingleton<IExamSessionRetryMatcher, ExamSessionRetryMatcher>();
+        // A single GraphQL request can contain multiple submissions. Each needs its own context.
+        services.AddTransient<IExamSessionUnitOfWork, EfExamSessionUnitOfWork>();
+        services.AddTransient<IRefTestScheduleUnitOfWork, EfRefTestScheduleUnitOfWork>();
+        services.AddTransient<IPublicationUnitOfWork, EfPublicationUnitOfWork>();
         return services;
     }
 

@@ -3,6 +3,7 @@ using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
@@ -32,6 +33,7 @@ public static partial class RefTestDeletionMutations
     /// <param name="loggerFactory">The logger factory for creating loggers.</param>
     /// <param name="httpContextAccessor">The HTTP context accessor used for the correlation ID.</param>
     /// <param name="cancellationToken"></param>
+    /// <param name="features">Live feature restrictions for this staff operation.</param>
     /// <returns></returns>
     /// <exception cref="RefTestNotFoundException"></exception>
     [Authorize(Policy = "live:" + Permissions.RefTests.Delete)]
@@ -43,8 +45,11 @@ public static partial class RefTestDeletionMutations
         [Service] IJobEnqueueService jobEnqueueService,
         [Service] ILoggerFactory loggerFactory,
         [Service] IHttpContextAccessor httpContextAccessor,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [Service] FeatureAccess? features = null)
     {
+        await MutationErrorHandling.RequireFeaturesAsync(features, input.Ids.Count, cancellationToken,
+            SettingId.FeatureDeleteTests);
         var logger = loggerFactory.CreateLogger("RefTestDeletionMutations");
         var correlationId = MutationErrorHandling.GetCorrelationId(httpContextAccessor);
 

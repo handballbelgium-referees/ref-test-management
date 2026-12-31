@@ -1,11 +1,9 @@
-import { Component, input } from '@angular/core';
-import { DeepPartial } from '@apollo/client/utilities';
-import { TranslatePipe } from '@ngx-translate/core';
+import { Component, computed, inject, input } from '@angular/core';
+import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { GetRefTestByTokenQuery } from '../../../../../../graphql/generated';
+import { formatScheduleTime } from '../../../../shared/components/exam-schedule/schedule-time';
 
-type RefTest = DeepPartial<
-  Extract<GetRefTestByTokenQuery['refTestByToken'], { __typename?: 'ParticipantRefTest' }>
->;
+type RefTest = Extract<GetRefTestByTokenQuery['refTestByToken'], { __typename: 'ParticipantRefTest' }>;
 
 @Component({
   selector: 'app-ref-test-details',
@@ -17,4 +15,13 @@ type RefTest = DeepPartial<
 })
 export class RefTestDetails {
   readonly refTest = input.required<RefTest>();
+  private readonly translate = inject(TranslateService);
+  protected readonly window = computed(() => {
+    const { opensAtUtc, startBeforeUtc } = this.refTest();
+    const locale = this.translate.currentLang() || 'en';
+    return {
+      opening: formatScheduleTime(opensAtUtc, locale),
+      deadline: formatScheduleTime(startBeforeUtc, locale),
+    };
+  });
 }

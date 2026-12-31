@@ -1,6 +1,4 @@
-import { inject } from '@angular/core';
 import { CanDeactivateFn } from '@angular/router';
-import { RefTestStore } from '../state/ref-test.store';
 import { TakeRefTest } from '../take-ref-test';
 
 /**
@@ -13,7 +11,10 @@ import { TakeRefTest } from '../take-ref-test';
  * ever opened it.
  */
 export const refTestGuard: CanDeactivateFn<TakeRefTest> = (component) => {
-  const store = inject(RefTestStore);
+  // The routed component owns the store for this attempt.
+  const store = component.store;
   if (store.completed() || store.withdrawalQueued()) return true;
+  // A refused start returns to welcome with nothing to save. Keep the dialog for a live attempt.
+  if (store.startRefused() && !store.startTime() && store.questions().length === 0) return true;
   return component.canDeactivate();
 };

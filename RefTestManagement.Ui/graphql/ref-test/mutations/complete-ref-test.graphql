@@ -1,12 +1,16 @@
-mutation CompleteRefTest($input: CompleteRefTestInput!) {
+mutation CompleteRefTest($input: CompleteRefTestInput!, $includePublication: Boolean! = true) {
   completeRefTest(input: $input) {
     participantRefTest {
       id
+      scoreAvailability @include(if: $includePublication)
+      reviewAvailability @include(if: $includePublication)
       questionScore
       questionTotal
       answerScore
       answerTotal
       percentage
+      scoringOutcome
+      passingPercentage
       sendResultsAutomatically
       resultsSent
     }

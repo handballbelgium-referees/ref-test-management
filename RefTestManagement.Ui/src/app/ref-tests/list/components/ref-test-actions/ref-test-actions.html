@@ -14,7 +14,7 @@
       <!-- Action Buttons (shown when menu is open) -->
       @if (menuOpen()) {
         <div class="flex flex-col gap-3">
-          <ng-container *hasPermission="Permissions.RefTests.SendInvitations">
+          @if (allowed().invitations) {
             <button
               type="button"
               [disabled]="
@@ -51,9 +51,9 @@
                 }}
               </span>
             </button>
-          </ng-container>
+          }
 
-          <ng-container *hasPermission="Permissions.RefTests.SendResults">
+          @if (allowed().results) {
             <button
               type="button"
               [disabled]="
@@ -90,9 +90,9 @@
                 }}
               </span>
             </button>
-          </ng-container>
+          }
 
-          <ng-container *hasPermission="Permissions.RefTests.SendReport">
+          @if (allowed().report) {
             @if (selectedCount() > 1) {
               <button
                 type="button"
@@ -118,9 +118,9 @@
                 </span>
               </button>
             }
-          </ng-container>
+          }
 
-          <ng-container *hasPermission="Permissions.RefTests.Reset">
+          @if (allowed().reset) {
             <button
               type="button"
               [disabled]="
@@ -157,9 +157,9 @@
                 }}
               </span>
             </button>
-          </ng-container>
+          }
 
-          <ng-container *hasPermission="Permissions.RefTests.Revive">
+          @if (allowed().revive) {
             <button
               type="button"
               [disabled]="
@@ -196,9 +196,9 @@
                 }}
               </span>
             </button>
-          </ng-container>
+          }
 
-          <ng-container *hasPermission="Permissions.RefTests.Approve">
+          @if (allowed().approve) {
             <button
               type="button"
               [disabled]="
@@ -235,9 +235,9 @@
                 }}
               </span>
             </button>
-          </ng-container>
+          }
 
-          <ng-container *hasPermission="Permissions.RefTests.Approve">
+          @if (allowed().reject) {
             <button
               type="button"
               [disabled]="
@@ -274,9 +274,9 @@
                 }}
               </span>
             </button>
-          </ng-container>
+          }
 
-          <ng-container *hasPermission="Permissions.RefTests.Delete">
+          @if (allowed().delete) {
             <button
               type="button"
               [disabled]="deletingRefTests()"
@@ -300,7 +300,7 @@
                 {{ 'ref_tests.list.actions.delete' | translate }}
               </span>
             </button>
-          </ng-container>
+          }
         </div>
       }
 
@@ -344,8 +344,8 @@
         }}
       </div>
       <div class="grid grid-cols-2 lg:grid-cols-3 xl:flex xl:flex-wrap gap-2">
+        @if (allowed().invitations) {
         <button
-          *hasPermission="Permissions.RefTests.SendInvitations"
           type="button"
           [disabled]="
             !hasPendingRefTestsSelected() ||
@@ -374,8 +374,9 @@
               : ('ref_tests.list.actions.send_invitations' | translate)
           }}
         </button>
+        }
+        @if (allowed().results) {
         <button
-          *hasPermission="Permissions.RefTests.SendResults"
           type="button"
           [disabled]="
             !hasCompletedRefTestsSelected() ||
@@ -404,9 +405,10 @@
               : ('ref_tests.list.actions.send_results' | translate)
           }}
         </button>
+        }
         @if (selectedCount() > 1) {
+          @if (allowed().report) {
           <button
-            *hasPermission="Permissions.RefTests.SendReport"
             type="button"
             [disabled]="generatingReport() || hasAnonymizedRefTestsSelected()"
             (click)="onGenerateReport($event)"
@@ -428,9 +430,10 @@
             }
             {{ 'ref_tests.list.actions.generate_report' | translate }}
           </button>
+          }
         }
+        @if (allowed().reset) {
         <button
-          *hasPermission="Permissions.RefTests.Reset"
           type="button"
           [disabled]="
             !hasInProgressOrCompletedRefTestsSelected() ||
@@ -459,8 +462,9 @@
               : ('ref_tests.list.actions.reset_tests' | translate)
           }}
         </button>
+        }
+        @if (allowed().revive) {
         <button
-          *hasPermission="Permissions.RefTests.Revive"
           type="button"
           [disabled]="
             !hasExpiredRefTestsSelected() ||
@@ -489,8 +493,9 @@
               : ('ref_tests.list.actions.revive_tests' | translate)
           }}
         </button>
+        }
+        @if (allowed().approve) {
         <button
-          *hasPermission="Permissions.RefTests.Approve"
           type="button"
           [disabled]="
             !hasApprovableRefTestsSelected() ||
@@ -519,8 +524,9 @@
               : ('ref_tests.list.actions.approve_tests' | translate)
           }}
         </button>
+        }
+        @if (allowed().reject) {
         <button
-          *hasPermission="Permissions.RefTests.Approve"
           type="button"
           [disabled]="
             !hasPendingApprovalRefTestsSelected() ||
@@ -549,8 +555,9 @@
               : ('ref_tests.list.actions.reject_tests' | translate)
           }}
         </button>
+        }
+        @if (allowed().delete) {
         <button
-          *hasPermission="Permissions.RefTests.Delete"
           type="button"
           [disabled]="deletingRefTests()"
           (click)="onDeleteSelected($event)"
@@ -570,6 +577,7 @@
           }
           {{ 'ref_tests.list.actions.delete' | translate }}
         </button>
+        }
       </div>
     </div>
   </div>

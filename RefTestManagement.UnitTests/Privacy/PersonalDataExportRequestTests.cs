@@ -999,6 +999,8 @@ public sealed class PersonalDataExportRequestTests
             string token,
             int numberOfQuestions,
             int maxTimeInMinutes,
+            RefTestWindow window,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<bool> SendRefTestResultsAsync(
@@ -1015,33 +1017,39 @@ public sealed class PersonalDataExportRequestTests
             List<string> wrongAnswerIds,
             List<Question> questionsWithCorrectAnswers,
             bool scheduleEmail,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            CancellationToken cancellationToken,
+            ScoringOutcome outcome,
+            ScoringPolicy? policy,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck) => throw new NotSupportedException();
 
-        public Task SendReportEmailAsync(
+        public Task<bool> SendReportEmailAsync(
             string recipientEmail,
-            byte[] excelReport,
-            byte[] pdfReport,
-            string timestamp,
+            byte[]? excelReport,
+            byte[]? pdfReport,
+            DateTimeOffset reportDate,
             int refTestCount,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            CancellationToken cancellationToken,
+            Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null) => throw new NotSupportedException();
 
-        public Task SendApprovalNotificationAsync(
+        public Task<bool> SendApprovalNotificationAsync(
             string approverName,
             string approverEmail,
             string creatorName,
             string? titleValue,
-            List<(string FullName, string Email, DateTime? ScheduledAt)> refTestItems,
+            List<(string FullName, string Email, RefTestWindow Window)> refTestItems,
             string baseUrl,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task SendApprovalDecisionAsync(
+        public Task<bool> SendApprovalDecisionAsync(
             string creatorName,
             string creatorEmail,
             string approverName,
             bool isApproved,
             string? rejectionReason,
             string? titleValue,
-            List<(string FullName, string Email, DateTime? ScheduledAt)> refTestItems,
+            List<(string FullName, string Email, RefTestWindow Window)> refTestItems,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 }

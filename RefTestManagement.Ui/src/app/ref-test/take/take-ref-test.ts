@@ -3,11 +3,7 @@ import { Component, effect, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, CanDeactivate, Router } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { Observable, Subscription, catchError, interval, map, of, take } from 'rxjs';
-import {
-  GetResultsEmailDelayMinutesGQL,
-  GetScoreConfigurationGQL,
-} from '../../../../graphql/generated';
+import { Observable, Subscription, interval, map, take } from 'rxjs';
 import { RefTestError } from '../components/ref-test-error/ref-test-error';
 import { WithdrawConsentDialog } from '../components/withdraw-consent-dialog/withdraw-consent-dialog';
 import { LeaveRefTestDialog } from './components/leave-ref-test-dialog/leave-ref-test-dialog';
@@ -45,8 +41,6 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
   private readonly _route = inject(ActivatedRoute);
   private readonly _router = inject(Router);
   private readonly _location = inject(Location);
-  private readonly _scoreConfigGQL = inject(GetScoreConfigurationGQL);
-  private readonly _emailDelayGQL = inject(GetResultsEmailDelayMinutesGQL);
   private readonly _translate = inject(TranslateService);
 
   readonly store = inject(RefTestStore);
@@ -65,34 +59,9 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
     { initialValue: '' },
   );
   private _leaveConfirmed = false;
-  private _tempLeaveHandlers?: { confirm: () => void; cancel: () => void };
+  private _tempLeaveHandlers?: { confirm: () => void; cancel: () => void; leave: () => void };
   readonly leaveSavePending = signal(false);
   readonly leaveSaveFailed = signal(false);
-
-  readonly passingPercentage = toSignal(
-    this._scoreConfigGQL
-      .watch()
-      .valueChanges.pipe(
-        map((result) => {
-          if (result.error) return null;
-
-          const percentage = result.data?.scoreConfiguration?.passingPercentage;
-          return typeof percentage === 'number' &&
-            Number.isFinite(percentage) &&
-            percentage >= 0 &&
-            percentage <= 100
-            ? percentage
-            : null;
-        }),
-        catchError(() => of(null)),
-      ),
-    { initialValue: null },
-  );
-
-  readonly emailDelayMinutes = toSignal(
-    this._emailDelayGQL.watch().valueChanges.pipe(map((r) => r.data?.resultsEmailDelayMinutes)),
-    { initialValue: 0 },
-  );
 
   readonly currentLanguage = this._translate.currentLang;
 
@@ -109,6 +78,14 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
 
     // Timer tick
     const tick = toSignal(interval(1000), { initialValue: -1 });
+
+    // Timeout or consent withdrawal can settle an attempt while the leave dialog is open.
+    effect(() => {
+      if (this.store.completed() || this.store.withdrawalQueued() || this.store.startRefused()) {
+        this.leaveSaveFailed.set(false);
+        this._tempLeaveHandlers?.leave();
+      }
+    });
 
     effect(() => {
       const start = this.store.startTime();
@@ -160,6 +137,10 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
     this._facade.submit();
   }
 
+  refreshResults(): void {
+    this._facade.refreshResults();
+  }
+
   back() {
     const token = this._token();
     if (token) {
@@ -203,6 +184,7 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
 
       this.store.showLeaveDialog.set(true);
       this._tempLeaveHandlers = {
+        leave: () => finish(true),
         confirm: () => {
           if (settled || this.leaveSavePending()) return;
 

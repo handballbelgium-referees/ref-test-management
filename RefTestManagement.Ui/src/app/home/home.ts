@@ -1,15 +1,18 @@
 import { Component, computed, inject } from '@angular/core';
-import { TranslatePipe, TranslateService } from '@ngx-translate/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { RouterLink } from '@angular/router';
+import { TranslatePipe } from '@ngx-translate/core';
 import { HasPermission } from '../auth/directives/has-permission.directive';
-import { Permissions } from '../auth/models/permissions';
+import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
-import { LANGUAGE_NAMES } from '../services/language-config';
+import { FeatureCapabilities } from '../services/feature-capabilities';
+import { LanguageConfig } from '../services/language-config';
 import { Banner } from '../shared/components/banner/banner';
 
 @Component({
   selector: 'app-home',
-  imports: [TranslatePipe, Banner, HasPermission],
+  imports: [TranslatePipe, Banner, HasPermission, RouterLink],
   templateUrl: './home.html',
   host: {
     class: 'block',
@@ -17,24 +20,40 @@ import { Banner } from '../shared/components/banner/banner';
 })
 export class Home {
   private readonly _auth = inject(Auth);
-  private readonly _translate = inject(TranslateService);
+  private readonly _languages = toSignal(inject(LanguageConfig).getAvailableLanguages(), {
+    initialValue: [],
+  });
   private readonly _permissions = inject(PermissionsService);
+  private readonly _features = inject(FeatureCapabilities);
 
   protected readonly Permissions = Permissions;
-
-  protected readonly hasQuickActions = computed(
-    () =>
-      this._permissions.hasPermission(Permissions.RefTests.Create) ||
-      this._permissions.hasPermission(Permissions.RefTests.ViewList) ||
-      this._permissions.hasPermission(Permissions.AuditLogs.View),
+  protected readonly canBrowseSessions = computed(() =>
+    ExamSessionAccess.directory.every((grant) => this._permissions.hasPermission(grant)),
+  );
+  protected readonly canCreateSession = computed(
+    () => this._features.has('CreateSessions') &&
+      ExamSessionAccess.create.every((grant) => this._permissions.hasPermission(grant)),
+  );
+  protected readonly canCreateStandalone = computed(
+    () => this._features.has('CreateStandalone') &&
+      this._permissions.hasPermission(Permissions.RefTests.Create),
   );
 
-  protected readonly languageCount = computed(() => this._translate.getLangs().length);
+  protected readonly canBrowseAudit = computed(
+    () => this._features.has('AuditBrowser') && this._permissions.hasPermission(Permissions.AuditLogs.View),
+  );
+  protected readonly hasQuickActions = computed(
+    () =>
+      this.canCreateStandalone() ||
+      this.canCreateSession() ||
+      this._permissions.hasPermission(Permissions.RefTests.ViewList) ||
+      this.canBrowseAudit() ||
+      this._permissions.hasPermission(Permissions.Settings.View),
+  );
+
+  protected readonly languageCount = computed(() => this._languages().length);
   protected readonly languageList = computed(() =>
-    this._translate
-      .getLangs()
-      .map((lang) => LANGUAGE_NAMES[lang as keyof typeof LANGUAGE_NAMES])
-      .join(', '),
+    this._languages().map(language => language.name).join(', '),
   );
 
   protected readonly isLoggedIn = computed(
