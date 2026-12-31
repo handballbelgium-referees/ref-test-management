@@ -83,7 +83,8 @@ public sealed class ReportEmailJobHandler(
                 r.Percentage, r.ScoringPolicy, r.Passed, r.CompletionId, r.AnswerScore, r.AnswerTotal),
             r.Language, r.Duration, r.ScoringPolicy?.Rules.PassingPercentage)).ToList();
 
-        await reportService.SendReportAsync(refTests, payload.RecipientEmails, cancellationToken, IsCurrentAsync);
+        // Keep the report date and the subject used for delivery deduplication stable across retries.
+        await reportService.SendReportAsync(refTests, payload.RecipientEmails, job.CreatedAt, cancellationToken, IsCurrentAsync);
         if (stale)
             throw Quarantine();
 

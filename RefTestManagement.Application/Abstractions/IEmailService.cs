@@ -15,7 +15,7 @@ public interface IEmailService
         CancellationToken cancellationToken, ScoringOutcome outcome, ScoringPolicy? policy,
         Func<CancellationToken, Task<bool>> finalDeliverabilityCheck);
 
-    Task SendReportEmailAsync(string recipientEmail, byte[] excelReport, byte[] pdfReport, string timestamp,
+    Task SendReportEmailAsync(string recipientEmail, byte[] excelReport, byte[] pdfReport, DateTimeOffset reportDate,
         int refTestCount, CancellationToken cancellationToken,
         Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null);
 

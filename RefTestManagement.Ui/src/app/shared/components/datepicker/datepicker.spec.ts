@@ -37,8 +37,25 @@ describe('Datepicker focus management', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     TestBed.resetTestingModule();
+  });
+
+  it('opens on the Brussels day and selects the same day with Today', async () => {
+    vi.setSystemTime(new Date('2027-12-31T23:15:00Z'));
+    const root: HTMLElement = fixture.nativeElement;
+    const input = root.querySelector('input')!;
+    input.focus();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const today = root.querySelector('[aria-current="date"] button');
+    expect(today?.textContent?.trim()).toBe('1');
+    expect(today?.getAttribute('tabindex')).toBe('0');
+    root.querySelector<HTMLButtonElement>('app-calendar-footer button')!.click();
+    fixture.detectChanges();
+    expect(input.value).toBe('01/01/2028');
   });
 
   it('keeps the mobile calendar closed after selecting a date and restoring focus', async () => {

@@ -570,7 +570,7 @@ public sealed class RefTestEmailMutationPersistenceTests
             string recipientEmail,
             byte[] excelReport,
             byte[] pdfReport,
-            string timestamp,
+            DateTimeOffset reportDate,
             int refTestCount,
             CancellationToken cancellationToken, Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null)
             => throw new NotSupportedException();

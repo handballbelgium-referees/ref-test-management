@@ -8,6 +8,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { brusselsToday } from '../../utils/brussels-time';
 import { DatepickerCalendar } from './components/datepicker-calendar/datepicker-calendar';
 import { DatepickerInput } from './components/datepicker-input/datepicker-input';
 import { Datepicker as DatePickerService } from './services/datepicker';
@@ -21,6 +22,7 @@ let nextDatepickerId = 0;
   providers: [DatePickerService],
   host: {
     '[attr.tabindex]': '"-1"',
+    '(keydown.escape)': 'onEscape($event)',
     '(document:keydown.escape)': 'onEscape()',
   },
 })
@@ -40,7 +42,7 @@ export class Datepicker {
 
   protected readonly isOpen = signal(false);
   protected readonly displayValue = signal('');
-  protected readonly currentDate = signal(new Date());
+  protected readonly currentDate = signal(brusselsToday());
   protected readonly selectedDate = signal<Date | null>(null);
   protected readonly isSmallTouchDevice = signal(this._dateService.detectSmallTouchDevice());
   protected readonly openMode = signal<'mobile' | 'desktop'>('desktop');
@@ -48,16 +50,19 @@ export class Datepicker {
   private readonly _calendar = viewChild(DatepickerCalendar);
 
   constructor() {
-    // Initialize from input value
+    // Date-only inputs are calendar days, not UTC instants.
     effect(() => {
       const initialValue = this.value();
       if (initialValue) {
-        const date = new Date(initialValue);
+        const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(initialValue) ? initialValue + 'T12:00' : initialValue);
         if (!isNaN(date.getTime())) {
           this.selectedDate.set(date);
           this.displayValue.set(this._dateService.formatDate(date));
           this.currentDate.set(new Date(date));
         }
+      } else {
+        this.selectedDate.set(null);
+        this.displayValue.set('');
       }
     });
 
@@ -90,14 +95,18 @@ export class Datepicker {
     });
   }
 
-  protected onEscape(): void {
+  protected onEscape(event?: Event): void {
     if (!this.isOpen()) return;
+    // Escape dismisses the active picker before a surrounding dialog.
+    event?.stopPropagation();
+    event?.preventDefault();
     this.isOpen.set(false);
     this.focusDateInput();
   }
 
   protected onInputFocus(): void {
     if (this._isRestoringFocus) return;
+    if (!this.selectedDate() && !this.isOpen()) this.currentDate.set(brusselsToday());
     this.openMode.set(this._dateService.detectSmallTouchDevice() ? 'mobile' : 'desktop');
 
     this.isOpen.set(true);
@@ -138,6 +147,12 @@ export class Datepicker {
   }
 
   protected onInputKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+      event.preventDefault();
+      this.onInputBlur(event.target.value);
+      this.isOpen.set(false);
+      return;
+    }
     if (event.key !== 'ArrowDown' || !this.isOpen()) return;
     event.preventDefault();
     queueMicrotask(() => this._calendar()?.focusActiveDay());

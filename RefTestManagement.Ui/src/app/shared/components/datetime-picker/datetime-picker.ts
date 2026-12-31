@@ -6,7 +6,7 @@ import { TimePicker } from './components/time-picker/time-picker';
  * Datetime picker that combines the existing Datepicker (date part)
  * with a TimePicker dropdown (time part).
  *
- * Emits an ISO-8601 string ("YYYY-MM-DDTHH:mm") whenever either part changes,
+ * Emits a local date and time ("YYYY-MM-DDTHH:mm", optionally with seconds) on change,
  * or an empty string when the date is cleared.
  *
  * Usage:
@@ -18,12 +18,17 @@ import { TimePicker } from './components/time-picker/time-picker';
   templateUrl: './datetime-picker.html',
 })
 export class DatetimePicker {
-  /** Current "YYYY-MM-DDTHH:mm" string, or empty. */
+  /** Current local date and time, or empty. */
   readonly value = input<string>('');
   readonly dateLabel = input<string>('');
   readonly timeLabel = input<string>('');
 
+  /** A non-empty accessible label enables whole-second precision. */
+  readonly secondsLabel = input('');
   readonly valueChange = output<string>();
+
+  protected readonly seconds = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
+  protected readonly secondValue = computed(() => this.value().slice(17, 19) || '00');
 
   /** The date portion as "YYYY-MM-DD" derived from the input value. */
   protected readonly dateValue = computed(() => {
@@ -54,14 +59,27 @@ export class DatetimePicker {
       String(d.getMonth() + 1).padStart(2, '0'),
       String(d.getDate()).padStart(2, '0'),
     ].join('-');
-    this.valueChange.emit(`${localDate}T${this.timeValue()}`);
+    this.emit(localDate, this.timeValue());
   }
 
   /** Called when the TimePicker emits an updated "HH:mm" value. */
   protected onTimeChange(time: string): void {
     const date = this.dateValue();
     if (!date) return;
-    this.valueChange.emit(`${date}T${time}`);
+    this.emit(date, time);
+  }
+
+  protected onSecondChange(seconds: string): void {
+    this.emit(this.dateValue(), this.timeValue(), seconds);
+  }
+
+  private emit(date: string, time: string, seconds = this.secondValue()): void {
+    const next = date + 'T' + time + (this.secondsLabel() ? ':' + seconds : '');
+    // An unchanged blur must not clear an explicit offset for a repeated local hour.
+    const current = this.value();
+    if (next !== current && !(this.secondsLabel() && current.length === 16 && next === current + ':00')) {
+      this.valueChange.emit(next);
+    }
   }
 
   /** Called when the TimePicker clear button is pressed — clears the entire datetime value. */

@@ -1026,7 +1026,7 @@ public sealed class PersonalDataExportRequestTests
             string recipientEmail,
             byte[] excelReport,
             byte[] pdfReport,
-            string timestamp,
+            DateTimeOffset reportDate,
             int refTestCount,
             CancellationToken cancellationToken,
             Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null) => throw new NotSupportedException();

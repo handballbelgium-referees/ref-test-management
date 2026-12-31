@@ -1,3 +1,4 @@
+using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Services;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services.Reports;
@@ -15,7 +16,8 @@ public class RefTestReportService(
     : IRefTestReportService
 {
     public async Task SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails,
-        CancellationToken cancellationToken, Func<CancellationToken, Task<bool>> finalDeliverabilityCheck)
+        DateTime reportCreatedAtUtc, CancellationToken cancellationToken,
+        Func<CancellationToken, Task<bool>> finalDeliverabilityCheck)
     {
         if (recipientEmails.Length == 0)
         {
@@ -26,14 +28,14 @@ public class RefTestReportService(
         // Download logo once for all PDFs
         var logo = await logoService.GetLogoBytesAsync(cancellationToken);
 
+        var reportDate = BrusselsTime.ToLocal(reportCreatedAtUtc);
         var excelReport = RefTestReportExcelRenderer.Render(refTests, languageConfiguration.EnabledLanguages, translationService);
-        var pdfReport = RefTestReportPdfRenderer.Render(refTests, languageConfiguration.EnabledLanguages, logo, translationService);
-
-        var timestamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
+        var pdfReport = RefTestReportPdfRenderer.Render(
+            refTests, languageConfiguration.EnabledLanguages, logo, translationService, reportDate);
 
         foreach (var recipientEmail in recipientEmails)
         {
-            await emailService.SendReportEmailAsync(recipientEmail, excelReport, pdfReport, timestamp, refTests.Count,
+            await emailService.SendReportEmailAsync(recipientEmail, excelReport, pdfReport, reportDate, refTests.Count,
                 cancellationToken, finalDeliverabilityCheck);
         }
     }

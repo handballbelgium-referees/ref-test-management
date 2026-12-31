@@ -22,7 +22,7 @@
         <button
           type="button"
           (click)="edit.emit()"
-          class="text-primary-600 hover:text-primary-700 transition-colors p-1"
+          class="rounded p-1 text-primary-600 transition-colors hover:text-primary-700 focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-2"
           [attr.aria-label]="'ref_tests.detail.edit_participant.edit_button' | translate"
           title="{{ 'ref_tests.detail.edit_participant.edit_button' | translate }}"
         >
@@ -41,7 +41,7 @@
           *hasPermission="Permissions.RefTests.Reset"
           type="button"
           (click)="reset.emit()"
-          class="text-primary-600 hover:text-primary-700 transition-colors p-1"
+          class="rounded p-1 text-primary-600 transition-colors hover:text-primary-700 focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-2"
           [attr.aria-label]="'ref_tests.detail.reset.reset_button' | translate"
           title="{{ 'ref_tests.detail.reset.reset_button' | translate }}"
         >
@@ -60,7 +60,7 @@
           *hasPermission="Permissions.RefTests.Revive"
           type="button"
           (click)="revive.emit()"
-          class="text-primary-600 hover:text-primary-700 transition-colors p-1"
+          class="rounded p-1 text-primary-600 transition-colors hover:text-primary-700 focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-2"
           [attr.aria-label]="'ref_tests.detail.revive.revive_button' | translate"
           title="{{ 'ref_tests.detail.revive.revive_button' | translate }}"
         >

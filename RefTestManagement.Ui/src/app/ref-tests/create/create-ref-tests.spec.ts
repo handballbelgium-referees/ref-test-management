@@ -267,7 +267,7 @@ describe('CreateRefTests', () => {
       users: [{ firstName: 'First', lastName: 'Row', email: 'row@example.invalid' }],
     }));
     component.schedule.update(draft => ({
-      ...draft, timeZoneId: 'Europe/Brussels', immediate: false, opensAt: '2027-10-31T02:30',
+      ...draft, immediate: false, opensAt: '2027-10-31T02:30',
     }));
     component.onSubmit();
     expect(mutate).not.toHaveBeenCalled();
@@ -606,7 +606,7 @@ describe('CreateRefTests review screens', () => {
       sendResults: true,
     }));
     component.schedule.update(draft => ({
-      ...draft, mode: 'SCHEDULED', timeZoneId: 'Europe/Brussels', immediate: false, fixed: true,
+      ...draft, mode: 'SCHEDULED', immediate: false, fixed: true,
       invitationAt: '2030-03-19T11:25', opensAt: '2030-03-29T11:25', startBefore: '2030-04-05T11:25',
     }));
     component.onSubmit();
@@ -624,14 +624,14 @@ describe('CreateRefTests review screens', () => {
     const { component, create, fixture, element } = render();
     create.mockRejectedValueOnce(new Error('REFTEST_SCHEDULE_INVALID'));
     component.schedule.update(draft => ({
-      ...draft, timeZoneId: 'UTC', immediate: false, opensAt: '2030-01-03T11:25',
+      ...draft, immediate: false, opensAt: '2030-01-03T11:25',
     }));
     component.onSubmit();
     await component.confirmSession();
     fixture.detectChanges();
     expect(create.mock.calls[0][0]).toMatchObject({
       sendAutomatedInvitations: false,
-      schedule: { mode: 'DISABLED', opensAt: '2030-01-03T11:25:00+00:00' },
+      schedule: { mode: 'DISABLED', timeZoneId: 'Europe/Brussels', opensAt: '2030-01-03T11:25:00+01:00' },
     });
     expect(element.textContent).toContain('examSchedule.invalid');
     component.editSession();
@@ -640,14 +640,14 @@ describe('CreateRefTests review screens', () => {
 
   it('requires a new review if the chosen opening elapses before confirmation', async () => {
     try {
-      vi.setSystemTime(new Date('2030-01-03T11:24:59Z'));
+      vi.setSystemTime(new Date('2030-01-03T10:24:59Z'));
       const { component, create, fixture, element } = render();
       component.schedule.update(draft => ({
-        ...draft, timeZoneId: 'UTC', immediate: false, opensAt: '2030-01-03T11:25',
+        ...draft, immediate: false, opensAt: '2030-01-03T11:25',
       }));
       component.onSubmit();
       expect(component.review()?.canConfirm).toBe(true);
-      vi.setSystemTime(new Date('2030-01-03T11:25:01Z'));
+      vi.setSystemTime(new Date('2030-01-03T10:25:01Z'));
       await component.confirmSession();
       fixture.detectChanges();
       expect(create).not.toHaveBeenCalled();

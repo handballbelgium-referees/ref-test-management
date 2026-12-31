@@ -55,6 +55,28 @@ const session: SessionResults = {
     ],
   },
 };
+// The same session-wide summary accompanies every batch, including a retry on the second one.
+function rosterBatch(after: string | null, version = session.version): SessionResults {
+  const offset = after ? 20 : 0;
+  const nodes = Array.from({ length: 20 }, (_, i) => {
+    const position = offset + i + 1;
+    if (position === 1) return { ...session.roster.nodes[0], position };
+    if (position === 21) return { ...failed, position };
+    return {
+      ...session.roster.nodes[0], id: 'graded-' + position, position, name: 'Attempt ' + position,
+      refTestId: 'ref-' + position, isScheduleOverride: false, percentage: 100,
+      questionScore: 20, answerScore: 24, scoringOutcome: 'PASSED' as const,
+    };
+  });
+  return {
+    ...session, version,
+    roster: {
+      ...session.roster, nodes,
+      pageInfo: { hasNextPage: true, endCursor: after ? 'batch-three' : 'opaque+/==' },
+    },
+  };
+}
+
 const receipt = { sessionId: id, version: 6, accepted: 1, failed: 0, replayed: false, rows: [] };
 
 describe('ExamSessionDetail', () => {
@@ -132,7 +154,10 @@ describe('ExamSessionDetail', () => {
     permissions.update(list => [...list, ref.ConfigureScoring]);
     await fixture.whenStable();
     const rules = () => root.querySelector('app-scoring-settings')!;
-    expect(rules().closest('details')?.open).toBe(false);
+    const disclosure = rules().closest('details')!;
+    expect(disclosure.open).toBe(false);
+    disclosure.querySelector('summary')!.click();
+    expect(disclosure.open).toBe(true);
     expect(rules().textContent).toContain('scoring.override');
     expect(rules().textContent).toContain('70%');
     await click(action);
@@ -183,30 +208,93 @@ describe('ExamSessionDetail', () => {
   });
 
   it('uses the full summary, recorded zero and server cursor, never the default question denominator', async () => {
+    detail.mockImplementation(async (_, after) => rosterBatch(after));
     await fixture.whenStable();
     expect(root.textContent).toContain('Delivered 62');
     expect(root.textContent).toContain('Europe/Brussels (UTC+01:00)');
     expect(root.textContent).toContain('scheduleSession.sent');
     expect(root.textContent).toContain('scheduleSession.override');
-    expect(root.textContent).toContain('UTC (UTC+00:00)');
+    const override = root.querySelector('tbody app-schedule-summary')!;
+    expect(override.textContent).toContain('09:30:00');
+    expect(override.textContent).toContain('Europe/Brussels (UTC+01:00)');
     expect(button('scheduleSession.change')).toBeUndefined();
     expect(root.querySelector('dl')?.textContent).toContain('86');
     expect(root.querySelector('header h1')?.textContent).toContain(session.name);
     expect(root.querySelector('header time')?.getAttribute('datetime')).toBe(submitted);
     expect(root.querySelector('header')?.textContent).toContain('examDirectory.open');
     expect(root.querySelector('a[href="/"]')?.textContent).toContain('ref_tests.create.back');
-    expect(root.querySelector('details summary')?.textContent).toContain('examDetail.settings');
-    expect(root.querySelector('nav [aria-current=page]')).not.toBeNull();
+    expect(root.querySelector('#settings')?.textContent).toContain('examDetail.settings');
+    expect(button('examDetail.loadMore')?.disabled).toBe(false);
     expect(root.textContent).toContain('Mean 98.81% of 84');
     expect(root.textContent).toContain('0%');
     expect(root.textContent).toContain('0/24');
     expect(root.textContent).not.toContain('0/20');
     expect(root.querySelector('a[href="/ref-tests/ref-id"]')).not.toBeNull();
-    await click('common.next');
+    await click('examDetail.loadMore');
     expect(detail).toHaveBeenLastCalledWith(id, 'opaque+/==');
-    expect(document.activeElement).toBe(root.querySelector('h1'));
-    await click('common.previous');
-    expect(detail).toHaveBeenLastCalledWith(id, null);
+    const rows = root.querySelectorAll('tbody tr');
+    expect(rows).toHaveLength(40);
+    expect(rows[0].textContent).toContain('0/24');
+    expect(rows[0].textContent).toContain('scoring.failed');
+    expect(rows[20].querySelector('button')).toBe(button('examDetail.retry'));
+    expect(rows[21].textContent).toContain('24/24');
+    expect(rows[21].textContent).toContain('scoring.passed');
+    expect(root.textContent).toContain('Mean 98.81% of 84');
+    expect(document.activeElement).toBe(root.querySelector('app-session-paging [role=status]'));
+
+    await click('examDetail.retry');
+    invalidated.update(n => n + 1);
+    await fixture.whenStable();
+    expect(detail.mock.calls.slice(-2)).toEqual([[id, null], [id, 'opaque+/==']]);
+    expect(root.querySelector('legend')?.textContent).toContain('Row 21');
+    expect(button('examDetail.loadMore')?.disabled).toBe(true);
+    await fill();
+    await click('examDetail.confirm');
+    expect(retry.mock.calls[0][0].rows[0]).toMatchObject({ entryId: entry, expectedVersion: 3 });
+  });
+
+  it('restarts from the first cursor instead of mixing session versions', async () => {
+    detail.mockResolvedValueOnce(rosterBatch(null, 5))
+      .mockResolvedValueOnce(rosterBatch('opaque+/==', 6))
+      .mockResolvedValueOnce({ ...rosterBatch(null, 6), name: 'Updated session' })
+      .mockResolvedValueOnce({ ...rosterBatch('opaque+/==', 6), name: 'Updated session' });
+    await fixture.whenStable();
+    await click('examDetail.loadMore');
+    expect(detail.mock.calls.map(([, after]) => after)).toEqual([null, 'opaque+/==', null, 'opaque+/==']);
+    expect(root.querySelectorAll('tbody tr')).toHaveLength(40);
+    expect(root.querySelector('h1')?.textContent).toContain('Updated session');
+    expect(root.textContent).toContain('examDetail.changed');
+  });
+
+  it('re-reads earlier rows when a withdrawal changes only the exclusion count', async () => {
+    const first = rosterBatch(null);
+    const second = rosterBatch('opaque+/==');
+    const summary = { ...session.roster.summary, excludedCount: 2, withdrawnCount: 2 };
+    first.roster.summary = second.roster.summary = summary;
+    first.roster.nodes[0] = { ...failed, id: 'completed', position: 1, excluded: true, failure: null };
+    detail.mockResolvedValueOnce(rosterBatch(null)).mockResolvedValueOnce(second)
+      .mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    await fixture.whenStable();
+    expect(root.textContent).toContain('Sample');
+    await click('examDetail.loadMore');
+    expect(detail.mock.calls.map(([, after]) => after)).toEqual([null, 'opaque+/==', null, 'opaque+/==']);
+    expect(root.querySelectorAll('tbody tr')).toHaveLength(40);
+    expect(root.textContent).not.toContain('Sample');
+    expect(root.querySelector('a[href="/ref-tests/ref-id"]')).toBeNull();
+  });
+
+  it('keeps the roster on a failed append and clears all results when a retry is denied', async () => {
+    detail.mockResolvedValueOnce(rosterBatch(null))
+      .mockRejectedValueOnce(new Error('EXAM_SESSION_RETRYABLE'))
+      .mockRejectedValueOnce(new Error('EXAM_SESSION_DENIED'));
+    await fixture.whenStable();
+    await click('examDetail.loadMore');
+    expect(root.querySelectorAll('tbody tr')).toHaveLength(20);
+    expect(root.textContent).toContain('0/24');
+    await click('common.retry');
+    expect(detail.mock.calls).toEqual([[id, null], [id, 'opaque+/=='], [id, 'opaque+/==']]);
+    expect(root.textContent).toContain('examDetail.denied');
+    expect(root.querySelector('table, #results')).toBeNull();
   });
 
   it('keeps ungraded, failed and excluded entries in order without moving scores between rows', async () => {
@@ -328,11 +416,12 @@ describe('ExamSessionDetail', () => {
     expect(mutate).not.toHaveBeenCalled();
   });
 
-  it('does not write on cancel and refreshes the current page and navigation cache after a save', async () => {
+  it('does not write on cancel and refreshes all loaded batches and navigation cache after a save', async () => {
     permissions.update(p => [...p, ref.RescheduleExamSession]);
-    detail.mockResolvedValue({ ...session, canReschedule: true });
+    let version = 5;
+    detail.mockImplementation(async (_, after) => ({ ...rosterBatch(after, version), canReschedule: true }));
     await fixture.whenStable();
-    await click('common.next');
+    await click('examDetail.loadMore');
     await click('scheduleSession.change');
     const dialog = () => fixture.debugElement.query(By.css('app-reschedule-dialog'));
     dialog().triggerEventHandler('cancel');
@@ -344,7 +433,7 @@ describe('ExamSessionDetail', () => {
     const proposedDays = root.querySelector<HTMLInputElement>('[name=days]')!;
     proposedDays.value = '5';
     proposedDays.dispatchEvent(new Event('input'));
-    detail.mockResolvedValue({ ...session, canReschedule: true, version: 6 });
+    version = 6;
     dialog().triggerEventHandler('refresh');
     await fixture.whenStable();
     expect(root.textContent).toContain('scheduleEdit.stale');
@@ -352,8 +441,8 @@ describe('ExamSessionDetail', () => {
     const before = detail.mock.calls.length;
     dialog().triggerEventHandler('saved');
     await fixture.whenStable();
-    expect(detail).toHaveBeenCalledTimes(before + 1);
-    expect(detail).toHaveBeenLastCalledWith(id, 'opaque+/==');
+    expect(detail.mock.calls.slice(before)).toEqual([[id, null], [id, 'opaque+/==']]);
+    expect(root.querySelectorAll('tbody tr')).toHaveLength(40);
     expect(invalidateSchedules).toHaveBeenCalledOnce();
   });
 
@@ -476,7 +565,7 @@ describe('ExamSessionDetail', () => {
     await click('examDetail.more');
     const rows = () => root.querySelectorAll('fieldset');
     expect(document.activeElement).toBe(rows()[2].querySelector('input'));
-    expect(root.querySelector('nav button:enabled')).toBeNull();
+    expect(button('examDetail.loadMore')?.disabled).toBe(true);
     enterRow(2, ['Last', 'Row', 'last@example.invalid']);
     const remove = rows()[1].querySelector('button')!;
     expect(remove.getAttribute('aria-label')).toContain('remove_participant 2');
@@ -492,7 +581,7 @@ describe('ExamSessionDetail', () => {
     origin.hidden = true;
     await click('common.cancel');
     expect(document.activeElement).toBe(root.querySelector('h1'));
-    expect(root.querySelector('nav button:enabled')).not.toBeNull();
+    expect(button('examDetail.loadMore')?.disabled).toBe(false);
     expect(add).not.toHaveBeenCalled();
   });
 

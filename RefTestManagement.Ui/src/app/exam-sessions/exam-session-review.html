@@ -85,12 +85,21 @@
 
       <app-scoring-settings class="block" [draft]="review.scoring" [readOnly]="true" />
 
-      <app-exam-schedule
-        class="block"
-        [draft]="review.schedule"
-        [durationMinutes]="session.maxTimeInMinutes"
-        [readOnly]="true"
-      />
+      <section aria-labelledby="review-schedule" class="border-t border-neutral-200 pt-5">
+        <h3 id="review-schedule" class="mb-3 flex items-center gap-2 text-base font-semibold">
+          <svg class="size-5 shrink-0 text-primary-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="16" rx="2" />
+            <path stroke-linecap="round" d="M7 3v4m10-4v4M3 10h18M8 15h2m4 0h2" />
+          </svg>
+          {{ 'examSchedule.heading' | translate }}
+        </h3>
+        <app-exam-schedule
+          class="block"
+          [draft]="review.schedule"
+          [durationMinutes]="session.maxTimeInMinutes"
+          [readOnly]="true"
+        />
+      </section>
 
       <div class="space-y-1 rounded-lg border border-primary-100 bg-primary-50 p-4 text-sm text-primary-900">
         <p class="font-medium">{{ (requiresApproval() ? 'examReview.approval' : 'examReview.direct') | translate }}</p>

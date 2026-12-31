@@ -413,12 +413,12 @@ public sealed class PersonalDataExportPdfService(
             _ => translations["actorOther"]
         };
 
-    private static string FormatDate(
+    internal static string FormatDate(
         DateTime? value,
         CultureInfo culture,
         IReadOnlyDictionary<string, string> translations) =>
         value is { } date
-            ? $"{DateTime.SpecifyKind(date, DateTimeKind.Utc).ToString("g", culture)} UTC"
+            ? BrusselsTime.Format(date, culture, "g")
             : translations["notRecorded"];
 
     private static string FormatNumber(
@@ -458,12 +458,22 @@ public sealed class PersonalDataExportPdfService(
         }
     }
 
+    // Only stored RefTest dates have UTC semantics. User text and original zone metadata
+    // must survive the export even when a value happens to look like a timestamp.
+    private static readonly HashSet<string> AuditDateFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "createdAt", "startedAt", "completedAt", "expiredAt", "scheduledAt", "anonymizedAt",
+        "privacyNoticeAcceptedAt", "invitationSentAt", "resultsSentAt", "opensAtUtc",
+        "startBeforeUtc", "invitationAtUtc", "frozenAtUtc", "timestamp", "redactedAt"
+    };
+
     private static void AddJsonDetails(
         List<(string? Label, string Value)> details,
         string? parentLabel,
         string key,
         JsonElement value,
-        IReadOnlyDictionary<string, string> translations)
+        IReadOnlyDictionary<string, string> translations,
+        bool dateChange = false)
     {
         var keyLabel = translations.TryGetValue($"detail.{key}", out var localizedKey)
             ? localizedKey
@@ -478,7 +488,9 @@ public sealed class PersonalDataExportPdfService(
             foreach (var property in value.EnumerateObject())
             {
                 count++;
-                AddJsonDetails(details, label, property.Name, property.Value, translations);
+                var isDateChange = AuditDateFields.Contains(key)
+                    && property.Name is "old" or "new" or "oldValue" or "newValue";
+                AddJsonDetails(details, label, property.Name, property.Value, translations, isDateChange);
             }
 
             if (count == 0)
@@ -486,9 +498,22 @@ public sealed class PersonalDataExportPdfService(
             return;
         }
 
-        details.Add((label, value.ValueKind == JsonValueKind.String
-            ? FormatJsonString(value.GetString() ?? string.Empty)
-            : value.GetRawText()));
+        if (value.ValueKind != JsonValueKind.String)
+        {
+            details.Add((label, value.GetRawText()));
+            return;
+        }
+
+        var text = value.GetString() ?? string.Empty;
+        // Audit values retain ISO precision, including ticks and the offset of a repeated hour.
+        if ((dateChange || AuditDateFields.Contains(key))
+            && DateTimeOffset.TryParseExact(text, "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK",
+                CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant))
+        {
+            text = BrusselsTime.Format(instant, CultureInfo.InvariantCulture, "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF");
+        }
+
+        details.Add((label, FormatJsonString(text)));
     }
 
     private static string FormatJsonString(string value) =>

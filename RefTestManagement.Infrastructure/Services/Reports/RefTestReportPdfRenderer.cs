@@ -1,3 +1,5 @@
+using System.Globalization;
+using Handball.Belgium.RefTestManagement.Application.Models;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -8,14 +10,13 @@ namespace Handball.Belgium.RefTestManagement.Infrastructure.Services.Reports;
 internal static class RefTestReportPdfRenderer
 {
     public static byte[] Render(List<RefTestReportData> refTestReportDataList, string[] enabledLanguages, byte[]? logo,
-        ITranslationService translationService) =>
-        Compose(refTestReportDataList, enabledLanguages, logo, translationService).GeneratePdf();
+        ITranslationService translationService, DateTimeOffset reportDate) =>
+        Compose(refTestReportDataList, enabledLanguages, logo, translationService, reportDate).GeneratePdf();
 
     internal static IDocument Compose(List<RefTestReportData> refTestReportDataList, string[] enabledLanguages,
-        byte[]? logo, ITranslationService translationService)
+        byte[]? logo, ITranslationService translationService, DateTimeOffset reportDate)
     {
-        var cetTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Central European Standard Time");
-        var nowCet = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, cetTimeZone);
+        var local = BrusselsTime.ToLocal(reportDate);
 
         return Document.Create(container =>
         {
@@ -55,8 +56,8 @@ internal static class RefTestReportPdfRenderer
 
                             row.ConstantItem(120).AlignRight().Column(col =>
                             {
-                                col.Item().Text($"{nowCet:dd-MM-yyyy}").FontSize(10).FontColor(Colors.White);
-                                col.Item().Text($"{nowCet:HH:mm:ss}").FontSize(9).FontColor(Colors.White).Light();
+                                col.Item().Text(local.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture)).FontSize(10).FontColor(Colors.White);
+                                col.Item().Text(local.ToString("HH:mm:ss", CultureInfo.InvariantCulture)).FontSize(9).FontColor(Colors.White).Light();
                             });
                         });
 
@@ -71,7 +72,7 @@ internal static class RefTestReportPdfRenderer
                                 {
                                     text.DefaultTextStyle(x => x.FontSize(9));
                                     text.Span($"{trans["Generated"]}: ").SemiBold();
-                                    text.Span($"{nowCet:dd-MM-yyyy HH:mm:ss}");
+                                    text.Span(BrusselsTime.Format(local, CultureInfo.InvariantCulture, "dd-MM-yyyy HH:mm:ss"));
                                 });
 
                                 row.RelativeItem().AlignRight().Text(text =>
@@ -116,14 +117,8 @@ internal static class RefTestReportPdfRenderer
                                 // Data rows
                                 foreach (var refTestReportData in refTestReportDataList)
                                 {
-                                    var startedAtCet = refTestReportData.StartedAt.HasValue
-                                        ? TimeZoneInfo.ConvertTimeFromUtc(refTestReportData.StartedAt.Value, cetTimeZone)
-                                            .ToString("dd-MM-yyyy HH:mm")
-                                        : "-";
-                                    var completedAtCet = refTestReportData.CompletedAt.HasValue
-                                        ? TimeZoneInfo.ConvertTimeFromUtc(refTestReportData.CompletedAt.Value, cetTimeZone)
-                                            .ToString("dd-MM-yyyy HH:mm")
-                                        : "-";
+                                    var startedAt = FormatDate(refTestReportData.StartedAt);
+                                    var completedAt = FormatDate(refTestReportData.CompletedAt);
                                     var durationText = refTestReportData.Duration.HasValue
                                         ? $"{(int)refTestReportData.Duration.Value.TotalHours:D2}:{refTestReportData.Duration.Value.Minutes:D2}:{refTestReportData.Duration.Value.Seconds:D2}"
                                         : "-";
@@ -131,7 +126,7 @@ internal static class RefTestReportPdfRenderer
                                     RenderRow(table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2),
                                     [
                                         refTestReportData.TitleName, refTestReportData.FirstName, refTestReportData.LastName,
-                                        startedAtCet, completedAtCet, durationText,
+                                        startedAt, completedAt, durationText,
                                         refTestReportData.Language?.ToUpperInvariant() ?? "-",
                                         refTestReportData.QuestionScore?.ToString() ?? "-",
                                         refTestReportData.QuestionTotal.ToString(),
@@ -168,4 +163,8 @@ internal static class RefTestReportPdfRenderer
             }
         });
     }
+
+    private static string FormatDate(DateTime? utc) => utc is { } value
+        ? BrusselsTime.ToLocal(value).ToString("dd-MM-yyyy HH:mm zzz", CultureInfo.InvariantCulture)
+        : "-";
 }

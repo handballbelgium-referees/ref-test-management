@@ -17,7 +17,7 @@ public interface IEmailTemplateService
         ScoringOutcome outcome, ScoringPolicy? policy, string enabledLanguagesDisplay);
 
     Task<string> BuildCompleteReportEmailAsync(List<LanguageContent> enabledLanguages,
-        DateTime reportDate, int refTestCount);
+        DateTimeOffset reportDate, int refTestCount);
 
     Task<string> BuildCompleteApprovalNotificationEmailAsync(
         List<LanguageContent> enabledLanguages,

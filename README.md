@@ -121,8 +121,10 @@ their original meaning, and a shared title never adds an older attempt to a sess
    participant successfully starts. That permanently locks additions. Approval, opening
    a link and consent alone leave the roster open. Reset, revival, withdrawal and deletion
    cannot reopen it.
-5. Use **Refresh** and the last update time to check progress. The summary covers all
-   roster pages. Open an individual attempt for details when permitted. A roster lock
+5. Use **Load more sessions** or **Load more participants** to see additional rows. Pull
+   down to refresh the directory. On the session page, use **Refresh** and the last update
+   time to check progress. The summary covers the whole roster, including rows you have
+   yet to load. Open an individual attempt for details when permitted. A roster lock
    neither ends other timers nor publishes results.
 
 ### Recovering a submission
@@ -154,12 +156,18 @@ See [staff permissions](docs/SECURITY.md#route-guards),
 
 ## Scheduling an exam
 
+The app, emails, PDF exports and Excel reports show dates and times in Brussels time
+(`Europe/Brussels`). Report emails, filenames and PDF headers use the time the report
+was queued, even on a retry. The **Started**, **Completed** and **Scheduled** filters
+include both selected days in full, even on days when the clocks change.
+
 Use **Exam schedule** in **Create session** or **Create RefTests**. Each sitting has its
 own schedule, even when two sittings use the same title.
 
-1. Check **Time zone**. The editor starts with your browser's zone. Choose the exam's zone
-   or UTC and check the offset beside each date. If a clock change skips the time, choose
-   another time. If the hour occurs twice, select the intended UTC offset.
+1. Enter dates and times in Brussels time. Both organizers and
+   participants see the Brussels offset for each date, regardless of their device settings.
+   If a clock change skips the time, choose another time. If the hour occurs twice, select
+   the intended UTC offset.
 2. Set **Exam opens**. **Open immediately** uses server time when you confirm. Until then,
    the review shows an estimate. Alternatively, choose a date and time.
 3. Set **Start before** to a fixed deadline or choose **Time from opening**. The editor

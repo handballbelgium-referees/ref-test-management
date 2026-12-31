@@ -147,15 +147,20 @@ function sitting() {
 async function review(browser: Awaited<ReturnType<typeof open>>) {
   const { root, click, settle, translate } = browser;
   await click('scheduleSession.change');
-  const field = root.querySelector<HTMLInputElement>('input[name=opensAt]')!;
-  field.value = '2027-03-28T02:30';
-  field.dispatchEvent(new Event('input'));
-  await settle();
+  async function setOpening(date: string, time: string) {
+    const picker = root.querySelector<HTMLElement>('app-datetime-picker[data-field=opensAt]')!;
+    for (const [selector, value] of [['app-datepicker', date], ['app-time-picker', time]]) {
+      const input = picker.querySelector<HTMLInputElement>(selector + ' input')!;
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      input.dispatchEvent(new Event('blur'));
+      await settle();
+    }
+  }
+  await setOpening('28/03/2027', '02:30');
   await click('scheduleEdit.review');
   expect(root.textContent).toContain(translate.instant('examSchedule.errors.gap'));
-  field.value = '2027-02-11T09:00';
-  field.dispatchEvent(new Event('input'));
-  await settle();
+  await setOpening('11/02/2027', '09:00');
   await click('scheduleEdit.review');
 }
 
@@ -243,7 +248,7 @@ describe('Exam scheduling through the application routes', () => {
     vi.useRealTimers();
   });
 
-  it.each(['en', 'nl', 'fr', 'de'] as const)('reviews the whole sitting from page two and keeps a delivered link in %s', async language => {
+  it.each(['en', 'nl', 'fr', 'de'] as const)('reviews the whole sitting after loading more rows and keeps a delivered link in %s', async language => {
     vi.setSystemTime(new Date(issued));
     const server = sitting();
     const guest = participant('a', () => server.current);
@@ -258,10 +263,12 @@ describe('Exam scheduling through the application routes', () => {
     expect(policy.textContent).toContain('70%');
     expect(policy.querySelector('input, select, button')).toBeNull();
     expect(root.querySelector('#roster')?.textContent.trim()).toBe(roster);
-    await click('common.next');
+    await click('examDetail.loadMore');
     const rows = root.querySelectorAll('table[aria-labelledby=roster] tbody tr');
-    expect(rows).toHaveLength(1);
-    expect(rows[0].textContent).toContain(translate.instant('examDetail.row', { number: 21 }));
+    expect(rows).toHaveLength(21);
+    expect(rows[0].textContent).toContain(translate.instant('examDetail.row', { number: 1 }));
+    expect(rows[20].textContent).toContain(translate.instant('examDetail.row', { number: 21 }));
+    expect(browser.button('examDetail.loadMore')).toBeUndefined();
     expect(root.querySelector('#roster')?.textContent.trim()).toBe(roster);
     await review(browser);
     const input = {
@@ -279,7 +286,8 @@ describe('Exam scheduling through the application routes', () => {
     await click('common.save');
     expect(server.changes).toEqual([input, { ...input, previewFingerprint: 'reviewed' }]);
     expect(root.querySelector('app-reschedule-dialog')).toBeNull();
-    expect(server.reads.length).toBeGreaterThan(2);
+    expect(server.reads.length).toBeGreaterThanOrEqual(4);
+    expect(root.querySelectorAll('table[aria-labelledby=roster] tbody tr')).toHaveLength(21);
     const waiting = await guest.visit(language);
     expect(waiting.root.querySelector('#access-status')?.textContent.trim()).toBe(dictionaries[language].examAccess.WAITING);
     expect(waiting.root.textContent).toContain(dictionaries[language].examAccess.finish);

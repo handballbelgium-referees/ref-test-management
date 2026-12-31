@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -263,18 +264,15 @@ public class EmailService(
     }
 
     public async Task SendReportEmailAsync(string recipientEmail, byte[] excelReport, byte[] pdfReport,
-        string timestamp, int refTestCount, CancellationToken cancellationToken,
+        DateTimeOffset reportDate, int refTestCount, CancellationToken cancellationToken,
         Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null)
     {
-        var subject = $"Referees Handball Belgium RefTest - Report - {DateTime.UtcNow:dd-MM-yyyy}";
-
-        // Convert to Central European Time
-        var cetTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Central European Standard Time");
-        var nowCet = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, cetTimeZone);
-
+        var local = BrusselsTime.ToLocal(reportDate);
+        var subject = FormattableString.Invariant($"Referees Handball Belgium RefTest - Report - {local:dd-MM-yyyy}");
+        var timestamp = local.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
         var enabledLanguages = GetEnabledLanguagesForReport();
 
-        var emailBody = await templateService.BuildCompleteReportEmailAsync(enabledLanguages, nowCet, refTestCount);
+        var emailBody = await templateService.BuildCompleteReportEmailAsync(enabledLanguages, local, refTestCount);
 
         var attachments = new List<EmailAttachment>
         {

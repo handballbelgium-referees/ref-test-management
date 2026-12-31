@@ -191,6 +191,10 @@ public sealed class ScoringDeliveryTests
         var sends = 0;
         async Task SendAsync(object?[] args)
         {
+            var reportDate = Assert.IsType<DateTimeOffset>(args[3]);
+            var expectedDate = BrusselsTime.ToLocal(job.CreatedAt);
+            Assert.Equal(expectedDate, reportDate);
+            Assert.Equal(expectedDate.Offset, reportDate.Offset);
             var check = Assert.IsType<Func<CancellationToken, Task<bool>>>(args[^1]);
             Assert.True(await check(Cancellation));
             if (++sends == 1)
@@ -252,7 +256,7 @@ public sealed class ScoringDeliveryTests
         public List<RefTestReportData> Delivered { get; private set; } = [];
 
         public async Task SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails,
-            CancellationToken cancellationToken, Func<CancellationToken, Task<bool>> finalDeliverabilityCheck)
+            DateTime reportCreatedAtUtc, CancellationToken cancellationToken, Func<CancellationToken, Task<bool>> finalDeliverabilityCheck)
         {
             Rendered = true;
             if (DuringRendering != null)

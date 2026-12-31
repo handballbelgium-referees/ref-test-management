@@ -4,7 +4,8 @@ namespace Handball.Belgium.RefTestManagement.Application.Abstractions;
 
 public interface IRefTestReportService
 {
-    Task SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails, CancellationToken cancellationToken,
+    Task SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails,
+        DateTime reportCreatedAtUtc, CancellationToken cancellationToken,
         Func<CancellationToken, Task<bool>> finalDeliverabilityCheck);
 }
 

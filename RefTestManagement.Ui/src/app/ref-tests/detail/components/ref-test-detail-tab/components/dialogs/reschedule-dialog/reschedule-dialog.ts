@@ -1,5 +1,5 @@
 import {
-  afterRenderEffect, Component, DestroyRef, ElementRef, inject, input, OnChanges, output,
+  afterRenderEffect, Component, DestroyRef, DOCUMENT, effect, ElementRef, inject, input, OnChanges, output,
   signal, SimpleChanges, viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -50,6 +50,14 @@ export class RescheduleDialog implements OnChanges {
   private revision = 0;
 
   constructor() {
+    const body = inject(DOCUMENT).body;
+    effect(onCleanup => {
+      if (!this.show()) return;
+      const overflow = body.style.overflow;
+      body.style.overflow = 'hidden';
+      onCleanup(() => { body.style.overflow = overflow; });
+    });
+
     // When the editor is replaced, move focus into the review or its delivered-link warning.
     afterRenderEffect(() => this.notice()?.nativeElement.focus());
   }
@@ -68,6 +76,13 @@ export class RescheduleDialog implements OnChanges {
       this.review.set(null);
       this.error.set('scheduleEdit.stale');
     }
+  }
+
+  // These programmatic focus targets precede the first tabbable control in appDialog.
+  protected wrapFocus(event: Event, primary: HTMLButtonElement): void {
+    event.preventDefault();
+    event.stopPropagation();
+    primary.focus();
   }
 
   protected edit(): void {

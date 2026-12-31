@@ -45,12 +45,8 @@ public sealed record RefTestWindow(DateTime OpensAtUtc, DateTime StartBeforeUtc,
             DateTime.SpecifyKind(cutoff, DateTimeKind.Utc), timeZoneId ?? "UTC");
     }
 
-    public string Format(DateTime utc, string language)
-    {
-        var zone = TimeZoneInfo.FindSystemTimeZoneById(TimeZoneId);
-        var local = TimeZoneInfo.ConvertTime(new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc)), zone);
-        return $"{local.ToString("G", CultureInfo.GetCultureInfo(language))} {TimeZoneId} (UTC{local:zzz})";
-    }
+    public string Format(DateTime utc, string language) =>
+        BrusselsTime.Format(utc, CultureInfo.GetCultureInfo(language));
 }
 
 /// <summary>

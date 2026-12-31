@@ -54,7 +54,14 @@ function retakeOpening(instant: string): string {
   imports: [ExamSchedule, TranslatePipe],
   template: `
     @if (window().canReplace) {
-      <p class="my-4 text-sm font-medium text-neutral-800">{{ 'scheduleEdit.replacement' | translate }}</p>
+      <h3 class="mt-6 flex items-center gap-2 border-t border-neutral-200 pt-4 font-semibold text-neutral-900">
+        <svg class="size-5 shrink-0 text-primary-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3" y="5" width="18" height="16" rx="2" />
+          <path stroke-linecap="round" d="M7 3v4m10-4v4M3 10h18M8 15h2m4 0h2" />
+        </svg>
+        {{ 'examSchedule.heading' | translate }}
+      </h3>
+      <p class="mb-4 mt-1 text-sm text-neutral-700">{{ 'scheduleEdit.replacement' | translate }}</p>
       <app-exam-schedule
         [(draft)]="draft"
         [currentOpening]="opening()"
@@ -62,7 +69,7 @@ function retakeOpening(instant: string): string {
         [disabled]="loading()"
       />
     } @else {
-      <p class="mt-4 text-sm font-medium text-red-900" role="alert">
+      <p class="mt-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-900" role="alert">
         {{ 'scheduleEdit.noReplacement' | translate }}
       </p>
     }
