@@ -133,7 +133,7 @@
     "empty": "Er zijn nog geen examensessies.",
     "denied": "Je hebt geen toegang meer tot het sessieoverzicht.",
     "offline": "Je bent offline. Het overzicht wordt vernieuwd zodra je weer verbinding hebt.",
-    "failed": "De sessies konden niet worden geladen. Kies Vernieuwen om het opnieuw te proberen."
+    "failed": "De sessies konden niet worden geladen."
   },
   "home": {
     "hero": {

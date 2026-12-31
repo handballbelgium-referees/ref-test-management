@@ -79,6 +79,17 @@ describe('ExamSessionList', () => {
     root = fixture.nativeElement;
   });
 
+  function pull(distance = 200): void {
+    const heading = root.querySelector('app-pull-to-refresh h1')!;
+    const touch = (type: string, clientY?: number) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      heading.dispatchEvent(Object.assign(event, { touches: clientY === undefined ? [] : [{ clientY }] }));
+    };
+    touch('touchstart', 50);
+    touch('touchmove', 50 + distance);
+    touch('touchend');
+  }
+
   function button(label: string): HTMLButtonElement {
     const match = Array.from(root.querySelectorAll('button')).find(
       (element) => element.textContent?.trim() === label,
@@ -142,6 +153,35 @@ describe('ExamSessionList', () => {
     expect(root.querySelector('nav')).toBeNull();
   });
 
+  it('reloads the current page once for a full pull and clears the shared indicator', async () => {
+    directory.mockResolvedValueOnce(page([first], 'next')).mockResolvedValueOnce(page([second]));
+    await fixture.whenStable();
+    expect(root.textContent).not.toContain('examDirectory.refresh');
+    button('common.next').click();
+    await fixture.whenStable();
+
+    pull(40);
+    await fixture.whenStable();
+    expect(directory).toHaveBeenCalledTimes(2);
+
+    let finish!: (value: ReturnType<typeof page>) => void;
+    directory.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    pull();
+    TestBed.tick();
+    expect(root.textContent).toContain('common.refreshing');
+    expect(root.textContent).not.toContain('examDirectory.loading');
+    expect(button('common.previous').disabled).toBe(true);
+    pull();
+    TestBed.tick();
+    expect(directory.mock.calls).toEqual([[null], ['next'], ['next']]);
+
+    finish(page([{ ...second, title: 'Updated' }]));
+    await fixture.whenStable();
+    expect(root.textContent).not.toContain('common.refreshing');
+    expect(root.textContent).toContain('Updated');
+    expect(button('common.previous').disabled).toBe(false);
+  });
+
   it.each(['ul[aria-label]', 'table'])(
     'keeps the active %s link focused during a background refresh',
     async (layout) => {
@@ -156,7 +196,10 @@ describe('ExamSessionList', () => {
       invalidated.update((value) => value + 1);
       TestBed.tick();
       expect(root.querySelector('[role="status"]')?.textContent).toContain('examDirectory.loading');
-      expect(button('examDirectory.refresh').disabled).toBe(true);
+      pull();
+      TestBed.tick();
+      expect(directory).toHaveBeenCalledTimes(2);
+      expect(root.textContent).not.toContain('common.refreshing');
       expect(button('common.next').disabled).toBe(true);
       expect(document.activeElement).toBe(link);
 
@@ -168,25 +211,26 @@ describe('ExamSessionList', () => {
     },
   );
 
-  it('refreshes manually, on invalidation and after reconnect without retaining offline data', async () => {
+  it('refreshes on invalidation and reconnect but ignores pulls while offline', async () => {
     grants.update((current) => [...current, ref.ViewExamSession, ref.Create, ref.CreateExamSession]);
     await fixture.whenStable();
     expect(root.querySelector('[role="status"] time')).not.toBeNull();
-    button('examDirectory.refresh').click();
-    await fixture.whenStable();
     invalidated.update((value) => value + 1);
     await fixture.whenStable();
-    expect(directory).toHaveBeenCalledTimes(3);
+    expect(directory).toHaveBeenCalledTimes(2);
     online.set(false);
     await fixture.whenStable();
     expect(root.textContent).toContain('examDirectory.offline');
     expect(root.textContent).not.toContain(first.name);
     expect(root.querySelector('a[href^="/exam-sessions"]')).toBeNull();
-    expect(button('examDirectory.refresh').disabled).toBe(true);
+    pull();
+    await fixture.whenStable();
+    expect(directory).toHaveBeenCalledTimes(2);
+    expect(root.textContent).not.toContain('common.refreshing');
     online.set(true);
     invalidated.update((value) => value + 1);
     await fixture.whenStable();
-    expect(directory).toHaveBeenCalledTimes(4);
+    expect(directory).toHaveBeenCalledTimes(3);
     expect(root.querySelector('a[href="/exam-sessions/create"]')).not.toBeNull();
   });
 
@@ -196,13 +240,15 @@ describe('ExamSessionList', () => {
     await fixture.whenStable();
     let finish!: (value: ReturnType<typeof page>) => void;
     directory.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
-    invalidated.update((value) => value + 1);
+    pull();
     TestBed.tick();
+    expect(root.textContent).toContain('common.refreshing');
     expect(root.querySelector('table')).not.toBeNull();
     expect(root.querySelector('ul[aria-label]')).not.toBeNull();
 
     grants.update((current) => current.filter((grant) => grant !== ref.ViewExamSessions));
     TestBed.tick();
+    expect(root.textContent).not.toContain('common.refreshing');
     expect(root.querySelector('table, ul[aria-label], nav, a[href^="/exam-sessions"]')).toBeNull();
     expect(root.textContent).not.toContain(first.name);
     finish(page([second]));
@@ -241,8 +287,9 @@ describe('ExamSessionList', () => {
     expect(root.textContent).toContain('examDirectory.empty');
     expect(root.querySelector('table, ul[aria-label]')).toBeNull();
 
-    button('examDirectory.refresh').click();
+    pull();
     await fixture.whenStable();
+    expect(root.textContent).not.toContain('common.refreshing');
     const retry = button('common.retry');
     expect(retry.closest('app-banner')).toBeNull();
     expect(retry.closest('[role="alert"]')?.textContent).toContain('examDirectory.failed');
@@ -251,9 +298,13 @@ describe('ExamSessionList', () => {
     await fixture.whenStable();
     expect(root.textContent).toContain(first.name);
 
-    button('examDirectory.refresh').click();
+    pull();
     await fixture.whenStable();
     expect(root.textContent).toContain('examDirectory.denied');
+    pull();
+    await fixture.whenStable();
+    expect(directory).toHaveBeenCalledTimes(4);
+    expect(root.textContent).not.toContain('common.refreshing');
     expect(root.textContent).not.toContain(first.name);
     expect(root.querySelector('table, ul[aria-label]')).toBeNull();
   });

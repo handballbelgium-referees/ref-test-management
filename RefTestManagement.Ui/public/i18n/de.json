@@ -133,7 +133,7 @@
     "empty": "Es gibt noch keine Pr\u00fcfungstermine.",
     "denied": "Sie haben keinen Zugriff mehr auf die Termin\u00fcbersicht.",
     "offline": "Sie sind offline. Die \u00dcbersicht wird bei erneuter Verbindung aktualisiert.",
-    "failed": "Die Termine konnten nicht geladen werden. W\u00e4hlen Sie \u201eAktualisieren\u201c, um es erneut zu versuchen."
+    "failed": "Die Termine konnten nicht geladen werden."
   },
   "home": {
     "hero": {

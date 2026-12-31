@@ -133,7 +133,7 @@
     "empty": "No exam sessions yet.",
     "denied": "You no longer have access to the session directory.",
     "offline": "You are offline. The directory will refresh when you reconnect.",
-    "failed": "Could not load the sessions. Select Refresh to try again."
+    "failed": "Could not load the sessions."
   },
   "home": {
     "hero": {

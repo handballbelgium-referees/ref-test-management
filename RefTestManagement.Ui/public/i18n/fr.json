@@ -133,7 +133,7 @@
     "empty": "Aucune session d’examen pour le moment.",
     "denied": "Vous n’avez plus accès à la liste des sessions.",
     "offline": "Vous êtes hors ligne. La liste sera actualisée dès le retour de la connexion.",
-    "failed": "Impossible de charger les sessions. Sélectionnez Actualiser pour réessayer."
+    "failed": "Impossible de charger les sessions."
   },
   "home": {
     "hero": {
