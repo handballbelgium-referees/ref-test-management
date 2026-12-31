@@ -138,6 +138,11 @@ describe('ExamSessionReview', () => {
 
   it('allows cancellation or retry but prevents editing an uncertain submission', async () => {
     const { fixture, buttons, element } = render();
+    fixture.componentRef.setInput('blocked', true);
+    await fixture.whenStable();
+    expect(buttons[2].disabled).toBe(true);
+    expect(buttons[0].disabled).toBe(false);
+    expect(element.querySelector('[role=alert]')?.textContent).toContain('featureCreation.incompatible');
     fixture.componentRef.setInput('error', 'examReview.uncertain');
     await fixture.whenStable();
 

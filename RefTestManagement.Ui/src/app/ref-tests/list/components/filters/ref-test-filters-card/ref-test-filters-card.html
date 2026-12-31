@@ -36,10 +36,17 @@
             <!-- Left Column -->
             <div class="space-y-6">
               <!-- Title Filter -->
-              <app-title-filter
-                [selectedTitleId]="filter().titleValue"
-                (titleChange)="onTitleChange($event)"
-              />
+              @if (canSuggestTitles()) {
+                <app-title-filter
+                  [selectedTitleId]="filter().titleValue"
+                  (titleChange)="onTitleChange($event)"
+                />
+              } @else if (filter().titleValue) {
+                <button type="button" class="rounded-lg border border-neutral-300 bg-white p-3 text-sm text-neutral-800"
+                  (click)="onTitleChange(undefined)">
+                  {{ filter().titleValue }} · {{ 'ref_tests.create.form.title.clear' | translate }}
+                </button>
+              }
 
               @if (canViewResults()) {
                 <!-- Language Filter -->

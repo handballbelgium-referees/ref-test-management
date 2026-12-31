@@ -41,7 +41,10 @@ internal static class DeploymentSettings
                 score.NegativeScore, score.PenalizeGuessingStrategy),
             (int)expiration.ExpirationIfNotStarted.TotalSeconds,
             email.ScheduledDelayMinutes, jobs.PollingIntervalSeconds, jobs.BatchSize,
-            Publication(configuration, inSession: false), Publication(configuration, inSession: true));
+            Publication(configuration, inSession: false), Publication(configuration, inSession: true))
+        {
+            Features = Features(configuration)
+        };
         SettingsValidator.Validate(values, language.DefaultPhraseLanguage);
 
         var sources = SettingCatalog.All.Where(entry => entry.Id.HasValue)
@@ -51,6 +54,28 @@ internal static class DeploymentSettings
             .ToImmutableDictionary(entry => entry.Key, entry => entry.Access == SettingAccess.Secret ? "unknown" : "external");
         return new SettingsBaseline(values, language.DefaultPhraseLanguage, Locks(configuration),
             Hosts(configuration, mode), sources, statuses);
+    }
+
+    private static FeatureSelection Features(IConfiguration configuration)
+    {
+        var section = configuration.GetSection("Features");
+        if (section.Value != null)
+            throw new InvalidOperationException("Features must contain individual feature settings.");
+
+        var selection = FeatureSelection.Defaults;
+        foreach (var child in section.GetChildren())
+        {
+            var feature = FeatureCatalog.All.FirstOrDefault(entry =>
+                entry.Key.Equals(child.Path, StringComparison.OrdinalIgnoreCase));
+            // Configuration can merge a scalar from one provider with children from another.
+            // Reject both malformed trees and unknown keys without echoing any deployment input.
+            var enabled = string.Equals(child.Value, "true", StringComparison.OrdinalIgnoreCase);
+            if (feature is null || child.GetChildren().Any() ||
+                (!enabled && !string.Equals(child.Value, "false", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("Features must contain known switches with true or false values.");
+            selection = selection.With(feature.Id, enabled);
+        }
+        return selection;
     }
 
     private static PublicationRules Publication(IConfiguration configuration, bool inSession)

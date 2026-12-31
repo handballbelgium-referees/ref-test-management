@@ -54,6 +54,7 @@ export class ExamSessionReview {
   readonly draft = input.required<SessionReview>();
   readonly requiresApproval = input.required<boolean>();
   readonly loading = input(false);
+  readonly blocked = input(false);
   readonly offline = input(false);
   readonly error = input('');
   readonly replayDenied = input('');

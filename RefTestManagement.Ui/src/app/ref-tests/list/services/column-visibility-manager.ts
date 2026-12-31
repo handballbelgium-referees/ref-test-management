@@ -1,4 +1,5 @@
-import { Service, signal } from '@angular/core';
+import { computed, effect, inject, Service, signal } from '@angular/core';
+import { FeatureCapabilities } from '../../../services/feature-capabilities';
 import { COLUMNS } from './constants';
 
 /**
@@ -11,11 +12,9 @@ export class ColumnVisibilityManager {
   // STATE
   // ========================================================================
 
-  /**
-   * Set of currently visible column identifiers
-   */
-  readonly visibleColumns = signal(
-    new Set<string>([
+  private readonly features = inject(FeatureCapabilities);
+  readonly customizable = computed(() => this.features.has('ColumnPreferences'));
+  private readonly defaults = new Set<string>([
       COLUMNS.TITLE,
       COLUMNS.PARTICIPANT,
       COLUMNS.STATUS,
@@ -26,13 +25,21 @@ export class ColumnVisibilityManager {
       COLUMNS.RESULTS,
       COLUMNS.STARTED,
       COLUMNS.COMPLETED,
-    ]),
-  );
+    ]);
+  // An operator may temporarily hide customization. Never overwrite the staff member's choices.
+  private readonly preferences = signal(new Set(this.defaults));
+  readonly visibleColumns = computed(() => this.customizable() ? this.preferences() : this.defaults);
 
   /**
    * Whether the column visibility menu is shown
    */
   readonly showColumnMenu = signal(false);
+
+  constructor() {
+    effect(() => {
+      if (!this.customizable()) this.showColumnMenu.set(false);
+    });
+  }
 
   // ========================================================================
   // COLUMN VISIBILITY OPERATIONS
@@ -49,7 +56,8 @@ export class ColumnVisibilityManager {
    * Toggle visibility of a column
    */
   toggleColumn(column: string): void {
-    this.visibleColumns.update((cols) => {
+    if (!this.customizable()) return;
+    this.preferences.update((cols) => {
       const newCols = new Set(cols);
       if (newCols.has(column)) {
         newCols.delete(column);
@@ -64,6 +72,7 @@ export class ColumnVisibilityManager {
    * Toggle the column visibility menu
    */
   toggleColumnMenu(): void {
+    if (!this.customizable()) return;
     this.showColumnMenu.update((show) => !show);
   }
 
@@ -71,7 +80,8 @@ export class ColumnVisibilityManager {
    * Show all columns
    */
   showAllColumns(): void {
-    this.visibleColumns.set(
+    if (!this.customizable()) return;
+    this.preferences.set(
       new Set([
         COLUMNS.TITLE,
         COLUMNS.PARTICIPANT,
@@ -92,7 +102,8 @@ export class ColumnVisibilityManager {
    * Hide all columns except required ones (title and participant)
    */
   showMinimalColumns(): void {
-    this.visibleColumns.set(new Set([COLUMNS.TITLE, COLUMNS.PARTICIPANT]));
+    if (!this.customizable()) return;
+    this.preferences.set(new Set([COLUMNS.TITLE, COLUMNS.PARTICIPANT]));
   }
 
   /**

@@ -6,9 +6,11 @@ using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
+using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using DomainEvents = Handball.Belgium.RefTestManagement.Domain.RefTests.Events;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
@@ -531,6 +533,95 @@ public class RefTestPrivacyErasureServiceTests
 
         Assert.Equal(JobStatus.Cancelled, cancelled.Status);
         Assert.DoesNotContain(ParticipantEmail, cancelled.Payload, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Reproduce a worker's first reservation after the eraser loaded the null binding.
+    // Use the active SQLite transaction to control the interleaving without timing sleeps.
+    private sealed class ReserveBeforeCancellation(Guid id) : SaveChangesInterceptor
+    {
+        public bool Reserved { get; private set; }
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            var db = (RefTestManagementContext)eventData.Context!;
+            if (Reserved || !db.Jobs.Local.Any(j => j.Id == id && j.Status == JobStatus.Cancelled))
+                return result;
+            Assert.Equal(1, await db.Jobs.Where(j => j.Id == id && j.Status == JobStatus.Processing)
+                .ExecuteUpdateAsync(set => set.SetProperty(j => j.ProtectedRecipientKey, "synthetic-binding"),
+                    cancellationToken));
+            var slot = MailDispatchReceipt.Create(id, new string('B', 64), DateTime.UtcNow);
+            slot.Transition(DispatchState.Reserved, DateTime.UtcNow);
+            db.MailDispatchReceipts.Add(slot);
+            Reserved = true;
+            return result;
+        }
+    }
+
+    [Fact]
+    public async Task ErasureUnlinksAReservationInstalledAfterReadingTheJob()
+    {
+        var (database, titleId) = await SeedTitleAsync();
+        using var _ = database;
+        var ct = TestContext.Current.CancellationToken;
+        var id = await SeedRefTestAsync(database, titleId);
+        var job = ReportJobFor(id);
+        job.MarkAsProcessing(TimeSpan.FromMinutes(1));
+        await using (var seed = database.CreateContext())
+        {
+            seed.Jobs.Add(job);
+            await seed.SaveChangesAsync(ct);
+        }
+
+        var race = new ReserveBeforeCancellation(job.Id);
+        await using (var eraser = database.CreateContext(race))
+            await new RefTestPrivacyErasureService(eraser).EraseAsync(await eraser.RefTests.SingleAsync(ct),
+                ErasureInitiator.Operator, ct);
+        Assert.True(race.Reserved);
+        await using var after = database.CreateContext();
+        var cancelled = await after.Jobs.SingleAsync(j => j.Id == job.Id, ct);
+        Assert.Equal(JobStatus.Cancelled, cancelled.Status);
+        Assert.Null(cancelled.ProtectedRecipientKey);
+        Assert.Empty(await after.MailDispatchReceipts.ToListAsync(ct));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ErasureRemovesLinkedDeliverySlotsIncludingTerminalJobs(bool completed)
+    {
+        var (database, titleId) = await SeedTitleAsync();
+        using var _ = database;
+        var ct = TestContext.Current.CancellationToken;
+        var id = await SeedRefTestAsync(database, titleId);
+        var affected = ReportJobFor(id);
+        var unrelated = ReportJobFor(await SeedRefTestAsync(database, titleId));
+        await using (var seed = database.CreateContext())
+        {
+            foreach (var job in new[] { affected, unrelated })
+            {
+                job.MarkAsProcessing(TimeSpan.FromMinutes(1));
+                seed.Jobs.Add(job);
+                seed.Entry(job).Property(j => j.ProtectedRecipientKey).CurrentValue = "synthetic-binding";
+                var slot = MailDispatchReceipt.Create(job.Id, new string('A', 64), DateTime.UtcNow);
+                slot.Transition(DispatchState.Reserved, DateTime.UtcNow);
+                if (completed)
+                {
+                    slot.Transition(DispatchState.Accepted, DateTime.UtcNow);
+                    job.MarkAsCompleted();
+                }
+                seed.MailDispatchReceipts.Add(slot);
+            }
+            await seed.SaveChangesAsync(ct);
+        }
+
+        await EraseAsync(database, id, ErasureInitiator.Operator);
+        await using var after = database.CreateContext();
+        var target = await after.Jobs.SingleAsync(job => job.Id == affected.Id, ct);
+        Assert.Null(target.ProtectedRecipientKey);
+        Assert.Equal(completed ? JobStatus.Completed : JobStatus.Cancelled, target.Status);
+        Assert.Equal(unrelated.Id, (await after.MailDispatchReceipts.SingleAsync(ct)).JobId);
+        Assert.NotNull((await after.Jobs.SingleAsync(job => job.Id == unrelated.Id, ct)).ProtectedRecipientKey);
     }
 
     [Fact]

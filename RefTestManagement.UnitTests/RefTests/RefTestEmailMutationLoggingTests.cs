@@ -30,7 +30,7 @@ public class RefTestEmailMutationLoggingTests
             ThrowingJobEnqueueService.ForInvitation(new InvalidOperationException("SMTP rejected john.doe@example.com")),
             loggerFactory,
             HttpContextAccessorWith("trace-invite"),
-            TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken, features: FeatureCreationTests.Access());
 
         Assert.Equal(1, result.Failed);
         Assert.Single(result.Errors);
@@ -54,11 +54,35 @@ public class RefTestEmailMutationLoggingTests
             ThrowingJobEnqueueService.ForResult(new InvalidOperationException("SMTP rejected john.doe@example.com")),
             loggerFactory,
             HttpContextAccessorWith("trace-result"),
-            TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken, features: FeatureCreationTests.Access());
 
         Assert.Equal(1, result.Failed);
         Assert.Single(result.Errors);
         AssertLoggedFailure(loggerProvider, "trace-result", "SendResultsAsync");
+    }
+
+    [Fact]
+    public async Task SendReportAsync_StaleReviewRequestsFreshConfirmationWithoutQueueingOrLogging()
+    {
+        using var database = SqliteTestDatabase.Create();
+        await using var context = database.CreateContext();
+        using var loggerProvider = new CapturingLoggerProvider();
+        using var loggerFactory = CreateLoggerFactory(loggerProvider);
+        var result = await RefTestEmailMutations.SendReportAsync(
+            new SendReportInput([Guid.NewGuid()], ["PDF"]),
+            new RefTestReportDataSource(context),
+            new ThrowingReportEmailJobQueue(new InvalidOperationException("Unexpected queue call")),
+            new ReportConfiguration { RecipientEmails = ["staff@example.invalid"] },
+            loggerFactory,
+            HttpContextAccessorWith("trace-report"),
+            TestContext.Current.CancellationToken, features: FeatureCreationTests.Access());
+
+        Assert.False(result.Success);
+        Assert.Equal("REPORT_FORMATS_STALE", result.ErrorCode);
+        Assert.Contains("request a new report", result.Message);
+        Assert.Equal(0, result.RefTestCount);
+        Assert.Empty(loggerProvider.Exceptions);
+        Assert.Empty(loggerProvider.Messages);
     }
 
     [Fact]
@@ -80,7 +104,7 @@ public class RefTestEmailMutationLoggingTests
             new ReportConfiguration { RecipientEmails = ["staff@example.org"] },
             loggerFactory,
             HttpContextAccessorWith("trace-report"),
-            TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken, features: FeatureCreationTests.Access());
 
         Assert.False(result.Success);
         Assert.Equal("Failed to enqueue report job. Please try again later.", result.Message);

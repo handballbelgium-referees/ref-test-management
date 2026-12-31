@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
-import { defer, of, throwError } from 'rxjs';
+import { BehaviorSubject, defer, of, Subject, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Permissions } from '../models/permissions';
 import { Auth } from './auth';
@@ -38,11 +38,38 @@ describe('PermissionsService', () => {
 
     await vi.advanceTimersByTimeAsync(0);
     expect(getPermissions).toHaveBeenCalledTimes(1);
+    expect(getPermissions).toHaveBeenCalledWith('/Account/Permissions', {
+      headers: { 'Cache-Control': 'no-store', 'ngsw-bypass': 'true' },
+    });
     expect(permissionRequests).toBe(1);
     expect(service.permissions()).toEqual(['ref-tests:view-list']);
 
     await vi.advanceTimersByTimeAsync(60_000);
     expect(permissionRequests).toBe(2);
+    expect(service.permissions()).toEqual([]);
+  });
+
+  it('cancels old manual permission refreshes on logout and waits for the next authenticated snapshot', async () => {
+    const auth = new BehaviorSubject(true);
+    const stale = new Subject<string[]>();
+    const latest = new Subject<string[]>();
+    TestBed.overrideProvider(Auth, { useValue: { isAuthenticated$: auth } });
+    const pending = [stale, latest];
+    getPermissions.mockReturnValue(defer(() => pending.shift() ?? of([])));
+    const service = TestBed.inject(PermissionsService);
+    await vi.advanceTimersByTimeAsync(0);
+    stale.next(['settings:view']);
+    expect(service.hasPermission(Permissions.Settings.View)).toBe(true);
+    service.refresh();
+    expect(stale.observed).toBe(false);
+    auth.next(false);
+    expect(latest.observed).toBe(false);
+    latest.next(['superadmin']);
+    service.refresh();
+    expect(service.permissions()).toEqual([]);
+    auth.next(true);
+    expect(service.permissions()).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(0);
     expect(service.permissions()).toEqual([]);
   });
 

@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
@@ -23,7 +22,6 @@ public sealed class ExamSessionCreationHandler(
     AuthorizeExamSessionAsync authorize,
     Func<IExamSessionUnitOfWork> openUnitOfWork,
     RefTestExpirationConfiguration? expiration = null,
-    ScoreConfiguration? defaults = null,
     ISettingsReader? settingsReader = null)
 {
     private readonly RefTestBatchBuilder _builder = new(questions);
@@ -82,6 +80,12 @@ public sealed class ExamSessionCreationHandler(
         if (saved != null)
             return await ReplayAsync(saved);
 
+        // A retry recovers a commitment after the current grants have been checked.
+        // Only its optional approver notice depends on live settings.
+        var values = await ReadSettingsAsync(operation, organizer.RequiresApproval, cancellationToken);
+        if (operation == ExamSessionOperation.Add)
+            FeaturePolicy.RequireAddition(values!.Features, organizer.RequiresApproval);
+
         // A committed receipt survives closure. Only a new submission needs a current window.
         var now = UtcNow;
         var participants = rows.Select(row => Validate(row.Participant)).ToArray();
@@ -94,18 +98,18 @@ public sealed class ExamSessionCreationHandler(
             ValidateSetup(setup!);
             // Only a genuinely new sitting depends on today's defaults. A committed request
             // can still be reconciled if the settings store is unavailable or has changed.
-            var current = settingsReader is null ? null :
-                ExamCreationDefaults.From((await settingsReader.ReadAsync(cancellationToken)).Values, inSession: true);
-            if (current is null && setup!.ExpectedCreationMarker is not null)
-                throw new SettingsValidationException("SETTINGS_UNAVAILABLE");
-            current?.EnsureReviewed(setup!.ExpectedCreationMarker);
-            var policy = RefTestScoringPolicy.Confirm(current?.Scoring ?? defaults ?? new(), now,
-                setup!.Scoring, organizer.CanOverrideScoring);
+            var current = ExamCreationDefaults.From(values!, inSession: true);
+            FeaturePolicy.RequireCreation(values!.Features, inSession: true, rows.Length, organizer.RequiresApproval,
+                setup!.Selection == ExamQuestionSelection.Fixed, setup.Selection == ExamQuestionSelection.RandomPerParticipant,
+                setup.SendAutomatedInvitations, setup.SendAutomatedResults, setup.ScheduledAt, setup.Schedule,
+                current.ValiditySeconds, setup.Scoring?.Override is not null, setup.Publication?.Override is not null);
+            current.EnsureReviewed(setup.ExpectedCreationMarker);
+            var policy = RefTestScoringPolicy.Confirm(current.Scoring, now,
+                setup.Scoring, organizer.CanOverrideScoring);
             var publication = RefTestPublicationDefaults.Confirm(true, now, setup.Publication,
-                organizer.CanOverridePublication, current?.Publication);
-            schedule = ResolveSchedule(setup, now,
-                current is null ? _defaultValidity : TimeSpan.FromSeconds(current.ValiditySeconds));
-            var title = await work.ResolveTitleAsync(setup!.TitleId, setup.TitleName?.Trim(), cancellationToken);
+                organizer.CanOverridePublication, current.Publication);
+            schedule = ResolveSchedule(setup, now, TimeSpan.FromSeconds(current.ValiditySeconds));
+            var title = await work.ResolveTitleAsync(setup.TitleId, setup.TitleName?.Trim(), cancellationToken);
             batchCommand = new CreateRefTestsCommand(
                 participants, title.Id, title.Value, setup.NumberOfQuestions, setup.MaxTimeInMinutes,
                 setup.Selection == ExamQuestionSelection.RandomPerParticipant,
@@ -177,7 +181,8 @@ public sealed class ExamSessionCreationHandler(
         var batch = await _builder.PrepareAsync(
             batchCommand, session.Settings.SharedQuestionIds, work.RefTests, cancellationToken,
             schedule: schedule, nowUtc: now, policy: session.Settings.ScoringPolicy!,
-            publication: session.Settings.PublicationPolicy!, validateIndividualDraw: true);
+            publication: session.Settings.PublicationPolicy!, validateIndividualDraw: true,
+            notifyApprovers: values?.Features.Available(SettingId.FeatureNotifyApprovers) == true);
         cancellationToken.ThrowIfCancellationRequested();
         if (operation != ExamSessionOperation.Create)
         {
@@ -226,6 +231,25 @@ public sealed class ExamSessionCreationHandler(
     }
 
     private DateTime UtcNow => clock.GetUtcNow().UtcDateTime;
+
+    private async Task<SettingsValues?> ReadSettingsAsync(ExamSessionOperation operation, bool requiresApproval,
+        CancellationToken ct)
+    {
+        var recovery = operation == ExamSessionOperation.Retry;
+        if (recovery && !requiresApproval)
+            return null;
+        try
+        {
+            if (settingsReader is not null)
+                return (await settingsReader.ReadAsync(ct)).Values;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            // A settings outage must never spend a retry or disclose provider details.
+        }
+        ct.ThrowIfCancellationRequested();
+        return recovery ? null : throw new SettingsValidationException(FeatureAccess.Unavailable);
+    }
 
     private static RefTestSchedule ResolveSchedule(ExamSessionSetup setup, DateTime now, TimeSpan validity)
     {

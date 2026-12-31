@@ -66,7 +66,7 @@ export class TitleFilter {
             where,
             order: { value: 'ASC' },
           },
-          fetchPolicy: 'cache-first',
+          fetchPolicy: 'network-only',
         });
 
         return this._queryRef!.valueChanges.pipe(

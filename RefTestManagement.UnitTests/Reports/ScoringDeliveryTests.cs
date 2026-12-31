@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using ClosedXML.Excel;
+using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Services;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
@@ -8,7 +9,9 @@ using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
+using Handball.Belgium.RefTestManagement.Infrastructure.Interceptors;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using QuestPDF.Infrastructure;
@@ -39,6 +42,7 @@ public sealed class ScoringDeliveryTests
         var source = new RefTestReportDataSource(worker);
         var snapshots = await source.GetAsync([first.Id, second.Id], Cancellation);
         var job = Queued(snapshots.Select(s => s.Capture()).ToList());
+        await ClaimAsync(worker, job);
 
         async Task Invalidate()
         {
@@ -147,7 +151,9 @@ public sealed class ScoringDeliveryTests
         var source = new RefTestReportDataSource(context);
         var row = Assert.Single(await source.GetAsync([attempt.Id], Cancellation)).Capture() with { Status = null, Passed = true };
         var capture = new Capture();
-        await Handler(capture, context).HandleAsync(Queued([row], 0), Cancellation);
+        var historical = Queued([row], 0);
+        await ClaimAsync(context, historical);
+        await Handler(capture, context).HandleAsync(historical, Cancellation);
         var delivered = Assert.Single(capture.Delivered);
         Assert.Equal(ScoringOutcome.PolicyUnknown, delivered.Outcome);
         Assert.Equal(75, delivered.Percentage);
@@ -185,12 +191,13 @@ public sealed class ScoringDeliveryTests
         var source = new RefTestReportDataSource(context);
         var snapshots = await source.GetAsync(attempts.Select(t => t.Id).ToArray(), Cancellation);
         var job = Queued(snapshots.OrderBy(s => s.ScoringPolicy!.Rules.PassingPercentage).Select(s => s.Capture()).ToList());
+        await ClaimAsync(context, job);
 
         var transport = DispatchProxy.Create<IEmailService, ExamSessionFixture.ServiceProxy>();
         var logo = DispatchProxy.Create<ILogoService, ExamSessionFixture.ServiceProxy>();
         ((ExamSessionFixture.ServiceProxy)(object)logo).Call = (_, _) => Task.FromResult<byte[]?>(null);
         var sends = 0;
-        async Task SendAsync(object?[] args)
+        async Task<bool> SendAsync(object?[] args)
         {
             var reportDate = Assert.IsType<DateTimeOffset>(args[3]);
             var expectedDate = BrusselsTime.ToLocal(job.CreatedAt);
@@ -199,12 +206,13 @@ public sealed class ScoringDeliveryTests
             var check = Assert.IsType<Func<CancellationToken, Task<bool>>>(args[^1]);
             Assert.True(await check(Cancellation));
             if (++sends == 1)
-                throw new HttpRequestException("Temporary failure");
+                throw new EmailException("staff@example.invalid") { ConfirmedRejection = true };
             using var workbook = new XLWorkbook(new MemoryStream(Assert.IsType<byte[]>(args[1])));
             var sheet = workbook.Worksheet("RefTests");
             Assert.Equal([70d, 75d, 80d], sheet.Range("N5:N7").Cells().Select(c => c.GetDouble()));
             Assert.Equal(["Passed", "Passed", "Failed"], sheet.Range("M5:M7").Cells().Select(c => c.GetString()));
             Assert.Equal("%PDF"u8.ToArray(), Assert.IsType<byte[]>(args[2])[..4]);
+            return true;
         }
 
         ((ExamSessionFixture.ServiceProxy)(object)transport).Call = (name, args) =>
@@ -212,7 +220,7 @@ public sealed class ScoringDeliveryTests
         var service = new RefTestReportService(NullLogger<RefTestReportService>.Instance, transport,
             LanguageConfiguration.CreateDefault(), logo, new TranslationService());
         var handler = Handler(service, context);
-        await Assert.ThrowsAsync<HttpRequestException>(() => handler.HandleAsync(job, Cancellation));
+        await Assert.ThrowsAsync<EmailException>(() => handler.HandleAsync(job, Cancellation));
         await handler.HandleAsync(job, Cancellation);
         Assert.Equal(2, sends);
     }
@@ -231,18 +239,20 @@ public sealed class ScoringDeliveryTests
         var job = Job.Create(JobType.ReportEmail, JsonSerializer.Serialize(new ReportEmailPayload(
             ["first@example.invalid", "second@example.invalid"], [row.Capture()], "2026-08-01 10:03:00", 1),
             JsonSerializerOptions.Web));
+        await ClaimAsync(db, job);
         var transport = DispatchProxy.Create<IEmailService, ExamSessionFixture.ServiceProxy>();
         var logo = DispatchProxy.Create<ILogoService, ExamSessionFixture.ServiceProxy>();
         ((ExamSessionFixture.ServiceProxy)(object)logo).Call = (_, _) => Task.FromResult<byte[]?>(null);
         var sent = 0;
-        async Task Deliver(object?[] args)
+        async Task<bool> Deliver(object?[] args)
         {
             if (!await Assert.IsType<Func<CancellationToken, Task<bool>>>(args[^1])(Cancellation))
-                return;
+                return false;
             Assert.Equal(1, ++sent);
             await using var withdrawal = database.CreateContext();
             (await withdrawal.RefTests.SingleAsync(Cancellation)).Anonymize(Now.AddDays(1));
             await withdrawal.SaveChangesAsync(Cancellation);
+            return true;
         }
         ((ExamSessionFixture.ServiceProxy)(object)transport).Call = (_, args) => Deliver(args);
         var service = new RefTestReportService(NullLogger<RefTestReportService>.Instance, transport,
@@ -251,7 +261,7 @@ public sealed class ScoringDeliveryTests
         Assert.Equal(1, sent);
     }
 
-    private static RefTest Attempt(Guid titleId, int? threshold)
+    internal static RefTest Attempt(Guid titleId, int? threshold)
     {
         var policy = threshold is int passMark
             ? new ScoringPolicy(new(passMark, 1, -1, 0, false, false), ScoringOrigin.Override, Now, 1)
@@ -280,7 +290,24 @@ public sealed class ScoringDeliveryTests
 
     private static ReportEmailJobHandler Handler(IRefTestReportService service, RefTestManagementContext context,
         TimeProvider? clock = null) =>
-        new(service, new RefTestReportDataSource(context), NullLogger<ReportEmailJobHandler>.Instance, context, clock);
+        new(service, new RefTestReportDataSource(context), NullLogger<ReportEmailJobHandler>.Instance, context, clock,
+            FeatureCreationTests.Access(), new MailDispatchReceiptStore(new SharedConnectionFactory(context),
+                new EphemeralDataProtectionProvider(), clock),
+            new ReportConfiguration { RecipientEmails = ["staff@example.invalid", "first@example.invalid", "second@example.invalid"] });
+
+    internal sealed class SharedConnectionFactory(RefTestManagementContext context)
+        : IDbContextFactory<RefTestManagementContext>
+    {
+        public RefTestManagementContext CreateDbContext() => new(new DbContextOptionsBuilder<RefTestManagementContext>()
+            .UseSqlite(context.Database.GetDbConnection()).AddInterceptors(new ConcurrencyTokenInterceptor()).Options);
+    }
+
+    private static async Task ClaimAsync(RefTestManagementContext db, Job job)
+    {
+        job.MarkAsProcessing(TimeSpan.FromMinutes(5));
+        db.Jobs.Add(job);
+        await db.SaveChangesAsync(Cancellation);
+    }
 
     private sealed class ReportClock : TimeProvider
     {
@@ -294,14 +321,18 @@ public sealed class ScoringDeliveryTests
         public Func<Task>? DuringRendering { get; set; }
         public List<RefTestReportData> Delivered { get; private set; } = [];
 
-        public async Task SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails,
-            DateTime reportCreatedAtUtc, CancellationToken cancellationToken, Func<CancellationToken, Task<bool>> finalDeliverabilityCheck)
+        public async Task<bool> SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails,
+            DateTime reportCreatedAtUtc, CancellationToken cancellationToken,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck, ReportFormats formats = ReportFormats.Both)
         {
+            Assert.Equal(ReportFormats.Both, formats);
             Rendered = true;
             if (DuringRendering != null)
                 await DuringRendering();
-            if (await finalDeliverabilityCheck(cancellationToken))
-                Delivered = refTests;
+            if (!await finalDeliverabilityCheck(cancellationToken))
+                return false;
+            Delivered = refTests;
+            return true;
         }
     }
 }

@@ -46,6 +46,7 @@ export class TitleAutocomplete {
   private readonly _getRefTestTitlesGQL = inject(GetRefTestTitlesGQL);
 
   readonly initialTitle = input<{ id?: string; name: string } | null>(null);
+  readonly pendingText = input('');
   readonly selectTitle = output<{ id?: string; name: string }>();
 
   protected readonly currentDate = new Date();
@@ -88,7 +89,7 @@ export class TitleAutocomplete {
             where,
             order: { value: 'ASC' },
           },
-          fetchPolicy: 'cache-first',
+          fetchPolicy: 'network-only',
         });
 
         return this._queryRef.valueChanges.pipe(
@@ -133,13 +134,11 @@ export class TitleAutocomplete {
   );
 
   constructor() {
-    // Initialize from initialTitle input
+    // Keep unconfirmed text through a switch to manual entry and back without treating it as a verified ID.
     effect(() => {
       const initial = this.initialTitle();
-      if (initial) {
-        this.searchTerm.set(initial.name);
-        this.selectedTitle.set(initial);
-      }
+      this.searchTerm.set(initial?.name ?? this.pendingText());
+      this.selectedTitle.set(initial);
     });
 
     effect(() => {
@@ -352,6 +351,7 @@ export class TitleAutocomplete {
     // Use setTimeout to ensure mousedown events on dropdown items complete first
     // and wait longer than the debounce time to allow search to complete
     setTimeout(() => {
+      if (this._destroyRef.destroyed) return;
       this._pendingBlur.set(true);
       this.resolveBlur();
     }, 400); // Increased from 150ms to 400ms to allow debounced search (300ms) to complete
@@ -440,6 +440,7 @@ export class TitleAutocomplete {
   }
 
   private verifyExactTitleDoesNotExist(term: string): void {
+    if (this._destroyRef.destroyed) return;
     const lookupId = ++this._exactTitleLookupId;
     this._exactTitleLookupInProgress = true;
     this.searching.set(true);
@@ -510,7 +511,7 @@ export class TitleAutocomplete {
   }
 
   private loadMoreSuggestions(): void {
-    if (!this._queryRef || this.loadingMore()) return;
+    if (this._destroyRef.destroyed || !this._queryRef || this.loadingMore()) return;
 
     this.loadingMore.set(true);
     this.loadingMoreError.set(false);

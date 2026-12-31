@@ -79,7 +79,7 @@ query GetRefTestById(
         frozenAtUtc
         version
       }
-      selectedAnswerIds
+      selectedAnswerIds @skip(if: $skipQuestions)
       rejectionReason
       isAnonymized
       anonymizedAt

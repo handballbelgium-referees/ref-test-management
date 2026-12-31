@@ -6,6 +6,7 @@ import { HasPermission } from '../auth/directives/has-permission.directive';
 import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
+import { FeatureCapabilities } from '../services/feature-capabilities';
 import { LanguageConfig } from '../services/language-config';
 import { Banner } from '../shared/components/banner/banner';
 
@@ -23,20 +24,30 @@ export class Home {
     initialValue: [],
   });
   private readonly _permissions = inject(PermissionsService);
+  private readonly _features = inject(FeatureCapabilities);
 
   protected readonly Permissions = Permissions;
   protected readonly canBrowseSessions = computed(() =>
     ExamSessionAccess.directory.every((grant) => this._permissions.hasPermission(grant)),
   );
-  protected readonly canCreateSession = computed(() =>
-    ExamSessionAccess.create.every((grant) => this._permissions.hasPermission(grant)),
+  protected readonly canCreateSession = computed(
+    () => this._features.has('CreateSessions') &&
+      ExamSessionAccess.create.every((grant) => this._permissions.hasPermission(grant)),
+  );
+  protected readonly canCreateStandalone = computed(
+    () => this._features.has('CreateStandalone') &&
+      this._permissions.hasPermission(Permissions.RefTests.Create),
   );
 
+  protected readonly canBrowseAudit = computed(
+    () => this._features.has('AuditBrowser') && this._permissions.hasPermission(Permissions.AuditLogs.View),
+  );
   protected readonly hasQuickActions = computed(
     () =>
-      this._permissions.hasPermission(Permissions.RefTests.Create) ||
+      this.canCreateStandalone() ||
+      this.canCreateSession() ||
       this._permissions.hasPermission(Permissions.RefTests.ViewList) ||
-      this._permissions.hasPermission(Permissions.AuditLogs.View) ||
+      this.canBrowseAudit() ||
       this._permissions.hasPermission(Permissions.Settings.View),
   );
 

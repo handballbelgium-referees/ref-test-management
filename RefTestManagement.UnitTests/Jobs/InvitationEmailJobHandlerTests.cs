@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
@@ -34,12 +35,11 @@ public sealed class InvitationEmailJobHandlerTests
         var protection = new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider());
         var clock = new Clock(Dispatch.AddSeconds(-1));
         var (attempt, job) = await CreateInvitationJobAsync(db, protection, ct, Schedule, InvitationIntent.Automatic);
-        job.MarkAsProcessing(TimeSpan.FromMinutes(2), clock.Now);
-        await db.SaveChangesAsync(ct);
         var mail = CreateEmailService(true);
         var spy = (EmailServiceProxy)(object)mail;
         var handler = new InvitationEmailJobHandler(mail, db, CreateSubscriptionService(), protection,
-            NullLogger<InvitationEmailJobHandler>.Instance, timeProvider: clock);
+            NullLogger<InvitationEmailJobHandler>.Instance, timeProvider: clock,
+            features: FeatureCreationTests.Access(), receipts: FeatureDeliveryTests.Receipts(database, clock));
 
         await handler.HandleAsync(job, ct);
         Assert.Equal(0, spy.Preparations);
@@ -62,6 +62,68 @@ public sealed class InvitationEmailJobHandlerTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SettingsLossOrDispatchPauseBeforeHandoffKeepsTheOriginalInvitationDue(bool outage)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var db = database.CreateContext();
+        var clock = new Clock(Dispatch);
+        var protection = new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider());
+        var (attempt, job) = await CreateInvitationJobAsync(db, protection, ct, Schedule, InvitationIntent.Automatic);
+        var due = job.ExecuteAfter;
+        var mail = CreateEmailService(true);
+        var spy = (EmailServiceProxy)(object)mail;
+        var settings = new DispatchSettings();
+        spy.BeforeCheck = () =>
+        {
+            settings.Outage = outage;
+            settings.Enabled = false;
+            return Task.CompletedTask;
+        };
+        var handler = new InvitationEmailJobHandler(mail, db, CreateSubscriptionService(), protection,
+            NullLogger<InvitationEmailJobHandler>.Instance, timeProvider: clock,
+            features: FeatureCreationTests.Access(settings), receipts: FeatureDeliveryTests.Receipts(database, clock));
+
+        await handler.HandleAsync(job, ct);
+        Assert.Equal(0, spy.Submissions);
+        Assert.Equal(JobDisposition.Held, job.Disposition);
+        Assert.Equal(0, job.Attempts);
+        Assert.Equal(due, job.ExecuteAfter);
+        Assert.False(await db.MailDispatchReceipts.AnyAsync(ct));
+        Assert.Null(attempt.InvitationSentAt);
+
+        settings.Outage = false;
+        settings.Enabled = true;
+        clock.Now = Schedule.StartBeforeUtc;
+        job.MarkAsProcessing(TimeSpan.FromMinutes(2), clock.Now);
+        await db.SaveChangesAsync(ct);
+        await handler.HandleAsync(job, ct);
+        Assert.Equal(JobDisposition.Obsolete, job.Disposition);
+        Assert.Equal(1, spy.Preparations);
+        Assert.Equal(0, spy.Submissions);
+    }
+
+    private sealed class DispatchSettings : ISettingsStore
+    {
+        public bool Enabled { get; set; } = true;
+        public bool Outage { get; set; }
+
+        public Task<SettingsSnapshot> ReadAsync(CancellationToken ct)
+        {
+            if (Outage) throw new InvalidOperationException();
+            return FeatureCreationTests.Reader(SettingsBaseline.Default.Values with
+            {
+                Features = FeatureSelection.Defaults.With(SettingId.FeatureDispatchInvitations, Enabled)
+            }).ReadAsync(ct);
+        }
+
+        public Task<SettingsSnapshot> CommitAsync(long revision, IReadOnlyList<SettingsChange> edits, CancellationToken ct) =>
+            throw new NotSupportedException();
+    }
+
+    [Theory]
     [InlineData("withdraw")]
     [InlineData("cancel")]
     [InlineData("reschedule")]
@@ -77,8 +139,6 @@ public sealed class InvitationEmailJobHandlerTests
         var protection = new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider());
         var clock = new Clock(Dispatch);
         var (_, job) = await CreateInvitationJobAsync(db, protection, ct, Schedule, InvitationIntent.Automatic);
-        job.MarkAsProcessing(TimeSpan.FromMinutes(2), clock.Now);
-        await db.SaveChangesAsync(ct);
         var mail = CreateEmailService(true);
         var spy = (EmailServiceProxy)(object)mail;
         spy.BeforeCheck = async () =>
@@ -101,7 +161,8 @@ public sealed class InvitationEmailJobHandlerTests
             await other.SaveChangesAsync(ct);
         };
         var handler = new InvitationEmailJobHandler(mail, db, CreateSubscriptionService(), protection,
-            NullLogger<InvitationEmailJobHandler>.Instance, timeProvider: clock);
+            NullLogger<InvitationEmailJobHandler>.Instance, timeProvider: clock,
+            features: FeatureCreationTests.Access(), receipts: FeatureDeliveryTests.Receipts(database, clock));
 
         await handler.HandleAsync(job, ct);
 
@@ -112,6 +173,7 @@ public sealed class InvitationEmailJobHandlerTests
         {
             Assert.Equal(JobStatus.Pending, job.Status);
             Assert.Equal(0, job.Attempts);
+            job.MarkAsProcessing(TimeSpan.FromMinutes(2), clock.Now);
             await db.SaveChangesAsync(ct);
             spy.BeforeCheck = null;
             await handler.HandleAsync(job, ct);
@@ -134,7 +196,8 @@ public sealed class InvitationEmailJobHandlerTests
         var (attempt, job) = await CreateInvitationJobAsync(db, protection, ct, disabled, intent);
         var mail = CreateEmailService(true);
         var handler = new InvitationEmailJobHandler(mail, db, CreateSubscriptionService(), protection,
-            NullLogger<InvitationEmailJobHandler>.Instance, timeProvider: new Clock(Dispatch));
+            NullLogger<InvitationEmailJobHandler>.Instance, timeProvider: new Clock(Dispatch),
+            features: FeatureCreationTests.Access(), receipts: FeatureDeliveryTests.Receipts(database, new Clock(Dispatch)));
 
         await handler.HandleAsync(job, ct);
 
@@ -162,7 +225,8 @@ public sealed class InvitationEmailJobHandlerTests
         }
         var mail = CreateEmailService(true);
         var handler = new InvitationEmailJobHandler(mail, db, CreateSubscriptionService(), protection,
-            NullLogger<InvitationEmailJobHandler>.Instance);
+            NullLogger<InvitationEmailJobHandler>.Instance, features: FeatureCreationTests.Access(),
+            receipts: FeatureDeliveryTests.Receipts(database));
         await handler.HandleAsync(job, ct);
 
         var spy = (EmailServiceProxy)(object)mail;
@@ -185,7 +249,8 @@ public sealed class InvitationEmailJobHandlerTests
             context,
             CreateSubscriptionService(),
             tokenProtection,
-            NullLogger<InvitationEmailJobHandler>.Instance);
+            NullLogger<InvitationEmailJobHandler>.Instance, features: FeatureCreationTests.Access(),
+            receipts: FeatureDeliveryTests.Receipts(database));
 
         await handler.HandleAsync(job, ct);
 
@@ -205,12 +270,14 @@ public sealed class InvitationEmailJobHandlerTests
             context,
             CreateSubscriptionService(),
             tokenProtection,
-            NullLogger<InvitationEmailJobHandler>.Instance);
+            NullLogger<InvitationEmailJobHandler>.Instance, features: FeatureCreationTests.Access(),
+            receipts: FeatureDeliveryTests.Receipts(database));
 
         await Assert.ThrowsAsync<EmailException>(() => handler.HandleAsync(job, ct));
 
         Assert.Null(refTest.InvitationSentAt);
-        Assert.Equal(JobStatus.Pending, job.Status);
+        Assert.Equal(JobStatus.Processing, job.Status);
+        Assert.Equal(DispatchState.Ready, (await context.MailDispatchReceipts.SingleAsync(ct)).State);
     }
 
     [Fact]
@@ -226,11 +293,14 @@ public sealed class InvitationEmailJobHandlerTests
             context,
             CreateSubscriptionService(),
             tokenProtection,
-            NullLogger<InvitationEmailJobHandler>.Instance);
+            NullLogger<InvitationEmailJobHandler>.Instance, features: FeatureCreationTests.Access(),
+            receipts: FeatureDeliveryTests.Receipts(database));
 
-        await Assert.ThrowsAsync<HttpRequestException>(() => handler.HandleAsync(job, ct));
+        await handler.HandleAsync(job, ct);
 
         Assert.Null(refTest.InvitationSentAt);
+        Assert.Equal(JobDisposition.ReconciliationRequired, job.Disposition);
+        Assert.Equal(DispatchState.Uncertain, (await context.MailDispatchReceipts.SingleAsync(ct)).State);
     }
 
     [Fact]
@@ -270,7 +340,8 @@ public sealed class InvitationEmailJobHandlerTests
             context,
             null!,
             tokenProtection,
-            NullLogger<InvitationEmailJobHandler>.Instance);
+            NullLogger<InvitationEmailJobHandler>.Instance, features: FeatureCreationTests.Access(),
+            receipts: FeatureDeliveryTests.Receipts(database));
 
         await handler.HandleAsync(job, ct);
 
@@ -288,7 +359,8 @@ public sealed class InvitationEmailJobHandlerTests
         var (attempt, job) = await CreateInvitationJobAsync(db, protection, ct, legacyOpening: Dispatch);
         var mail = CreateEmailService(true);
         var handler = new InvitationEmailJobHandler(mail, db, CreateSubscriptionService(), protection,
-            NullLogger<InvitationEmailJobHandler>.Instance, timeProvider: new Clock(Dispatch.AddSeconds(-1)));
+            NullLogger<InvitationEmailJobHandler>.Instance, timeProvider: new Clock(Dispatch.AddSeconds(-1)),
+            features: FeatureCreationTests.Access(), receipts: FeatureDeliveryTests.Receipts(database, new Clock(Dispatch)));
 
         await handler.HandleAsync(job, ct);
 
@@ -309,7 +381,8 @@ public sealed class InvitationEmailJobHandlerTests
         await db.SaveChangesAsync(ct);
         var mail = CreateEmailService(true);
         var handler = new InvitationEmailJobHandler(mail, db, CreateSubscriptionService(), protection,
-            NullLogger<InvitationEmailJobHandler>.Instance);
+            NullLogger<InvitationEmailJobHandler>.Instance, features: FeatureCreationTests.Access(),
+            receipts: FeatureDeliveryTests.Receipts(database));
 
         await handler.HandleAsync(job, ct);
 
@@ -353,6 +426,7 @@ public sealed class InvitationEmailJobHandlerTests
             : JsonSerializer.Serialize(new InvitationEmailPayload(refTest.Id, refTest.Token, refTest.ScheduleRevision, intent));
         var job = Job.Create(JobType.InvitationEmail, json, now: refTest.CreatedAt,
             refTestId: schedule is null ? null : refTest.Id);
+        job.MarkAsProcessing(TimeSpan.FromMinutes(2), schedule is null && legacyOpening is null ? null : Dispatch);
         context.RefTests.Add(refTest);
         context.Jobs.Add(job);
         await context.SaveChangesAsync(cancellationToken);

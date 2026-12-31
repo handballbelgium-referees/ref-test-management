@@ -5,8 +5,10 @@ using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Approval;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Creation;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Reset;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
+using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Update;
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
@@ -16,6 +18,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using static Handball.Belgium.RefTestManagement.UnitTests.AuthorizationSchemaTests;
 
@@ -73,6 +76,76 @@ public sealed class RefTestAtomicMutationTests
             MaxTimeInMinutes: 30,
             SendAutomatedInvitations: true,
             SendAutomatedResults: true);
+
+    [Fact]
+    public async Task DisabledConfigurationAndExtensionRequestsFailBeforeResolvingATitleOrLoadingAnAttempt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var context = database.CreateContext(AuditInterceptor(HttpContextAccessor()));
+        var jobs = new JobEnqueueService(context, TokenProtection(), NullLogger<JobEnqueueService>.Instance);
+        var id = Guid.NewGuid();
+        var input = new UpdateRefTestConfigurationInput(id, new Title(null, "New"), 2, 30, ["1", "2"], true);
+        foreach (var feature in new[] { SettingId.FeatureChangeConfiguration, SettingId.FeatureChooseQuestions,
+                     SettingId.FeatureRedrawQuestions, SettingId.FeatureGrantExtraTime })
+        {
+            var access = FeatureCreationTests.Access(SettingsBaseline.Default.Values with
+                { Features = FeatureSelection.Defaults.With(feature, false) });
+            var error = await Assert.ThrowsAsync<HotChocolate.GraphQLException>(() =>
+                feature == SettingId.FeatureGrantExtraTime
+                    ? RefTestUpdateMutations.ExtendRefTestTimeAsync(new(id, 5), context, SubscriptionService(),
+                        jobs, ct, features: access)
+                    : RefTestUpdateMutations.UpdateRefTestConfigurationAsync(input, context, QuestionService(),
+                        jobs, ct, access));
+            Assert.Equal(FeatureAccess.Disabled, Assert.Single(error.Errors).Code);
+            Assert.False(context.ChangeTracker.HasChanges());
+        }
+        Assert.False(await context.RefTestTitles.AnyAsync(ct));
+        Assert.False(await context.Jobs.AnyAsync(ct));
+        Assert.False(await context.AuditEvents.AnyAsync(ct));
+    }
+
+    [Fact]
+    public async Task DisabledStandaloneBatchHasNoSideEffectsAndAllowsASinglePendingTestWithoutNotices()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await ExamSessionMutationHost.StartAsync();
+        host.Values = host.Values with
+        {
+            Features = host.Values.Features.With(SettingId.FeatureCreateBatch, false)
+                .With(SettingId.FeatureNotifyApprovers, false)
+        };
+        const string query = """
+            mutation Create($input: CreateRefTestsInput!) {
+              createRefTests(input: $input) { createRefTestsResult { successfullyCreated } }
+            }
+            """;
+        var users = new[]
+        {
+            new { firstName = "Test", lastName = "One", email = "one@example.invalid" },
+            new { firstName = "Test", lastName = "Two", email = "two@example.invalid" }
+        };
+        var input = new
+        {
+            title = new { name = "Batch" }, users, numberOfQuestions = 2,
+            maxTimeInMinutes = 30, randomQuestionsForEachUser = false, sendAutomatedInvitations = true
+        };
+
+        using var rejected = await ExecuteGraphQlWithVariablesAsync(host.Client, query, new { input }, ct,
+            Permissions.RefTests.Create);
+        Assert.Equal("FEATURE_DISABLED", Assert.Single(GraphQlErrors(rejected))
+            .GetProperty("extensions").GetProperty("code").GetString());
+        Assert.Equal(0, host.Draws);
+        Assert.Equal(0, host.Published);
+        await host.Fixture.AssertEmptyAsync();
+
+        using var accepted = await ExecuteGraphQlWithVariablesAsync(host.Client, query,
+            new { input = input with { users = users[..1] } }, ct, Permissions.RefTests.Create);
+        Assert.Empty(GraphQlErrors(accepted));
+        await using var observer = host.Fixture.CreateDbContext();
+        Assert.Equal(RefTestStatus.PendingApproval, (await observer.RefTests.SingleAsync(ct)).Status);
+        Assert.False(await observer.Jobs.AnyAsync(ct));
+    }
 
     [Fact]
     public async Task RevokedApprovalCannotBypassTheStandaloneApprovalQueue()
@@ -206,7 +279,8 @@ public sealed class RefTestAtomicMutationTests
             StartBefore: now.AddHours(4));
         var outcome = await RefTestResetMutations.ReviveRefTestsAsync([attempt.Id], context, service,
             SubscriptionService(), accessor, NullLoggerFactory.Instance, ct, clock,
-            authorization: new RescheduleAuthorization(), replacementSchedule: replacement, expectedVersion: attempt.Version);
+            authorization: new RescheduleAuthorization(), replacementSchedule: replacement, expectedVersion: attempt.Version,
+            features: FeatureCreationTests.Access());
 
         await using var read = database.CreateContext();
         var saved = await read.RefTests.SingleAsync(ct);
@@ -263,6 +337,8 @@ public sealed class RefTestAtomicMutationTests
         using var database = SqliteTestDatabase.Create();
         var titleId = await SeedTitleAsync(database, cancellationToken);
         var accessor = HttpContextAccessor(canApprove: true);
+        using var services = new ServiceCollection().AddSingleton(FeatureCreationTests.Access()).BuildServiceProvider();
+        accessor.HttpContext!.RequestServices = services;
         var tokenProtection = TokenProtection();
 
         await using var context = database.CreateContext(AuditInterceptor(accessor));
@@ -319,6 +395,8 @@ public sealed class RefTestAtomicMutationTests
         using var database = SqliteTestDatabase.Create();
         var titleId = await SeedTitleAsync(database, cancellationToken);
         var accessor = HttpContextAccessor();
+        using var services = new ServiceCollection().AddSingleton(FeatureCreationTests.Access()).BuildServiceProvider();
+        accessor.HttpContext!.RequestServices = services;
 
         await using var context = database.CreateContext(AuditInterceptor(accessor));
         var innerJobService = new JobEnqueueService(
@@ -401,7 +479,7 @@ public sealed class RefTestAtomicMutationTests
                 SubscriptionService(),
                 accessor,
                 NullLoggerFactory.Instance,
-                cancellationToken);
+                cancellationToken, features: FeatureCreationTests.Access());
 
             Assert.Equal(2, result.TotalRequested);
             Assert.Equal(1, result.SuccessfullyReset);
@@ -454,7 +532,7 @@ public sealed class RefTestAtomicMutationTests
         var failure = FailAfterStaging(jobs, nameof(IJobEnqueueService.EnqueueApprovalDecisionEmailAsync), _ => true);
         await Assert.ThrowsAsync<InvalidOperationException>(() => RefTestApprovalMutations.ApproveRefTestsAsync(
             new ApproveRefTestsInput([.. pending.Select(attempt => attempt.Id)]), context, failure,
-            SubscriptionService(), accessor, NullLoggerFactory.Instance, ct, clock));
+            SubscriptionService(), accessor, NullLoggerFactory.Instance, ct, clock, features: FeatureCreationTests.Access()));
 
         Assert.False(context.ChangeTracker.HasChanges());
         Assert.All(context.RefTests.Local, row => Assert.Empty(row.DomainEvents));
@@ -525,7 +603,7 @@ public sealed class RefTestAtomicMutationTests
                 SubscriptionService(),
                 accessor,
                 NullLoggerFactory.Instance,
-                cancellationToken);
+                cancellationToken, features: FeatureCreationTests.Access());
 
             Assert.Equal(3, result.TotalRequested);
             Assert.Equal(1, result.SuccessfullyApproved);
@@ -592,7 +670,7 @@ public sealed class RefTestAtomicMutationTests
             SubscriptionService(),
             accessor,
             NullLoggerFactory.Instance,
-            cancellationToken);
+            cancellationToken, features: FeatureCreationTests.Access());
 
         Assert.Equal(2, result.TotalRequested);
         Assert.Equal(1, result.SuccessfullyRevived);

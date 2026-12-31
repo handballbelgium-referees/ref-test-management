@@ -299,6 +299,9 @@ public sealed class ExamScoringWorkflowTests : ILivePermissionVerifier
         var subscriptions = DispatchProxy.Create<IRefTestSubscriptionService, ServiceProxy>();
         ((ServiceProxy)(object)subscriptions).Call = (_, _) => Task.CompletedTask;
         services.AddInfrastructureServices().AddJobHandlers();
+        // This isolated API fixture has no host observation service. Still read the actual settings store.
+        services.RemoveAll<FeatureAccess>().AddScoped(sp =>
+            FeatureCreationTests.Access(sp.GetRequiredService<ISettingsStore>()));
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
         services.AddSingleton<ILivePermissionVerifier>(this);
         services.AddSingleton(TimeProvider.System);

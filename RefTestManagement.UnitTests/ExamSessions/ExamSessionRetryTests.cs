@@ -20,6 +20,24 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public sealed class ExamSessionRetryTests
 {
     [Fact]
+    public async Task Recovery_keeps_approval_pending_without_staging_a_notice_during_an_outage()
+    {
+        using var fixture = new ExamSessionFixture { FailInvitation = 1 };
+        var created = await fixture.Handler().HandleAsync(Create(1), Cancellation);
+        Assert.Equal(0, created.Accepted);
+        fixture.RequiresApproval = true;
+        var unavailable = new CreationSettings(null);
+        var retry = Retry(created, 0);
+        var recovered = await fixture.Handler(settingsReader: unavailable).HandleAsync(retry, Cancellation);
+        Assert.Equal(1, recovered.Accepted);
+        Assert.True((await fixture.Handler(settingsReader: unavailable).HandleAsync(retry, Cancellation)).Replayed);
+        Assert.Equal(1, unavailable.Reads);
+        await using var db = fixture.CreateDbContext();
+        Assert.Equal(RefTestStatus.PendingApproval, (await db.RefTests.SingleAsync(Cancellation)).Status);
+        Assert.False(await db.Jobs.AnyAsync(Cancellation));
+    }
+
+    [Fact]
     public async Task Retry_uses_confirmed_policies_and_deadline_even_during_a_settings_outage()
     {
         using var fixture = new ExamSessionFixture { FailInvitation = 1 };

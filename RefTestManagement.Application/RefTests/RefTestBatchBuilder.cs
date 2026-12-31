@@ -49,7 +49,8 @@ internal sealed class RefTestBatchBuilder(IIhfRulesQuestionsService questionsSer
         DateTime nowUtc,
         ScoringPolicy policy,
         PublicationPolicy publication,
-        bool validateIndividualDraw = false)
+        bool validateIndividualDraw = false,
+        bool notifyApprovers = false)
     {
         var batch = new PreparedRefTestBatch();
         for (var index = 0; index < command.Participants.Count; index++)
@@ -86,6 +87,8 @@ internal sealed class RefTestBatchBuilder(IIhfRulesQuestionsService questionsSer
 
         if (command.RequiresApproval)
         {
+            // A disabled notice never bypasses approval or falls through to the invitation path.
+            if (!notifyApprovers) return batch;
             var discard = unitOfWork.BeginJobStaging();
             try
             {

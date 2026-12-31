@@ -21,12 +21,12 @@ public sealed record RejectRefTestsOutcome(
 /// <summary>
 /// Approves RefTests awaiting approval. An approved RefTest that sends invitations automatically
 /// gets a fresh token and an invitation job; if that job cannot be staged the approval is undone
-/// for that RefTest only. Every creator is sent one decision email, and everything is saved once.
+/// for that RefTest only. Enabled decision notices are staged per creator in the same save.
 /// </summary>
 public sealed class ApproveRefTestsHandler(
     IRefTestSubscriptionService subscriptionService,
     TimeProvider timeProvider,
-    RefTestExpirationConfiguration? expiration = null)
+    RefTestExpirationConfiguration? expiration = null, bool notify = false)
 {
     public async Task<ApproveRefTestsOutcome> HandleAsync(
         IReadOnlyList<Guid> ids,
@@ -99,8 +99,9 @@ public sealed class ApproveRefTestsHandler(
 
         try
         {
-            await StageDecisionEmailsAsync(approved, approverName, isApproved: true, rejectionReason: null,
-                unitOfWork, cancellationToken);
+            if (notify)
+                await StageDecisionEmailsAsync(approved, approverName, isApproved: true, rejectionReason: null,
+                    unitOfWork, cancellationToken);
             await unitOfWork.SaveChangesAsync(cancellationToken);
         }
         catch
@@ -148,10 +149,10 @@ public sealed class ApproveRefTestsHandler(
 }
 
 /// <summary>
-/// Rejects RefTests awaiting approval with a required reason. Every creator is sent one decision
-/// email, and everything is saved once.
+/// Rejects RefTests awaiting approval with a required reason. Enabled decision notices share the save.
 /// </summary>
-public sealed class RejectRefTestsHandler(IRefTestSubscriptionService subscriptionService, TimeProvider timeProvider)
+public sealed class RejectRefTestsHandler(IRefTestSubscriptionService subscriptionService, TimeProvider timeProvider,
+    bool notify = false)
 {
     public async Task<RejectRefTestsOutcome> HandleAsync(
         IReadOnlyList<Guid> ids,
@@ -184,8 +185,9 @@ public sealed class RejectRefTestsHandler(IRefTestSubscriptionService subscripti
             return new RejectRefTestsOutcome(rejected, failures);
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
-        await ApproveRefTestsHandler.StageDecisionEmailsAsync(rejected, approverName, isApproved: false,
-            rejectionReason: reason, unitOfWork, cancellationToken);
+        if (notify)
+            await ApproveRefTestsHandler.StageDecisionEmailsAsync(rejected, approverName, isApproved: false,
+                rejectionReason: reason, unitOfWork, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         foreach (var refTest in rejected)

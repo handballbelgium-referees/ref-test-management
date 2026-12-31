@@ -1,8 +1,9 @@
 # Application settings
 
 Use **Application settings** on the home page (`/settings`) to review installation-wide
-defaults. The page lists 93 keys. Editors can change 12 live defaults and two worker
-controls. Participants use their invitation links as usual. Operators still manage
+defaults. The page lists 138 keys. Editors can change 12 live defaults, two worker
+controls and 45 [feature toggles](FEATURE-TOGGLES.md) before deployment locks.
+Participants use their invitation links as usual. Operators still manage
 credentials, infrastructure, privacy and other protected configuration.
 
 - [Review a change](#review-a-change)
@@ -24,13 +25,17 @@ credentials, infrastructure, privacy and other protected configuration.
    remove a saved choice. Changing the search leaves the draft intact.
 3. Choose **Review changes**. Compare the current and proposed values, including resets
    and any overrides that pin the current default. Check the activation time for each
-   item. **Cancel** returns to the draft. Editing it requires another review.
+   item. For feature changes review the affected actions, prerequisites, impact on
+   existing exams and queue estimates. Check both direct changes and saved choices
+   that would become available again. **Cancel** returns to the draft. Editing it
+   requires another review.
 4. Choose **Apply changes** within five minutes. The server verifies the editor again
    and checks the revision, inherited inputs, locks and full set of changes. Each of the
-   14 editable keys can appear once per request. A set needs one matching typed value.
+   59 editable keys can appear once per request. A set needs one matching typed value.
    A reset takes none. An invalid change rejects the whole batch.
 5. Check the refreshed values. For worker changes, follow [activation](#worker-activation).
    For menu changes, reload the app when convenient. An auditor with `audit-logs:view`
+   and access to the audit browser
    can verify the `ApplicationSettingsChanged` event, staff actor, UTC time, revision,
    actions and safe differences. A commit writes one event in the same transaction.
    Preview, rejection and unchanged state produce none.
@@ -115,9 +120,11 @@ inventory whenever scaling or replacing hosts.
 
 A settings-dependent operation reads a committed snapshot from the primary database
 and keeps it for that operation. Each job gets its own snapshot, even in one batch.
+Staff streams and mail handoffs check current feature availability again.
 
 | Live change | Effect |
 | --- | --- |
+| Feature toggles | Restrict the next eligible action under its existing permissions. Pausing an email category affects provider handoff. See [dependencies and protected work](FEATURE-TOGGLES.md). |
 | Start window | Seed new relative windows in whole seconds from opening. Deployment format is `d.hh:mm:ss`. Explicit deadlines, confirmed schedules, timers, grace and extensions stay fixed. |
 | Scoring | Use the inclusive pass mark. Each wrong selection and missed correct answer costs 0 or 1 point. With zero wrong-selection penalty, selecting everything must score zero. Negative scoring needs at least one penalty. Correct selections are fixed at +1. |
 | Publication | Validate the score and answer pair together for the chosen scope. Confirmed policies keep revision 1. Editing defaults cannot publish or withdraw results. |
@@ -205,7 +212,7 @@ Numeric editor limits are inclusive whole numbers. Deployment settings use the
 | `EmailConfiguration:FromName` | Status | Both | — |
 | `EmailConfiguration:BrevoApiKey` | Secret | Both | — |
 | `RulesQuestions:Url` | Status | Both | — |
-| `ReportConfiguration:RecipientEmails` | Impact | Api | — |
+| `ReportConfiguration:RecipientEmails` | Impact | Both | — |
 | `BackgroundJobConfiguration:PollingIntervalSeconds` | Restart | Worker | 1–60 seconds |
 | `BackgroundJobConfiguration:BatchSize` | Restart | Worker | 1–100 jobs |
 | `BackgroundJobConfiguration:StartupDelaySeconds` | Deploy | Worker | — |
@@ -279,6 +286,51 @@ Numeric editor limits are inclusive whole numbers. Deployment settings use the
 | `PublicationDefaults:Session:Review` | Live | Api | Publication |
 | `ApplicationSettings:LockedKeys` | Deploy | Both | — |
 | `ApplicationSettings:ExpectedHosts` | Deploy | Both | — |
+| `Features:CreateStandalone` | Live | Both | Boolean |
+| `Features:CreateBatch` | Live | Both | Boolean |
+| `Features:CreateSessions` | Live | Both | Boolean |
+| `Features:AddSessionEntries` | Live | Both | Boolean |
+| `Features:SubmitForApproval` | Live | Both | Boolean |
+| `Features:PasteParticipants` | Live | Both | Boolean |
+| `Features:SuggestTitles` | Live | Both | Boolean |
+| `Features:SearchQuestions` | Live | Both | Boolean |
+| `Features:LookupQuestions` | Live | Both | Boolean |
+| `Features:PasteQuestions` | Live | Both | Boolean |
+| `Features:ChooseQuestions` | Live | Both | Boolean |
+| `Features:IndividualDraw` | Live | Both | Boolean |
+| `Features:RedrawQuestions` | Live | Both | Boolean |
+| `Features:CustomWindows` | Live | Both | Boolean |
+| `Features:CustomScoring` | Live | Both | Boolean |
+| `Features:CustomPublication` | Live | Both | Boolean |
+| `Features:ChangeConfiguration` | Live | Both | Boolean |
+| `Features:ChangeNotifications` | Live | Both | Boolean |
+| `Features:MoveAttemptWindow` | Live | Both | Boolean |
+| `Features:MoveSessionWindow` | Live | Both | Boolean |
+| `Features:GrantExtraTime` | Live | Both | Boolean |
+| `Features:RotateLink` | Live | Both | Boolean |
+| `Features:SoftReset` | Live | Both | Boolean |
+| `Features:HardReset` | Live | Both | Boolean |
+| `Features:Revive` | Live | Both | Boolean |
+| `Features:DeleteTests` | Live | Both | Boolean |
+| `Features:BulkActions` | Live | Both | Boolean |
+| `Features:StaffQuestionReview` | Live | Both | Boolean |
+| `Features:StaffLiveUpdates` | Live | Both | Boolean |
+| `Features:AuditBrowser` | Live | Both | Boolean |
+| `Features:ColumnPreferences` | Live | Both | Boolean |
+| `Features:NewAutoInvitations` | Live | Both | Boolean |
+| `Features:RequestInvitations` | Live | Both | Boolean |
+| `Features:DispatchInvitations` | Live | Both | Boolean |
+| `Features:NewAutoResults` | Live | Both | Boolean |
+| `Features:RequestResults` | Live | Both | Boolean |
+| `Features:DispatchResults` | Live | Both | Boolean |
+| `Features:NotifyApprovers` | Live | Both | Boolean |
+| `Features:DispatchApproverNotices` | Live | Both | Boolean |
+| `Features:NotifyDecisions` | Live | Both | Boolean |
+| `Features:DispatchDecisionNotices` | Live | Both | Boolean |
+| `Features:RequestReports` | Live | Both | Boolean |
+| `Features:ReportPdf` | Live | Both | Boolean |
+| `Features:ReportExcel` | Live | Both | Boolean |
+| `Features:DispatchReports` | Live | Both | Boolean |
 
 ### Impact and protected configuration
 
@@ -291,6 +343,7 @@ Numeric editor limits are inclusive whole numbers. Deployment settings use the
   be irreversible. Rehearse on isolated data.
 - **Reports** · Verify the approved recipient list through a restricted channel,
   inspect queued deliveries and check the disclosure rules before any change.
+  Configure [the same list](CONFIGURATION.md#reportconfiguration) on APIs and Workers.
   Keep addresses and recipient counts out of settings reports.
 - **Infrastructure** · Verify the selected identity provider, database, Redis,
   key protection, email provider and IHF client through the operator's secret
@@ -312,7 +365,9 @@ Numeric editor limits are inclusive whole numbers. Deployment settings use the
    once with the selected provider and database before starting the new versions.
    `AddApplicationSettings` adds `ApplicationSettings`, `SettingsHostObservations`
    and a last-seen index on SQLite, SQL Server, PostgreSQL and MySQL. The clean
-   rollout requires no exam imports, resets or settings adoption command.
+   rollout requires no exam imports, resets or settings adoption command. Apply
+   `AddFeatureDeliveryControls` as part of the same migration run and follow the
+   [feature cutover](DEPLOYMENT.md#feature-toggle-cutover) before starting senders.
 3. Start matching API and Worker versions. Verify normal readiness, active counts
    and compatible inherited values on each direct endpoint. On first installation
    expect revision zero, no overrides and the effective deployment defaults.
@@ -337,6 +392,7 @@ Numeric editor limits are inclusive whole numbers. Deployment settings use the
 | Invalid deployment or drift | Keep incompatible processes out of service. Align the defaults, phrase language, catalog, lock and inventory inputs. Correct clock skew and check database access. Restore missing roles or fix an intentional scale change. Wait for fresh matching reports. |
 | Unavailable or corrupt store | Suspend settings changes and affected new work. Check migrations and primary database access. A deployment lock still needs a readable store. Repair access or follow the isolated restore procedure below. |
 | Pending result email | Check aggregate outstanding work and the [publication recovery guide](DEPLOYMENT.md#publication-monitoring-and-recovery). Never resend an uncertain delivery to test recovery. |
+| Held, partially delivered or invalidated mail | Check current dispatch settings, original eligibility and the [delivery recovery guide](FEATURE-TOGGLES.md#resolve-a-partial-or-uncertain-send). Keep accepted work out of retries. |
 
 **Store recovery.** Preserve a restricted incident backup first. Restore a known-good
 database copy in isolation. Validate the settings format, revision, override set,
@@ -356,11 +412,12 @@ On recovery the worker rechecks eligibility and existing intents, then uses the
 original release instant and the first verified delay for any new intent. Existing
 due times win. If the whole write failed, verify completion before assuming success.
 
-**Binary rollback.** Pause new writes and delivery planning. Drain outstanding
+**Binary rollback.** Apply the [feature compatibility checks](DEPLOYMENT.md#feature-recovery-and-rollback)
+before downgrading. Pause new writes and delivery planning. Drain outstanding
 version 3 planning jobs with compatible workers and reconcile remaining delivery
 intents. Verify final job states. Before moving back, supply equivalent deployment
 values and confirm that the previous binary can preserve every timing, disclosure
-and delivery commitment. Stop if it cannot. Older versions ignore saved overrides
+and delivery commitment. Stop if it cannot. Versions predating application settings ignore saved overrides
 and cannot process version 3 jobs. Keep the additive schema and audit history.
 A schema downgrade drops both settings tables and belongs only in a disposable
 rehearsal. Prefer recovery on the compatible version when in doubt.
@@ -376,14 +433,11 @@ the draft again. Replay an interrupted session request with its original request
 ID and unchanged input. Existing session and override permissions still apply.
 Templates need no settings access or administrative metadata.
 
-**Feature toggles ([#925](https://github.com/handballbelgium-referees/ref-test-management/issues/925)).**
-The following is a synthetic example of a future catalog entry. It has no production
-setting or enabled behavior in this release.
-
-```csharp
-new("Features:Example", "Features", SettingAccess.Live, SettingConsumer.Both,
-    SettingId.Example, SettingKind.Boolean)
-```
+**[Feature toggles](FEATURE-TOGGLES.md).**
+Register the capability in `FeatureCatalog` when its implementation ships. Existing
+features inherit `true` unless explicitly configured. Start future optional features
+with `false` until an authorized editor enables them. Document and test each essential
+workflow that must remain available.
 
 For each existing or future capability, define the owner, safe default, dependencies,
 activation boundary and retirement criteria. Add its typed ID, binding, validation,

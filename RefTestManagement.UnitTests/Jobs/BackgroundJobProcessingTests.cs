@@ -78,6 +78,7 @@ public class BackgroundJobProcessingTests
             sp.GetRequiredService<RefTestManagementContext>(), NullLogger<EfJobQueueStore>.Instance));
         services.AddScoped<IPersonalDataExportRequestCleanup, EfPersonalDataExportRequestCleanup>();
         services.AddScoped<ISettingsReader>(_ => new StartupReader(revision));
+        services.AddScoped(_ => FeatureCreationTests.Access());
         services.AddKeyedScoped<IJobHandler>(JobType.InvitationEmail, (sp, _) => new StubHandler(async job =>
         {
             var reader = sp.GetRequiredService<ISettingsReader>();
@@ -500,6 +501,34 @@ public class BackgroundJobProcessingTests
                     TestContext.Current.CancellationToken));
             Assert.Single(trackedRequest.DomainEvents.OfType<PersonalDataExportDeliveryFailedEvent>());
         }
+    }
+
+    [Fact]
+    public async Task RecheckBeforeExhaustingALeaseSeesAPauseAfterPollSelection()
+    {
+        using var database = SqliteTestDatabase.Create();
+        await using var db = database.CreateContext();
+        var ct = TestContext.Current.CancellationToken;
+        var job = Job.Create(JobType.InvitationEmail, "{}", now: DateTime.UtcNow.AddHours(-2));
+        job.MarkAsProcessing(TimeSpan.FromMinutes(5), DateTime.UtcNow.AddHours(-1));
+        db.Jobs.Add(job);
+        await db.SaveChangesAsync(ct);
+
+        var queue = new EfJobQueueStore(db, NullLogger<EfJobQueueStore>.Instance);
+        var features = FeatureCreationTests.Access(SettingsBaseline.Default.Values with
+        {
+            Features = FeatureSelection.Defaults.With(SettingId.FeatureDispatchInvitations, false)
+        });
+        var failed = await BackgroundJobService.FailExpiredFinalAttemptJobsAsync(
+            queue, new EfPersonalDataExportRequestCleanup(db), NullLogger.Instance, 1, 10, ct,
+            pausedTypes: [], features: features);
+        Assert.Equal(0, failed);
+        var held = await db.Jobs.AsNoTracking().SingleAsync(ct);
+        Assert.Equal(JobStatus.Pending, held.Status);
+        Assert.Equal(JobDisposition.Held, held.Disposition);
+        Assert.Equal(0, held.Attempts);
+        Assert.Null(held.LockedUntil);
+        Assert.NotNull(await queue.ClaimJobAsync(job.Id, 1, TimeSpan.FromMinutes(5), ct));
     }
 
     [Fact]

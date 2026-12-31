@@ -13,6 +13,7 @@ import type { SettingEntry } from './settings-catalog';
 
 const value = { number: null, flag: true, mode: null, languages: null };
 const entry: SettingEntry = {
+  feature: null,
   key: 'Demo:Enabled', id: 'NEGATIVE_SCORE', group: 'Demo', kind: 'BOOLEAN', access: 'LIVE',
   consumer: 'API', minimum: null, maximum: null, unit: null, impact: 'NEW_EXAMS',
   source: 'ENVIRONMENT', inheritedSource: 'ENVIRONMENT', hasOverride: false, effective: value, inherited: value,
@@ -74,6 +75,7 @@ describe('Settings workflow', () => {
     } } }));
     const preview = vi.fn(() => of({ data: { previewApplicationSettings: {
       confirmation: 'local-review', expiresAtUtc: new Date(Date.now() + 300000).toISOString(),
+      featureChanges: [], queues: null,
       errorCode: scenario === 'NO_CHANGE' || scenario === 'EXPIRED' ? scenario : null,
       changes: scenario === 'PARTIAL' ? [] : [{ ...change, current: initial.effective, projected: final.effective, source: final.source,
         impact: entry.impact, consumer: entry.consumer, pinsInheritedValue: false }],

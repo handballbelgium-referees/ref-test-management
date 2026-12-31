@@ -1,11 +1,11 @@
 import { DOCUMENT } from '@angular/common';
-import { computed, inject, linkedSignal, Service } from '@angular/core';
+import { computed, inject, linkedSignal, Service, signal } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router } from '@angular/router';
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import {
-  auditTime, catchError, combineLatest, EMPTY, filter, firstValueFrom, fromEvent, ignoreElements, map,
-  merge, Observable, of, pairwise, scan, startWith, switchMap, takeUntil, tap,
+  auditTime, catchError, combineLatest, concat, defer, EMPTY, filter, firstValueFrom, fromEvent, ignoreElements, map,
+  merge, Observable, of, pairwise, scan, startWith, switchMap, takeUntil, tap, timer,
 } from 'rxjs';
 import {
   AddExamSessionEntriesGQL,
@@ -27,6 +27,7 @@ import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
 import { RefTestCacheUpdater } from '../ref-tests/services/ref-test-cache-updater';
+import { FeatureCapabilities } from '../services/feature-capabilities';
 
 export type SessionDirectory = GetExamSessionsQuery['examSessions'];
 export type SessionReceipt = SubmissionReceiptFragment;
@@ -51,7 +52,7 @@ function errorCode(error: unknown): string {
       'EXAM_SESSION_STALE', 'EXAM_SESSION_RETRY_UNAVAILABLE', 'EXAM_SESSION_WINDOW_CLOSED',
       'REFTEST_SCHEDULE_INVALID', 'REFTEST_SCORING_STALE', 'REFTEST_SCORING_FORBIDDEN',
       'REFTEST_SCORING_INVALID', 'REFTEST_PUBLICATION_INVALID', 'REFTEST_PUBLICATION_FORBIDDEN',
-      'REFTEST_PUBLICATION_STALE', 'CREATION_DEFAULTS_STALE', 'SETTINGS_UNAVAILABLE']) {
+      'REFTEST_PUBLICATION_STALE', 'CREATION_DEFAULTS_STALE', 'SETTINGS_UNAVAILABLE', 'FEATURE_DISABLED']) {
       if (codes.includes(code)) return code;
     }
   }
@@ -64,6 +65,7 @@ function errorCode(error: unknown): string {
 @Service()
 export class ExamSessionData {
   private readonly permissions = inject(PermissionsService);
+  private readonly features = inject(FeatureCapabilities);
   private readonly auth = inject(Auth);
   private readonly router = inject(Router);
   private readonly listQuery = inject(GetExamSessionsGQL);
@@ -75,6 +77,10 @@ export class ExamSessionData {
   private readonly addMutation = inject(AddExamSessionEntriesGQL);
   private readonly retryMutation = inject(RetryExamSessionEntriesGQL);
   private readonly view = inject(DOCUMENT).defaultView;
+  private readonly live = computed(() => this.features.has('StaffLiveUpdates'));
+  private readonly moveSession = computed(() => this.features.has('MoveSessionWindow'));
+  private readonly fallback = signal(false);
+  readonly manualUpdates = this.fallback.asReadonly();
 
   // A routine refresh with unchanged grants must not destroy an in-progress review.
   readonly accessKey = computed(() => this.identityKey());
@@ -83,7 +89,7 @@ export class ExamSessionData {
   readonly creationAccessKey = computed(() => this.identityKey(grants.ConfigureScoring, grants.ConfigurePublication));
 
   private identityKey(...exclude: string[]): string {
-    if (!this.auth.isAuthenticated()) return '';
+    if (!this.auth.isAuthenticated() || !this.auth.user()?.sub) return '';
     const permissions = (this.permissions.permissions() ?? []).filter(grant => !exclude.includes(grant));
     return JSON.stringify([this.auth.user()?.sub, permissions.sort()]);
   }
@@ -99,36 +105,54 @@ export class ExamSessionData {
 
   // Subscribe only on the directory or a session. An event contains no row data and
   // merely invalidates the current page; the server computes every total afresh.
+  private readonly live$ = toObservable(this.live);
   private readonly changes$ = combineLatest([
     this.access$,
     this.router.events.pipe(filter(e => e instanceof NavigationEnd), startWith(null)),
     toObservable(this.online),
+    this.live$,
   ]).pipe(
-    switchMap(([key, , online]) =>
-      key && online && /^\/exam-sessions(?:[/?#]|$)/.test(this.router.url)
-        && this.permissions.hasPermission(grants.ViewList)
-        && (this.permissions.hasPermission(grants.ViewExamSession)
-          || this.permissions.hasPermission(grants.ViewExamSessions))
-        ? this.updates.subscribe({ fetchPolicy: 'no-cache' }).pipe(
-            tap(event => {
-              const type = event.data?.refTestsUpdated?.__typename;
-              if (type === 'RefTestRescheduled' || type === 'ExamSessionRescheduled') this.invalidateSchedules();
-            }),
-            auditTime(500),
-            catchError(() => EMPTY))
-        : EMPTY),
+    switchMap(([key, , online, live]) => {
+      this.fallback.set(false);
+      if (!key || !online || !this.onSessionPage() || !this.permissions.hasPermission(grants.ViewList)
+          || !(this.permissions.hasPermission(grants.ViewExamSession)
+            || this.permissions.hasPermission(grants.ViewExamSessions))) return EMPTY;
+
+      // Re-read the authoritative page when a stream ends. Keep checking while visible
+      // so removals and consent withdrawals are picked up even without a focus event.
+      const poll = defer(() => {
+        this.fallback.set(true);
+        return timer(30_000, 30_000).pipe(filter(() => this.view?.document.visibilityState === 'visible'));
+      });
+      if (!live) return poll;
+      return concat(this.updates.subscribe({ fetchPolicy: 'no-cache' }).pipe(
+        tap(event => {
+          const type = event.data?.refTestsUpdated?.__typename;
+          if (type === 'RefTestRescheduled' || type === 'ExamSessionRescheduled') this.invalidateSchedules();
+        }),
+        auditTime(500),
+        catchError(() => EMPTY),
+      ), of(null), poll);
+    }),
   );
   readonly invalidated = toSignal(merge(
     this.changes$,
+    merge(this.live$.pipe(pairwise()), toObservable(this.moveSession).pipe(pairwise())).pipe(
+      filter(() => !!this.accessKey() && this.online() && this.onSessionPage()),
+    ),
     // A permission change replaces session resources. Active RefTest watches can keep the
     // same variables and need to revalidate their snapshots after the shared cache is cleared.
     this.access$.pipe(pairwise(), filter(([previous]) => !!previous),
       tap(([, current]) => this.cache.clearSchedules(!!current)), ignoreElements()),
     this.view ? merge(fromEvent(this.view, 'focus'), fromEvent(this.view, 'online')).pipe(
-      filter(() => !!this.accessKey() && /^\/exam-sessions(?:[/?#]|$)/.test(this.router.url)),
+      filter(() => !!this.accessKey() && this.onSessionPage()),
       tap(() => this.invalidateSchedules()),
     ) : EMPTY,
   ).pipe(scan(n => n + 1, 0)), { initialValue: 0 });
+
+  private onSessionPage(): boolean {
+    return /^\/exam-sessions(?:[/?#]|$)/.test(this.router.url) && !/^\/exam-sessions\/create(?:[/?#]|$)/.test(this.router.url);
+  }
 
   invalidateSchedules(): void {
     this.cache.invalidateSchedules();
@@ -146,7 +170,7 @@ export class ExamSessionData {
   }
 
   detail(id: string, after: string | null): Promise<SessionDetail | SessionResults | null> {
-    const includeScheduleAction = this.permissions.hasPermission(grants.RescheduleExamSession);
+    const includeScheduleAction = this.permissions.hasPermission(grants.RescheduleExamSession) && this.moveSession();
     const includePublication = this.permissions.hasPermission(grants.ViewDetail);
     const variables = { id, after, includeScheduleAction };
     return this.request<SessionDetail | SessionResults | null>(ExamSessionAccess.detail, () =>
@@ -155,22 +179,31 @@ export class ExamSessionData {
         : this.rosterQuery.fetch({ ...readOptions, variables }).pipe(map(r => r.data?.examSession)));
   }
 
-  async create(input: CreateExamSessionInput): Promise<SessionReceipt> {
+  async create(input: CreateExamSessionInput, replay = false): Promise<SessionReceipt> {
+    const identity = this.creationAccessKey();
+    const required: string[] = [...ExamSessionAccess.create];
+    if (input.scoringOverride) required.push(grants.ConfigureScoring);
+    if (input.publicationOverride) required.push(grants.ConfigurePublication);
     // Apollo's useMutationLoading emits before the network response. Wait for the
     // receipt on all three commands so firstValueFrom cannot cancel the request.
-    const receipt = await this.submit(ExamSessionAccess.create, () =>
+    const receipt = await this.submit(required, () =>
       this.createMutation.mutate({ variables: { input }, fetchPolicy: 'no-cache' }).pipe(
         filter(r => !r.loading),
-        map(r => r.data?.createExamSession.examSessionReceipt ?? undefined)), this.creationAccessKey);
+        map(r => r.data?.createExamSession.examSessionReceipt ?? undefined)), this.creationAccessKey,
+      replay ? undefined : 'CreateSessions');
+    // The caller can change while the shared list is invalidated after the response.
+    // Never install a receipt in a different identity's linked signal.
+    if (identity !== this.creationAccessKey()) throw new Error(denied);
     this.pending.set(receipt);
     return receipt;
   }
 
-  add(input: AddExamSessionEntriesInput): Promise<SessionReceipt> {
+  add(input: AddExamSessionEntriesInput, replay = false): Promise<SessionReceipt> {
     return this.submit([...ExamSessionAccess.detail, grants.Create, grants.AddExamSessionEntries], () =>
       this.addMutation.mutate({ variables: { input }, fetchPolicy: 'no-cache' }).pipe(
         filter(r => !r.loading),
-        map(r => r.data?.addExamSessionEntries.examSessionReceipt ?? undefined)));
+        map(r => r.data?.addExamSessionEntries.examSessionReceipt ?? undefined)), this.accessKey,
+      replay ? undefined : 'AddSessionEntries');
   }
 
   retry(input: RetryExamSessionEntriesInput): Promise<SessionReceipt> {
@@ -184,8 +217,9 @@ export class ExamSessionData {
     required: readonly string[],
     send: () => Observable<SessionReceipt | undefined>,
     identity = this.accessKey,
+    feature?: 'CreateSessions' | 'AddSessionEntries',
   ): Promise<SessionReceipt> {
-    const receipt = await this.request(required, send, identity);
+    const receipt = await this.request(required, send, identity, feature);
     // The RefTests list is not subscribed while staff are working on a session.
     this.invalidateSchedules();
     return receipt;
@@ -195,9 +229,16 @@ export class ExamSessionData {
     required: readonly string[],
     send: () => Observable<T | undefined>,
     identity = this.accessKey,
+    feature?: 'CreateSessions' | 'AddSessionEntries',
   ): Promise<T> {
     const key = identity();
     if (!key || !required.every(p => this.permissions.hasPermission(p))) throw new Error(denied);
+    // The server checks authorization and committed request keys before admitting any
+    // new work. A lost response must still be recoverable after a capability changes.
+    if (feature && (!this.features.has(feature) ||
+      (!this.permissions.hasPermission(grants.Approve) && !this.features.has('SubmitForApproval')))) {
+      throw new Error(this.features.status() === 'ready' ? 'FEATURE_DISABLED' : 'SETTINGS_UNAVAILABLE');
+    }
     try {
       const result = await firstValueFrom(send().pipe(takeUntil(this.access$.pipe(filter(() => identity() !== key)))));
       if (key !== identity() || result === undefined) throw new Error();

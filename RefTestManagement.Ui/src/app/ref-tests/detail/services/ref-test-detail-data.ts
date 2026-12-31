@@ -1,9 +1,9 @@
-import { computed, DestroyRef, inject, Service, Signal, signal } from '@angular/core';
+import { computed, DestroyRef, DOCUMENT, inject, Service, Signal, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { Apollo, QueryRef } from 'apollo-angular';
-import { catchError, EMPTY, finalize, Observable, of, switchMap, tap } from 'rxjs';
+import { catchError, concat, defer, EMPTY, filter, finalize, ignoreElements, Observable, of, switchMap, tap, throwError, timer } from 'rxjs';
 import {
   ExtendRefTestTimeGQL,
   ExtendRefTestTimeInput,
@@ -30,9 +30,11 @@ import {
 import { Permissions } from '../../../auth/models/permissions';
 import { PermissionsService } from '../../../auth/services/permissions';
 import { ErrorReporter } from '../../../services/error-reporter';
+import { FeatureCapabilities } from '../../../services/feature-capabilities';
 import { MutationCallbacks, runMutation } from '../../../shared/utils/apollo-utils';
 import { RefTestCacheUpdater } from '../../services/ref-test-cache-updater';
 import { invalidatesResult } from '../../services/ref-test-cache-planner';
+import { featureErrorKey } from '../../services/ref-test-data';
 
 type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
 
@@ -56,6 +58,11 @@ function retakeError(reason?: { errorCode: string; reopeningFingerprint?: string
 export class RefTestDetailData {
   private readonly _getRefTestByIdGQL = inject(GetRefTestByIdGQL);
   private readonly _permissions = inject(PermissionsService);
+  private readonly features = inject(FeatureCapabilities);
+  private readonly document = inject(DOCUMENT);
+  readonly manualUpdates = signal(false);
+  readonly canReview = computed(() => this.features.has('StaffQuestionReview') &&
+    this._permissions.hasPermission(Permissions.RefTests.ViewDetailQuestions));
   private readonly _sendInvitationsGQL = inject(SendRefTestInvitationsGQL);
   private readonly _sendResultsGQL = inject(SendRefTestResultsGQL);
   private readonly _resetRefTestsGQL = inject(ResetRefTestsGQL);
@@ -87,8 +94,8 @@ export class RefTestDetailData {
     this._permissions.hasPermission(Permissions.RefTests.ViewList));
   private readonly _variables = computed(() => ({
     id: this._permissions.hasPermission(Permissions.RefTests.ViewDetail) ? this._refTestId() : '',
-    skipQuestions: !this._permissions.hasPermission(Permissions.RefTests.ViewDetailQuestions),
-    includeScheduleAction: this._permissions.hasPermission(Permissions.RefTests.Reschedule),
+    skipQuestions: !this.canReview(),
+    includeScheduleAction: this.features.has('MoveAttemptWindow') && this._permissions.hasPermission(Permissions.RefTests.Reschedule),
     sessionAccess: this._canViewSession(),
   }), {
     equal: (a, b) => a.id === b.id && a.skipQuestions === b.skipQuestions &&
@@ -101,13 +108,18 @@ export class RefTestDetailData {
     toObservable(this._variables).pipe(
       switchMap((variables) => {
         const { id, skipQuestions, includeScheduleAction } = variables;
+        if (skipQuestions && this._accepted()?.variables.skipQuestions === false) {
+          this._cacheUpdater.clearSchedules();
+        }
         this._accepted.set(null);
         if (!id) return of(null);
 
         const ref = this._getRefTestByIdGQL.watch({
           variables: { id, skipQuestions, includeScheduleAction },
           errorPolicy: 'all',
-          fetchPolicy: 'network-only',
+          // Answer keys and selections stay local to this active authorized watch.
+          // Late responses must not normalize them after staff navigate away.
+          fetchPolicy: skipQuestions ? 'network-only' : 'no-cache',
           context: { queryDeduplication: false },
           // Keep the editor mounted during routine reads, but never trust a result from
           // before a completion, reset or permission change.
@@ -126,10 +138,16 @@ export class RefTestDetailData {
             }
             this._cacheUpdater.replayPendingEvents();
             if (denied || (!result.loading && row?.__typename !== 'RefTest')) {
-              throw new Error('Ref Test not found');
+              throw result.error ?? new Error('Ref Test not found');
             }
           }),
-          catchError(() => {
+          catchError(error => {
+            if (variables !== this._variables()) return of(null);
+            if (!skipQuestions && featureErrorKey(error)) {
+              this._cacheUpdater.clearSchedules();
+              void this.features.refresh(true);
+              return of(null);
+            }
             this.clearDetail();
             return of(null);
           }),
@@ -151,7 +169,10 @@ export class RefTestDetailData {
     return refTest?.__typename !== 'RefTest' || refTest.id !== this._refTestId();
   });
   readonly refTestData = computed(() => {
-    const row = (this.loading() ? undefined : this._queryResult()?.data?.refTest) as RefTest;
+    let row = (this.loading() ? undefined : this._queryResult()?.data?.refTest) as RefTest;
+    // A previous watch may have normalized both fields. Never expose them from cache
+    // when the current request deliberately skipped them.
+    if (row && !this.canReview()) row = { ...row, questions: undefined, selectedAnswerIds: undefined };
     return row?.publication?.examSessionId && !this._canViewSession() ? { ...row, publication: null } : row;
   });
 
@@ -188,10 +209,28 @@ export class RefTestDetailData {
   /* Mutations (Public API)                                                   */
   /* ------------------------------------------------------------------------ */
 
+  private unavailable<T>(destroyRef: DestroyRef, callbacks: MutationCallbacks<T>) {
+    return runMutation(throwError(() => new Error('FEATURE_DISABLED')), destroyRef, callbacks);
+  }
+
+  private canReplace(schedule: ResetRefTestsInput['replacementSchedule']): boolean {
+    return !schedule || (this.features.has('MoveAttemptWindow') &&
+      (schedule.mode === 'DISABLED' || !!this.refTestData()?.sendInvitationsAutomatically ||
+        (this.features.has('ChangeNotifications') && this.features.has('NewAutoInvitations'))));
+  }
+
+  readonly canReplaceLink = computed(() => !this.refTestData()?.invitationSent ||
+    this.features.has('DispatchInvitations'));
+  readonly canRotateLink = computed(() => this.features.has('RotateLink') && this.canReplaceLink() &&
+    (!this.refTestData()?.invitationSent || this.features.has('RequestInvitations')));
+
   sendInvitations(
     destroyRef: DestroyRef,
     callbacks: MutationCallbacks<string[]> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
+    if (!this.features.has('RequestInvitations') || !this.features.has('DispatchInvitations')) {
+      return this.unavailable(destroyRef, callbacks);
+    }
     return runMutation(
       this._sendInvitationsGQL.mutate({ variables: { input: { ids: [this._refTestId()] } } }),
       destroyRef,
@@ -205,6 +244,7 @@ export class RefTestDetailData {
     callbacks: MutationCallbacks<string[]> = {},
     requestId: string = crypto.randomUUID(),
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
+    if (!this.features.has('RequestResults')) return this.unavailable(destroyRef, callbacks);
     return runMutation(
       this._sendResultsGQL.mutate({
         variables: { input: { ids: [this._refTestId()], requestId } }, fetchPolicy: 'no-cache',
@@ -224,6 +264,11 @@ export class RefTestDetailData {
     destroyRef: DestroyRef,
     callbacks: MutationCallbacks<{ successCount: number; failedCount: number }> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
+    const hard = input.resetType === 'HARD';
+    if (!this.features.has(hard ? 'HardReset' : 'SoftReset') || !this.canReplace(input.replacementSchedule) ||
+        (hard ? !this.canReplaceLink() : input.regenerateToken && !this.canRotateLink())) {
+      return this.unavailable(destroyRef, callbacks);
+    }
     const ids = [this._refTestId()];
     return runMutation(
       this._resetRefTestsGQL.mutate({
@@ -252,6 +297,9 @@ export class RefTestDetailData {
     callbacks: MutationCallbacks<{ successCount: number; failedCount: number }> = {},
     input: Omit<ReviveRefTestsInput, 'ids'> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
+    if (!this.features.has('Revive') || !this.canReplaceLink() || !this.canReplace(input.replacementSchedule)) {
+      return this.unavailable(destroyRef, callbacks);
+    }
     const ids = [this._refTestId()];
     const transition = this._cacheUpdater.beginTransition('RefTestRevived', ids);
     return runMutation(
@@ -302,8 +350,13 @@ export class RefTestDetailData {
     destroyRef: DestroyRef,
     callbacks: MutationCallbacks<void> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
+    if (!this.features.has('ChangeConfiguration') ||
+      (input.randomQuestions && !this.features.has('RedrawQuestions')) ||
+      (input.specificQuestionNumbers && !this.features.has('ChooseQuestions'))) {
+      return this.unavailable(destroyRef, callbacks);
+    }
     return runMutation(
-      this._updateRefTestConfigurationGQL.mutate({ variables: { input } }),
+      this._updateRefTestConfigurationGQL.mutate({ variables: { input }, fetchPolicy: 'no-cache' }),
       destroyRef,
       callbacks,
       (r) => this.afterEdit(r.data?.updateRefTestConfiguration.refTest),
@@ -315,6 +368,13 @@ export class RefTestDetailData {
     destroyRef: DestroyRef,
     callbacks: MutationCallbacks<void> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
+    const test = this.refTestData();
+    const invite = input.sendInvitationsAutomatically && !test?.sendInvitationsAutomatically;
+    const results = input.sendResultsAutomatically && !test?.sendResultsAutomatically;
+    if ((invite || results) && (!this.features.has('ChangeNotifications') ||
+      (invite && !this.features.has('NewAutoInvitations')) || (results && !this.features.has('NewAutoResults')))) {
+      return this.unavailable(destroyRef, callbacks);
+    }
     return runMutation(
       this._updateRefTestNotificationSettingsGQL.mutate({ variables: { input } }),
       destroyRef,
@@ -328,6 +388,7 @@ export class RefTestDetailData {
     destroyRef: DestroyRef,
     callbacks: MutationCallbacks<void> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
+    if (!this.features.has('GrantExtraTime')) return this.unavailable(destroyRef, callbacks);
     return runMutation(
       this._extendRefTestTimeGQL.mutate({ variables: { input } }),
       destroyRef,
@@ -341,6 +402,9 @@ export class RefTestDetailData {
     destroyRef: DestroyRef,
     callbacks: MutationCallbacks<void> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
+    if (!this.canRotateLink() || !this._permissions.hasPermission(Permissions.RefTests.RegenerateToken)) {
+      return this.unavailable(destroyRef, callbacks);
+    }
     return runMutation(
       this._regenerateRefTestTokenGQL.mutate({ variables: { input } }),
       destroyRef,
@@ -356,10 +420,20 @@ export class RefTestDetailData {
   public subscribeToRefTestUpdates(
     destroyRef: DestroyRef,
   ): Observable<Apollo.SubscribeResult<RefTestUpdatedSubscription>> {
-    return toObservable(this._variables).pipe(
-      switchMap(({ id }) =>
-        !id ? EMPTY : this._refTestUpdatedGQL.subscribe({ variables: { id }, fetchPolicy: 'no-cache' }).pipe(
+    const stream = computed(() => ({ id: this._variables().id, live: this.features.has('StaffLiveUpdates') }),
+      { equal: (a, b) => a.id === b.id && a.live === b.live });
+    let previousId = '';
+    return toObservable(stream).pipe(
+      switchMap(({ id, live }) => {
+        this.manualUpdates.set(false);
+        const restarting = previousId === id;
+        previousId = id;
+        if (!id) return EMPTY;
+        if (restarting) this._cacheUpdater.clearSchedules(true);
+        const updates = !live ? EMPTY : this._refTestUpdatedGQL.subscribe({ variables: { id }, fetchPolicy: 'no-cache' }).pipe(
           tap((result) => {
+            if (!this.features.has('StaffLiveUpdates') || this._variables().id !== id) return;
+            if (result.error) throw result.error;
             const event = result.data?.refTestUpdated;
             if (event?.__typename === 'RefTestPublicationChanged' || event?.__typename === 'ExamSessionPublicationChanged') {
               if (this._variables().id === id) this.refreshDetail();
@@ -390,16 +464,34 @@ export class RefTestDetailData {
             }
 
             if (event.__typename === 'RefTestDeleted') {
+              // Keep the queued delete for replay against a late in-flight read.
+              this._refTestId.set('');
               void this._router.navigate(['/ref-tests']);
-            } else if (event.__typename !== 'RefTestResultSent' && !invalidatesResult(event.__typename)) {
+            } else if (event.__typename === 'RefTestAnonymized') {
+              this._accepted.set(null);
+              this.refreshSchedules();
+            } else if ((event.__typename !== 'RefTestResultSent' || this.canReview()) && !invalidatesResult(event.__typename)) {
               // Reconcile the cache transition first. Its event omits the version, dates and
               // schedule permissions that may have changed alongside the visible status.
+              // A no-cache question watch also needs the updated delivery status.
               this.refreshDetail();
             }
           }),
           catchError(() => EMPTY),
-        ),
-      ),
+        );
+        // A terminated stream stays on bounded refresh until the next real access
+        // transition. Do not reconnect to a refusing server in a loop.
+        return concat(updates, defer(() => {
+          if (this._variables().id !== id) return EMPTY;
+          this.manualUpdates.set(true);
+          if (live) this._cacheUpdater.clearSchedules(true);
+          return timer(30_000, 30_000).pipe(
+            filter(() => this.document.visibilityState === 'visible' && !this._queryRef?.getCurrentResult().loading),
+            tap(() => this.refreshDetail()),
+            ignoreElements(),
+          );
+        }));
+      }),
       takeUntilDestroyed(destroyRef),
     );
   }

@@ -57,6 +57,18 @@
       </div>
     } @else if (directory.value(); as result) {
       @let page = result.page;
+      @if (manualUpdates()) {
+        <div role="status" class="mb-4 flex flex-wrap items-center justify-between gap-2 text-sm text-neutral-700">
+          <span>{{ 'examDirectory.manualUpdates' | translate }}</span>
+          <button type="button" class="inline-flex items-center gap-2 rounded-lg border border-neutral-300 bg-white px-3 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-50"
+            [disabled]="loading" (click)="refresh()">
+            <svg class="size-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 5v5h-5M4 19v-5h5m11-4a8 8 0 0 0-15-2m-1 6a8 8 0 0 0 15 2" />
+            </svg>
+            {{ 'examDirectory.refresh' | translate }}
+          </button>
+        </div>
+      }
       <div role="status" class="mb-4 flex flex-wrap items-center justify-between gap-2 text-sm text-neutral-600">
         <span class="font-medium text-neutral-900">
           {{ 'examDirectory.total' | translate: { count: page.totalCount } }}

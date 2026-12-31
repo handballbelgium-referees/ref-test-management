@@ -1,18 +1,21 @@
-import { Component, computed, DestroyRef, effect, inject } from '@angular/core';
+import { Component, computed, DestroyRef, effect, inject, untracked } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import {
   ActivatedRoute,
+  NavigationEnd,
   Router,
   RouterLink,
   RouterLinkActive,
   RouterOutlet,
 } from '@angular/router';
-import { TranslatePipe } from '@ngx-translate/core';
+import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { catchError, EMPTY, filter, map, tap, timer } from 'rxjs';
 import { RefTestStatus } from '../../../../graphql/generated';
 import { HasPermission } from '../../auth/directives/has-permission.directive';
 import { Permissions } from '../../auth/models/permissions';
 import { PermissionsService } from '../../auth/services/permissions';
+import { FeatureCapabilities } from '../../services/feature-capabilities';
+import { IsolatedBannerManager } from '../../services/banner';
 import { Banner } from '../../shared/components/banner/banner';
 import { ApproveRefTestsDialog } from '../list/components/dialogs/approve-ref-tests-dialog/approve-ref-tests-dialog';
 import { DeleteRefTestsDialog } from '../list/components/dialogs/delete-ref-tests-dialog/delete-ref-tests-dialog';
@@ -52,6 +55,10 @@ export class RefTestDetail {
   private readonly _destroyRef = inject(DestroyRef);
   private readonly _dataService = inject(RefTestDetailData);
   private readonly permissions = inject(PermissionsService);
+  private readonly features = inject(FeatureCapabilities);
+  private readonly translate = inject(TranslateService);
+  protected readonly notices = new IsolatedBannerManager();
+  protected readonly canReview = this._dataService.canReview;
   private readonly now = toSignal(timer(0, 1000).pipe(map(() => Date.now())), { initialValue: Date.now() });
   protected readonly operationManager = inject(RefTestDetailOperationManager);
 
@@ -75,10 +82,40 @@ export class RefTestDetail {
 
     this._dataService.subscribeToRefTestUpdates(this._destroyRef).subscribe();
 
+    this._router.events.pipe(
+      filter(event => event instanceof NavigationEnd),
+      takeUntilDestroyed(this._destroyRef),
+    ).subscribe(() => {
+      if (this._dataService.manualUpdates()) this._dataService.refreshDetail();
+    });
+
     effect(() => {
       if (!this.permissions.hasPermission(Permissions.RefTests.ViewDetail)) {
         this._dataService.clearDetail();
+      } else if (!this.canReview() && this._route.firstChild?.snapshot.routeConfig?.path === 'questions') {
+        void this._router.navigate(['details'], { relativeTo: this._route, replaceUrl: true });
       }
+    });
+    effect(() => {
+      const current = this.refTestData();
+      const manager = this.operationManager;
+      if (!current || !this.canSendInvitation()) manager.sendInvitationDialog.cancel();
+      if (!current || !this.canSendResults()) manager.sendResultDialog.cancel();
+      if (!current || !this.canDelete()) manager.deleteDialog.cancel();
+      if (!current || !this.canApprove()) manager.approveDialog.cancel();
+      if (!current || !this.canReject()) manager.rejectDialog.cancel();
+    });
+    effect(() => {
+      this.translate.currentLang();
+      const fallback = this._dataService.manualUpdates();
+      const unavailable = this.features.status() === 'unavailable';
+      const paused = this.invitationPaused();
+      untracked(() => {
+        this.notices.clear();
+        if (unavailable) this.notices.warning(this.translate.instant('featureAccess.unavailable'), '', 0);
+        else if (paused) this.notices.info(this.translate.instant('featureAccess.paused'), '', 0);
+        if (fallback) this.notices.info(this.translate.instant('examDirectory.manualUpdates'), '', 0);
+      });
     });
   }
 
@@ -87,7 +124,9 @@ export class RefTestDetail {
   }
 
   // Computed properties for actions
-  protected readonly isAnonymized = computed(() => this.refTestData().isAnonymized);
+  protected readonly isAnonymized = computed(() => this.refTestData()?.isAnonymized);
+  protected readonly canDelete = computed(() => !!this.refTestData() &&
+    this.permissions.hasPermission(Permissions.RefTests.Delete) && this.features.has('DeleteTests'));
 
   protected readonly windowClosed = computed(() => {
     const test = this.refTestData();
@@ -98,12 +137,14 @@ export class RefTestDetail {
     return needsWindow && Date.parse(test.schedule.startBeforeUtc) <= this.now();
   });
 
-  protected readonly canSendInvitation = computed(() => {
-    return this.refTestData().status === 'PENDING' && !this.isAnonymized() && !this.windowClosed();
-  });
+  private readonly eligibleInvitation = computed(() =>
+    this.permissions.hasPermission(Permissions.RefTests.SendInvitations) && this.features.has('RequestInvitations') &&
+    this.refTestData()?.status === 'PENDING' && !this.isAnonymized() && !this.windowClosed());
+  private readonly invitationPaused = computed(() => this.eligibleInvitation() && !this.features.has('DispatchInvitations'));
+  protected readonly canSendInvitation = computed(() => this.eligibleInvitation() && this.features.has('DispatchInvitations'));
 
   protected readonly canSendResults = computed(() => {
-    return this.permissions.hasPermission(Permissions.RefTests.SendResults)
+    return this.features.has('RequestResults') && this.permissions.hasPermission(Permissions.RefTests.SendResults)
       && this.refTestData()?.status === 'COMPLETED' && !this.isAnonymized()
       && !!this.refTestData().publication?.scorePublishedAtUtc;
   });
@@ -132,12 +173,14 @@ export class RefTestDetail {
   });
 
   protected readonly canApprove = computed(() => {
-    const s = this.refTestData().status;
-    return (s === 'PENDING_APPROVAL' || s === 'REJECTED') && !this.isAnonymized() && !this.windowClosed();
+    const s = this.refTestData()?.status;
+    return this.permissions.hasPermission(Permissions.RefTests.Approve) &&
+      (s === 'PENDING_APPROVAL' || s === 'REJECTED') && !this.isAnonymized() && !this.windowClosed();
   });
 
   protected readonly canReject = computed(
-    () => this.refTestData().status === 'PENDING_APPROVAL' && !this.isAnonymized(),
+    () => this.permissions.hasPermission(Permissions.RefTests.Approve) &&
+      this.refTestData()?.status === 'PENDING_APPROVAL' && !this.isAnonymized(),
   );
 
   protected readonly refTestForApproval = computed(() => {
@@ -183,7 +226,7 @@ export class RefTestDetail {
   }
 
   protected confirmDelete(): void {
-    this.operationManager.deleteDialog.confirm();
+    if (this.canDelete()) this.operationManager.deleteDialog.confirm();
   }
 
   protected confirmApprove(): void {
@@ -191,6 +234,6 @@ export class RefTestDetail {
   }
 
   protected confirmReject(reason: string): void {
-    this.operationManager.rejectDialog.confirm(reason);
+    if (this.canReject()) this.operationManager.rejectDialog.confirm(reason);
   }
 }

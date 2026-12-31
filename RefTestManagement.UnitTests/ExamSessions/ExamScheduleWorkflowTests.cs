@@ -487,6 +487,7 @@ public sealed class ExamScheduleWorkflowTests : IAsyncLifetime, ILivePermissionV
             services.AddSingleton<ILivePermissionVerifier>(this);
             services.AddSingleton<TimeProvider>(_clock);
             services.AddSingleton(new RefTestExpirationConfiguration());
+            services.AddScoped(_ => FeatureCreationTests.Access());
             services.AddSingleton(new ScoreConfiguration());
             services.AddSingleton(new PrivacyConfiguration { NoticeVersion = "v1" });
             services.AddSingleton<IRefTestSessionTokenService>(new RefTestSessionTokenService(protection, _clock));

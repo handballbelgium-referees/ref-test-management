@@ -8,6 +8,7 @@ import { Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
 import { Banner as BannerService } from '../services/banner';
+import { FeatureCapabilities } from '../services/feature-capabilities';
 import { LanguageConfig } from '../services/language-config';
 import { Home } from './home';
 
@@ -19,6 +20,7 @@ type AuthenticationState =
 
 describe('Home', () => {
   const grants = signal<string[]>([]);
+  const disabled = signal<string[]>([]);
   let fixture: ComponentFixture<Home>;
   let authenticationState: ReturnType<typeof signal<AuthenticationState>>;
   let retryAuthenticationCheck: ReturnType<typeof vi.fn>;
@@ -26,6 +28,7 @@ describe('Home', () => {
 
   beforeEach(async () => {
     grants.set([Permissions.Superadmin]);
+    disabled.set([]);
     authenticationState = signal<AuthenticationState>({ status: 'checking' });
     retryAuthenticationCheck = vi.fn();
     login = vi.fn();
@@ -33,6 +36,10 @@ describe('Home', () => {
       imports: [Home],
       providers: [
         provideRouter([]),
+        {
+          provide: FeatureCapabilities,
+          useValue: { has: (action: string) => !disabled().includes(action) },
+        },
         provideTranslateService({ fallbackLang: 'en' }),
         {
           provide: LanguageConfig,
@@ -176,6 +183,27 @@ describe('Home', () => {
     grants.set([ref.Create, ref.ViewExamSessions, ref.CreateExamSession]);
     await fixture.whenStable();
     expect(root.querySelector('a[href^="/exam-sessions"]')).toBeNull();
+    expect(root.querySelector('a[href="/ref-tests/create"]')).not.toBeNull();
+  });
+
+  it('updates independent creation links while preserving access to existing sessions and settings', async () => {
+    authenticationState.set({ status: 'authenticated' });
+    const root = fixture.nativeElement as HTMLElement;
+    disabled.set(['CreateStandalone']);
+    await fixture.whenStable();
+    expect(root.querySelector('a[href="/ref-tests/create"]')).toBeNull();
+    expect(root.querySelector('a[href="/exam-sessions/create"]')).not.toBeNull();
+    disabled.set(['CreateSessions', 'CreateStandalone', 'AuditBrowser']);
+    await fixture.whenStable();
+    expect(root.querySelector('a[href="/audit-logs"]')).toBeNull();
+    expect(root.querySelector('a[href$="/create"]')).toBeNull();
+    expect(root.querySelector('a[href="/exam-sessions"]')).not.toBeNull();
+    expect(root.querySelector('a[href="/settings"]')).not.toBeNull();
+    grants.set([Permissions.RefTests.Create]);
+    await fixture.whenStable();
+    expect(root.textContent).not.toContain('Quick Actions');
+    disabled.set([]);
+    await fixture.whenStable();
     expect(root.querySelector('a[href="/ref-tests/create"]')).not.toBeNull();
   });
 

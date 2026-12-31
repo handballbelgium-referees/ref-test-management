@@ -26,8 +26,11 @@ public sealed class ChangeSettingsHandler(
         if (SettingsCommit.Differences(current, next).Count == 0)
             throw new SettingsValidationException("NO_CHANGE");
 
+        var impact = FeatureImpact.Changes(current.Values.Features, next.Values.Features, actions);
+        var queues = impact.Any(change => change.After.QueueId.HasValue)
+            ? await FeatureQueues.ObserveAsync(store, clock, ct) : null;
         var expires = clock.GetUtcNow().UtcDateTime.Add(Lifetime);
-        var ticket = new Ticket(expires, Bind(current, next, actions));
+        var ticket = new Ticket(expires, Bind(current, next, actions, impact));
         string confirmation;
         try
         {
@@ -37,7 +40,13 @@ public sealed class ChangeSettingsHandler(
         {
             throw new SettingsValidationException("SETTINGS_UNAVAILABLE");
         }
-        return new SettingsPreview(current, next with { Revision = revision + 1 }, confirmation, expires);
+        var projected = next with
+        {
+            Revision = revision + 1,
+            LastReportPauseRevision = SettingsCommit.PausesReports(current, next)
+                ? revision + 1 : current.LastReportPauseRevision
+        };
+        return new SettingsPreview(current, projected, confirmation, expires) { FeatureChanges = impact, Queues = queues };
     }
 
     public async Task<SettingsSnapshot> ApplyAsync(long revision, IReadOnlyList<SettingsChange> changes,
@@ -58,7 +67,8 @@ public sealed class ChangeSettingsHandler(
             await RequireHealthyHostsAsync(current, token);
             if (clock.GetUtcNow().UtcDateTime >= ticket.ExpiresAtUtc)
                 throw new SettingsValidationException("EXPIRED");
-            if (!CryptographicOperations.FixedTimeEquals(ticket.Binding, Bind(current, next, actions)))
+            var impact = FeatureImpact.Changes(current.Values.Features, next.Values.Features, actions);
+            if (!CryptographicOperations.FixedTimeEquals(ticket.Binding, Bind(current, next, actions, impact)))
                 throw new SettingsValidationException("INVALID_PREVIEW");
             if (SettingsCommit.Differences(current, next).Count == 0)
                 throw new SettingsValidationException("NO_CHANGE");
@@ -118,10 +128,14 @@ public sealed class ChangeSettingsHandler(
     }
 
     // The protected ticket carries only a digest and expiry. No actor, submitted values or raw host options.
-    private byte[] Bind(SettingsSnapshot current, SettingsSnapshot next, SettingsChange[] actions) =>
+    private byte[] Bind(SettingsSnapshot current, SettingsSnapshot next, SettingsChange[] actions,
+        IReadOnlyList<FeatureChange> impact) =>
         SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            Scope = "ApplicationSettings.v1", Actor = actor, current.Revision,
+            Scope = "ApplicationSettings.v2", Actor = actor, current.Revision,
+            CatalogVersion = FeatureCatalog.Version, current.LastReportPauseRevision,
+            // Operational estimates can change between preview and save. Only stable consequences are bound.
+            Impact = impact,
             Installation = SettingsHostStatus.Marker(current.Baseline),
             Saved = current.Overrides.OrderBy(entry => entry.Key),
             Actions = actions, Projected = next.Values

@@ -1,4 +1,9 @@
 using System.Collections.Immutable;
+using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Hosting;
+using Handball.Belgium.RefTestManagement.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -8,6 +13,43 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public sealed class SettingsHostStatusTests
 {
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DeploymentPauseRetiresOnlyUnsentReportsBeforeHostsStart(bool locked)
+    {
+        using var database = SqliteTestDatabase.Create();
+        await using var db = database.CreateContext();
+        var report = Job.Create(JobType.ReportEmail, "{}");
+        var accepted = Job.Create(JobType.ReportEmail, "{}");
+        accepted.MarkAsCompleted();
+        var other = Job.Create(JobType.InvitationEmail, "{}");
+        db.Jobs.AddRange(report, accepted, other);
+        await db.SaveChangesAsync(Cancellation);
+        const SettingId dispatch = SettingId.FeatureDispatchReports;
+        var baseline = SettingsBaseline.Default with
+        {
+            Values = SettingsBaseline.Default.Values with { Features = FeatureSelection.Defaults.With(dispatch, false) },
+            Locks = locked ? [dispatch] : []
+        };
+        var factory = new SettingsTestFactory(() => database.CreateContext());
+        await using var services = new ServiceCollection()
+            .AddSingleton<IDbContextFactory<RefTestManagementContext>>(factory)
+            .AddSingleton<ISettingsStore>(new EfSettingsStore(factory, baseline))
+            .AddScoped<ISettingsReader, EffectiveSettingsReader>().BuildServiceProvider();
+        var scope = services.GetRequiredService<IServiceScopeFactory>();
+        await Task.WhenAll(new SettingsStartup(scope, HostingMode.Api).InitializeAsync(Cancellation),
+            new SettingsStartup(scope, HostingMode.Worker).InitializeAsync(Cancellation));
+        await new SettingsStartup(scope, HostingMode.Worker).InitializeAsync(Cancellation);
+        await db.Entry(report).ReloadAsync(Cancellation);
+        Assert.Equal(JobDisposition.ReissueRequired, report.Disposition);
+        Assert.Equal(JobStatus.Cancelled, report.Status);
+        Assert.Empty(report.Payload);
+        Assert.Equal(2, report.Version);
+        Assert.Equal(2, await db.Jobs.CountAsync(j => j.Disposition == JobDisposition.None, Cancellation));
+        Assert.False(await db.ApplicationSettings.AnyAsync(Cancellation));
+    }
 
     [Fact]
     public async Task CombinedHostRequiresTwoReportsThirtySecondsApart()
@@ -175,6 +217,7 @@ public sealed class SettingsHostStatusTests
     [InlineData("locks")]
     [InlineData("inherited")]
     [InlineData("inventory")]
+    [InlineData("features")]
     public async Task IncompatibleHostBaselinesBlockEditingUntilReplacement(string mismatch)
     {
         using var cluster = new Cluster("Api", "Worker");
@@ -185,6 +228,13 @@ public sealed class SettingsHostStatusTests
             "phrase" => baseline with { PhraseLanguage = "fr" },
             "locks" => baseline with { Locks = baseline.Locks.Add(SettingId.BatchSize) },
             "inherited" => baseline with { Values = baseline.Values with { DelayMinutes = 44 } },
+            "features" => baseline with
+            {
+                Values = baseline.Values with
+                {
+                    Features = baseline.Values.Features.With(SettingId.FeatureDispatchResults, false)
+                }
+            },
             _ => baseline with { ExpectedHosts = ["Api", "Worker", "Worker"] }
         };
         var worker = new Host("Worker", Snapshot(different));

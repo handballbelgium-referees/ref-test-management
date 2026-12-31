@@ -26,7 +26,7 @@ public static class SettingCatalog
         new("EmailConfiguration:FromName", "Email", SettingAccess.Status, SettingConsumer.Both),
         new("EmailConfiguration:BrevoApiKey", "Email", SettingAccess.Secret, SettingConsumer.Both),
         new("RulesQuestions:Url", "RulesQuestions", SettingAccess.Status, SettingConsumer.Both),
-        new("ReportConfiguration:RecipientEmails", "Report", SettingAccess.Impact, SettingConsumer.Api),
+        new("ReportConfiguration:RecipientEmails", "Report", SettingAccess.Impact, SettingConsumer.Both),
         new("BackgroundJobConfiguration:PollingIntervalSeconds", "BackgroundJob", SettingAccess.Restart, SettingConsumer.Worker, SettingId.PollingIntervalSeconds, SettingKind.Number, 1, 60, "seconds"),
         new("BackgroundJobConfiguration:BatchSize", "BackgroundJob", SettingAccess.Restart, SettingConsumer.Worker, SettingId.BatchSize, SettingKind.Number, 1, 100, "jobs"),
         new("BackgroundJobConfiguration:StartupDelaySeconds", "BackgroundJob", SettingAccess.Deploy, SettingConsumer.Worker),
@@ -100,6 +100,8 @@ public static class SettingCatalog
         new("PublicationDefaults:Session:Review", "PublicationDefaults", SettingAccess.Live, SettingConsumer.Api, SettingId.SessionReview, SettingKind.Publication),
         new("ApplicationSettings:LockedKeys", "ApplicationSettings", SettingAccess.Deploy, SettingConsumer.Both),
         new("ApplicationSettings:ExpectedHosts", "ApplicationSettings", SettingAccess.Deploy, SettingConsumer.Both),
+        .. FeatureCatalog.All.Select(f => new SettingDefinition(f.Key, "Features", SettingAccess.Live,
+            SettingConsumer.Both, f.Id, SettingKind.Boolean)),
     ];
 
     private static readonly ImmutableDictionary<SettingId, SettingDefinition> Editable =

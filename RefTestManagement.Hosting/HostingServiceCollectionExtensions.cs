@@ -138,6 +138,8 @@ public static class HostingServiceCollectionExtensions
             opts.RetentionDays = section.GetValue("RetentionDays", 90);
 
             opts.ExcludeEntity<Job>();
+            opts.ExcludeEntity<MailDispatchReceipt>();
+            opts.ExcludeProperty("ProtectedRecipientKey");
             // Process liveness is operational data. The settings aggregate itself remains audited.
             opts.ExcludeEntity<Infrastructure.Persistence.SettingsHostObservation>();
             opts.ExcludeProperty("Token");

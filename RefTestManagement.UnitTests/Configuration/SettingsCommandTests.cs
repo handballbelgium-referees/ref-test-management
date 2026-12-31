@@ -16,6 +16,44 @@ public sealed class SettingsCommandTests
     ];
 
     [Fact]
+    public async Task FeatureConfirmationBindsTheExactReviewedChoicesAndProjectedDependencies()
+    {
+        using var fixture = new Fixture();
+        var editor = fixture.Editor();
+        SettingsChange[] changes =
+        [
+            .. Batch, new(SettingId.FeatureCreateStandalone, new(Flag: false)),
+            new(SettingId.FeatureDispatchReports, new(Flag: false))
+        ];
+        var preview = await editor.PreviewAsync(0, changes, Cancellation);
+        Assert.Equal(1, preview.Projected.LastReportPauseRevision);
+        Assert.Equal(2, preview.FeatureChanges.Count(change => change.Direct));
+        var batch = preview.FeatureChanges.Single(change => change.Id == SettingId.FeatureCreateBatch);
+        Assert.False(batch.Direct);
+        Assert.True(batch.Before.Available);
+        Assert.False(batch.After.Available);
+        Assert.True(batch.After.Configured);
+        Assert.Equal(SettingId.FeatureCreateStandalone, Assert.Single(batch.After.BlockedBy));
+        Assert.NotNull(preview.Queues);
+        await RejectAsync("INVALID_PREVIEW", () =>
+            editor.ApplyAsync(0, [.. changes, new(SettingId.FeatureCreateBatch, new(Flag: false))],
+                preview.Confirmation, Cancellation));
+        await RejectAsync("REPORT_FORMAT_REQUIRED", () => editor.PreviewAsync(0,
+            [.. changes, new(SettingId.FeatureReportPdf, new(Flag: false)),
+             new(SettingId.FeatureReportExcel, new(Flag: false))], Cancellation));
+        await fixture.AssertWritesAsync(0);
+        var saved = await editor.ApplyAsync(0, [.. changes.Reverse()], preview.Confirmation, Cancellation);
+        Assert.Equal(preview.Projected.LastReportPauseRevision, saved.LastReportPauseRevision);
+        Assert.False(saved.Overrides.ContainsKey(SettingId.FeatureCreateBatch));
+
+        var restored = await editor.PreviewAsync(1, [new(SettingId.FeatureCreateStandalone, null)], Cancellation);
+        Assert.Null(restored.Queues);
+        Assert.Equal(1, restored.Projected.LastReportPauseRevision);
+        Assert.True(restored.FeatureChanges.Single(change => change.Id == SettingId.FeatureCreateBatch).After.Available);
+        await fixture.AssertWritesAsync(1);
+    }
+
+    [Fact]
     public async Task MixedActionsCommitExactlyWhatWasReviewedAndReplayCannotWriteAgain()
     {
         using var fixture = new Fixture();
@@ -90,6 +128,8 @@ public sealed class SettingsCommandTests
             original with { PhraseLanguage = "fr" },
             original with { Locks = original.Locks.Add(SettingId.ScheduledDelayMinutes) },
             original with { Values = original.Values with { DelayMinutes = 1 } },
+            original with { Values = original.Values with
+                { Features = original.Values.Features.With(SettingId.FeatureRequestResults, false) } },
             original with { ExpectedHosts = ["Api", "Worker"] }
         })
         {

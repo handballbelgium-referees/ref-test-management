@@ -5,6 +5,9 @@ import { BehaviorSubject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GetAuditLogsGQL } from '../../../graphql/generated';
 import { PermissionsService } from '../auth/services/permissions';
+import { Permissions } from '../auth/models/permissions';
+import { Auth } from '../auth/services/auth';
+import { FeatureCapabilities } from '../services/feature-capabilities';
 import { AuditLogData } from './audit-log-data';
 import { ListAuditLogs } from './list-audit-logs';
 import { AuditLogEntry } from './types';
@@ -46,9 +49,10 @@ describe('ListAuditLogs', () => {
       providers: [
         provideRouter([]),
         provideTranslateService({ fallbackLang: 'en' }),
-        AuditLogData,
+        { provide: Auth, useValue: { user: () => ({ sub: 'staff' }) } },
+        { provide: FeatureCapabilities, useValue: { has: () => true } },
         { provide: GetAuditLogsGQL, useValue: { watch: vi.fn(() => queryRef) } },
-        { provide: PermissionsService, useValue: { hasPermission: () => false } },
+        { provide: PermissionsService, useValue: { hasPermission: (p: string) => p === Permissions.AuditLogs.View } },
       ],
     });
     TestBed.inject(TranslateService).setTranslation(
@@ -137,7 +141,7 @@ describe('ListAuditLogs', () => {
     streamIdInput.dispatchEvent(new Event('input'));
     fixture.detectChanges();
 
-    const auditData = TestBed.inject(AuditLogData);
+    const auditData = fixture.debugElement.injector.get(AuditLogData);
     expect(auditData.filter()).not.toBeNull();
 
     results.next({
@@ -210,7 +214,7 @@ describe('ListAuditLogs', () => {
     const loadMore = buttons.find((button) => button.textContent?.includes('Load more'));
     if (!loadMore) throw new Error('The audit-log pagination button was not rendered.');
     loadMore.click();
-    const auditData = TestBed.inject(AuditLogData);
+    const auditData = fixture.debugElement.injector.get(AuditLogData);
     await vi.waitFor(() => expect(auditData.loadMoreError()).not.toBeNull());
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Could not load more audit log events.');

@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { FeatureCapabilities } from '../../../../../../../services/feature-capabilities';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideTranslateService } from '@ngx-translate/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,11 +19,14 @@ describe('ReviveRefTestDialog', () => {
   const confirmed = vi.fn();
   const cancelled = vi.fn();
 
+  const disabled = signal<string[]>([]);
+  const features = { has: (action: string) => !disabled().includes(action) };
   beforeEach(() => {
+    disabled.set([]);
     vi.clearAllMocks();
     TestBed.configureTestingModule({
       imports: [ReviveRefTestDialog],
-      providers: [provideTranslateService({ fallbackLang: 'en' })],
+      providers: [provideTranslateService({ fallbackLang: 'en' }), { provide: FeatureCapabilities, useValue: features }],
     });
     fixture = TestBed.createComponent(ReviveRefTestDialog);
     fixture.componentRef.setInput('show', true);
@@ -30,6 +35,21 @@ describe('ReviveRefTestDialog', () => {
     fixture.componentInstance['confirm'].subscribe(confirmed);
     fixture.componentInstance['cancel'].subscribe(cancelled);
     fixture.detectChanges();
+  });
+
+  it('blocks stale revivals and preserves mandatory security rotation without the discretionary switch', () => {
+    fixture.componentRef.setInput('invitationSent', true);
+    disabled.set(['DispatchInvitations']);
+    fixture.detectChanges();
+    footer()[1].click();
+    disabled.set(['Revive']);
+    fixture.detectChanges();
+    footer()[1].click();
+    expect(confirmed).not.toHaveBeenCalled();
+    disabled.set(['RotateLink', 'RequestInvitations']);
+    fixture.detectChanges();
+    footer()[1].click();
+    expect(confirmed).toHaveBeenCalledOnce();
   });
 
   function footer(): HTMLButtonElement[] {

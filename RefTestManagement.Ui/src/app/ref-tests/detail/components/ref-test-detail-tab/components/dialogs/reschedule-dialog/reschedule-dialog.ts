@@ -1,9 +1,9 @@
 import {
-  afterRenderEffect, Component, DestroyRef, DOCUMENT, effect, ElementRef, inject, input, OnChanges, output,
+  afterRenderEffect, Component, computed, DestroyRef, DOCUMENT, effect, ElementRef, inject, input, OnChanges, output,
   linkedSignal, signal, SimpleChanges, viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { refTestAccessDenied } from '../../../../../../services/ref-test-data';
+import { featureErrorKey, refTestAccessDenied } from '../../../../../../services/ref-test-data';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { filter, map, take } from 'rxjs';
 import {
@@ -11,6 +11,7 @@ import {
 } from '../../../../../../../../../graphql/generated';
 import { PermissionsService } from '../../../../../../../auth/services/permissions';
 import { Banner } from '../../../../../../../services/banner';
+import { FeatureCapabilities } from '../../../../../../../services/feature-capabilities';
 import { Dialog } from '../../../../../../../shared/components/dialog/dialog';
 import { ExamSchedule } from '../../../../../../../shared/components/exam-schedule/exam-schedule';
 import {
@@ -24,6 +25,7 @@ import { ScheduleSummary } from '../../timeline-card/timeline-card';
   templateUrl: './reschedule-dialog.html',
 })
 export class RescheduleDialog implements OnChanges {
+  private readonly features = inject(FeatureCapabilities);
   private readonly individualMutation = inject(RescheduleRefTestGQL);
   private readonly sessionMutation = inject(RescheduleExamSessionGQL);
   private readonly permissions = inject(PermissionsService);
@@ -44,6 +46,10 @@ export class RescheduleDialog implements OnChanges {
   readonly refresh = output<void>();
 
   protected readonly draft = signal(scheduleDraft());
+  protected readonly mayAutomate = computed(() => this.schedule().mode !== 'DISABLED' ||
+    (this.features.has('ChangeNotifications') && this.features.has('NewAutoInvitations')));
+  protected readonly allowed = computed(() => this.features.has(this.session() ? 'MoveSessionWindow' : 'MoveAttemptWindow') &&
+    (this.draft().mode === 'DISABLED' || this.mayAutomate()));
   protected readonly review = signal<{ change: ScheduleChangeFragment; schedule: RefTestScheduleInput } | null>(null);
   protected readonly acknowledged = linkedSignal({ source: this.review, computation: () => false });
   protected readonly error = signal('');
@@ -57,6 +63,14 @@ export class RescheduleDialog implements OnChanges {
       const overflow = body.style.overflow;
       body.style.overflow = 'hidden';
       onCleanup(() => { body.style.overflow = overflow; });
+    });
+
+    effect(() => {
+      if (this.show() && !this.allowed()) {
+        this.revision++;
+        this.review.set(null);
+        this.error.set('featureAccess.unavailable');
+      }
     });
 
     // When the editor is replaced, move focus into the review or its delivered-link warning.
@@ -93,7 +107,7 @@ export class RescheduleDialog implements OnChanges {
   }
 
   protected submit(): void {
-    if (!this.show() || this.busy()) return;
+    if (!this.show() || this.busy() || !this.allowed()) return;
     const reviewed = this.review();
     if (reviewed?.change.reopeningRequired && !this.acknowledged()) return;
     const schedule = reviewed?.schedule ?? resolveSchedule(this.draft(), this.schedule().opensAtUtc);
@@ -142,7 +156,8 @@ export class RescheduleDialog implements OnChanges {
       error: (error: unknown) => {
         this.busy.set(false);
         if (revision !== this.revision) return;
-        this.fail(refTestAccessDenied(error) ? 'REFTEST_SCHEDULE_FORBIDDEN' : undefined);
+        this.fail(refTestAccessDenied(error) ? 'REFTEST_SCHEDULE_FORBIDDEN' :
+          featureErrorKey(error) ? 'FEATURE_DISABLED' : undefined);
       },
     });
   }
@@ -150,6 +165,10 @@ export class RescheduleDialog implements OnChanges {
   private fail(code?: string | null): void {
     this.review.set(null);
     switch (code) {
+      case 'FEATURE_DISABLED':
+      case 'SETTINGS_UNAVAILABLE':
+        this.error.set('featureAccess.unavailable');
+        break;
       case 'REFTEST_SCHEDULE_FORBIDDEN':
         this.permissions.refresh();
         this.banner.error(this.translate.instant('scheduleEdit.forbidden'));

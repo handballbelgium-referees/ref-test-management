@@ -36,7 +36,8 @@ public sealed class SettingsAuditTests
         SettingsChange[] changes =
         [
             new(SettingId.ScheduledDelayMinutes, new(Number: 0)),
-            new(SettingId.BatchSize, new(Number: 25))
+            new(SettingId.BatchSize, new(Number: 25)),
+            new(SettingId.FeatureDispatchReports, new(Flag: false))
         ];
         await store.CommitAsync(0, changes, Cancellation);
         await store.CommitAsync(1, [new(SettingId.ScheduledDelayMinutes, null)], Cancellation);
@@ -58,7 +59,8 @@ public sealed class SettingsAuditTests
         Assert.Equal(1, first.RootElement.GetProperty("revision").GetInt64());
         var set = first.RootElement.GetProperty("changes").EnumerateArray()
             .ToDictionary(c => c.GetProperty("key").GetString()!);
-        Assert.Equal(2, set.Count);
+        Assert.Equal(3, set.Count);
+        CheckDifference(set["Features:DispatchReports"], "Set", "True", "False");
         CheckDifference(set["EmailConfiguration:ScheduledDelayMinutes"], "Set", "20", "0");
         CheckDifference(set["BackgroundJobConfiguration:BatchSize"], "Set", "10", "25");
 
@@ -111,10 +113,13 @@ public sealed class SettingsAuditTests
             BEGIN SELECT RAISE(ABORT, 'test rejection'); END;
             """, Cancellation);
         await Assert.ThrowsAsync<DbUpdateException>(() => store.CommitAsync(before.Revision,
-            [new(SettingId.BatchSize, new(Number: 45))], Cancellation));
+            [new(SettingId.BatchSize, new(Number: 45)),
+             new(SettingId.FeatureDispatchReports, new(Flag: false))], Cancellation));
         var after = await store.ReadAsync(Cancellation);
         Assert.Equal(before.Revision, after.Revision);
         Assert.Equal(before.Values.BatchSize, after.Values.BatchSize);
+        Assert.Equal(before.LastReportPauseRevision, after.LastReportPauseRevision);
+        Assert.True(after.Values.Features[SettingId.FeatureDispatchReports]);
         Assert.Equal(before.Revision, await db.AuditEvents.LongCountAsync(Cancellation));
     }
 

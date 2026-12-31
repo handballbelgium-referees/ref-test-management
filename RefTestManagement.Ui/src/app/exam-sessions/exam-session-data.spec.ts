@@ -20,6 +20,7 @@ import { Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
 import { RefTestCacheUpdater } from '../ref-tests/services/ref-test-cache-updater';
+import { FeatureCapabilities } from '../services/feature-capabilities';
 import { ExamSessionData } from './exam-session-data';
 
 const ref = Permissions.RefTests;
@@ -32,6 +33,7 @@ const input = {
 
 function setup(...extra: string[]) {
   const permissions = signal([ref.ViewList, ref.ViewExamSession, ...extra]);
+  const disabled = signal<string[]>([]);
   const isAuthenticated = signal(true);
   const user = signal({ sub: 'staff' });
   const refresh = vi.fn();
@@ -52,6 +54,9 @@ function setup(...extra: string[]) {
     providers: [
       provideRouter([]),
       { provide: Auth, useValue: { isAuthenticated, user } },
+      { provide: FeatureCapabilities, useValue: {
+        has: (action: string) => !disabled().includes(action), status: signal('ready'),
+      } },
       { provide: RefTestCacheUpdater, useValue: { invalidateSchedules, clearSchedules } },
       { provide: PermissionsService, useValue: {
         permissions, refresh, hasPermission: (key: string) => permissions().includes(key),
@@ -65,7 +70,7 @@ function setup(...extra: string[]) {
       { provide: RetryExamSessionEntriesGQL, useValue: { mutate: retry } },
     ],
   });
-  return { data: TestBed.inject(ExamSessionData), permissions, isAuthenticated, user, refresh,
+  return { data: TestBed.inject(ExamSessionData), permissions, isAuthenticated, user, refresh, disabled,
     operational, results, directory, subscribe, create, add, retry, invalidateSchedules, clearSchedules };
 }
 
@@ -114,7 +119,7 @@ describe('ExamSessionData', () => {
     expect(results.mock.calls[1][0].variables.includePublication).toBe(true);
   });
 
-  it.each(['CREATION_DEFAULTS_STALE', 'SETTINGS_UNAVAILABLE', 'REFTEST_SCORING_STALE', 'REFTEST_SCORING_INVALID', 'REFTEST_SCORING_FORBIDDEN',
+  it.each(['FEATURE_DISABLED', 'CREATION_DEFAULTS_STALE', 'SETTINGS_UNAVAILABLE', 'REFTEST_SCORING_STALE', 'REFTEST_SCORING_INVALID', 'REFTEST_SCORING_FORBIDDEN',
     'REFTEST_PUBLICATION_STALE', 'REFTEST_PUBLICATION_INVALID', 'REFTEST_PUBLICATION_FORBIDDEN'])(
     'keeps the fixed code %s separate from an unknown transport outcome', async code => {
       const { data, create, invalidateSchedules } = setup(ref.Create, ref.CreateExamSession);
@@ -137,6 +142,13 @@ describe('ExamSessionData', () => {
     response.next({ data: { createExamSession: { examSessionReceipt: receipt } } });
     await expect(pending).resolves.toEqual(receipt);
     expect(data.takeReceipt(id)).toEqual(receipt);
+  });
+
+  it('does not transfer a receipt across an identity change after the acknowledgement', async () => {
+    const { data, user, invalidateSchedules } = setup(ref.Create, ref.CreateExamSession);
+    invalidateSchedules.mockImplementationOnce(() => user.set({ sub: 'other' }));
+    await expect(data.create(input)).rejects.toThrow('EXAM_SESSION_DENIED');
+    expect(data.takeReceipt(id)).toBeNull();
   });
 
   it('only asks for the protected action with the separate live session grant', async () => {
@@ -254,5 +266,37 @@ describe('ExamSessionData', () => {
     TestBed.tick();
     expect(events.observed).toBe(false);
     expect(clearSchedules).toHaveBeenCalledOnce();
+  });
+
+  it('switches to visible-page refresh on loss of live updates and revalidates on return', () => {
+    vi.useFakeTimers();
+    const { data, disabled, subscribe } = setup();
+    const events = new Subject<unknown>();
+    subscribe.mockReturnValue(events);
+    vi.spyOn(TestBed.inject(Router), 'url', 'get').mockReturnValue('/exam-sessions/' + id);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    TestBed.tick();
+    expect(events.observed).toBe(true);
+    disabled.set(['StaffLiveUpdates']);
+    TestBed.tick();
+    expect(events.observed).toBe(false);
+    expect(data.invalidated()).toBe(1);
+    expect(data.manualUpdates()).toBe(true);
+    vi.advanceTimersByTime(30_000);
+    expect(data.invalidated()).toBe(2);
+    visibility.mockReturnValue('hidden');
+    vi.advanceTimersByTime(30_000);
+    expect(data.invalidated()).toBe(2);
+    visibility.mockRestore();
+    disabled.set([]);
+    TestBed.tick();
+    expect(data.invalidated()).toBe(3);
+    expect(data.manualUpdates()).toBe(false);
+    expect(subscribe).toHaveBeenCalledTimes(2);
+    expect(events.observed).toBe(true);
+    events.complete();
+    expect(data.manualUpdates()).toBe(true);
+    expect(data.invalidated()).toBe(4);
+    expect(subscribe).toHaveBeenCalledTimes(2);
   });
 });

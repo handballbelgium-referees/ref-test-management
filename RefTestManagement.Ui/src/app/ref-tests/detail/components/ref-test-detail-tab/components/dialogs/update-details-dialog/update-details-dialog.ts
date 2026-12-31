@@ -1,7 +1,9 @@
 import {
   Component,
   computed,
+  DOCUMENT,
   effect,
+  inject,
   input,
   output,
   signal,
@@ -62,21 +64,26 @@ export class UpdateDetailsDialog {
   protected readonly cancel = output<void>();
 
   protected readonly canSave = computed(() => {
-    return this.participantForm().valid() && !this.loading();
+    return this.show() && this.initialData()?.id === this.participantModel().id &&
+      this.participantForm().valid() && !this.loading();
   });
 
   constructor() {
-    effect(() => {
+    const body = inject(DOCUMENT).body;
+    effect(onCleanup => {
       if (this.show()) {
-        document.body.style.overflow = 'hidden';
-      } else {
-        document.body.style.overflow = '';
+        const overflow = body.style.overflow;
+        body.style.overflow = 'hidden';
+        onCleanup(() => { body.style.overflow = overflow; });
       }
     });
 
     effect(() => {
       const refTest = this.initialData();
-      if (!refTest) return;
+      if (!refTest) {
+        this.participantModel.set({ id: '', firstName: '', lastName: '', email: '' });
+        return;
+      }
       this.participantModel.set({
         id: refTest.id,
         firstName: refTest.firstName,
@@ -87,6 +94,7 @@ export class UpdateDetailsDialog {
   }
 
   protected onConfirm(): void {
+    if (!this.canSave()) return;
     if (this.participantForm().invalid()) {
       return;
     }

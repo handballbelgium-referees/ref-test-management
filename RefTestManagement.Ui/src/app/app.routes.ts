@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 import { authGuard } from './auth/guards/auth-guard';
+import { featureGuard } from './auth/guards/feature-guard';
 import { permissionGuard } from './auth/guards/permission-guard';
 import { ExamSessionAccess, Permissions } from './auth/models/permissions';
 import { privacyConfirmationGuard } from './privacy/guards/privacy-confirmation.guard';
@@ -68,7 +69,11 @@ export const routes: Routes = [
     loadComponent: () =>
       import('./ref-tests/create/create-ref-tests').then((m) => m.CreateRefTests),
     data: { examSession: true },
-    canActivate: [authGuard, ...ExamSessionAccess.create.map(permissionGuard)],
+    canActivate: [
+      authGuard,
+      ...ExamSessionAccess.create.map(permissionGuard),
+      featureGuard('CreateSessions'),
+    ],
   },
   {
     path: 'exam-sessions/:id',
@@ -85,7 +90,11 @@ export const routes: Routes = [
     path: 'ref-tests/create',
     loadComponent: () =>
       import('./ref-tests/create/create-ref-tests').then((m) => m.CreateRefTests),
-    canActivate: [authGuard, permissionGuard(Permissions.RefTests.Create)],
+    canActivate: [
+      authGuard,
+      permissionGuard(Permissions.RefTests.Create),
+      featureGuard('CreateStandalone'),
+    ],
   },
   {
     path: 'ref-tests/:id',
@@ -110,14 +119,17 @@ export const routes: Routes = [
           import('./ref-tests/detail/components/ref-test-questions-tab/ref-test-questions-tab').then(
             (m) => m.RefTestQuestionsTab,
           ),
-        canActivate: [permissionGuard(Permissions.RefTests.ViewDetailQuestions)],
+        canActivate: [
+          permissionGuard(Permissions.RefTests.ViewDetailQuestions),
+          featureGuard('StaffQuestionReview'),
+        ],
       },
     ],
   },
   {
     path: 'audit-logs',
     loadComponent: () => import('./audit-logs/list-audit-logs').then((m) => m.ListAuditLogs),
-    canActivate: [authGuard, permissionGuard(Permissions.AuditLogs.View)],
+    canActivate: [authGuard, permissionGuard(Permissions.AuditLogs.View), featureGuard('AuditBrowser')],
   },
   {
     path: 'settings',

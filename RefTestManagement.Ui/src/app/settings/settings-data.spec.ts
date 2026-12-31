@@ -26,6 +26,7 @@ const save: ApplyApplicationSettingsInput = { ...draft, confirmation: 'test-conf
 const reviewed: PreviewApplicationSettingsMutation = {
   previewApplicationSettings: {
     confirmation: save.confirmation, expiresAtUtc: '2031-02-01T10:00:00Z', changes: [],
+    featureChanges: [], queues: null,
     errorCode: null, errorId: null,
   },
 };
@@ -36,7 +37,7 @@ const applied: ApplyApplicationSettingsMutation = {
 function response(revision: string, canEdit = true): GetApplicationSettingsQuery {
   return {
     applicationSettings: {
-      revision, requiredLanguage: 'en', entries: [],
+      revision, requiredLanguage: 'en', entries: [], queues: null,
       hosts: {
         canEdit, drift: false, expected: 1, reporting: 1, workers: 1, appliedWorkers: 1,
         activeBatchSize: 10, activePollingIntervalSeconds: 5, pendingRestart: false,
@@ -77,6 +78,25 @@ function setup(grants: string[] = [View, Edit]) {
 }
 
 describe('SettingsData', () => {
+  it('never edits an incomplete feature projection but permits an unavailable queue estimate', () => {
+    const { service, requests } = setup();
+    const snapshot = response('1');
+    snapshot.applicationSettings.entries.push({
+      key: 'Features:CreateSessions', group: 'Features', id: 'FEATURE_CREATE_SESSIONS',
+      kind: 'BOOLEAN', access: 'LIVE', impact: 'FEATURE', consumer: 'BOTH',
+      minimum: null, maximum: null, unit: null, inherited: null, effective: null,
+      source: 'CODE', inheritedSource: 'CODE', hasOverride: false, feature: null,
+    });
+    requests[0].next({ data: snapshot });
+    expect(service.failed()).toBe(true);
+    expect(service.canEdit()).toBe(false);
+    service.refresh();
+    TestBed.tick();
+    requests[1].next({ data: response('2') });
+    expect(service.data()?.queues).toBeNull();
+    expect(service.canEdit()).toBe(true);
+  });
+
   it('requires an authenticated identity and the view grant before reading', () => {
     const { service, permissions, user, fetch, requests } = setup([Edit]);
     service.refresh();

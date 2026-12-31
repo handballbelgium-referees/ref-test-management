@@ -118,7 +118,10 @@
       {{ (page.error()?.message === 'EXAM_SESSION_CHANGED' ? 'examDetail.changed' : 'examDetail.failed') | translate }}
     </p>
   } @else if (page.value(); as loaded) {
-    @let warning = notice() || (loaded.changed ? 'changed' : '');
+    @if (manualUpdates()) {
+      <p role="status" class="text-sm text-neutral-700">{{ 'examDirectory.manualUpdates' | translate }}</p>
+    }
+    @let warning = additionBlocked() || notice() || (loaded.changed ? 'changed' : '');
     @let warningKey = warning.startsWith('scoring.') ? warning : 'examDetail.' + warning;
     @if (warning && (!editing() || !loaded.page)) {
       <p role="alert" class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
@@ -462,7 +465,7 @@
                 <button
                   type="button"
                   class="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-6 py-3 font-semibold text-white shadow-md hover:bg-primary-700 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed sm:ml-auto"
-                  [disabled]="sending() || !online() || ((windowClosed() || !policy()) && !uncertain())"
+                  [disabled]="sending() || !online() || !!additionBlocked() || ((windowClosed() || !policy()) && !uncertain())"
                   (click)="confirm()"
                 >
                   @if (sending()) {
@@ -479,7 +482,7 @@
               } @else {
                 <button
                   type="submit"
-                  [disabled]="windowClosed() || !policy()"
+                  [disabled]="windowClosed() || !policy() || !!additionBlocked()"
                   class="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-6 py-3 font-semibold text-white shadow-md transition-all hover:bg-primary-700 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed sm:ml-auto"
                 >
                   {{ 'examDetail.review' | translate }}

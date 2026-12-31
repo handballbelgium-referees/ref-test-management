@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
+import { Component, computed, DOCUMENT, effect, inject, input, output, signal } from '@angular/core';
 import { disabled, form, FormField, min, required } from '@angular/forms/signals';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import {
@@ -6,6 +6,7 @@ import {
   UpdateRefTestConfigurationInput,
 } from '../../../../../../../../../graphql/generated';
 import { IsolatedBannerManager } from '../../../../../../../services/banner';
+import { FeatureCapabilities } from '../../../../../../../services/feature-capabilities';
 import { Banner } from '../../../../../../../shared/components/banner/banner';
 import { Dialog } from '../../../../../../../shared/components/dialog/dialog';
 import { QuestionSearchAutocomplete } from '../../../../../../create/components/question-search-autocomplete/question-search-autocomplete';
@@ -34,6 +35,8 @@ interface IConfigurationData {
   templateUrl: './update-configuration-dialog.html',
 })
 export class UpdateConfigurationDialog {
+  protected readonly features = inject(FeatureCapabilities);
+  private readonly canLoadChoices = computed(() => this.features.has('ChooseQuestions') && this.features.has('StaffQuestionReview'));
   private readonly _translate = inject(TranslateService);
 
   protected readonly configurationModel = signal<IConfigurationData>({
@@ -53,7 +56,7 @@ export class UpdateConfigurationDialog {
       message: 'ref_tests.detail.edit_configuration.number_of_questions_required',
       when: () => this.selectedQuestions().length === 0,
     });
-    disabled(schema.numberOfQuestions, () => this.selectedQuestions().length > 0);
+    disabled(schema.numberOfQuestions, () => this.selectedQuestions().length > 0 || !this.features.has('RedrawQuestions'));
     min(schema.numberOfQuestions, 1, {
       message: 'ref_tests.detail.edit_configuration.number_of_questions_min',
     });
@@ -80,7 +83,11 @@ export class UpdateConfigurationDialog {
   protected readonly cancel = output<void>();
 
   protected readonly canSave = computed(() => {
-    return this.configurationForm().valid() && !this.loading();
+    return this.show() && this.initialData()?.id === this.configurationModel().id &&
+      this.features.has('ChangeConfiguration') &&
+      (!this.configurationModel().randomQuestionsForEachUser || this.features.has('RedrawQuestions')) &&
+      (!this.selectedQuestions().length || this.features.has('ChooseQuestions')) &&
+      this.configurationForm().valid() && !this.loading();
   });
 
   protected readonly specificQuestionNumbers = computed(() => {
@@ -96,11 +103,12 @@ export class UpdateConfigurationDialog {
   protected readonly currentLanguage = this._translate.currentLang;
 
   constructor() {
-    effect(() => {
+    const body = inject(DOCUMENT).body;
+    effect(onCleanup => {
       if (this.show()) {
-        document.body.style.overflow = 'hidden';
-      } else {
-        document.body.style.overflow = '';
+        const overflow = body.style.overflow;
+        body.style.overflow = 'hidden';
+        onCleanup(() => { body.style.overflow = overflow; });
       }
     });
 
@@ -127,7 +135,11 @@ export class UpdateConfigurationDialog {
 
     effect(() => {
       const initial = this.initialData();
-      if (!initial) return;
+      this.previousSelectedQuestions.set([]);
+      if (!initial) {
+        this.selectedQuestions.set([]);
+        return;
+      }
       const titleValue = initial.title ? { id: initial.title.id, name: initial.title.value } : null;
       this.configurationModel.set({
         id: initial.id,
@@ -137,18 +149,24 @@ export class UpdateConfigurationDialog {
         maxTimeInMinutes: initial.maxTimeInMinutes,
       });
 
-      this.selectedQuestions.set(
-        initial.questions
+      this.selectedQuestions.set(this.canLoadChoices()
+        ? initial.questions
           ?.filter((q) => !!q)
           .map((q) => ({
             number: q.number,
             phrase: q.phrase as Record<string, string>,
-          })) ?? [],
+          })) ?? [] : [],
       );
+    });
+    effect(() => {
+      if (this.show() && this.configurationModel().randomQuestionsForEachUser && !this.features.has('RedrawQuestions')) {
+        this.cancel.emit();
+      }
     });
   }
 
   protected onQuestionSelect(question: { number: string; phrase: Record<string, string> }): void {
+    if (!this.features.has('ChooseQuestions') || !this.features.has('SearchQuestions')) return;
     const current = this.selectedQuestions();
     if (!current.some((q) => q.number === question.number)) {
       this.selectedQuestions.set([...current, question]);
@@ -157,6 +175,7 @@ export class UpdateConfigurationDialog {
   }
 
   protected onQuestionRemove(questionNumber: string): void {
+    if (!this.features.has('ChooseQuestions')) return;
     this.selectedQuestions.update((current) => current.filter((q) => q.number !== questionNumber));
     this.updateQuestionCount();
   }
@@ -166,7 +185,7 @@ export class UpdateConfigurationDialog {
     const current = this.configurationModel();
     this.configurationModel.set({
       ...current,
-      numberOfQuestions: count > 0 ? count : 30,
+      numberOfQuestions: count > 0 ? count : this.initialData()?.numberOfQuestions ?? 30,
     });
   }
 
@@ -179,6 +198,7 @@ export class UpdateConfigurationDialog {
   }
 
   protected onConfirm(): void {
+    if (!this.canSave()) return;
     if (this.configurationForm().invalid()) {
       this.configurationForm().markAsTouched();
       return;

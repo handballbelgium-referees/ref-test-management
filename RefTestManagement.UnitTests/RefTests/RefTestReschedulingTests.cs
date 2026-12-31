@@ -3,6 +3,7 @@ using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
@@ -52,7 +53,8 @@ public sealed class RefTestReschedulingTests : IDisposable
         new(attempt.Id, attempt.Version, new RefTestScheduleRequest(mode, "UTC", Now.AddDays(10),
             Validity: TimeSpan.FromDays(7)), null, false);
 
-    private async Task<ScheduleChangeResult> SubmitAsync(RescheduleRefTestsCommand command, Func<bool>? allowed = null)
+    private async Task<ScheduleChangeResult> SubmitAsync(RescheduleRefTestsCommand command, Func<bool>? allowed = null,
+        FeatureSelection? features = null)
     {
         await using var db = _fixture.CreateDbContext();
         await using var unit = new EfRefTestScheduleUnitOfWork(_fixture, Jobs(db), _protection);
@@ -64,7 +66,7 @@ public sealed class RefTestReschedulingTests : IDisposable
             return _failRefresh ? Task.FromException(new InvalidOperationException("Refresh failed.")) : Task.CompletedTask;
         };
         var handler = new RescheduleRefTestsHandler(unit, events, _fixture, new RefTestExpirationConfiguration(),
-            _ => Task.FromResult(allowed?.Invoke() ?? true));
+            _ => Task.FromResult(allowed?.Invoke() ?? true), features ?? FeatureSelection.Defaults);
         return await handler.HandleAsync(command, Cancellation);
     }
 
@@ -75,6 +77,37 @@ public sealed class RefTestReschedulingTests : IDisposable
         Assert.False(preview.Applied);
         Assert.NotNull(preview.PreviewFingerprint);
         return command with { PreviewFingerprint = preview.PreviewFingerprint };
+    }
+
+    [Theory]
+    [InlineData(SettingId.FeatureMoveAttemptWindow)]
+    [InlineData(SettingId.FeatureNewAutoInvitations)]
+    [InlineData(SettingId.FeatureChangeNotifications)]
+    public async Task Disabled_change_rejects_a_reviewed_enrollment_without_touching_the_manual_request(SettingId id)
+    {
+        var attempt = await SeedAsync(InvitationIntent.Manual);
+        var command = await ReviewAsync(Edit(attempt));
+        var blocked = await SubmitAsync(command, features: FeatureSelection.Defaults.With(id, false));
+        Assert.Equal(FeatureAccess.Disabled, blocked.ErrorCode);
+        Assert.False(blocked.Applied);
+        Assert.Empty(_published);
+        await using var db = _fixture.CreateDbContext();
+        Assert.Equal(attempt.Schedule, (await db.RefTests.SingleAsync(Cancellation)).Schedule);
+        Assert.Equal(JobStatus.Pending, (await db.Jobs.SingleAsync(Cancellation)).Status);
+    }
+
+    [Fact]
+    public async Task A_new_mail_restriction_does_not_cancel_authorized_retiming()
+    {
+        var attempt = await SeedAsync();
+        var command = await ReviewAsync(Edit(attempt));
+        var held = FeatureSelection.Defaults.With(SettingId.FeatureNewAutoInvitations, false)
+            .With(SettingId.FeatureRequestInvitations, false).With(SettingId.FeatureDispatchInvitations, false);
+        var saved = await SubmitAsync(command, features: held);
+        Assert.True(saved.Applied);
+        await using var db = _fixture.CreateDbContext();
+        Assert.Equal(attempt.Token, (await db.RefTests.SingleAsync(Cancellation)).Token);
+        Assert.Equal(1, await db.Jobs.CountAsync(j => j.Status == JobStatus.Pending, Cancellation));
     }
 
     [Theory]

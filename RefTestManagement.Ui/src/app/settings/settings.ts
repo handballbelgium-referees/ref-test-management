@@ -136,6 +136,7 @@ export class Settings {
       return;
     }
     if (code === 'EXPIRED') this.notify('warning', 'settingsPreview.expired');
+    else if (code === 'REPORT_FORMAT_REQUIRED') this.notify('error', 'settingsFeatures.reportFormatRequired');
     else if (code === 'NO_CHANGE') this.notify('info', 'settingsEdit.noChange');
     else this.notify('error', 'settingsEdit.failed');
   }

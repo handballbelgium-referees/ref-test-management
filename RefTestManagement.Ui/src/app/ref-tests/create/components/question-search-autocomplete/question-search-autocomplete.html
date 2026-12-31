@@ -1,5 +1,6 @@
 <div class="space-y-3">
   <!-- Search Input with Autocomplete -->
+  @if (searchAllowed()) {
   <div class="relative">
     <input
       id="questionSearch"
@@ -123,6 +124,7 @@
     }
   </div>
 
+  }
   <!-- Selected Questions Table -->
   @if (selectedQuestions().length > 0) {
     <div class="border border-neutral-200 rounded-lg overflow-hidden max-h-60 overflow-y-auto">

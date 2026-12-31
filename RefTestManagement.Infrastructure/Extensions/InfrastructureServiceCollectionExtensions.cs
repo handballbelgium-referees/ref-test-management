@@ -56,8 +56,11 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<IIhfRulesQuestionsService, IhfRulesQuestionsService>();
         services.AddScoped<ISettingsStore, EfSettingsStore>();
         services.AddScoped<IReviewedSettingsStore>(sp => (EfSettingsStore)sp.GetRequiredService<ISettingsStore>());
+        services.AddScoped<ISettingsQueueReader>(sp => (EfSettingsStore)sp.GetRequiredService<ISettingsStore>());
         services.AddScoped<ISettingsReader, Application.Settings.EffectiveSettingsReader>();
         services.AddSingleton<SettingsHostStore>();
+        services.AddScoped(sp => new Application.Settings.FeatureAccess(
+            sp.GetRequiredService<ISettingsStore>(), sp.GetRequiredService<SettingsHostStore>().StatusAsync));
         services.AddScoped<IRefTestUnitOfWork, EfRefTestUnitOfWork>();
         services.AddScoped<IResultDeliveryTiming>(sp => (EfRefTestUnitOfWork)sp.GetRequiredService<IRefTestUnitOfWork>());
         services.AddExamSessionServices();
@@ -81,6 +84,7 @@ public static class InfrastructureServiceCollectionExtensions
 
     internal static IServiceCollection AddExamSessionServices(this IServiceCollection services)
     {
+        services.TryAddScoped<MailDispatchReceiptStore>();
         services.TryAddSingleton<IRefTestInvitationTokenProtection, RefTestInvitationTokenProtection>();
         services.AddSingleton<IExamSessionRetryMatcher, ExamSessionRetryMatcher>();
         // A single GraphQL request can contain multiple submissions. Each needs its own context.

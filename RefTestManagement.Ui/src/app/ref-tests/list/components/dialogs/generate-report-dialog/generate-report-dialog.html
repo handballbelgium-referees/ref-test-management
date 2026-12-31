@@ -63,6 +63,14 @@
             {{ 'ref_tests.list.dialogs.generate_report.info' | translate }}
           </p>
           <p class="mt-1 text-sm font-medium text-blue-900">{{ 'publicationWarnings.reportRule' | translate }}</p>
+          <dl class="mt-2 flex flex-wrap items-center gap-2 text-sm text-blue-900">
+            <dt class="font-medium">{{ 'featureAccess.formats' | translate }}</dt>
+            @for (format of formats(); track format) {
+              <dd class="rounded-md border border-blue-200 bg-white px-2 py-1">
+                {{ (format === 'PDF' ? 'featureAccess.pdf' : 'featureAccess.excel') | translate }}
+              </dd>
+            }
+          </dl>
         </div>
       </div>
 
@@ -79,7 +87,7 @@
         <button
           type="button"
           (click)="confirm.emit()"
-          [disabled]="loading() || !totalCount()"
+          [disabled]="loading() || !totalCount() || !formats().length"
           class="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500"
         >
           @if (loading()) {

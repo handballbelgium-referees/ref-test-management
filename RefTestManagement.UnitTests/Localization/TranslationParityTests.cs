@@ -71,6 +71,30 @@ public sealed class TranslationParityTests
     }
 
     [Theory]
+    [InlineData("en")]
+    [InlineData("nl")]
+    [InlineData("fr")]
+    [InlineData("de")]
+    public void ReportMailMatchesTheLocalizedTitleAndEachAttachmentChoice(string locale)
+    {
+        var service = new TranslationService();
+        var text = service.GetEmailReportTranslations(locale);
+        Assert.Equal(service.GetPdfReportTranslations(locale)["Report"], text["subject"]);
+        Assert.Contains("PDF", text["pdfAttachmentText"], StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Excel", text["pdfAttachmentText"], StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Excel", text["excelAttachmentText"], StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("PDF", text["excelAttachmentText"], StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("PDF", text["attachmentText"], StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Excel", text["attachmentText"], StringComparison.OrdinalIgnoreCase);
+        if (locale != "en")
+        {
+            var english = service.GetEmailReportTranslations("en");
+            foreach (var key in new[] { "pdfAttachmentText", "excelAttachmentText", "attachmentText" })
+                Assert.NotEqual(english[key], text[key]);
+        }
+    }
+
+    [Theory]
     [MemberData(nameof(TranslationSets))]
     public void EveryLocaleHasTheEnglishKeysAndNoOthers(string set)
     {

@@ -68,11 +68,20 @@ public sealed class ExamSessionWorkflowTests
         var defaults = new ScoringPolicy(new(80, 1, -1, 0, false, false), ScoringOrigin.Upgrade, clock.Now.UtcDateTime, 1);
         await ScoringPolicyUpgrade.InitializeAsync(db, defaults, Cancellation);
         await PublicationUpgrade.InitializeAsync(db, clock.Now.UtcDateTime, Cancellation);
+        var reportSettings = new ReportConfiguration { RecipientEmails = ["reports@example.invalid"] };
         var report = new SendRefTestReportHandler(new RefTestReportDataSource(db, clock), new ReportEmailJobQueue(jobs),
-            new ReportConfiguration { RecipientEmails = ["reports@example.invalid"] }, clock);
+            reportSettings, clock, await FeatureCreationTests.Access().ReadAsync(Cancellation));
         var queued = await report.HandleAsync([pending.Id, completed.Id], Cancellation);
         Assert.Equal(SendRefTestReportFailure.None, queued.Failure);
         Assert.Equal(2, queued.RefTestCount);
+        var beforeUpgrade = await db.Jobs.SingleAsync(j => j.JobType == JobType.ReportEmail, Cancellation);
+        var previousReport = JobPayload.Deserialize<ReportEmailPayload>(beforeUpgrade, NullLogger.Instance) with
+        {
+            Version = 1, SettingsRevision = null, Formats = null
+        };
+        db.Entry(beforeUpgrade).Property(j => j.Payload).CurrentValue =
+            JsonSerializer.Serialize(previousReport, JsonSerializerOptions.Web);
+        await db.SaveChangesAsync(Cancellation);
         db.ChangeTracker.Clear();
 
         // Build the populated preceding schema on this disposable connection. At this
@@ -92,7 +101,8 @@ public sealed class ExamSessionWorkflowTests
 
         var questions = DispatchProxy.Create<IIhfRulesQuestionsService, ServiceProxy>();
         ((ServiceProxy)(object)questions).Call = (_, _) => Task.FromResult(new List<string> { "Q1", "Q2" });
-        var created = await new CreateRefTestsHandler(questions, Subscriptions(), clock).HandleAsync(
+        var created = await new CreateRefTestsHandler(questions, Subscriptions(), clock,
+            FeatureCreationTests.Reader()).HandleAsync(
             new CreateRefTestsCommand([Participant], title.Id, title.Value, 2, 30, false, null, true, false,
                 null, false, "Fixture", "organizer@example.invalid"),
             new EfRefTestUnitOfWork(db, jobs), Cancellation);
@@ -104,7 +114,11 @@ public sealed class ExamSessionWorkflowTests
         // A report queued before upgrade still renders exactly its two original rows.
         var capture = new ReportCapture();
         var job = await db.Jobs.SingleAsync(j => j.JobType == JobType.ReportEmail, Cancellation);
-        await new ReportEmailJobHandler(capture, new RefTestReportDataSource(db, clock), NullLogger<ReportEmailJobHandler>.Instance, db)
+        job.MarkAsProcessing(TimeSpan.FromMinutes(5), clock.Now.UtcDateTime);
+        await db.SaveChangesAsync(Cancellation);
+        var receipts = new MailDispatchReceiptStore(new ScoringDeliveryTests.SharedConnectionFactory(db), keys, clock);
+        await new ReportEmailJobHandler(capture, new RefTestReportDataSource(db, clock),
+            NullLogger<ReportEmailJobHandler>.Instance, db, clock, FeatureCreationTests.Access(), receipts, reportSettings)
             .HandleAsync(job, Cancellation);
         Assert.Equal(job.CreatedAt, capture.ReportCreatedAtUtc);
         Assert.Equal(2, capture.Rows.Count);
@@ -386,13 +400,15 @@ public sealed class ExamSessionWorkflowTests
 
         public DateTime ReportCreatedAtUtc { get; private set; }
 
-        public async Task SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails,
+        public async Task<bool> SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails,
             DateTime reportCreatedAtUtc, CancellationToken cancellationToken,
-            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck)
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck, ReportFormats formats = ReportFormats.Both)
         {
+            Assert.Equal(ReportFormats.Both, formats);
             Assert.True(await finalDeliverabilityCheck(cancellationToken));
             ReportCreatedAtUtc = reportCreatedAtUtc;
             Rows = refTests;
+            return true;
         }
     }
 }

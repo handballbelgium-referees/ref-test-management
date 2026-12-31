@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.AuditLog;
+using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Privacy;
 using Handball.Belgium.RefTestManagement.Security;
@@ -24,7 +25,11 @@ public sealed class SettingsAuthorizationTests
         query Settings {
           applicationSettings {
             revision requiredLanguage hosts { canEdit }
-            entries { key id source effective { number flag mode languages } }
+            entries {
+              key id source effective { number flag mode languages }
+              feature { subgroup configured available requires anyOf blockedBy timing existing queue queueId }
+            }
+            queues { observedAtUtc categories { id pending held processing } }
           }
         }
         """;
@@ -32,6 +37,10 @@ public sealed class SettingsAuthorizationTests
         mutation Preview($input: PreviewApplicationSettingsInput!) {
           review: previewApplicationSettings(input: $input) {
             confirmation expiresAtUtc changes { id } errorCode errorId
+            featureChanges {
+              id direct before { configured available } after { configured available blockedBy queue }
+            }
+            queues { observedAtUtc categories { id pending held processing } }
           }
         }
         """;
@@ -40,6 +49,70 @@ public sealed class SettingsAuthorizationTests
           save: applyApplicationSettings(input: $input) { revision errorCode errorId }
         }
         """;
+
+    [Fact]
+    public async Task EditorReviewsDependenciesAndQueueEstimatesWithoutPinningTheQueue()
+    {
+        await using var host = await SettingsApiFixture.StartAsync();
+        await using var db = host.Database.CreateContext();
+        var now = host.GetUtcNow().UtcDateTime;
+        var pending = Job.Create(JobType.ReportEmail, "synthetic-payload");
+        var held = Job.Create(JobType.ReportEmail, "synthetic-payload");
+        held.Hold(now.AddMinutes(2));
+        var processing = Job.Create(JobType.ReportEmail, "synthetic-payload");
+        processing.MarkAsProcessing(TimeSpan.FromMinutes(1), now);
+        var terminal = Job.Create(JobType.ReportEmail, "synthetic-payload");
+        terminal.MarkAsCompleted(now);
+        db.Jobs.AddRange(pending, held, processing, terminal, Job.Create(JobType.RefTestExpiration, "synthetic-payload"));
+        await db.SaveChangesAsync(Ct);
+
+        using var read = await ExecuteGraphQlAsync(host.Client, Query, Ct, View);
+        var catalog = Field(read, "applicationSettings");
+        var report = catalog.GetProperty("entries").EnumerateArray()
+            .Single(entry => entry.GetProperty("key").GetString() == "Features:RequestReports").GetProperty("feature");
+        Assert.True(report.GetProperty("available").GetBoolean());
+        Assert.Equal("FEATURE_DISPATCH_REPORTS", Assert.Single(report.GetProperty("requires").EnumerateArray()).GetString());
+        Assert.Equal(2, report.GetProperty("anyOf").GetArrayLength());
+        var queues = catalog.GetProperty("queues");
+        Assert.InRange(queues.GetProperty("observedAtUtc").GetDateTime(), now.AddSeconds(-1), now.AddSeconds(1));
+        Assert.Equal(5, queues.GetProperty("categories").GetArrayLength());
+        var count = queues.GetProperty("categories").EnumerateArray()
+            .Single(item => item.GetProperty("id").GetString() == "FEATURE_DISPATCH_REPORTS");
+        Assert.Equal(1, count.GetProperty("pending").GetInt32());
+        Assert.Equal(1, count.GetProperty("held").GetInt32());
+        Assert.Equal(1, count.GetProperty("processing").GetInt32());
+        Assert.DoesNotContain("synthetic-payload", catalog.GetRawText());
+
+        object[] changes =
+        [
+            new { id = "FEATURE_DISPATCH_REPORTS", operation = "SET", flag = false },
+            new { id = "BATCH_SIZE", operation = "SET", number = 32 }
+        ];
+        using var result = await ExecuteGraphQlWithVariablesAsync(host.Client, Preview,
+            new { input = new { revision = "0", changes } }, Ct, View, Edit);
+        var review = Field(result, "review");
+        var consequences = review.GetProperty("featureChanges").EnumerateArray().ToArray();
+        var direct = consequences.Single(change => change.GetProperty("direct").GetBoolean());
+        Assert.Equal("REQUIRE_NEW_REPORT", direct.GetProperty("after").GetProperty("queue").GetString());
+        var indirect = consequences.Single(change => !change.GetProperty("direct").GetBoolean());
+        Assert.Equal("FEATURE_REQUEST_REPORTS", indirect.GetProperty("id").GetString());
+        Assert.True(indirect.GetProperty("before").GetProperty("available").GetBoolean());
+        Assert.True(indirect.GetProperty("after").GetProperty("configured").GetBoolean());
+        Assert.False(indirect.GetProperty("after").GetProperty("available").GetBoolean());
+        Assert.Equal("FEATURE_DISPATCH_REPORTS",
+            Assert.Single(indirect.GetProperty("after").GetProperty("blockedBy").EnumerateArray()).GetString());
+        Assert.Equal(queues.GetRawText(), review.GetProperty("queues").GetRawText());
+        pending.MarkAsCompleted(now);
+        await db.SaveChangesAsync(Ct);
+        var confirmation = review.GetProperty("confirmation").GetString();
+        using var applied = await ExecuteGraphQlWithVariablesAsync(host.Client, Apply,
+            new { input = new { revision = "0", changes, confirmation } }, Ct, View, Edit);
+        Assert.Equal("1", Field(applied, "save").GetProperty("revision").GetString());
+        var row = await db.ApplicationSettings.SingleAsync(Ct);
+        Assert.Equal(1, row.LastReportPauseRevision);
+        Assert.DoesNotContain("FeatureRequestReports", row.Payload);
+        Assert.Single(await db.AuditEvents.ToListAsync(Ct));
+    }
 
     [Fact]
     public async Task CachedReadAndEditGrantsAreIndependentAcrossQueriesAndAliasedMutations()
@@ -235,6 +308,8 @@ public sealed class SettingsAuthorizationTests
         var body = response.RootElement.GetRawText();
         Assert.DoesNotContain("\"confirmation\":\"", body);
         Assert.DoesNotContain("\"entries\":[", body);
+        Assert.DoesNotContain("\"featureChanges\":[", body);
+        Assert.DoesNotContain("\"categories\":[", body);
         Assert.DoesNotContain("synthetic-offline-marker", body);
     }
 

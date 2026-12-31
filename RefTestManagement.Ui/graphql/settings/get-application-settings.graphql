@@ -2,6 +2,10 @@ query GetApplicationSettings {
   applicationSettings {
     revision
     requiredLanguage
+    queues {
+      observedAtUtc
+      categories { id pending held processing }
+    }
     entries {
       key
       group
@@ -16,6 +20,18 @@ query GetApplicationSettings {
       source
       inheritedSource
       hasOverride
+      feature {
+        subgroup
+        configured
+        available
+        requires
+        anyOf
+        blockedBy
+        timing
+        existing
+        queue
+        queueId
+      }
       effective { number flag mode languages }
       inherited { number flag mode languages }
     }

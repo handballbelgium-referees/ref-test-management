@@ -7,6 +7,7 @@ import type { SettingEntry } from './settings-catalog';
 
 const value = { number: null, flag: true, mode: null, languages: null };
 const entry: SettingEntry = {
+  feature: null,
   key: 'Demo:Enabled', id: 'NEGATIVE_SCORE', group: 'Demo', kind: 'BOOLEAN', access: 'LIVE',
   consumer: 'API', minimum: null, maximum: null, unit: null, impact: 'NEW_EXAMS',
   source: 'ENVIRONMENT', inheritedSource: 'ENVIRONMENT', hasOverride: false, effective: value, inherited: value,
@@ -46,6 +47,26 @@ function render(row: SettingEntry) {
 }
 
 describe('SettingField', () => {
+  it('distinguishes an enabled but blocked feature from a locked field', () => {
+    const row: SettingEntry = {
+      ...entry, key: 'Features:CreateBatch', impact: 'FEATURE', group: 'Features', id: 'FEATURE_CREATE_BATCH',
+      feature: {
+        subgroup: 'Creation', configured: true, available: false, timing: 'CREATION', existing: 'KEEP_COMMITMENTS',
+        queue: 'UNCHANGED', queueId: null, blockedBy: ['FEATURE_CREATE_STANDALONE'],
+        requires: ['FEATURE_CREATE_STANDALONE'], anyOf: [],
+      },
+    };
+    const { root, click, changes } = setup(row);
+    expect(root.querySelector('summary')?.textContent).toContain('settingsFeatures.blocked');
+    click('summary');
+    const control = root.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+    expect(control.checked).toBe(true);
+    expect(control.labels?.[0].textContent).toContain('settingsCatalog.label.Features_CreateBatch');
+    click('input[type=checkbox]');
+    expect(changes).toEqual([{ id: row.id, operation: 'SET', flag: false }]);
+    expect(root.querySelector('summary')?.textContent).toContain('settings.field.draft');
+  });
+
   it('keeps details collapsed and warns about a hidden saved value under a lock', () => {
     const root = render({ ...entry, hasOverride: true, source: 'LOCKED' });
     const details = root.querySelector('details')!;

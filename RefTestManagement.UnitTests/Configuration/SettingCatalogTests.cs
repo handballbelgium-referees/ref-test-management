@@ -5,6 +5,21 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public sealed class SettingCatalogTests
 {
+    // Keep an independent inventory so a rename or removal cannot silently invalidate saved IDs.
+    private static readonly string[] ApprovedFeatures =
+    [
+        "CreateStandalone", "CreateBatch", "CreateSessions", "AddSessionEntries", "SubmitForApproval",
+        "PasteParticipants", "SuggestTitles", "SearchQuestions", "LookupQuestions", "PasteQuestions",
+        "ChooseQuestions", "IndividualDraw", "RedrawQuestions", "CustomWindows", "CustomScoring",
+        "CustomPublication", "ChangeConfiguration", "ChangeNotifications", "MoveAttemptWindow",
+        "MoveSessionWindow", "GrantExtraTime", "RotateLink", "SoftReset", "HardReset", "Revive",
+        "DeleteTests", "BulkActions", "StaffQuestionReview", "StaffLiveUpdates", "AuditBrowser",
+        "ColumnPreferences", "NewAutoInvitations", "RequestInvitations", "DispatchInvitations",
+        "NewAutoResults", "RequestResults", "DispatchResults", "NotifyApprovers", "DispatchApproverNotices",
+        "NotifyDecisions", "DispatchDecisionNotices", "RequestReports", "ReportPdf", "ReportExcel",
+        "DispatchReports"
+    ];
+
     [Fact]
     public void CatalogCoversEveryShippedAndOptionalLeafExactlyOnce()
     {
@@ -29,7 +44,9 @@ public sealed class SettingCatalogTests
         ];
         var keys = SettingCatalog.All.Select(d => d.Key).ToArray();
         Assert.Distinct(keys, StringComparer.OrdinalIgnoreCase);
-        Assert.Equal(shipped.Concat(additional).Order(StringComparer.Ordinal), keys.Order(StringComparer.Ordinal));
+        var features = ApprovedFeatures.Select(name => $"Features:{name}");
+        Assert.Equal(shipped.Concat(additional).Concat(features).Order(StringComparer.Ordinal),
+            keys.Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -52,6 +69,15 @@ public sealed class SettingCatalogTests
             [SettingId.SessionScore] = "PublicationDefaults:Session:Score",
             [SettingId.SessionReview] = "PublicationDefaults:Session:Review"
         };
+        foreach (var name in ApprovedFeatures)
+        {
+            var id = Enum.Parse<SettingId>($"Feature{name}");
+            editable.Add(id, $"Features:{name}");
+            var feature = SettingCatalog.Get(id);
+            Assert.Equal("Features", feature.Group);
+            Assert.Equal(SettingKind.Boolean, feature.Kind);
+            Assert.Equal(SettingConsumer.Both, feature.Consumer);
+        }
         Assert.Equal(editable.Keys.Order(), Enum.GetValues<SettingId>());
         foreach (var (id, key) in editable)
         {

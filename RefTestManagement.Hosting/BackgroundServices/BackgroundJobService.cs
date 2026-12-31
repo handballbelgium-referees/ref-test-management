@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.Configurations;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
@@ -92,6 +93,8 @@ public class BackgroundJobService : PollingBackgroundService
         var exportRequestCleanup =
             scope.ServiceProvider.GetRequiredService<IPersonalDataExportRequestCleanup>();
 
+        var features = scope.ServiceProvider.GetService<FeatureAccess>();
+        var paused = await FeatureDispatchPolicy.PausedAsync(features, cancellationToken);
         await FailExpiredFinalAttemptJobsAsync(
             jobQueueStore,
             exportRequestCleanup,
@@ -100,7 +103,9 @@ public class BackgroundJobService : PollingBackgroundService
             ActiveBatchSize,
             cancellationToken,
             _timeProvider,
-            scope.ServiceProvider.GetService<IDbContextFactory<RefTestManagementContext>>());
+            scope.ServiceProvider.GetService<IDbContextFactory<RefTestManagementContext>>(),
+            paused,
+            features);
 
         // Find jobs that are ready to be processed
         // Note: This query mirrors the logic in Job.IsReadyToProcess() for database-level filtering
@@ -112,17 +117,34 @@ public class BackgroundJobService : PollingBackgroundService
         // Only the ids are read. The row itself is loaded after the claim succeeds, because
         // claiming is what decides whether this worker may touch it at all.
         var now = _timeProvider.GetUtcNow().UtcDateTime;
-        var candidateIds = await jobQueueStore.GetReadyJobIdsAsync(
-            now,
-            _maxAttempts,
-            ActiveBatchSize,
-            cancellationToken);
+        var ready = await jobQueueStore.GetReadyJobIdsAsync(now, _maxAttempts, ActiveBatchSize, cancellationToken, paused);
+        await ProcessCandidatesAsync(ready, maintenance: false, cancellationToken);
 
-        if (candidateIds.Count == 0)
+        // A paused result can still replace a legacy payload, plan a release or recover an
+        // accepted receipt. Give it a bounded pass independent of a backlog of other mail.
+        if (paused.Contains(JobType.ResultEmail))
         {
-            ServiceLoggerMessages.LogNoJobsAvailable(_logger);
-            return;
+            var results = await jobQueueStore.GetReadyJobIdsAsync(now, _maxAttempts, ActiveBatchSize,
+                cancellationToken, [JobType.ResultEmail], maintenance: true);
+            await ProcessCandidatesAsync(results, maintenance: true, cancellationToken);
         }
+
+        var heldTypes = paused.Where(Job.UsesMailReceipts).ToArray();
+        if (heldTypes.Length > 0)
+        {
+            var held = await jobQueueStore.GetReadyJobIdsAsync(now, _maxAttempts, ActiveBatchSize,
+                cancellationToken, heldTypes, maintenance: true);
+            await ProcessCandidatesAsync(held, maintenance: true, cancellationToken);
+        }
+        if (ready.Count == 0 && paused.Length == 0)
+            ServiceLoggerMessages.LogNoJobsAvailable(_logger);
+    }
+
+    private async Task ProcessCandidatesAsync(IReadOnlyList<Guid> candidateIds, bool maintenance,
+        CancellationToken cancellationToken)
+    {
+        if (candidateIds.Count == 0)
+            return;
 
         ServiceLoggerMessages.LogJobsFound(_logger, candidateIds.Count);
 
@@ -135,7 +157,8 @@ public class BackgroundJobService : PollingBackgroundService
                 candidateId,
                 _maxAttempts,
                 _lockDuration,
-                cancellationToken);
+                cancellationToken,
+                maintenance);
 
             // Lost the race — another instance holds the lock now.
             if (job is null)
@@ -159,14 +182,23 @@ public class BackgroundJobService : PollingBackgroundService
         int batchSize,
         CancellationToken cancellationToken,
         TimeProvider? clock = null,
-        IDbContextFactory<RefTestManagementContext>? factory = null)
+        IDbContextFactory<RefTestManagementContext>? factory = null,
+        JobType[]? pausedTypes = null,
+        FeatureAccess? features = null)
     {
         var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+
+        async Task<bool> CanExhaustLeaseAsync(JobType type, CancellationToken ct) =>
+            FeatureDispatchPolicy.DispatchSetting(type) is not { } id ||
+            features is not null && (await features.TryReadAsync(ct))?.Values.Features.Available(id) == true;
+
         var failedJobs = await jobQueueStore.FailExpiredFinalAttemptJobsAsync(
             now,
             maxAttempts,
             batchSize,
-            cancellationToken);
+            cancellationToken,
+            pausedTypes,
+            pausedTypes is null ? null : CanExhaustLeaseAsync);
         foreach (var failedJob in failedJobs)
         {
             ServiceLoggerMessages.LogJobFailedPermanently(
@@ -246,8 +278,8 @@ public class BackgroundJobService : PollingBackgroundService
                     jobExecution.CurrentJobId = null;
             }
 
-            // A handler can release a claim when the current dispatch time is still in the future.
-            if (job.Status == JobStatus.Pending)
+            // A hold, reschedule or explicit terminal outcome is already the handler's decision.
+            if (job.Status != JobStatus.Processing)
             {
                 await jobQueueStore.SaveChangesAsync(cancellationToken);
                 return;
@@ -264,6 +296,14 @@ public class BackgroundJobService : PollingBackgroundService
             // Host shutdown is not a job failure. Leave the row Processing so its lock expires and
             // another worker reclaims it without losing an attempt.
             throw;
+        }
+        catch (Exception ex) when (job.Status == JobStatus.Pending && job.Disposition == JobDisposition.Held ||
+            job.IsDispatchMaintenance && job.Status == JobStatus.Processing && ex is not JobPayloadException)
+        {
+            // Maintenance may encounter a transient directory or eligibility failure.
+            // It was never authorized to send, so do not spend a delivery attempt.
+            job.Hold((clock ?? TimeProvider.System).GetUtcNow().UtcDateTime.AddMinutes(1));
+            await jobQueueStore.SaveChangesAsync(cancellationToken);
         }
         catch (Exception ex)
         {

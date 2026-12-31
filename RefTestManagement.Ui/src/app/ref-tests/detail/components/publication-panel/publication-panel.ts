@@ -5,7 +5,6 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { GetRefTestByIdQuery, ReleaseAction, SessionHeaderFragment } from '../../../../../../graphql/generated';
-import { Permissions } from '../../../../auth/models/permissions';
 import { Auth } from '../../../../auth/services/auth';
 import { PermissionsService } from '../../../../auth/services/permissions';
 import { Banner } from '../../../../services/banner';
@@ -13,7 +12,7 @@ import { Dialog } from '../../../../shared/components/dialog/dialog';
 import { formatScheduleTime } from '../../../../shared/components/exam-schedule/schedule-time';
 import { parseTimestamp } from '../../../../shared/utils/brussels-time';
 import {
-  PublicationData, publicationPageSize, PublicationPreview, PublicationScope,
+  publicationAllowed, PublicationData, publicationPageSize, PublicationPreview, PublicationScope,
 } from '../../../services/publication-data';
 
 type AttemptPublication = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>['publication'];
@@ -206,11 +205,7 @@ export class PublicationPanel {
   }
 
   private allowed(answers: boolean): boolean {
-    const grants = Permissions.RefTests;
-    const has = (grant: string) => this.permissions.hasPermission(grant);
-    return has(grants.PublishResults) && has(grants.ViewDetail) &&
-      (!this.session() || (has(grants.ViewList) && has(grants.ViewExamSession))) &&
-      (!answers || has(grants.ViewDetailQuestions));
+    return publicationAllowed(this.permissions, !!this.session(), answers);
   }
 
   private authorized({ actor, scope, page }: Review): boolean {

@@ -23,6 +23,68 @@ public sealed class SettingsPersistenceTests
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task OnlyCommittedEffectiveDispatchStopsInvalidatePreviousReports()
+    {
+        using var database = SqliteTestDatabase.Create();
+        const SettingId id = SettingId.FeatureDispatchReports;
+        var defaults = SettingsBaseline.Default;
+        var deployment = defaults with
+        {
+            Values = defaults.Values with { Features = defaults.Values.Features.With(id, false) }
+        };
+        var factory = SettingsTestFactory.Audited(database);
+        var store = new EfSettingsStore(factory, deployment);
+        Assert.Equal(0, (await store.ReadAsync(Cancellation)).LastReportPauseRevision);
+        var pinned = await store.CommitAsync(0, [new(id, new(Flag: false))], Cancellation);
+        Assert.Equal(0, pinned.LastReportPauseRevision);
+        var started = await store.CommitAsync(1, [new(id, new(Flag: true))], Cancellation);
+        Assert.Equal(0, started.LastReportPauseRevision);
+
+        SettingsChange[] reset = [new(id, null)];
+        await Assert.ThrowsAsync<SettingsValidationException>(() =>
+            store.CommitReviewedAsync(2, reset, (_, _, _) => throw new SettingsValidationException("FORBIDDEN"),
+                Cancellation));
+        Assert.Equal(0, (await store.ReadAsync(Cancellation)).LastReportPauseRevision);
+        var paused = await store.CommitAsync(2, reset, Cancellation);
+        Assert.Empty(paused.Overrides);
+        Assert.Equal(3, paused.LastReportPauseRevision);
+        var resumed = await store.CommitAsync(3, [new(id, new(Flag: true))], Cancellation);
+        Assert.Equal(3, resumed.LastReportPauseRevision);
+        await store.CommitAsync(4, [new(SettingId.BatchSize, new(Number: 38))], Cancellation);
+        var restarted = new EfSettingsStore(factory, deployment);
+        Assert.Equal(3, (await restarted.ReadAsync(Cancellation)).LastReportPauseRevision);
+        var secondPause = await restarted.CommitAsync(5, [new(id, new(Flag: false))], Cancellation);
+        Assert.Equal(6, secondPause.LastReportPauseRevision);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(2)]
+    public async Task InvalidReportPauseRevisionCannotMasqueradeAsAValidSetting(long invalid)
+    {
+        using var database = SqliteTestDatabase.Create();
+        var store = new EfSettingsStore(SettingsTestFactory.Audited(database), SettingsBaseline.Default);
+        await store.CommitAsync(0, [new(SettingId.BatchSize, new(Number: 25))], Cancellation);
+        await using var db = database.CreateContext();
+        await db.ApplicationSettings.ExecuteUpdateAsync(b =>
+            b.SetProperty(s => s.LastReportPauseRevision, invalid), Cancellation);
+        var error = await Assert.ThrowsAsync<SettingsValidationException>(() => store.ReadAsync(Cancellation));
+        Assert.Equal("CORRUPT", error.Code);
+    }
+
+    [Fact]
+    public void OversizePayloadIsRejectedBeforeAdvancingTheRevision()
+    {
+        var row = new ApplicationSettings();
+        var payload = new string('x', ApplicationSettings.MaximumPayloadLength + 1);
+        Assert.Throws<ArgumentOutOfRangeException>(() => row.Replace(payload,
+            [new("Features:DispatchReports", "Set", "True", "False")], pausedReports: true));
+        Assert.Equal(0, row.Revision);
+        Assert.Equal(0, row.LastReportPauseRevision);
+        Assert.Empty(row.DomainEvents);
+    }
+
+    [Fact]
     public async Task RestartRetainsOnlyExplicitOverridesAndResetKeepsTheRevision()
     {
         using var database = SqliteTestDatabase.Create();

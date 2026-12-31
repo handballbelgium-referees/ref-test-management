@@ -1,7 +1,6 @@
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Application.Models;
-using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Application.RefTests;
@@ -62,9 +61,8 @@ public sealed class CreateRefTestsHandler(
     IIhfRulesQuestionsService questionsService,
     IRefTestSubscriptionService subscriptionService,
     TimeProvider timeProvider,
-    RefTestExpirationConfiguration? expiration = null,
-    ScoreConfiguration? defaults = null, bool canOverrideScoring = false, bool canOverridePublication = false,
-    ISettingsReader? settingsReader = null)
+    ISettingsReader? settingsReader,
+    bool canOverrideScoring = false, bool canOverridePublication = false)
 {
     public async Task<CreateRefTestsOutcome> HandleAsync(
         CreateRefTestsCommand command,
@@ -73,19 +71,28 @@ public sealed class CreateRefTestsHandler(
         Func<CancellationToken, Task<(Guid Id, string? Value)>>? resolveTitle = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var effective = settingsReader is null ? null :
-            ExamCreationDefaults.From((await settingsReader.ReadAsync(cancellationToken)).Values, false);
-        if (effective == null && command.ExpectedCreationMarker != null)
-            throw new SettingsValidationException("SETTINGS_UNAVAILABLE");
-        effective?.EnsureReviewed(command.ExpectedCreationMarker);
+        // An unauthorized override must not reveal whether the feature is available.
+        if (command.Scoring?.Override is not null && !canOverrideScoring)
+            throw new ScoringException(ScoringError.Forbidden);
+        if (command.Publication?.Override is not null && !canOverridePublication)
+            throw new PublicationException(PublicationError.Forbidden);
+        if (settingsReader is null)
+            throw new SettingsValidationException(FeatureAccess.Unavailable);
+
+        var values = (await settingsReader.ReadAsync(cancellationToken)).Values;
+        FeaturePolicy.RequireCreation(values.Features, false, command.Participants.Count, command.RequiresApproval,
+            command.SpecificQuestionNumbers is not null, command.RandomQuestionsForEachUser,
+            command.SendAutomatedInvitations, command.SendAutomatedResults, command.ScheduledAt,
+            command.Schedule, values.ValiditySeconds, command.Scoring?.Override is not null,
+            command.Publication?.Override is not null);
+        var effective = ExamCreationDefaults.From(values, false);
+        effective.EnsureReviewed(command.ExpectedCreationMarker);
         var now = timeProvider.GetUtcNow().UtcDateTime;
-        var policy = RefTestScoringPolicy.Confirm(effective?.Scoring ?? defaults ?? new(), now, command.Scoring, canOverrideScoring);
+        var policy = RefTestScoringPolicy.Confirm(effective.Scoring, now, command.Scoring, canOverrideScoring);
         var publication = RefTestPublicationDefaults.Confirm(false, now, command.Publication, canOverridePublication,
-            effective?.Publication);
+            effective.Publication);
         var schedule = RefTestSchedulePolicy.ResolveCreation(command.Schedule, command.ScheduledAt,
-            command.SendAutomatedInvitations, now, effective == null
-                ? (expiration ?? new RefTestExpirationConfiguration()).ExpirationIfNotStarted
-                : TimeSpan.FromSeconds(effective.ValiditySeconds));
+            command.SendAutomatedInvitations, now, TimeSpan.FromSeconds(effective.ValiditySeconds));
 
         // Resolving a title by name can persist it. Validate the entire schedule first.
         if (resolveTitle is not null)
@@ -96,7 +103,8 @@ public sealed class CreateRefTestsHandler(
 
         var builder = new RefTestBatchBuilder(questionsService);
         var shared = await builder.ResolveSharedQuestionIdsAsync(command, cancellationToken);
-        var batch = await builder.PrepareAsync(command, shared, unitOfWork, cancellationToken, schedule, now, policy, publication);
+        var batch = await builder.PrepareAsync(command, shared, unitOfWork, cancellationToken, schedule, now,
+            policy, publication, notifyApprovers: values.Features.Available(SettingId.FeatureNotifyApprovers));
         var outcome = new CreateRefTestsOutcome(
             [.. batch.Created.Select(row => row.Attempt)],
             [.. batch.Failures.Select(row => row.Failure)]);

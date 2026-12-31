@@ -36,6 +36,8 @@ import {
 import { createAppApolloCache } from '../../app.config';
 import { ErrorReporter } from '../../services/error-reporter';
 import { PermissionsService } from '../../auth/services/permissions';
+import { Auth } from '../../auth/services/auth';
+import { FeatureCapabilities } from '../../services/feature-capabilities';
 import { Permissions } from '../../auth/models/permissions';
 import { RefTestLocalStateManager } from '../list/services/ref-test-local-state-manager';
 import { RefTestSelectionManager } from '../list/services/ref-test-selection-manager';
@@ -46,7 +48,7 @@ import { RefTestFilterState } from '../list/services/ref-test-filter-state';
 import { RefTestQueryBuilder } from '../list/services/ref-test-query-builder';
 import { IRefTestFilter } from '../list/services/types';
 import { RefTestCacheUpdater } from './ref-test-cache-updater';
-import { RefTestData } from './ref-test-data';
+import { featureErrorKey, RefTestData } from './ref-test-data';
 
 const REF_TESTS_QUERY = gql`
   query RefTestsCacheTest(
@@ -295,6 +297,7 @@ type DetailSubscriptionResult = { data?: { refTestUpdated: TestSubscriptionEvent
 
 type TestHarness = {
   permissions: WritableSignal<string[]>;
+  features: WritableSignal<string[]>;
   cache: ReturnType<typeof createAppApolloCache>;
   cacheUpdater: RefTestCacheUpdater;
   data: RefTestData;
@@ -362,6 +365,7 @@ function createHarness(
 ): TestHarness {
   const cache = createAppApolloCache();
   const permissions = signal<string[]>([Permissions.RefTests.ViewList, Permissions.RefTests.ViewDetail]);
+  const features = signal<string[]>([]);
   let networkRequestCount = 0;
   const client = new ApolloClient({
     cache,
@@ -458,8 +462,13 @@ function createHarness(
       { provide: ErrorReporter, useValue: { report: vi.fn() } },
       {
         provide: PermissionsService,
-        useValue: { hasPermission: (permission: string) => permissions().includes(permission) },
+        useValue: { permissions, hasPermission: (permission: string) => permissions().includes(permission) },
       },
+      { provide: Auth, useValue: { user: signal({ sub: 'staff' }), isAuthenticated: () => true } },
+      { provide: FeatureCapabilities, useValue: {
+        has: (action: string) => !features().includes(action), status: signal('ready'),
+        reportFormats: signal(['PDF', 'XLSX']), refresh: vi.fn().mockResolvedValue(undefined),
+      } },
       { provide: Router, useValue: { navigate: vi.fn() } },
     ],
   });
@@ -475,6 +484,7 @@ function createHarness(
 
   return {
     permissions,
+    features,
     cache,
     cacheUpdater: TestBed.inject(RefTestCacheUpdater),
     data: TestBed.inject(RefTestData),
@@ -919,6 +929,33 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
     expect(detailData.refTestData()).toBeUndefined();
   });
 
+  it('uses the current review and schedule actions when a shared cache entry is invalidated', () => {
+    const harness = createHarness();
+    const { permissions, features, cacheUpdater } = harness;
+    permissions.update(grants => [...grants, Permissions.RefTests.ViewDetailQuestions, Permissions.RefTests.Reschedule]);
+    const watch = TestBed.inject(Apollo).client.watchQuery({
+      query: gql`query GetRefTestById($id: ID!, $skipQuestions: Boolean!) {
+        refTest(id: $id) { id percentage @skip(if: $skipQuestions) }
+      }`,
+      variables: { id: 'target', skipQuestions: false },
+      fetchPolicy: 'no-cache',
+    });
+    const subscription = watch.subscribe({ next: vi.fn() });
+    const refetch = vi.spyOn(watch, 'refetch');
+    try {
+      cacheUpdater.refreshActiveDetail();
+      expect(refetch).toHaveBeenLastCalledWith({ skipQuestions: false, includeScheduleAction: true });
+      features.set(['StaffQuestionReview', 'MoveAttemptWindow']);
+      cacheUpdater.refreshActiveDetail();
+      expect(refetch).toHaveBeenLastCalledWith({ skipQuestions: true, includeScheduleAction: false });
+      features.set([]);
+      cacheUpdater.refreshActiveDetail();
+      expect(refetch).toHaveBeenLastCalledWith({ skipQuestions: true, includeScheduleAction: true });
+    } finally {
+      subscription.unsubscribe();
+    }
+  });
+
   it('revalidates active list and detail watches after another staff grant changes', () => {
     const row = makeRefTest('other-grant', { status: 'COMPLETED', percentage: 75, scoringOutcome: 'PASSED' });
     const harness = createHarness({}, row);
@@ -1128,8 +1165,46 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
     expect(harness.listQueryRef.refetch).toHaveBeenCalledTimes(1);
   });
 
+  it('distinguishes known typed and nested feature errors from unknown outcomes', () => {
+    expect(featureErrorKey('FEATURE_DISABLED')).toBe('featureAccess.unavailable');
+    expect(featureErrorKey(new Error('SETTINGS_UNAVAILABLE'))).toBe('featureAccess.unavailable');
+    expect(featureErrorKey({ errors: [{ extensions: { code: 'REPORT_FORMATS_STALE' } }] }))
+      .toBe('featureAccess.reportChanged');
+    expect(featureErrorKey({ errorCode: 'UNEXPECTED' })).toBeUndefined();
+  });
+
+  it('replaces a revoked live stream with visible-page reads and cancels them on departure', () => {
+    vi.useFakeTimers();
+    try {
+      const { data, features, listEvents, listQueryRef } = createHarness();
+      const visit = createEnvironmentInjector([], TestBed.inject(EnvironmentInjector));
+      data.subscribeToRefTestUpdates(visit.get(DestroyRef));
+      TestBed.tick();
+      expect(listEvents.observed).toBe(true);
+      features.set(['StaffLiveUpdates']);
+      TestBed.tick();
+      expect(listEvents.observed).toBe(false);
+      expect(data.manualUpdates()).toBe(true);
+      listQueryRef.refetch.mockClear();
+      vi.advanceTimersByTime(30_000);
+      expect(listQueryRef.refetch).toHaveBeenCalledOnce();
+      features.set([]);
+      TestBed.tick();
+      expect(listEvents.observed).toBe(true);
+      features.set(['StaffLiveUpdates']);
+      TestBed.tick();
+      visit.destroy();
+      listQueryRef.refetch.mockClear();
+      vi.advanceTimersByTime(60_000);
+      expect(listQueryRef.refetch).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('requires a new confirmation when an updated page no longer contains a selected row', () => {
-    createHarness();
+    const harness = createHarness();
+    harness.permissions.update(grants => [...grants, Permissions.RefTests.Approve]);
     const operations = TestBed.inject(RefTestOperationManager);
     const selection = TestBed.inject(RefTestSelectionManager);
     selection.toggleSelection('hidden');
@@ -1194,6 +1269,25 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
     });
     expect(onSuccess).toHaveBeenCalledWith({
       successCount: 1, failedCount: 1, errorCode: 'REFTEST_RESULT_HELD', failedIds: ['second'],
+    });
+  });
+
+  it('sends only the reviewed report formats and preserves the stale-formats refusal', () => {
+    const harness = createHarness();
+    const service = TestBed.inject(SendReportGQL);
+    const outcome = new Subject<unknown>();
+    vi.mocked(service.mutate).mockImplementation(() => outcome as ReturnType<typeof service.mutate>);
+    const onSuccess = vi.fn();
+    harness.data.generateReport(['first', 'second'], testDestroyRef(), { onSuccess }, ['XLSX']);
+    expect(service.mutate).toHaveBeenCalledWith({
+      variables: { input: { ids: ['first', 'second'], expectedFormats: ['XLSX'] } },
+      fetchPolicy: 'no-cache',
+    });
+    outcome.next({ data: { sendReport: { sendReportResult: {
+      success: false, errorCode: 'REPORT_FORMATS_STALE', refTestCount: 0,
+    } } } });
+    expect(onSuccess).toHaveBeenCalledWith({
+      success: false, errorCode: 'REPORT_FORMATS_STALE', refTestCount: 0,
     });
   });
 
@@ -3186,7 +3280,7 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
     expect(harness.networkRequests()).toBe(0);
   });
 
-  it('exposes list query failures and retries without discarding stale results', async () => {
+  it('clears stale rows on a failed refresh and displays the successful retry', async () => {
     const harness = createHarness();
     expect(harness.data.loading()).toBe(true);
     await vi.waitFor(() => expect(harness.listQueryRef.setVariables).toHaveBeenCalled());
@@ -3201,16 +3295,19 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
     };
     const queryError = new Error('query failed');
     harness.listQueryResults.next({ data: staleResult, loading: false });
+    expect(harness.data.queryResult()?.data?.refTests?.edges?.[0]?.node?.id).toBe(staleTest.id);
     harness.listQueryResults.next({ data: staleResult, loading: false, error: queryError });
 
     expect(harness.data.queryError()).toBe(queryError);
-    expect(harness.data.queryResult()?.data?.refTests?.edges?.[0]?.node?.id).toBe(staleTest.id);
+    expect(harness.data.queryResult()).toBeUndefined();
 
     harness.data.retry();
 
     expect(harness.listQueryRef.refetch).toHaveBeenCalledTimes(1);
     expect(harness.data.queryError()).toBe(queryError);
+    expect(harness.data.hasData()).toBe(false);
     harness.listQueryResults.next({ data: staleResult, loading: false });
     expect(harness.data.queryError()).toBeNull();
+    expect(harness.data.queryResult()?.data?.refTests?.edges?.[0]?.node?.id).toBe(staleTest.id);
   });
 });

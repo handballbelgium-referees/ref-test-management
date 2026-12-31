@@ -8,6 +8,7 @@ import { Permissions } from '../../../../auth/models/permissions';
 import { Auth } from '../../../../auth/services/auth';
 import { PermissionsService } from '../../../../auth/services/permissions';
 import { Banner } from '../../../../services/banner';
+import { FeatureCapabilities } from '../../../../services/feature-capabilities';
 import { PublicationData, PublicationPreview } from '../../../services/publication-data';
 import { PublicationPanel } from './publication-panel';
 
@@ -61,6 +62,7 @@ describe('PublicationPanel', () => {
       providers: [
         provideTranslateService({ fallbackLang: 'en' }),
         { provide: PublicationData, useValue: { preview, publish } },
+        { provide: FeatureCapabilities, useValue: { has: () => false, status: signal('unavailable') } },
         { provide: PermissionsService, useValue: {
           hasPermission: (key: string) => permissions().includes(key), refresh,
         } },
@@ -89,6 +91,17 @@ describe('PublicationPanel', () => {
     fixture.componentRef.setInput('publication', value);
     fixture.detectChanges();
   }
+
+  it('honors an owed review even when staff question browsing and email are unavailable', () => {
+    permissions.set([grants.ViewDetail, grants.PublishResults, grants.ViewDetailQuestions]);
+    preview.mockReturnValue(of(page({ scores: 1, reviews: 1 })));
+    click('publicationPanel.preview.BOTH');
+    click('publicationPanel.confirm');
+    expect(publish).toHaveBeenCalledWith(
+      { session: false, id: 'target', action: 'BOTH' }, 'review', expect.any(String),
+    );
+    expect(reload).toHaveBeenCalledOnce();
+  });
 
   it('keeps sending and publishing distinct and never offers a standalone release for a session child', () => {
     permissions.set([grants.ViewDetail, grants.SendResults, grants.ConfigurePublication]);

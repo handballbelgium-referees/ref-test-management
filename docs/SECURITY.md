@@ -446,12 +446,35 @@ Settings responses use private, no-store caching. Treat confirmation material as
 Use the [application settings guide](APPLICATION-SETTINGS.md) to review key ownership,
 deployment locks, activation times and recovery without exposing provider values.
 
+The [feature controls](FEATURE-TOGGLES.md) use the same live settings policies.
+Only settings readers can inspect configured values, dependencies, effective availability
+and aggregate queue estimates. Editors review the impact of a change, including actions
+that become available indirectly. A changing queue count does not invalidate a review.
+Host compatibility, the current revision, the proposed changes and their consequences
+are checked again at save time. Neither wildcard permissions nor `superadmin` bypass
+a disabled action. The settings editor itself remains reachable for recovery.
+
+The [activation boundaries](FEATURE-TOGGLES.md#when-a-change-takes-effect)
+apply to direct requests, nested choices and batches. Check the current staff grant
+and target scope before returning a feature refusal. The browser only controls local
+tools such as paste and column preferences. It cannot certify where submitted data
+came from. Enforce all resulting lookups, selection rules and batch limits on the server.
+
+**Mail integrity.** Results use the existing delivery intent. Other optional mail
+uses opaque recipient slots bound to one job. Each slot contains a keyed digest
+of a normalized address. The matching key is random per job and protected by
+the [shared key ring](#data-protection-key-ring). Keep receipts, keys, payloads and
+provider evidence restricted. A recipient can leave the original set on retry.
+An added recipient cannot join it. Privacy erasure removes linked bindings and
+receipts. A missing key, ambiguous response or abandoned reservation must block
+automatic replay. Follow [delivery recovery](FEATURE-TOGGLES.md#resolve-a-partial-or-uncertain-send).
+
 ### Questions
 
 | Permission         | Protects                                        | Type     |
 | ------------------ | ----------------------------------------------- | -------- |
 | `questions:search` | `searchQuestionsByNumber` query                 | Query    |
-| `questions:view`   | `getQuestionsByNumber` query                    | Query    |
+| `questions:view`   | `questionsByNumber` query                       | Query    |
 | `questions:*`      | Wildcard — grants all `questions:*` permissions | Wildcard |
 
 ### Audit Logs
@@ -727,6 +750,22 @@ controller runs. The UI treats any permissions-request error, including 503, as 
 set and retries on its next one-minute poll while still authenticated; callers can also request an
 immediate refresh after a role change.
 
+**Staff action availability.** `GET /Account/Capabilities` requires authenticated staff,
+just like `GET /Account/Permissions`. Participant invitation and session credentials grant
+no access. The response is private and marked `no-store`. The API evaluates the current
+permission snapshot, including namespace wildcards, against fresh installation settings.
+If either snapshot is unavailable the action returns an empty-body 503. Keep optional
+actions unavailable until a successful refresh. The existing permission endpoint and
+access to protected recovery workflows remain independent of this read.
+
+The version 2 response contains only `version`, `actions` and `reportFormats`.
+Action names describe the caller's available UI controls. Invitation and result requests
+are distinct from dispatch. The format list can contain `PDF` and `XLSX` only when the
+caller may request a report. The response omits administrative settings, deployment
+sources, recipients, permission lists and queue details. These UI hints cannot authorize
+an operation. Each operation still enforces its own grants, live checks, data scope,
+exam state and feature restrictions.
+
 **Token refresh.** Interactive sign-in stores the provider's refresh token in the encrypted
 authentication cookie (`SaveTokens`, with the `offline_access` scope requested). When the access token
 is within 60 seconds of expiry, the cookie validator exchanges the refresh token at the provider's token
@@ -736,11 +775,29 @@ signs the user out. Provider prerequisites are listed in [CONFIGURATION.md](CONF
 Concurrent refreshes that land on different replicas are not coordinated; with rotating refresh tokens
 a race can end a session, which the user recovers by signing in again.
 
-**Subscriptions.** Admin subscriptions (`refTestUpdated`, `refTestsUpdated`) re-check the live permission
-every 30 seconds while a client is subscribed, even when no events arrive, and before each event that
-follows a check older than 30 seconds. A revoked or unverifiable permission ends the stream with an
-authorization error, and no further event payload is sent. Admin PII is therefore not delivered after
-the revocation is observed, within about 30 seconds of the change.
+**Optional staff reads.** Authorization still applies to every field. The server checks
+`SuggestTitles` for `refTestTitles`, `SearchQuestions` for `searchQuestionsByNumber`,
+`LookupQuestions` for `questionsByNumber` and `AuditBrowser` for `auditLogs` before
+loading the requested data. Aliases, pagination and direct GraphQL documents have the
+same checks. Disabled reads return `FEATURE_DISABLED`. A failed settings read gives
+`SETTINGS_UNAVAILABLE`. Disabling the browser leaves audit recording and retention intact.
+
+`StaffQuestionReview` protects staff `refTest.questions`, selected answers, wrong answer
+and question IDs, and revealing question selections in session settings. Attached fields
+return null or an empty list when unavailable, preserving the parent record, totals and
+existing field authorization. The participant path uses its own token and publication rules.
+
+The only API controller routes are the account actions (Login, Logout, User,
+IsAuthenticated, Permissions and Capabilities). There is no separate REST report or
+download endpoint. The `sendReport` mutation requests mail. Classify any future download
+route and enforce authorization, disclosure and feature checks on the server before adding it
+to the route inventory in `FeatureReadTests`.
+
+**Subscriptions.** Staff streams (`refTestUpdated`, `refTestsUpdated`) require the live
+grant and `StaffLiveUpdates` at admission, before each event and every 30 seconds while
+idle. Denial or unavailable controls close the stream before another payload can be sent.
+Completion events also apply the staff review restrictions separately for each caller.
+These controls leave participant time-extension and session-lock signals available.
 
 ---
 

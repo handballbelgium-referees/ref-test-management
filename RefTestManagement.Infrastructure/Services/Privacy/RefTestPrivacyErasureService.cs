@@ -136,7 +136,8 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
                 supplied?.ClearDomainEvents();
                 foreach (var entry in context.ChangeTracker.Entries().Where(e =>
                     e.Entity is RefTest test && test.Id == id ||
-                    e.Entity is ExamSession or ExamSessionEntry or ResultDeliveryIntent or Job or AuditEvent or PersonalDataExportRequest
+                    e.Entity is ExamSession or ExamSessionEntry or ResultDeliveryIntent or Job or MailDispatchReceipt
+                        or AuditEvent or PersonalDataExportRequest
                         or PrivacyWithdrawalChallenge).ToArray())
                     entry.State = EntityState.Detached;
                 throw;
@@ -174,7 +175,11 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
         var cancellableJobs = await FindCancellableJobsAsync(refTest.Id, ct);
 
         foreach (var job in cancellableJobs)
+        {
             job.Cancel("RefTest personal data was erased", timeProvider?.GetUtcNow().UtcDateTime);
+            // Reservation may have installed a key after this context loaded the claim.
+            context.Entry(job).Property(j => j.ProtectedRecipientKey).IsModified = true;
+        }
 
         // Redact personal data in place, keep the record and its audit trail for accountability.
         var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
@@ -205,6 +210,7 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
 
         refTest.Anonymize(now);
         await context.SaveChangesAsync(ct);
+        await EraseDispatchBindingsAsync(refTest.Id, cancellableJobs, ct);
 
         // An already-anonymized row no longer has the participant's real address with which to
         // find these separate requests. They were cleared during the original erasure.
@@ -368,16 +374,28 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
         }
     }
 
+    // Cancel first to exclude new reservations, then unlink pending, sent and uncertain deliveries
+    // inside the same transaction. Retain the non-personal terminal status for reconciliation.
+    private async Task EraseDispatchBindingsAsync(Guid refTestId, List<Job> cancelled, CancellationToken ct)
+    {
+        var id = refTestId.ToString();
+        var linked = await context.Jobs.Where(job =>
+            (job.RefTestId == refTestId || job.Payload.ToLower().Contains(id)) &&
+            (job.ProtectedRecipientKey != null || context.MailDispatchReceipts.Any(r => r.JobId == job.Id)))
+            .ToListAsync(ct);
+        var ids = linked.Concat(cancelled).Select(job => job.Id).Distinct().ToArray();
+        if (ids.Length == 0) return;
+        foreach (var job in linked)
+            context.Entry(job).Property(j => j.ProtectedRecipientKey).CurrentValue = null;
+        await context.MailDispatchReceipts.Where(r => ids.Contains(r.JobId)).ExecuteDeleteAsync(ct);
+    }
+
     private async Task<List<Job>> FindCancellableJobsAsync(Guid refTestId, CancellationToken ct)
     {
         var id = refTestId.ToString();
-        var candidates = await context.Jobs
+        return await context.Jobs
             .Where(job => (job.Status == JobStatus.Pending || job.Status == JobStatus.Processing)
-                          && job.Payload.Contains(id))
+                          && (job.RefTestId == refTestId || job.Payload.ToLower().Contains(id)))
             .ToListAsync(ct);
-
-        return candidates
-            .Where(job => job.Payload.Contains(id, StringComparison.OrdinalIgnoreCase))
-            .ToList();
     }
 }

@@ -241,7 +241,7 @@ public sealed class ResultEmailJobHandlerTests
             DispatchProxy.Create<IIhfRulesQuestionsService, QuestionServiceProxy>(),
             context,
             DispatchProxy.Create<IRefTestSubscriptionService, NoOpSubscriptionProxy>(),
-            NullLogger<ResultEmailJobHandler>.Instance, clock);
+            NullLogger<ResultEmailJobHandler>.Instance, clock, features: FeatureCreationTests.Access());
     }
 
     private static async Task<(RefTest RefTest, Job Job)> CreateResultJobAsync(

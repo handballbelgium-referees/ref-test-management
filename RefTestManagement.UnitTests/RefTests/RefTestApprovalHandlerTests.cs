@@ -10,6 +10,24 @@ public sealed class RefTestApprovalHandlerTests
 {
     private static readonly DateTime Now = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
 
+    [Fact]
+    public async Task DecisionsStayAvailableWithoutOptionalCreatorNotices()
+    {
+        var accepted = PendingApproval("one@example.invalid", sendInvitations: true);
+        var declined = PendingApproval("two@example.invalid");
+        var work = new FakeUnitOfWork(accepted, declined);
+        var (subscriptions, _) = SubscriptionCounter.Create();
+        var clock = new FixedTime(Now);
+        var approved = await new ApproveRefTestsHandler(subscriptions, clock, notify: false)
+            .HandleAsync([accepted.Id], "Approver", work, TestContext.Current.CancellationToken);
+        var rejected = await new RejectRefTestsHandler(subscriptions, clock, notify: false)
+            .HandleAsync([declined.Id], "Fixture reason", "Approver", work, TestContext.Current.CancellationToken);
+        Assert.Single(approved.Approved);
+        Assert.Single(rejected.Rejected);
+        Assert.Equal([$"invitation:{accepted.Id}"], work.Jobs);
+        Assert.Equal(2, work.Saves);
+    }
+
     private static RefTest PendingApproval(string email, bool sendInvitations = false, string creatorEmail = "creator@example.org") =>
         RefTest.Create(Guid.NewGuid(), "Ada", "Lovelace", email, 2, 30, ["q1", "q2"],
             sendInvitationAutomatically: sendInvitations, sendResultsAutomatically: false,
@@ -18,7 +36,7 @@ public sealed class RefTestApprovalHandlerTests
     private static (ApproveRefTestsHandler, SubscriptionCounter) Approver()
     {
         var (service, counter) = SubscriptionCounter.Create();
-        return (new ApproveRefTestsHandler(service, new FixedTime(Now)), counter);
+        return (new ApproveRefTestsHandler(service, new FixedTime(Now), notify: true), counter);
     }
 
     [Fact]
@@ -30,7 +48,7 @@ public sealed class RefTestApprovalHandlerTests
         var last = PendingApproval("last@example.invalid");
         var work = new FakeUnitOfWork(first, closed, last);
         var (subscriptions, events) = SubscriptionCounter.Create();
-        var handler = new ApproveRefTestsHandler(subscriptions, new AdvancingClock());
+        var handler = new ApproveRefTestsHandler(subscriptions, new AdvancingClock(), notify: true);
 
         var result = await handler.HandleAsync([first.Id, closed.Id, last.Id], "Approver", work, TestContext.Current.CancellationToken);
 
@@ -123,7 +141,7 @@ public sealed class RefTestApprovalHandlerTests
         var work = new FakeUnitOfWork(open, closed, unscheduled);
         var (subscriptions, _) = SubscriptionCounter.Create();
         var handler = new ApproveRefTestsHandler(subscriptions, new FixedTime(Now),
-            new RefTestExpirationConfiguration { ExpirationIfNotStarted = TimeSpan.FromHours(2) });
+            new RefTestExpirationConfiguration { ExpirationIfNotStarted = TimeSpan.FromHours(2) }, notify: true);
 
         var batch = await handler.HandleAsync([open.Id, closed.Id, unscheduled.Id],
             "Approver", work, TestContext.Current.CancellationToken);
@@ -218,7 +236,7 @@ public sealed class RefTestApprovalHandlerTests
         var unitOfWork = new FakeUnitOfWork(pending, approved);
         var (service, counter) = SubscriptionCounter.Create();
 
-        var outcome = await new RejectRefTestsHandler(service, new FixedTime(Now))
+        var outcome = await new RejectRefTestsHandler(service, new FixedTime(Now), notify: true)
             .HandleAsync([pending.Id, approved.Id], "Not this season", "Approver", unitOfWork, CancellationToken.None);
 
         Assert.Equal(pending, Assert.Single(outcome.Rejected));

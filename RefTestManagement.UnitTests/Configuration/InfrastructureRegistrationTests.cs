@@ -30,6 +30,9 @@ public sealed class InfrastructureRegistrationTests
     [Fact]
     public void SettingsStoreUsesTheScopedPersistenceAdapter()
     {
+        var features = Assert.Single(new ServiceCollection().AddInfrastructureServices(),
+            d => d.ServiceType == typeof(Application.Settings.FeatureAccess));
+        Assert.Equal(ServiceLifetime.Scoped, features.Lifetime);
         var descriptor = Assert.Single(new ServiceCollection().AddInfrastructureServices(),
             d => d.ServiceType == typeof(ISettingsStore));
 

@@ -2,8 +2,9 @@ import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, effect, inject, linkedSignal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
-import { ExamSessionAccess } from '../auth/models/permissions';
+import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
 import { PermissionsService } from '../auth/services/permissions';
+import { FeatureCapabilities } from '../services/feature-capabilities';
 import { Banner } from '../shared/components/banner/banner';
 import { PullToRefresh } from '../shared/components/pull-to-refresh/pull-to-refresh';
 import { LocalizedDate } from '../shared/pipes/localized-date';
@@ -19,10 +20,14 @@ export class ExamSessionList {
   private readonly router = inject(Router);
   private readonly permissions = inject(PermissionsService);
   private readonly data = inject(ExamSessionData);
+  private readonly features = inject(FeatureCapabilities);
 
   protected readonly online = this.data.online;
+  protected readonly manualUpdates = this.data.manualUpdates;
   protected readonly canCreate = computed(() =>
-    ExamSessionAccess.create.every((grant) => this.permissions.hasPermission(grant)),
+    ExamSessionAccess.create.every((grant) => this.permissions.hasPermission(grant))
+      && this.features.has('CreateSessions')
+      && (this.permissions.hasPermission(Permissions.RefTests.Approve) || this.features.has('SubmitForApproval')),
   );
   protected readonly canOpen = computed(() =>
     ExamSessionAccess.detail.every((grant) => this.permissions.hasPermission(grant)),

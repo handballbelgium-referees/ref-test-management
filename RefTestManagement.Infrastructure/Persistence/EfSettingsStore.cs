@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.Settings;
+using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.Settings;
 using Microsoft.EntityFrameworkCore;
@@ -10,8 +11,38 @@ using Microsoft.EntityFrameworkCore;
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 
 public sealed class EfSettingsStore(IDbContextFactory<RefTestManagementContext> factory, SettingsBaseline baseline,
-    SettingsHostStore? hosts = null) : IReviewedSettingsStore
+    SettingsHostStore? hosts = null) : IReviewedSettingsStore, ISettingsQueueReader
 {
+    private static readonly (JobType Type, SettingId Id)[] DispatchQueues =
+    [
+        (JobType.InvitationEmail, SettingId.FeatureDispatchInvitations),
+        (JobType.ResultEmail, SettingId.FeatureDispatchResults),
+        (JobType.ApprovalNotificationEmail, SettingId.FeatureDispatchApproverNotices),
+        (JobType.ApprovalDecisionEmail, SettingId.FeatureDispatchDecisionNotices),
+        (JobType.ReportEmail, SettingId.FeatureDispatchReports)
+    ];
+
+    public async Task<IReadOnlyList<FeatureQueueCount>> ReadQueueCountsAsync(CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var mail = DispatchQueues.Select(item => item.Type).ToArray();
+        // One grouped query. No payload, attempt, recipient or delivery identifiers are materialized.
+        var counts = await db.Jobs.AsNoTracking()
+            .Where(j => (j.Status == JobStatus.Pending || j.Status == JobStatus.Processing) && mail.Contains(j.JobType))
+            .GroupBy(j => j.JobType)
+            .Select(g => new
+            {
+                Type = g.Key,
+                Pending = g.Count(j => j.Status == JobStatus.Pending && j.Disposition != JobDisposition.Held),
+                Held = g.Count(j => j.Status == JobStatus.Pending && j.Disposition == JobDisposition.Held),
+                Processing = g.Count(j => j.Status == JobStatus.Processing)
+            })
+            .ToDictionaryAsync(row => row.Type, ct);
+        return DispatchQueues.Select(item => counts.TryGetValue(item.Type, out var row)
+            ? new FeatureQueueCount(item.Id, row.Pending, row.Held, row.Processing)
+            : new FeatureQueueCount(item.Id, 0, 0, 0)).ToArray();
+    }
+
     private static readonly JsonSerializerOptions Format = new()
     {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
@@ -37,7 +68,8 @@ public sealed class EfSettingsStore(IDbContextFactory<RefTestManagementContext> 
         if (row is null)
             return empty;
         if (row.Id != ApplicationSettings.Stream || row.FormatVersion != 1 || row.Revision <= 0 ||
-            row.Payload is not { Length: > 0 and <= 4000 })
+            row.LastReportPauseRevision < 0 || row.LastReportPauseRevision > row.Revision ||
+            row.Payload is not { Length: > 0 and <= ApplicationSettings.MaximumPayloadLength })
             throw new SettingsValidationException("CORRUPT");
         try
         {
@@ -49,7 +81,10 @@ public sealed class EfSettingsStore(IDbContextFactory<RefTestManagementContext> 
                 JsonSerializer.Serialize(records, Format) != row.Payload)
                 throw new SettingsValidationException("CORRUPT");
             return SettingsResolver.Resolve(baseline, row.Revision,
-                records.ToImmutableDictionary(x => x.Id, x => x.Value!));
+                records.ToImmutableDictionary(x => x.Id, x => x.Value!)) with
+            {
+                LastReportPauseRevision = row.LastReportPauseRevision
+            };
         }
         catch (Exception ex) when (ex is JsonException or ArgumentException or SettingsValidationException)
         {
@@ -77,7 +112,10 @@ public sealed class EfSettingsStore(IDbContextFactory<RefTestManagementContext> 
 
         if (hosts != null && !(await hosts.StatusAsync(current, ct)).CanEdit)
             throw new SettingsValidationException("HOSTS");
-        var next = SettingsResolver.Apply(current, changes);
+        var next = SettingsResolver.Apply(current, changes) with
+        {
+            LastReportPauseRevision = current.LastReportPauseRevision
+        };
         if (review is not null)
             await review(current, next, ct);
         ct.ThrowIfCancellationRequested();
@@ -91,7 +129,10 @@ public sealed class EfSettingsStore(IDbContextFactory<RefTestManagementContext> 
             db.ApplicationSettings.Add(row);
         }
         var records = next.Overrides.OrderBy(x => x.Key).Select(x => new SettingsChange(x.Key, x.Value));
-        row.Replace(JsonSerializer.Serialize(records, Format), differences);
+        var payload = JsonSerializer.Serialize(records, Format);
+        if (payload.Length > ApplicationSettings.MaximumPayloadLength)
+            throw new SettingsValidationException("PAYLOAD_TOO_LARGE");
+        row.Replace(payload, differences, SettingsCommit.PausesReports(current, next));
         try
         {
             // The interceptor stages the domain event in this same atomic save. A competing initial
@@ -100,7 +141,7 @@ public sealed class EfSettingsStore(IDbContextFactory<RefTestManagementContext> 
             // rollback of the first statement if the audit INSERT fails (MySQL).
             db.Database.AutoTransactionBehavior = AutoTransactionBehavior.Always;
             await db.SaveChangesAsync(ct);
-            return next with { Revision = row.Revision };
+            return next with { Revision = row.Revision, LastReportPauseRevision = row.LastReportPauseRevision };
         }
         catch (DbUpdateConcurrencyException)
         {

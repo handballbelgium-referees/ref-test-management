@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.ExamSessions;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
@@ -360,6 +361,70 @@ public sealed class ExamSessionQueryTests
         AssertExcluded(nodes[0]);
         Assert.Equal("UNGRADED", nodes[1].GetProperty("scoringOutcome").GetString());
         Assert.Equal(JsonValueKind.Null, nodes[1].GetProperty("passingPercentage").ValueKind);
+    }
+
+    [Fact]
+    public async Task PaginatedStaffSelectionCannotBypassAReviewPauseThroughAliases()
+    {
+        await using var host = await ExamSessionMutationHost.StartAsync();
+        await host.Fixture.Handler().HandleAsync(Create(1), Cancellation);
+        await using (var context = host.Fixture.CreateDbContext())
+        {
+            var now = host.Fixture.Now.UtcDateTime;
+            (await context.ExamSessions.SingleAsync(Cancellation)).LockRoster(now);
+            var test = await context.RefTests.SingleAsync(Cancellation);
+            Start(test, now);
+            test.Complete(1, 1, 2, 50, ["a1"], ["q2"], ["a2"], now: now);
+            await context.SaveChangesAsync(Cancellation);
+        }
+
+        const string query = """
+            { refTests(first: 1) { nodes { answerScore chosen: selectedAnswerIds wrongQuestionIds wrongAnswerIds } } }
+            """;
+        foreach (var enabled in new[] { false, true })
+        {
+            host.Values = host.Values with
+            {
+                Features = host.Values.Features.With(SettingId.FeatureStaffQuestionReview, enabled)
+            };
+            var data = await QueryAsync(host.Client, query);
+            var row = Assert.Single(data.GetProperty("refTests").GetProperty("nodes").EnumerateArray());
+            Assert.Equal(1, row.GetProperty("answerScore").GetInt32());
+            foreach (var field in new[] { "chosen", "wrongQuestionIds", "wrongAnswerIds" })
+                Assert.Equal(enabled ? 1 : 0, row.GetProperty(field).GetArrayLength());
+        }
+    }
+
+    [Fact]
+    public async Task QuestionReviewRedactsSessionSelectionsAndRestoresWithoutLosingRosterAccess()
+    {
+        await using var host = await ExamSessionMutationHost.StartAsync();
+        var created = await host.Fixture.Handler().HandleAsync(Create(1, ExamQuestionSelection.Fixed), Cancellation);
+        var query = $$"""
+            { examSession(id: "{{created.SessionId}}") {
+                settings { numberOfQuestions fixed: specificQuestionNumbers shared: sharedQuestionIds }
+                roster(first: 1) { totalCount }
+            } }
+            """;
+        foreach (var enabled in new[] { true, false, true })
+        {
+            host.Values = host.Values with
+            {
+                Features = host.Values.Features.With(SettingId.FeatureStaffQuestionReview, enabled)
+            };
+            var data = await QueryAsync(host.Client, query);
+            var session = data.GetProperty("examSession");
+            Assert.Equal(1, session.GetProperty("roster").GetProperty("totalCount").GetInt32());
+            var settings = session.GetProperty("settings");
+            Assert.Equal(2, settings.GetProperty("numberOfQuestions").GetInt32());
+            foreach (var field in new[] { "fixed", "shared" })
+            {
+                if (enabled)
+                    Assert.Equal(2, settings.GetProperty(field).GetArrayLength());
+                else
+                    Assert.Equal(JsonValueKind.Null, settings.GetProperty(field).ValueKind);
+            }
+        }
     }
 
     [Fact]

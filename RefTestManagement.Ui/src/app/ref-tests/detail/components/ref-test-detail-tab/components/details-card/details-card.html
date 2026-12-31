@@ -36,7 +36,7 @@
           </svg>
         </button>
       }
-      @if (!isAnonymized() && (status() === 'IN_PROGRESS' || status() === 'COMPLETED')) {
+      @if (canReset() && !isAnonymized() && (status() === 'IN_PROGRESS' || status() === 'COMPLETED')) {
         <button
           *hasPermission="Permissions.RefTests.Reset"
           type="button"
@@ -55,7 +55,7 @@
           </svg>
         </button>
       }
-      @if (!isAnonymized() && status() === 'EXPIRED') {
+      @if (canRevive() && !isAnonymized() && status() === 'EXPIRED') {
         <button
           *hasPermission="Permissions.RefTests.Revive"
           type="button"

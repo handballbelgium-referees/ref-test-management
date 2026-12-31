@@ -23,6 +23,7 @@ import { routes } from '../app.routes';
 import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
+import { FeatureCapabilities } from '../services/feature-capabilities';
 
 const dictionaries = { en, nl, fr, de };
 type Language = keyof typeof dictionaries;
@@ -45,6 +46,9 @@ async function open(url: string, link: ApolloLink, language: Language, staff?: '
   const cache = createAppApolloCache();
   TestBed.configureTestingModule({
     providers: [
+      { provide: FeatureCapabilities, useValue: {
+        has: () => true, status: signal('ready'), reportFormats: signal(['PDF', 'XLSX']), refresh: vi.fn().mockResolvedValue(undefined),
+      } },
       provideRouter(routes),
       provideTranslateService(),
       provideApollo(() => ({ link, cache }), { useMutationLoading: true }),

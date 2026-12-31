@@ -5,6 +5,7 @@ using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Types;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
@@ -62,6 +63,9 @@ public static partial class ExamSessionQueries
 
         // Settings are one immutable JSON value in storage. Only authorized callers get the
         // question lists in their DTO, and their fields have the same policy on the schema.
+        var includeQuestions = questions.Succeeded &&
+            await context.DataLoader<StaffFeatureByIdDataLoader>().LoadAsync(
+                SettingId.FeatureStaffQuestionReview, cancellationToken) is { ErrorCode: null };
         var settings = session.Settings;
         var defaults = settings.Schedule is { } stored ? StaffScheduleDto.From(stored)
             : StaffScheduleDto.From(RefTestSchedulePolicy.Legacy(session.CreatedAtUtc, settings.ScheduledAt,
@@ -72,8 +76,8 @@ public static partial class ExamSessionQueries
             new ExamSessionSettingsDto(settings.NumberOfQuestions, settings.MaxTimeInMinutes,
                 settings.Selection, settings.SendAutomatedInvitations, settings.SendAutomatedResults,
                 settings.ScheduledAt, defaults, StaffScoringPolicyDto.From(settings.ScoringPolicy),
-                questions.Succeeded ? settings.SpecificQuestionNumbers : null,
-                questions.Succeeded ? settings.SharedQuestionIds : null),
+                includeQuestions ? settings.SpecificQuestionNumbers : null,
+                includeQuestions ? settings.SharedQuestionIds : null),
             results.Succeeded) { PublicationRevision = session.PublicationRevision };
     }
 }

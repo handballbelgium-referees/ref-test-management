@@ -44,7 +44,8 @@ public sealed class RefTestEmailMutationPersistenceTests
         var jobs = new JobEnqueueService(db, new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
             NullLogger<JobEnqueueService>.Instance);
         Task<SendResultsResult> Send(Guid key) => RefTestEmailMutations.SendResultsAsync(
-            new SendResultsInput([held.Id, ready.Id], key), db, jobs, NullLoggerFactory.Instance, new HttpContextAccessor(), ct);
+            new SendResultsInput([held.Id, ready.Id], key), db, jobs, NullLoggerFactory.Instance, new HttpContextAccessor(), ct,
+                features: FeatureCreationTests.Access());
         var requestId = Guid.NewGuid();
         var first = await Send(requestId);
         Assert.Equal(1, first.SuccessfullySent);
@@ -83,7 +84,7 @@ public sealed class RefTestEmailMutationPersistenceTests
             NullLogger<JobEnqueueService>.Instance, email: new EmailConfiguration { ScheduledDelayMinutes = 7 });
         foreach (var enabled in new[] { true, false, true })
             await RefTestUpdateHandler.UpdateNotificationSettingsAsync(attempt.Id, null, enabled,
-                new EfRefTestUnitOfWork(db, jobs), ct);
+                new EfRefTestUnitOfWork(db, jobs), ct, features: FeatureCreationTests.Access());
         var full = await db.ResultDeliveryIntents.SingleAsync(d => d.Content == PublicationContent.FullReview, ct);
         Assert.Equal(now.AddMinutes(7), full.DueAtUtc);
         Assert.True(full.IsAutomatic);
@@ -117,7 +118,8 @@ public sealed class RefTestEmailMutationPersistenceTests
         var result = await RefTestEmailMutations.SendInvitationsAsync(
             new SendInvitationsInput([scheduled.Id, closed.Id, disabled.Id]), db, jobs, NullLoggerFactory.Instance,
             new HttpContextAccessor(), ct, clock,
-            new RefTestExpirationConfiguration { ExpirationIfNotStarted = TimeSpan.FromHours(2) });
+            new RefTestExpirationConfiguration { ExpirationIfNotStarted = TimeSpan.FromHours(2) },
+                features: FeatureCreationTests.Access());
 
         Assert.Equal(2, result.SuccessfullySent);
         Assert.Equal("REFTEST_WINDOW_CLOSED", Assert.Single(result.Errors).ErrorCode);
@@ -155,7 +157,8 @@ public sealed class RefTestEmailMutationPersistenceTests
         var error = await Assert.ThrowsAsync<GraphQLException>(() =>
             RefTestUpdateMutations.UpdateRefTestNotificationSettingsAsync(
                 new UpdateRefTestNotificationSettingsInput(attempt.Id, true), db, jobs, ct,
-                httpContextAccessor: accessor, authorization: new SendPermission { Granted = true }));
+                httpContextAccessor: accessor, authorization: new SendPermission { Granted = true },
+                features: FeatureCreationTests.Access()));
 
         Assert.True(competing.CompetingUpdateSaved);
         Assert.Equal("REFTEST_SCHEDULE_STALE", Assert.Single(error.Errors).Code);
@@ -196,7 +199,7 @@ public sealed class RefTestEmailMutationPersistenceTests
 
         var failure = await Assert.ThrowsAsync<GraphQLException>(() =>
             RefTestUpdateMutations.RegenerateRefTestTokenAsync(attempt.Id, db, jobs, ct, clock,
-                httpContextAccessor: accessor, authorization: permission));
+                httpContextAccessor: accessor, authorization: permission, features: FeatureCreationTests.Access()));
 
         Assert.Equal("REFTEST_FORBIDDEN", Assert.Single(failure.Errors).Code);
         Assert.False(db.ChangeTracker.HasChanges());
@@ -206,10 +209,10 @@ public sealed class RefTestEmailMutationPersistenceTests
         permission.Granted = true;
         await RefTestUpdateMutations.UpdateRefTestNotificationSettingsAsync(
             new UpdateRefTestNotificationSettingsInput(attempt.Id, false), db, jobs, ct, clock,
-            httpContextAccessor: accessor, authorization: permission);
+            httpContextAccessor: accessor, authorization: permission, features: FeatureCreationTests.Access());
         Assert.Equal(oldToken, attempt.Token);
         await RefTestUpdateMutations.RegenerateRefTestTokenAsync(attempt.Id, db, jobs, ct, clock,
-            httpContextAccessor: accessor, authorization: permission);
+            httpContextAccessor: accessor, authorization: permission, features: FeatureCreationTests.Access());
         Assert.Equal(3, permission.Checks);
         await using var observer = database.CreateContext();
         var changed = await observer.RefTests.SingleAsync(ct);
@@ -277,7 +280,7 @@ public sealed class RefTestEmailMutationPersistenceTests
             jobEnqueueService,
             NullLoggerFactory.Instance,
             new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
-            cancellationToken);
+            cancellationToken, features: FeatureCreationTests.Access());
 
         Assert.Equal(2, result.TotalRequested);
         Assert.Equal(1, result.SuccessfullySent);
@@ -314,12 +317,15 @@ public sealed class RefTestEmailMutationPersistenceTests
             NoOpRefTestSubscriptionServiceProxy>();
         await using var deliveryContext = database.CreateContext();
         var job = await deliveryContext.Jobs.SingleAsync(candidate => candidate.Id == jobId, cancellationToken);
+        job.MarkAsProcessing(TimeSpan.FromMinutes(5));
+        await deliveryContext.SaveChangesAsync(cancellationToken);
         var handler = new InvitationEmailJobHandler(
             emailService,
             deliveryContext,
             subscriptionService,
             tokenProtection,
-            NullLogger<InvitationEmailJobHandler>.Instance);
+            NullLogger<InvitationEmailJobHandler>.Instance, features: FeatureCreationTests.Access(),
+            receipts: FeatureDeliveryTests.Receipts(database));
 
         await handler.HandleAsync(job, cancellationToken);
 
@@ -366,7 +372,7 @@ public sealed class RefTestEmailMutationPersistenceTests
             new ReportConfiguration { RecipientEmails = ["staff@example.org"] },
             NullLoggerFactory.Instance,
             new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
-            cancellationToken);
+            cancellationToken, features: FeatureCreationTests.Access());
 
         Assert.True(result.Success);
         Assert.Equal(2, result.RefTestCount);
@@ -375,6 +381,10 @@ public sealed class RefTestEmailMutationPersistenceTests
         var job = await context.Jobs.SingleAsync(cancellationToken);
         Assert.Equal(JobType.ReportEmail, job.JobType);
         using var payload = JsonDocument.Parse(job.Payload);
+        var binding = JobPayload.Deserialize<ReportEmailPayload>(job, NullLogger.Instance);
+        Assert.Equal(2, binding.Version);
+        Assert.Equal(0L, binding.SettingsRevision);
+        Assert.Equal(ReportFormats.Both, binding.Formats);
         var refTests = payload.RootElement.GetProperty("refTests");
         Assert.Equal(earlyRefTestId, refTests[0].GetProperty("refTestId").GetGuid());
         Assert.Equal("Apple", refTests[0].GetProperty("lastName").GetString());
@@ -430,7 +440,7 @@ public sealed class RefTestEmailMutationPersistenceTests
             jobEnqueueService,
             loggerFactory,
             new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
-            cancellationToken);
+            cancellationToken, features: FeatureCreationTests.Access());
 
         Assert.Equal(2, result.TotalRequested);
         Assert.Equal(1, result.SuccessfullySent);
@@ -634,10 +644,10 @@ public sealed class RefTestEmailMutationPersistenceTests
             CancellationToken cancellationToken, ScoringOutcome outcome, ScoringPolicy? policy,
             Func<CancellationToken, Task<bool>> finalDeliverabilityCheck) => throw new NotSupportedException();
 
-        public Task SendReportEmailAsync(
+        public Task<bool> SendReportEmailAsync(
             string recipientEmail,
-            byte[] excelReport,
-            byte[] pdfReport,
+            byte[]? excelReport,
+            byte[]? pdfReport,
             DateTimeOffset reportDate,
             int refTestCount,
             CancellationToken cancellationToken, Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null)

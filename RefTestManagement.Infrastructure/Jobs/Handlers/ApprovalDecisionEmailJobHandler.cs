@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
@@ -14,8 +15,13 @@ public sealed class ApprovalDecisionEmailJobHandler(
     IEmailService emailService,
     RefTestManagementContext context,
     RefTestExpirationConfiguration expiration,
-    ILogger<ApprovalDecisionEmailJobHandler> logger) : IJobHandler
+    ILogger<ApprovalDecisionEmailJobHandler> logger,
+    FeatureAccess features,
+    MailDispatchReceiptStore receipts,
+    TimeProvider? timeProvider = null) : IJobHandler
 {
+    private DateTime Now => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+
     public async Task HandleAsync(Job job, CancellationToken cancellationToken)
     {
         var payload = JobPayload.Deserialize<ApprovalDecisionEmailPayload>(job, logger);
@@ -29,25 +35,29 @@ public sealed class ApprovalDecisionEmailJobHandler(
             expiration.ExpirationIfNotStarted);
         var items = await source.LoadAsync(cancellationToken);
         if (items.Count == 0)
-            return;
-
-        var delivered = await emailService.SendApprovalDecisionAsync(
-            payload.CreatorName,
-            payload.CreatorEmail,
-            payload.ApproverName,
-            payload.IsApproved,
-            // Free text for a group could identify a participant who has since withdrawn.
-            items.Count == payload.RefTests.Count ? payload.RejectionReason : null,
-            payload.TitleValue,
-            items,
-            async ct => items.SequenceEqual(await source.LoadAsync(ct)),
-            cancellationToken);
-        if (!delivered)
         {
-            // The participants changed during rendering. Rebuild any remaining rows on the next pass.
-            job.DeferUntil(job.ExecuteAfter);
+            job.RetireDelivery(JobDisposition.Obsolete, Now);
             return;
         }
+        if (!await FeatureDispatchPolicy.AllowAsync(job, features, Now, cancellationToken))
+            return;
+
+        var delivered = await receipts.DispatchAsync(job, [payload.CreatorEmail],
+            (address, finalCheck, ct) => emailService.SendApprovalDecisionAsync(
+                payload.CreatorName,
+                address,
+                payload.ApproverName,
+                payload.IsApproved,
+                // Free text for a group could identify a participant who has since withdrawn.
+                items.Count == payload.RefTests.Count ? payload.RejectionReason : null,
+                payload.TitleValue,
+                items,
+                finalCheck, ct),
+            async (_, ct) => items.SequenceEqual(await source.LoadAsync(ct))
+                && await FeatureDispatchPolicy.AllowAsync(job, features, Now, ct),
+            cancellationToken);
+        if (!delivered)
+            return;
 
         ServiceLoggerMessages.LogApprovalDecisionEmailSent(
             logger,

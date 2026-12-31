@@ -102,6 +102,9 @@ describe('DetailsCard participant editing', () => {
     grants.set([ViewDetail, UpdateDetails, Reset, Revive]);
     fixture.componentRef.setInput('status', 'IN_PROGRESS');
     await fixture.whenStable();
+    expect(button('reset.reset_button')).toBeNull();
+    fixture.componentRef.setInput('canReset', true);
+    await fixture.whenStable();
     expect(button('reset.reset_button')).not.toBeNull();
     fixture.componentRef.setInput('status', 'COMPLETED');
     await fixture.whenStable();
@@ -113,6 +116,9 @@ describe('DetailsCard participant editing', () => {
     fixture.componentRef.setInput('isAnonymized', false);
     fixture.componentRef.setInput('status', 'EXPIRED');
     fetch.mockReturnValue(result('standalone', false));
+    await fixture.whenStable();
+    expect(button('revive.revive_button')).toBeNull();
+    fixture.componentRef.setInput('canRevive', true);
     await fixture.whenStable();
     expect(button('revive.revive_button')).not.toBeNull();
     expect(editButton()).toBeNull();

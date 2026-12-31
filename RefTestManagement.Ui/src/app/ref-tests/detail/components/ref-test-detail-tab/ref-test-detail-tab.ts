@@ -4,7 +4,6 @@ import {
   effect,
   inject,
   signal,
-  viewChild,
 } from '@angular/core';
 import { TranslatePipe } from '@ngx-translate/core';
 import {
@@ -16,6 +15,7 @@ import {
 } from '../../../../../../graphql/generated';
 import { Permissions } from '../../../../auth/models/permissions';
 import { PermissionsService } from '../../../../auth/services/permissions';
+import { FeatureCapabilities } from '../../../../services/feature-capabilities';
 import { RefTestDetailData } from '../../services/ref-test-detail-data';
 import { RefTestDetailOperationManager } from '../../services/ref-test-detail-operation-manager';
 import { DetailsCard } from './components/details-card/details-card';
@@ -56,21 +56,43 @@ import { TimelineCard } from './components/timeline-card/timeline-card';
 export class RefTestDetailTab {
   private readonly _dataService = inject(RefTestDetailData);
   private readonly permissions = inject(PermissionsService);
+  private readonly features = inject(FeatureCapabilities);
   protected readonly operationManager = inject(RefTestDetailOperationManager);
 
   protected readonly refTest = this._dataService.refTestData;
   protected readonly published = computed(() => !!this.refTest()?.publication?.scorePublishedAtUtc);
+  protected readonly invitationSent = computed(() => !!this.refTest()?.invitationSent);
+  protected readonly canConfigure = computed(() => this.features.has('ChangeConfiguration') &&
+    this.permissions.hasPermission(Permissions.RefTests.UpdateConfiguration));
+  protected readonly canRotate = computed(() => this._dataService.canRotateLink() &&
+    this.permissions.hasPermission(Permissions.RefTests.RegenerateToken));
+  protected readonly canExtend = computed(() => this.features.has('GrantExtraTime') &&
+    this.permissions.hasPermission(Permissions.RefTests.ExtendTime));
+  protected readonly canReset = computed(() => this.permissions.hasPermission(Permissions.RefTests.Reset) &&
+    (this.features.has('SoftReset') || (this.features.has('HardReset') && this._dataService.canReplaceLink())));
+  protected readonly canRevive = computed(() => this.permissions.hasPermission(Permissions.RefTests.Revive) &&
+    this.features.has('Revive') && this._dataService.canReplaceLink());
+  protected readonly canEditNotifications = computed(() => {
+    const test = this.refTest();
+    if (!test || test.isAnonymized || !this.permissions.hasPermission(Permissions.RefTests.UpdateNotifications)) return false;
+    // Staff may still opt out of existing automation when new enrollment is off.
+    const change = this.features.has('ChangeNotifications');
+    return (test.status === 'PENDING' && !test.invitationSent &&
+      (test.sendInvitationsAutomatically || change && this.features.has('NewAutoInvitations'))) ||
+      (test.status !== 'EXPIRED' && (!test.resultsSent || this.published()) &&
+      (test.sendResultsAutomatically || change && this.features.has('NewAutoResults')));
+  });
   protected readonly canEditPublishedNotifications = computed(() => {
     const test = this.refTest();
     return this.published() && test.resultsSent && test.status === 'COMPLETED' && !test.isAnonymized &&
-      this.permissions.hasPermission(Permissions.RefTests.UpdateNotifications);
+      this.canEditNotifications();
   });
   protected readonly rescheduling = signal(false);
   protected readonly canReschedule = computed(() => {
     const test = this.refTest();
     return !!test?.schedule && !!test.canReschedule && !test.isAnonymized &&
       ['PENDING', 'PENDING_APPROVAL', 'REJECTED'].includes(test.status) &&
-      this.permissions.hasPermission(Permissions.RefTests.Reschedule);
+      this.features.has('MoveAttemptWindow') && this.permissions.hasPermission(Permissions.RefTests.Reschedule);
   });
 
   protected readonly closedWindow = computed<ClosedWindow | undefined>(() => {
@@ -84,7 +106,8 @@ export class RefTestDetailTab {
       schedule: test.schedule,
       version: test.version,
       durationMinutes: test.maxTimeInMinutes,
-      canReplace: this.permissions.hasPermission(Permissions.RefTests.Reschedule),
+      canReplace: this.features.has('MoveAttemptWindow') && this.permissions.hasPermission(Permissions.RefTests.Reschedule),
+      automaticInvitations: test.sendInvitationsAutomatically,
     };
   });
 
@@ -92,25 +115,26 @@ export class RefTestDetailTab {
     effect(() => {
       const current = this.refTest();
       if (!this.canReschedule()) this.rescheduling.set(false);
-      const notifications = this.operationManager.updateRefTestNotificationSettingsDialog;
-      const editing = notifications.initialData();
-      if (editing && (current?.id !== editing.id || current.version !== editing.version || current.isAnonymized ||
-          !this.permissions.hasPermission(Permissions.RefTests.UpdateNotifications))) {
-        notifications.cancel();
-      }
-      const { resetDialog, reviveDialog } = this.operationManager;
-      const original = resetDialog.initialData() ?? reviveDialog.initialData();
-      if (!original) return;
-      const permission = resetDialog.show() ? Permissions.RefTests.Reset : Permissions.RefTests.Revive;
-      if (current?.id !== original.id || current.status !== original.status || current.isAnonymized ||
-          current.version !== original.version || !this.permissions.hasPermission(permission)) {
-        resetDialog.cancel();
-        reviveDialog.cancel();
+      const manager = this.operationManager;
+      const editors = [
+        [manager.updateRefTestDetailsDialog, this.permissions.hasPermission(Permissions.RefTests.UpdateDetails)],
+        [manager.updateRefTestConfigurationDialog, this.canConfigure()],
+        [manager.updateRefTestNotificationSettingsDialog, this.canEditNotifications()],
+        [manager.extendRefTestTimeDialog, this.canExtend()],
+        [manager.regenerateRefTestTokenDialog, this.canRotate()],
+        [manager.resetDialog, this.canReset()],
+        [manager.reviveDialog, this.canRevive()],
+      ] as const;
+      for (const [dialog, allowed] of editors) {
+        const original = dialog.initialData();
+        if (original && (!allowed || current?.id !== original.id || current.status !== original.status ||
+          current.isAnonymized || current.version !== original.version)) dialog.cancel();
       }
     });
   }
 
   protected beginRetake(action: 'reset' | 'revive'): void {
+    if (action === 'reset' ? !this.canReset() : !this.canRevive()) return;
     this.operationManager.reopening.set(null);
     this.operationManager.replacementRequired.set(false);
     const dialog = action === 'reset' ? this.operationManager.resetDialog : this.operationManager.reviveDialog;
@@ -122,42 +146,46 @@ export class RefTestDetailTab {
     this._dataService.refreshSchedules();
   }
 
-  protected readonly regenerateTokenDialog = viewChild(RegenerateTokenDialog);
-  protected readonly showRegenerateTokenDialog = signal(false);
-
   protected readonly canViewResults = computed(() =>
     this.permissions.hasPermission(Permissions.RefTests.ViewDetail) ||
     this.permissions.hasPermission(Permissions.RefTests.ViewDetailQuestions),
   );
 
   protected confirmUpdateDetails(input: UpdateRefTestDetailsInput): void {
+    if (input.id !== this.refTest()?.id || !this.operationManager.updateRefTestDetailsDialog.show()) return;
     this.operationManager.updateRefTestDetailsDialog.confirm(input);
   }
 
   protected confirmUpdateConfiguration(input: UpdateRefTestConfigurationInput): void {
+    if (input.id !== this.refTest()?.id || !this.canConfigure() || !this.operationManager.updateRefTestConfigurationDialog.show()) return;
     this.operationManager.updateRefTestConfigurationDialog.confirm(input);
   }
 
   protected confirmUpdateNotificationSettings(input: UpdateRefTestNotificationSettingsInput): void {
-    if (!this.permissions.hasPermission(Permissions.RefTests.UpdateNotifications)) return;
+    if (input.id !== this.refTest()?.id || !this.canEditNotifications() ||
+      !this.operationManager.updateRefTestNotificationSettingsDialog.show()) return;
     this.operationManager.updateRefTestNotificationSettingsDialog.confirm(input);
   }
 
   protected extendTime(input: ExtendRefTestTimeInput): void {
+    if (!this.canExtend() || !this.operationManager.extendRefTestTimeDialog.show()) return;
     this.operationManager.extendRefTestTimeDialog.confirm(input);
   }
 
   protected confirmRegenerateToken(): void {
+    if (!this.canRotate() || !this.operationManager.regenerateRefTestTokenDialog.show()) return;
     this.operationManager.regenerateRefTestTokenDialog.confirm({
       refTestId: this.refTest().id,
     });
   }
 
   protected confirmReset(options: Omit<ResetRefTestsInput, 'ids'>): void {
+    if (!this.canReset() || this.published() || !this.operationManager.resetDialog.show()) return;
     this.operationManager.resetDialog.confirm(options);
   }
 
   protected confirmRevive(replacement?: Replacement): void {
+    if (!this.canRevive() || !this.operationManager.reviveDialog.show()) return;
     this.operationManager.reviveDialog.confirm(replacement);
   }
 }

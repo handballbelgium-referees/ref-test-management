@@ -2,13 +2,14 @@ import { TestBed } from '@angular/core/testing';
 import { provideTranslateService } from '@ngx-translate/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PreviewApplicationSettingsMutation } from '../../../graphql/generated';
-import type { SettingEntry } from './settings-catalog';
+import type { FeatureState, SettingEntry } from './settings-catalog';
 import { SettingsPreview } from './settings-preview';
 
 type Review = PreviewApplicationSettingsMutation['previewApplicationSettings'];
 const current = { number: 75, flag: null, mode: null, languages: null };
 const proposed = { ...current, number: 80 };
 const score: SettingEntry = {
+  feature: null,
   key: 'ScoreConfiguration:PassingPercentage', group: 'Score', id: 'PASSING_PERCENTAGE',
   access: 'LIVE', kind: 'NUMBER', unit: 'percent', minimum: 0, maximum: 100,
   consumer: 'API', impact: 'NEW_EXAMS', source: 'SAVED', inheritedSource: 'FILE',
@@ -18,6 +19,31 @@ const batch: SettingEntry = {
   ...score, key: 'BackgroundJobConfiguration:BatchSize', id: 'BATCH_SIZE', group: 'BackgroundJob',
   access: 'RESTART', unit: 'jobs', minimum: 1, consumer: 'WORKER', impact: 'RESTART',
 };
+const dispatch: FeatureState = {
+  subgroup: 'Reporting', timing: 'DISPATCH', configured: true, available: true, requires: [], anyOf: [], blockedBy: [],
+  existing: 'KEEP_COMMITMENTS', queue: 'REQUIRE_NEW_REPORT', queueId: 'FEATURE_DISPATCH_REPORTS',
+};
+const request: FeatureState = {
+  ...dispatch, timing: 'ADMISSION', queue: 'KEEP_QUEUED', requires: ['FEATURE_DISPATCH_REPORTS'],
+};
+const on = { ...current, number: null, flag: true };
+const off = { ...on, flag: false };
+const dispatchRow: SettingEntry = {
+  ...score, key: 'Features:DispatchReports', group: 'Features', id: 'FEATURE_DISPATCH_REPORTS',
+  feature: dispatch, kind: 'BOOLEAN', effective: on, inherited: off, impact: 'FEATURE', consumer: 'BOTH',
+};
+const requestRow: SettingEntry = {
+  ...dispatchRow, key: 'Features:RequestReports', id: 'FEATURE_REQUEST_REPORTS', feature: request, source: 'LOCKED',
+};
+const pause: Review['changes'][number] = {
+  id: 'FEATURE_DISPATCH_REPORTS', operation: 'RESET', current: on, requested: null, projected: off,
+  source: 'FILE', consumer: 'BOTH', impact: 'FEATURE', pinsInheritedValue: false,
+};
+const impacts: Review['featureChanges'] = [
+  { id: pause.id, direct: true, before: dispatch, after: { ...dispatch, configured: false, available: false } },
+  { id: 'FEATURE_REQUEST_REPORTS', direct: false, before: request,
+    after: { ...request, available: false, blockedBy: [pause.id] } },
+];
 const changes: Review['changes'] = [
   {
     id: 'PASSING_PERCENTAGE', operation: 'RESET', current, requested: null, projected: proposed,
@@ -34,7 +60,7 @@ function setup(overrides: Partial<Review> = {}, entries = [score, batch], busy =
   const fixture = TestBed.createComponent(SettingsPreview);
   const review: Review = {
     confirmation: 'synthetic-review', expiresAtUtc: new Date(Date.now() + 60_000).toISOString(),
-    errorId: null, errorCode: null, changes, ...overrides,
+    errorId: null, errorCode: null, changes, featureChanges: [], queues: null, ...overrides,
   };
   fixture.componentRef.setInput('review', review);
   fixture.componentRef.setInput('entries', entries);
@@ -55,6 +81,35 @@ describe('SettingsPreview', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it('distinguishes direct resets from indirect availability, including locked choices and a reissue warning', () => {
+    const { fixture, dialog, confirm } = setup({ changes: [pause], featureChanges: impacts }, [dispatchRow, requestRow]);
+    const groups = dialog.querySelectorAll('section');
+    expect(groups).toHaveLength(2);
+    expect(groups[0].textContent).toContain('settingsCatalog.impact.FEATURE');
+    expect(groups[0].textContent).toContain('settingsPreview.restored');
+    expect(groups[0].textContent).toContain('settingsFeatures.queue.REQUIRE_NEW_REPORT');
+    expect(groups[1].textContent).toContain('settingsFeatures.indirect');
+    expect(groups[1].textContent).toContain('settingsFeatures.blockedBy');
+    expect(groups[1].textContent).toContain('settingsCatalog.label.Features_RequestReports');
+    expect(groups[1].textContent).not.toContain('settingsPreview.restored');
+    expect(dialog.querySelector('app-banner [role=alert]')?.textContent).toContain('settingsFeatures.freshReport');
+    dialog.querySelector<HTMLButtonElement>('app-banner [role=alert] button')!.click();
+    fixture.detectChanges();
+    expect(dialog.querySelector('app-banner [role=alert]')).toBeNull();
+    expect(confirm.disabled).toBe(false);
+  });
+
+  it.each([
+    { reason: 'missing', effects: [] },
+    { reason: 'duplicate', effects: [impacts[0], impacts[0]] },
+    { reason: 'contradictory', effects: [{ ...impacts[0], after: dispatch }] },
+    { reason: 'incorrectly indirect', effects: [{ ...impacts[0], direct: false }] },
+  ])('does not confirm a $reason direct feature impact', ({ effects }) => {
+    const { dialog, confirm } = setup({ changes: [pause], featureChanges: effects }, [dispatchRow]);
+    expect(dialog.querySelector('article')).toBeNull();
+    expect(confirm.disabled).toBe(true);
   });
 
   it('groups previous and proposed values by impact, including resets, pins and roles', () => {

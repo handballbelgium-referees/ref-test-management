@@ -5,11 +5,13 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Api.Configurations;
+using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Types;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Services;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.IhfRules;
@@ -71,6 +73,64 @@ public sealed class RefTestQuestionsBatchingTests
                 Content = JsonContent.Create(new { data = new { questionsById = new[] { question } } })
             });
         }
+    }
+
+    [Fact]
+    public async Task StaffReviewRestrictionRedactsEveryAnswerListButPreservesScoresAndParticipants()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var questions = new CountingQuestionsService();
+        await using var app = await StartServerAsync(questions, review: false);
+        using var client = app.GetTestClient();
+        using var response = await ExecuteAsync(client, """
+            { refTests { answerScore selected: selectedAnswerIds wrongAnswerIds wrongQuestionIds } }
+            """, ct);
+        Assert.False(response.RootElement.TryGetProperty("errors", out _));
+        var rows = response.RootElement.GetProperty("data").GetProperty("refTests");
+        Assert.Equal(3, rows.GetArrayLength());
+        foreach (var row in rows.EnumerateArray())
+        {
+            Assert.Equal(1, row.GetProperty("answerScore").GetInt32());
+            foreach (var field in new[] { "selected", "wrongAnswerIds", "wrongQuestionIds" })
+                Assert.Empty(row.GetProperty(field).EnumerateArray());
+        }
+        Assert.Empty(questions.Calls);
+    }
+
+    [Theory]
+    [InlineData(false, FeatureAccess.Disabled)]
+    [InlineData(null, FeatureAccess.Unavailable)]
+    public async Task StaffBatchLoaderRefusesDirectQuestionRequestsBeforeAnyUpstreamCall(bool? review, string expected)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var questions = new CountingQuestionsService();
+        await using var app = await StartServerAsync(questions, review: review);
+        await using var scope = app.Services.CreateAsyncScope();
+        foreach (var keys in new QuestionKey[][] { [], [new("q1", true, true, false)] })
+        {
+            var failure = await Assert.ThrowsAsync<HotChocolate.GraphQLException>(() =>
+                DataLoaders.GetQuestionByKey(keys, scope.ServiceProvider, ct));
+            Assert.Equal(expected, Assert.Single(failure.Errors).Code);
+        }
+        Assert.Empty(questions.Calls);
+    }
+
+    [Theory]
+    [InlineData(false, FeatureAccess.Disabled)]
+    [InlineData(null, FeatureAccess.Unavailable)]
+    public async Task UnavailableStaffReviewBlocksAliasesBeforeTheQuestionBank(bool? review, string expected)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var questions = new CountingQuestionsService();
+        await using var app = await StartServerAsync(questions, review: review);
+        using var client = app.GetTestClient();
+        using var response = await ExecuteAsync(client, """
+            { refTests { preview: questions(includeIsCorrect: true) { id } alternate: questions { id } } }
+            """, ct);
+        var errors = response.RootElement.GetProperty("errors").EnumerateArray().ToArray();
+        Assert.NotEmpty(errors);
+        Assert.All(errors, error => Assert.Equal(expected, error.GetProperty("extensions").GetProperty("code").GetString()));
+        Assert.Empty(questions.Calls);
     }
 
     [Fact]
@@ -172,7 +232,7 @@ public sealed class RefTestQuestionsBatchingTests
 
         var questions = new CountingQuestionsService();
         var view = attempt.ToParticipantDto(Opening.AddMinutes(2), TimeSpan.FromDays(7));
-        await using var app = await StartServerAsync(questions, view);
+        await using var app = await StartServerAsync(questions, view, review: false);
         using var result = await ExecuteAsync(app.GetTestClient(),
             "query { participant { questions { id number answers { number isCorrect } } } }", ct);
 
@@ -294,13 +354,16 @@ public sealed class RefTestQuestionsBatchingTests
         [.. refTest.GetProperty("questions").EnumerateArray().Select(q => q.GetProperty("id").GetString()!)];
 
     private static async Task<WebApplication> StartServerAsync(IIhfRulesQuestionsService questions,
-        ParticipantRefTestDto? participant = null)
+        ParticipantRefTestDto? participant = null, bool? review = true)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddTaskBasedAuthorization();
         builder.Services.AddSingleton(questions);
+        if (review is { } enabled)
+            builder.Services.AddSingleton(FeatureCreationTests.Access(SettingsBaseline.Default.Values with
+                { Features = FeatureSelection.Defaults.With(SettingId.FeatureStaffQuestionReview, enabled) }));
         if (participant is not null)
             builder.Services.AddSingleton(participant);
         var graphQlLimits = new GraphQlLimitsConfiguration();
@@ -368,7 +431,11 @@ public sealed class RefTestQuestionsBatchingTests
             LastName = "User",
             FullName = "Test User",
             Email = "test@example.org",
-            QuestionIds = questionIds
+            QuestionIds = questionIds,
+            AnswerScore = 1,
+            SelectedAnswerIds = ["selected"],
+            WrongAnswerIds = ["wrong"],
+            WrongQuestionIds = ["question"]
         };
     }
 

@@ -255,6 +255,7 @@ public class AuthorizationSchemaTests
         builder.WebHost.UseTestServer();
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddTaskBasedAuthorization();
+        builder.Services.AddSingleton(FeatureCreationTests.Access());
         configure(builder.Services);
 
         var app = builder.Build();

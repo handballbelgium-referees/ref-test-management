@@ -1,5 +1,6 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
@@ -15,13 +16,16 @@ public static partial class SettingsQueries
     [CacheControl(MaxAge = 0, Scope = CacheControlScope.Private)]
     public static async Task<ApplicationSettingsDto> GetApplicationSettingsAsync(
         [Service] ISettingsStore store, [Service] SettingsHostStore hosts,
-        [Service] IHttpContextAccessor http, CancellationToken ct)
+        [Service] IHttpContextAccessor http, [Service] TimeProvider clock, CancellationToken ct)
     {
         PreventCaching(http);
         try
         {
             var current = await store.ReadAsync(ct);
-            return ApplicationSettingsDto.From(current, await hosts.StatusAsync(current, ct));
+            return ApplicationSettingsDto.From(current, await hosts.StatusAsync(current, ct)) with
+            {
+                Queues = await FeatureQueues.ObserveAsync(store, clock, ct)
+            };
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {

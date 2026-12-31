@@ -8,6 +8,7 @@ import {
 import { MutationCallbacks } from '../../shared/utils/apollo-utils';
 import { Permissions } from '../../auth/models/permissions';
 import { PermissionsService } from '../../auth/services/permissions';
+import { FeatureCapabilities } from '../../services/feature-capabilities';
 import { RefTestLocalStateManager } from '../list/services/ref-test-local-state-manager';
 import { RefTestSelectionManager } from '../list/services/ref-test-selection-manager';
 import { defer, from, Observable, Subject, tap } from 'rxjs';
@@ -77,6 +78,7 @@ export class RefTestCacheUpdater {
   private readonly _apollo = inject(Apollo);
   private readonly _cacheWriter = inject(RefTestCacheWriter);
   private readonly _permissions = inject(PermissionsService);
+  private readonly _features = inject(FeatureCapabilities);
   readonly canViewResults = this._cacheWriter.canViewResults;
   readonly listFilter = this._cacheWriter.listFilter;
   private readonly _revision = signal(0);
@@ -162,10 +164,14 @@ export class RefTestCacheUpdater {
     if (!this._permissions.hasPermission(Permissions.RefTests.ViewDetail)) return;
     for (const query of this._apollo.client.getObservableQueries('active')) {
       if (query.queryName === 'GetRefTestById') {
-        // The detail watch handles errors and clears inaccessible data.
+        // A refresh may narrow the active watch. Only a fresh no-cache watch can
+        // add questions after review is re-enabled or access is granted again.
         void query.refetch({
-          skipQuestions: !this._permissions.hasPermission(Permissions.RefTests.ViewDetailQuestions),
-          includeScheduleAction: this._permissions.hasPermission(Permissions.RefTests.Reschedule),
+          skipQuestions: query.variables?.['skipQuestions'] !== false ||
+            !this._permissions.hasPermission(Permissions.RefTests.ViewDetailQuestions) ||
+            !this._features.has('StaffQuestionReview'),
+          includeScheduleAction: this._permissions.hasPermission(Permissions.RefTests.Reschedule) &&
+            this._features.has('MoveAttemptWindow'),
         }).catch(() => this.clearSchedules());
       }
     }

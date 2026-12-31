@@ -22,6 +22,8 @@ export class DetailsCard {
   readonly email = input.required<string>();
   readonly status = input.required<RefTestStatus>();
   readonly isAnonymized = input<boolean>(false);
+  readonly canReset = input(false);
+  readonly canRevive = input(false);
   protected readonly Permissions = Permissions;
 
   protected readonly edit = output<void>();

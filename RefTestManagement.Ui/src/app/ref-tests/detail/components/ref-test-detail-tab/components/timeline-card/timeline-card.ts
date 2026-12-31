@@ -50,6 +50,7 @@ export class TimelineCard {
   readonly scheduledAt = input<string | undefined>(undefined);
   readonly schedule = input<StaffSchedule | null>();
   readonly canReschedule = input(false);
+  readonly canExtend = input(false);
   readonly startedAt = input<string | undefined>(undefined);
   readonly completedAt = input<string | undefined>(undefined);
   readonly status = input.required<RefTestStatus>();

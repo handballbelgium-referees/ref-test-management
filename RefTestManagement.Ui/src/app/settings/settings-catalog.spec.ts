@@ -3,6 +3,7 @@ import { settingGroups, settingHelp, settingLabel, settingValue, type SettingEnt
 
 const empty = { number: null, flag: null, mode: null, languages: null };
 const score: SettingEntry = {
+  feature: null,
   key: 'ScoreConfiguration:PassingPercentage', group: 'Score', access: 'LIVE', consumer: 'API',
   id: 'PASSING_PERCENTAGE', kind: 'NUMBER', minimum: 0, maximum: 100, unit: 'percent',
   impact: 'NEW_EXAMS', source: 'LOCKED', inheritedSource: 'FILE', hasOverride: true,
@@ -12,6 +13,8 @@ const score: SettingEntry = {
 const messages: Record<string, string> = {
   'settingsCatalog.group.exams': 'Examens',
   'settingsCatalog.group.Tools': 'Outils',
+  'settingsCatalog.group.features': 'Fonctionnalités',
+  'settingsFeatures.subgroup.Delivery': 'Envois différés',
   'settingsCatalog.label.ScoreConfiguration_PassingPercentage': 'Seuil de réussite',
   'settingsCatalog.label.Tools_Enabled': 'Outils disponibles',
   'settingsCatalog.source.LOCKED': 'Verrouillé',
@@ -31,6 +34,23 @@ const messages: Record<string, string> = {
 const t = (key: string) => messages[key] ?? key;
 
 describe('settings catalog', () => {
+  it('searches feature subgroups without indexing their configured values', () => {
+    const row: SettingEntry = {
+      ...score, id: 'FEATURE_DISPATCH_RESULTS', group: 'Features', key: 'Features:DispatchResults',
+      kind: 'BOOLEAN', impact: 'FEATURE', effective: { ...empty, flag: false },
+      feature: {
+        subgroup: 'Delivery', timing: 'DISPATCH', existing: 'KEEP_RELEASES', queue: 'HOLD_AND_REVALIDATE',
+        queueId: 'FEATURE_DISPATCH_RESULTS', configured: false, available: false, requires: [], anyOf: [], blockedBy: [],
+      },
+    };
+    expect(settingGroups([score, row], 'envois differes', t)).toEqual([
+      { id: 'features', label: 'Fonctionnalités', entries: [row] },
+    ]);
+    expect(settingGroups([row], 'Désactivé', t)).toEqual([]);
+    expect(settingHelp(row)).toBe('settingsCatalog.help.FEATURE_DISPATCH_RESULTS');
+    expect(settingLabel(row)).toBe('settingsCatalog.label.Features_DispatchResults');
+  });
+
   it.each(['SEUIL DE REUSSITE', 'ScoreConfiguration:PassingPercentage', 'passing percentage', 'verrouillé', 'examens'])(
     'matches localized or canonical metadata for %s', search => {
       expect(settingGroups([score], search, t)).toEqual([{ id: 'exams', label: 'Examens', entries: [score] }]);

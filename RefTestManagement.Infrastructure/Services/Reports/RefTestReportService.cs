@@ -16,29 +16,35 @@ public class RefTestReportService(
     ISettingsReader? settingsReader = null)
     : IRefTestReportService
 {
-    public async Task SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails,
+    public async Task<bool> SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails,
         DateTime reportCreatedAtUtc, CancellationToken cancellationToken,
-        Func<CancellationToken, Task<bool>> finalDeliverabilityCheck)
+        Func<CancellationToken, Task<bool>> finalDeliverabilityCheck, ReportFormats formats = ReportFormats.Both)
     {
+        if (formats is not (ReportFormats.Pdf or ReportFormats.Excel or ReportFormats.Both))
+            throw new ArgumentOutOfRangeException(nameof(formats));
+
         if (recipientEmails.Length == 0)
         {
             ServiceLoggerMessages.LogNoReportRecipients(logger);
-            return;
+            return false;
         }
 
         var languages = await languageConfiguration.ForRenderingAsync(settingsReader, cancellationToken);
-        // Download logo once for all PDFs
-        var logo = await logoService.GetLogoBytesAsync(cancellationToken);
-
         var reportDate = BrusselsTime.ToLocal(reportCreatedAtUtc);
-        var excelReport = RefTestReportExcelRenderer.Render(refTests, [.. languages], translationService);
-        var pdfReport = RefTestReportPdfRenderer.Render(
-            refTests, [.. languages], logo, translationService, reportDate);
+        var excelReport = formats.HasFlag(ReportFormats.Excel)
+            ? RefTestReportExcelRenderer.Render(refTests, [.. languages], translationService)
+            : null;
+        var pdfReport = formats.HasFlag(ReportFormats.Pdf)
+            ? RefTestReportPdfRenderer.Render(refTests, [.. languages],
+                await logoService.GetLogoBytesAsync(cancellationToken), translationService, reportDate)
+            : null;
 
         foreach (var recipientEmail in recipientEmails)
         {
-            await emailService.SendReportEmailAsync(recipientEmail, excelReport, pdfReport, reportDate, refTests.Count,
-                cancellationToken, finalDeliverabilityCheck);
+            if (!await emailService.SendReportEmailAsync(recipientEmail, excelReport, pdfReport, reportDate,
+                    refTests.Count, cancellationToken, finalDeliverabilityCheck))
+                return false;
         }
+        return true;
     }
 }
