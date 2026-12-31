@@ -1,4 +1,4 @@
-fragment SessionHeader on ExamSession {
+fragment SessionOverview on ExamSession {
   id
   name
   title
@@ -27,6 +27,30 @@ fragment SessionHeader on ExamSession {
       frozenAtUtc
       version
     }
+  }
+}
+
+fragment SessionHeader on ExamSession {
+  ...SessionOverview
+  publication @include(if: $includePublication) {
+    policy {
+      score
+      review
+      origin
+      frozenAtUtc
+      revision
+    }
+    cycle
+    closedAtUtc
+    nextCheckUtc
+    latestStartBeforeUtc
+    answerKeyExposed
+    runningCount
+    completedCount
+    scoresPublished
+    reviewsPublished
+    needsReviewCount
+    closeBlock
   }
 }
 
@@ -73,14 +97,14 @@ fragment SessionPage on ExamSessionRosterConnection {
 
 query GetExamSession($id: UUID!, $after: String, $includeScheduleAction: Boolean! = false) {
   examSession(id: $id) {
-    ...SessionHeader
+    ...SessionOverview
     roster(first: 20, after: $after) {
       ...SessionPage
     }
   }
 }
 
-query GetExamSessionResults($id: UUID!, $after: String, $includeScheduleAction: Boolean! = false) {
+query GetExamSessionResults($id: UUID!, $after: String, $includeScheduleAction: Boolean! = false, $includePublication: Boolean! = false) {
   examSession(id: $id) {
     ...SessionHeader
     roster(first: 20, after: $after) {

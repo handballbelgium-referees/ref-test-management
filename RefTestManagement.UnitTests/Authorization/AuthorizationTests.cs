@@ -6,6 +6,18 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public class AuthorizationTests
 {
+    [Fact]
+    public void Publication_configuration_is_a_separate_creator_grant()
+    {
+        const string required = Permissions.RefTests.ConfigurePublication;
+        Assert.Single(Permissions.All, name => name == required);
+        Assert.False(PermissionMatcher.IsSatisfied(
+            [Permissions.RefTests.ConfigureScoring, Permissions.RefTests.Create, Permissions.RefTests.CreateExamSession,
+             Permissions.RefTests.Approve, Permissions.RefTests.UpdateConfiguration], required));
+        Assert.True(PermissionMatcher.IsSatisfied([Permissions.RefTests.All], required));
+        Assert.True(PermissionMatcher.IsSatisfied([Permissions.Superadmin], required));
+    }
+
     [Theory]
     [InlineData(Permissions.RefTests.Reschedule, Permissions.RefTests.RescheduleExamSession)]
     [InlineData(Permissions.RefTests.RescheduleExamSession, Permissions.RefTests.Reschedule)]

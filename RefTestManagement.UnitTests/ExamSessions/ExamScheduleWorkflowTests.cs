@@ -41,7 +41,7 @@ public sealed class ExamScheduleWorkflowTests : IAsyncLifetime, ILivePermissionV
     private const string Zone = "Europe/Brussels";
     private const string ParticipantFields = """
         availability serverTimeUtc opensAtUtc startBeforeUtc startedAt maxTimeInMinutes
-        selectedAnswerIds questionScore questions { id }
+        scoreAvailability reviewAvailability selectedAnswerIds questionScore questions { id }
         """;
     private readonly ExamSessionFixture _clock = new() { Now = Opening.AddDays(-10) };
     private readonly CapturedMail _mail = new();
@@ -61,6 +61,8 @@ public sealed class ExamScheduleWorkflowTests : IAsyncLifetime, ILivePermissionV
         var (first, second) = await LinksAsync(session);
         var early = await WelcomeAsync(_first, first);
         Assert.Equal("WAITING", early.GetProperty("availability").GetString());
+        Assert.Equal("UNAVAILABLE", early.GetProperty("scoreAvailability").GetString());
+        Assert.Equal("UNAVAILABLE", early.GetProperty("reviewAvailability").GetString());
         Assert.Equal(_clock.Now, early.GetProperty("serverTimeUtc").GetDateTimeOffset());
         Assert.Equal(Opening, early.GetProperty("opensAtUtc").GetDateTimeOffset());
         Assert.Equal(Cutoff, early.GetProperty("startBeforeUtc").GetDateTimeOffset());
@@ -124,9 +126,16 @@ public sealed class ExamScheduleWorkflowTests : IAsyncLifetime, ILivePermissionV
             new { token = credential, selectedAnswerIds = new[] { "a1" }, currentQuestionIndex = 1, language = "en" });
         Assert.Single(saved.GetProperty("selectedAnswerIds").EnumerateArray());
         _clock.Now = start.AddMinutes(40).AddSeconds(59);
+        var reads = _questionReads;
         var completed = await ParticipantAsync(_first, "completeRefTest",
             new { token = credential, selectedAnswerIds = new[] { "a1" }, language = "en" });
         Assert.Equal("COMPLETED", completed.GetProperty("availability").GetString());
+        Assert.Equal("RELEASED", completed.GetProperty("scoreAvailability").GetString());
+        Assert.Equal("PENDING", completed.GetProperty("reviewAvailability").GetString());
+        Assert.Equal(1, completed.GetProperty("questionScore").GetInt32());
+        Assert.Empty(completed.GetProperty("questions").EnumerateArray());
+        Assert.Empty(completed.GetProperty("selectedAnswerIds").EnumerateArray());
+        Assert.Equal(reads, _questionReads);
         await CheckPagesAsync(session, completed: 1, expired: 1);
     }
 
@@ -486,7 +495,10 @@ public sealed class ExamScheduleWorkflowTests : IAsyncLifetime, ILivePermissionV
             services.AddSingleton(questions);
             services.AddSingleton(subscriptions);
             services.AddExamSessionServices();
-            services.AddJobHandlers();
+            // This scheduling host supplies only the dependencies of the two queues it drains.
+            // Validate these real handlers on startup even in a Development environment.
+            services.AddKeyedScoped<IJobHandler, InvitationEmailJobHandler>(JobType.InvitationEmail);
+            services.AddKeyedScoped<IJobHandler, RefTestExpirationJobHandler>(JobType.RefTestExpiration);
             services.AddScoped<IJobEnqueueService, JobEnqueueService>();
             services.AddScoped<EfJobQueueStore>();
             services.AddScoped<JobExecutionContext>();

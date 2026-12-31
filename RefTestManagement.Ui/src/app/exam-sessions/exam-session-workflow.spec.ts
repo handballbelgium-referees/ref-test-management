@@ -22,6 +22,19 @@ const defaults: GetScoreConfigurationQuery['scoreConfiguration'] = {
   passingPercentage: 70, correct: 1, inCorrect: -1, notAnswered: 0,
   negativeScore: false, penalizeGuessingStrategy: true,
 };
+const publicationDefaults = {
+  score: 'IMMEDIATE', review: 'SESSION_CLOSE', revision: 1,
+  scoreModes: ['IMMEDIATE', 'MANUAL', 'SESSION_CLOSE'], reviewModes: ['MANUAL', 'SESSION_CLOSE'],
+};
+const publication = {
+  policy: {
+    score: 'IMMEDIATE', review: 'SESSION_CLOSE', revision: 1,
+    origin: 'DEFAULT', frozenAtUtc: '2026-01-03T08:30:00Z',
+  },
+  cycle: 1, closedAtUtc: null, nextCheckUtc: '2026-01-10T08:30:00Z', latestStartBeforeUtc: '2026-01-10T08:30:00Z',
+  answerKeyExposed: false, runningCount: 1, completedCount: 0, scoresPublished: 0, reviewsPublished: 0,
+  needsReviewCount: 0, closeBlock: 'AWAITING_START_DEADLINES',
+};
 const session = {
   __typename: 'ExamSession',
   id: morning,
@@ -156,12 +169,13 @@ describe('Exam session workflow', () => {
     const operations: string[] = [];
     const browser = await open('/exam-sessions/create', (op) => {
       operations.push(op.operationName ?? '');
+      if (op.operationName === 'GetPublicationDefaults') return { publicationDefaults };
       return { scoreConfiguration: defaults };
     });
     await review(browser);
     await browser.click('common.cancel');
     expect(browser.router.url).toBe('/');
-    expect(operations).toEqual(['GetScoreConfiguration']);
+    expect(operations).toEqual(['GetScoreConfiguration', 'GetPublicationDefaults']);
     expect(JSON.stringify(browser.cache.extract()).includes(failedEmail)).toBe(false);
   });
 
@@ -171,7 +185,13 @@ describe('Exam session workflow', () => {
     const creates: CreateExamSessionInput[] = [];
     const retries: RetryExamSessionEntriesInput[] = [];
     let defaultsReads = 0;
+    let publicationReads = 0;
     const respond: Transport = ({ operationName, variables }) => {
+      if (operationName === 'GetPublicationDefaults') {
+        expect(variables['inSession']).toBe(true);
+        publicationReads++;
+        return { publicationDefaults };
+      }
       if (operationName === 'GetScoreConfiguration') {
         defaultsReads++;
         return { scoreConfiguration: defaults };
@@ -197,21 +217,28 @@ describe('Exam session workflow', () => {
           rows: [{ rowKey: creates[0].rows[1].rowKey, entryId: entry, failure: null }],
         } } };
       }
-      if (operationName !== 'GetExamSession' || variables['id'] !== morning) {
+      if (operationName !== (locked ? 'GetExamSessionResults' : 'GetExamSession') || variables['id'] !== morning) {
         throw new Error('Unexpected request in the recovery workflow.');
       }
+      if (locked) expect(variables['includePublication']).toBe(true);
       const recovered = retries.length > 0;
-      const second = { ...row, id: entry, position: 2 };
+      const results = locked ? {
+        percentage: null, scoringOutcome: null, passingPercentage: null,
+        questionScore: null, answerScore: null, answerTotal: null,
+      } : {};
+      const second = { ...row, ...results, id: entry, position: 2 };
       return { examSession: {
         ...session,
+        ...(locked && { publication }),
         version: recovered ? 3 : locked ? 2 : 1,
         rosterLockedAtUtc: locked ? '2026-01-03T09:00:00Z' : null,
         roster: {
           __typename: 'ExamSessionRosterConnection', totalCount: 2, pageInfo: lastPage,
           summary: { ...summary, inProgress: locked ? 1 : 0, uncreatedCount: recovered ? 0 : 1,
+            ...(locked && { gradedCount: 0, meanPercentage: null, withdrawnCount: 0, anonymizedCount: 0 }),
             pending: locked && !recovered ? 0 : 1 },
           nodes: [
-            { ...row, status: locked ? 'IN_PROGRESS' : 'PENDING' },
+            { ...row, ...results, status: locked ? 'IN_PROGRESS' : 'PENDING' },
             recovered
               ? { ...second, name: 'Second Row', email: failedEmail, refTestId: 'ref-recovered' }
               : { ...second, status: null, failure: 'INVITATION', version: 1, schedule: null,
@@ -230,6 +257,8 @@ describe('Exam session workflow', () => {
     expect(creates[0].sendAutomatedInvitations).toBe(true);
     expect(creates[0].expectedScoringDefaults).toEqual(defaults);
     expect(creates[0]).not.toHaveProperty('scoringOverride');
+    expect(creates[0].expectedPublicationDefaults).toEqual({ score: 'IMMEDIATE', review: 'SESSION_CLOSE', revision: 1 });
+    expect(creates[0]).not.toHaveProperty('publicationOverride');
     expect(creates[0].schedule).toMatchObject({ mode: 'AS_SOON_AS_ELIGIBLE', validity: 'PT604800S' });
     expect(creates[0]).not.toHaveProperty('scheduledAt');
     expect(creator.router.url).toBe('/exam-sessions/' + morning);
@@ -247,7 +276,7 @@ describe('Exam session workflow', () => {
     TestBed.resetTestingModule();
     locked = true;
     vi.setSystemTime(new Date('2026-01-04T08:30:00Z'));
-    const reopened = await open('/exam-sessions/' + morning, respond);
+    const reopened = await open('/exam-sessions/' + morning, respond, [ref.ViewDetail]);
     const { click, root, type } = reopened;
     expect(root.textContent).not.toContain('Saved 1');
     expect(root.textContent?.includes(failedEmail)).toBe(false);
@@ -274,6 +303,8 @@ describe('Exam session workflow', () => {
     expect(root.textContent).toContain('scheduleSession.inherit');
     expect(editor.querySelector('app-scoring-settings')?.textContent).toContain('scoring.inherited');
     expect(editor.querySelector('app-scoring-settings')?.textContent).toContain('70%');
+    expect(editor.querySelector('app-publication-settings')?.textContent).toContain('publicationCreation.inherited');
+    expect(editor.querySelector('app-publication-settings select')).toBeNull();
     expect(editor.textContent).toContain('09:30:00');
     expect(editor.textContent).toContain('Europe/Brussels (UTC+01:00)');
     expect(retries.length).toBe(0);
@@ -289,6 +320,9 @@ describe('Exam session workflow', () => {
     expect(retries[0]).not.toHaveProperty('schedule');
     expect(retries[0]).not.toHaveProperty('scoringOverride');
     expect(retries[0]).not.toHaveProperty('expectedScoringDefaults');
+    expect(retries[0]).not.toHaveProperty('publicationOverride');
+    expect(retries[0]).not.toHaveProperty('expectedPublicationDefaults');
+    expect(publicationReads).toBe(1);
     expect(defaultsReads).toBe(1);
     expect(retries[0].requestId).not.toBe(creates[0].requestId);
     expect(retries[0].rows.length).toBe(1);
@@ -333,6 +367,7 @@ describe('Exam session workflow', () => {
       });
       return { examSession: {
         ...(firstSession ? session : later),
+        ...(variables['includePublication'] === true && { publication: null }),
         roster: {
           __typename: 'ExamSessionRosterConnection', totalCount: count, nodes,
           pageInfo: firstPage ? { hasNextPage: true, endCursor: cursor } : lastPage,

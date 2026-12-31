@@ -22,6 +22,8 @@ mutation ResetRefTests($input: ResetRefTestsInput!, $includeResults: Boolean! = 
       errors {
         refTestId
         errorCode
+        reopeningFingerprint
+        answerKeyExposed
         errorMessage
       }
     }

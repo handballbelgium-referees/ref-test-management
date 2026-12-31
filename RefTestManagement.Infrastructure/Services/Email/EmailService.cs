@@ -52,6 +52,28 @@ public class EmailService(
             finalDeliverabilityCheck: finalDeliverabilityCheck);
     }
 
+    public async Task<bool> SendRefTestScoreAsync(Guid refTestId, string name, string email, int questionScore,
+        int answerScore, int totalQuestions, int answerTotal, double percentage,
+        CancellationToken cancellationToken, ScoringOutcome outcome, ScoringPolicy? policy,
+        Func<CancellationToken, Task<bool>> finalDeliverabilityCheck)
+    {
+        ArgumentNullException.ThrowIfNull(finalDeliverabilityCheck);
+        EnsureGradedResult(outcome, policy);
+        const string subject = "Referees Handball Belgium RefTest - Score";
+        var body = await templateService.BuildCompleteResultsEmailAsync(GetEnabledLanguagesForResults(), name,
+            questionScore, answerScore, totalQuestions, answerTotal, percentage, outcome, policy,
+            enabledLanguagesDisplay: null);
+        ServiceLoggerMessages.LogSendingRefTestResults(logger, refTestId, LogRedaction.MaskEmail(email));
+        return await SendEmailAsync(email, subject, body, cancellationToken: cancellationToken,
+            finalDeliverabilityCheck: finalDeliverabilityCheck, reconcileAmbiguousResponse: true);
+    }
+
+    private static void EnsureGradedResult(ScoringOutcome outcome, ScoringPolicy? policy)
+    {
+        if (outcome == ScoringOutcome.Ungraded || (policy is null) != (outcome == ScoringOutcome.PolicyUnknown))
+            throw new InvalidOperationException("The result is incomplete.");
+    }
+
     public async Task<bool> SendRefTestResultsAsync(Guid refTestId, string name, string email, int questionScore, int answerScore,
         int totalQuestions, int answerTotal, double percentage,
         List<string> selectedAnswerIds, List<string> wrongQuestionIds, List<string> wrongAnswerIds,
@@ -60,8 +82,7 @@ public class EmailService(
     {
         ArgumentNullException.ThrowIfNull(finalDeliverabilityCheck);
         const string subject = "Referees Handball Belgium RefTest - Results";
-        if (outcome == ScoringOutcome.Ungraded || (policy is null) != (outcome == ScoringOutcome.PolicyUnknown))
-            throw new InvalidOperationException("The result is incomplete.");
+        EnsureGradedResult(outcome, policy);
 
         var enabledLanguages = GetEnabledLanguagesForResults();
         var enabledLanguagesDisplay = string.Join(", ",
@@ -84,7 +105,7 @@ public class EmailService(
         ServiceLoggerMessages.LogSendingRefTestResults(logger, refTestId, LogRedaction.MaskEmail(email));
 
         return await SendEmailAsync(email, subject, emailBody, attachments, scheduleEmail, cancellationToken,
-            finalDeliverabilityCheck: finalDeliverabilityCheck);
+            finalDeliverabilityCheck: finalDeliverabilityCheck, reconcileAmbiguousResponse: true);
     }
 
 
@@ -109,7 +130,8 @@ public class EmailService(
         bool requireSuccessfulProviderResponse = false,
         bool suppressFailureDetails = false,
         string? suppressedFailureLabel = null,
-        Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null)
+        Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null,
+        bool reconcileAmbiguousResponse = false)
     {
         ServiceLoggerMessages.LogSendingEmail(logger, LogRedaction.MaskEmail(toEmail), subject);
 
@@ -197,6 +219,12 @@ public class EmailService(
                 ServiceLoggerMessages.LogEmailAlreadyDelivered(logger, LogRedaction.MaskEmail(toEmail));
                 return true;
             }
+
+            // A timeout or server failure can follow acceptance upstream. The result worker must
+            // reconcile the attempted delivery before another stage can be sent.
+            if (reconcileAmbiguousResponse &&
+                (response.StatusCode == System.Net.HttpStatusCode.RequestTimeout || (int)response.StatusCode >= 500))
+                throw new HttpRequestException("Uncertain email delivery.", null, response.StatusCode);
 
             if (requireSuccessfulProviderResponse)
             {

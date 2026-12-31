@@ -26,6 +26,29 @@ query GetRefTestById(
       email
       invitationSent
       resultsSent
+      publication {
+        policy {
+          score
+          review
+          origin
+          frozenAtUtc
+          revision
+        }
+        examSessionId
+        cycle
+        closedAtUtc
+        nextCheckUtc
+        answerKeyExposed
+        scorePublishedAtUtc
+        reviewPublishedAtUtc
+        scoreTrigger
+        reviewTrigger
+        scoreCycle
+        reviewCycle
+        scoreBlock
+        reviewBlock
+        needsReview
+      }
       sendInvitationsAutomatically
       sendResultsAutomatically
       status

@@ -192,6 +192,29 @@ public sealed class ExamSessionConcurrencyTests
     }
 
     [Fact]
+    public async Task Winning_close_blocks_a_start_without_replaying_the_lost_audit_events()
+    {
+        using var fixture = ScheduleFixture();
+        var credentials = await SeedAsync(fixture, 1);
+        fixture.BeforeSave = async () =>
+        {
+            await using var winner = fixture.CreateDbContext();
+            var session = await winner.ExamSessions.SingleAsync(Cancellation);
+            var deadline = session.Settings.Schedule!.StartBeforeUtc;
+            fixture.Now = deadline;
+            var window = SessionPublicationWindow.Calculate(deadline, [new(deadline, RefTestStatus.Pending)]);
+            winner.SessionPublicationCycles.Add(session.ClosePublication(window, deadline));
+            await winner.SaveChangesAsync(Cancellation);
+        };
+
+        await AssertDeniedRetryAsync<RefTestExpiredException>(fixture, credentials[0]);
+        await using var read = fixture.CreateDbContext();
+        Assert.Equal(RefTestStatus.Pending, (await read.RefTests.SingleAsync(Cancellation)).Status);
+        Assert.Equal(fixture.Now.UtcDateTime, (await read.ExamSessions.SingleAsync(Cancellation)).PublicationClosedAtUtc);
+        Assert.Single(await read.SessionPublicationCycles.ToListAsync(Cancellation));
+    }
+
+    [Fact]
     public async Task Simultaneous_starts_commit_both_attempts_but_lock_once_and_keep_lock_on_reset()
     {
         using var fixture = new ExamSessionFixture();
@@ -211,6 +234,8 @@ public sealed class ExamSessionConcurrencyTests
         await using var read = fixture.CreateDbContext();
         var session = await read.ExamSessions.SingleAsync(Cancellation);
         Assert.Equal(winningTime.UtcDateTime, session.RosterLockedAtUtc);
+        Assert.Equal(3L, session.PublicationRevision);
+        Assert.Equal(fixture.Now.UtcDateTime, session.NextPublicationCheckUtc);
         Assert.Equal(2, await read.RefTests.CountAsync(t => t.Status == RefTestStatus.InProgress, Cancellation));
         Assert.Equal(1, await read.AuditEvents.CountAsync(e => e.Type == "ExamSessionRosterLocked", Cancellation));
         Assert.Equal(2, await read.AuditEvents.CountAsync(e => e.Type == "RefTestStarted", Cancellation));

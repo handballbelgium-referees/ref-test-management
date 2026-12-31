@@ -268,6 +268,7 @@ public class TranslationService : ITranslationService
                 ["passed"] = "PASSED",
                 ["notPassed"] = "NOT PASSED",
                 ["score"] = "Your Score",
+                ["scoreOnlyText"] = "Thank you for taking the RefTest. This email contains your score only.",
                 ["questions"] = "Q",
                 ["answers"] = "A",
                 ["percentage"] = "Percentage",
@@ -284,6 +285,7 @@ public class TranslationService : ITranslationService
                 ["passed"] = "GESLAAGD",
                 ["notPassed"] = "NIET GESLAAGD",
                 ["score"] = "Jouw Score",
+                ["scoreOnlyText"] = "Bedankt voor je deelname aan de RefTest. Deze e-mail bevat alleen je score.",
                 ["questions"] = "V",
                 ["answers"] = "A",
                 ["percentage"] = "Percentage",
@@ -300,6 +302,7 @@ public class TranslationService : ITranslationService
                 ["passed"] = "RÉUSSI",
                 ["notPassed"] = "NON RÉUSSI",
                 ["score"] = "Votre Score",
+                ["scoreOnlyText"] = "Merci d’avoir passé le RefTest. Ce courriel contient uniquement votre score.",
                 ["questions"] = "Q",
                 ["answers"] = "R",
                 ["percentage"] = "Pourcentage",
@@ -316,6 +319,7 @@ public class TranslationService : ITranslationService
                 ["passed"] = "BESTANDEN",
                 ["notPassed"] = "NICHT BESTANDEN",
                 ["score"] = "Ihre Punktzahl",
+                ["scoreOnlyText"] = "Vielen Dank für Ihre Teilnahme am RefTest. Diese E-Mail enthält nur Ihr Ergebnis.",
                 ["questions"] = "F",
                 ["answers"] = "A",
                 ["percentage"] = "Prozentsatz",
@@ -715,6 +719,9 @@ public class TranslationService : ITranslationService
             ["en"] = new()
             {
                 ["title"] = "Personal data export",
+                ["resultWithheld"] = "Your score and related audit details are withheld until publication. This request has been flagged for privacy follow-up.",
+                ["reviewWithheld"] = "Your answer review and related audit details are withheld until publication. This request has been flagged for privacy follow-up.",
+                ["historyWithheld"] = "Some earlier results could not be verified. Related audit details are withheld and this request has been flagged for privacy follow-up.",
                 ["recipientEmail"] = "Verified email address",
                 ["refTest"] = "RefTest record",
                 ["firstName"] = "First name",
@@ -803,6 +810,9 @@ public class TranslationService : ITranslationService
             ["nl"] = new()
             {
                 ["title"] = "Export van persoonsgegevens",
+                ["resultWithheld"] = "Uw score en de bijbehorende logboekgegevens blijven verborgen tot de publicatie. Uw verzoek is gemarkeerd voor opvolging door het privacyteam.",
+                ["reviewWithheld"] = "De beoordeling van uw antwoorden en de bijbehorende logboekgegevens blijven verborgen tot de publicatie. Uw verzoek is gemarkeerd voor opvolging door het privacyteam.",
+                ["historyWithheld"] = "Sommige eerdere resultaten konden niet worden geverifieerd. De bijbehorende logboekgegevens zijn verborgen en uw verzoek is gemarkeerd voor opvolging door het privacyteam.",
                 ["recipientEmail"] = "Geverifieerd e-mailadres",
                 ["refTest"] = "RefTest-record",
                 ["firstName"] = "Voornaam",
@@ -891,6 +901,9 @@ public class TranslationService : ITranslationService
             ["fr"] = new()
             {
                 ["title"] = "Exportation de données personnelles",
+                ["resultWithheld"] = "Votre score et les données du journal d’audit associées restent masqués jusqu’à leur publication. Votre demande a été signalée pour suivi par l’équipe chargée de la protection des données.",
+                ["reviewWithheld"] = "Le corrigé de vos réponses et les données du journal d’audit associées restent masqués jusqu’à leur publication. Votre demande a été signalée pour suivi par l’équipe chargée de la protection des données.",
+                ["historyWithheld"] = "Certains résultats antérieurs n’ont pas pu être vérifiés. Les données du journal d’audit associées sont masquées et votre demande a été signalée pour suivi par l’équipe chargée de la protection des données.",
                 ["recipientEmail"] = "Adresse e-mail vérifiée",
                 ["refTest"] = "Dossier RefTest",
                 ["firstName"] = "Prénom",
@@ -979,6 +992,9 @@ public class TranslationService : ITranslationService
             ["de"] = new()
             {
                 ["title"] = "Export personenbezogener Daten",
+                ["resultWithheld"] = "Ihr Ergebnis und die zugehörigen Protokolldaten bleiben bis zur Veröffentlichung ausgeblendet. Ihre Anfrage wurde zur Nachverfolgung durch das Datenschutzteam markiert.",
+                ["reviewWithheld"] = "Die Auswertung Ihrer Antworten und die zugehörigen Protokolldaten bleiben bis zur Veröffentlichung ausgeblendet. Ihre Anfrage wurde zur Nachverfolgung durch das Datenschutzteam markiert.",
+                ["historyWithheld"] = "Einige frühere Ergebnisse konnten nicht überprüft werden. Die zugehörigen Protokolldaten sind ausgeblendet und Ihre Anfrage wurde zur Nachverfolgung durch das Datenschutzteam markiert.",
                 ["recipientEmail"] = "Bestätigte E-Mail-Adresse",
                 ["refTest"] = "RefTest-Datensatz",
                 ["firstName"] = "Vorname",

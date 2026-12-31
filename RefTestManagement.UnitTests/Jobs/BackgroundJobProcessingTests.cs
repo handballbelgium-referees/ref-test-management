@@ -498,6 +498,24 @@ public class BackgroundJobProcessingTests
         Assert.Contains("Rejected recipient", job.ErrorMessage);
     }
 
+    [Fact]
+    public async Task UnboundResultsAreQuarantinedAndRendererFailuresDoNotPersistMessageContent()
+    {
+        using var database = SqliteTestDatabase.Create();
+        var unbound = await SeedClaimedJobAsync(database, JobType.ResultEmail);
+        var quarantined = await RunAsync(database, unbound, ProviderFor(JobType.ResultEmail,
+            new StubHandler(_ => throw new UnboundResultPayloadException())));
+        Assert.Equal(JobStatus.Cancelled, quarantined.Status);
+        Assert.Empty(quarantined.Payload);
+        Assert.Contains("Unverifiable", quarantined.ErrorMessage!);
+
+        var rendering = await SeedClaimedJobAsync(database, JobType.ResultEmail);
+        var retry = await RunAsync(database, rendering, ProviderFor(JobType.ResultEmail,
+            new StubHandler(_ => throw new InvalidOperationException("private rendering content"))));
+        Assert.Equal(JobStatus.Pending, retry.Status);
+        Assert.DoesNotContain("private rendering content", retry.ErrorMessage!);
+    }
+
     /// <summary>
     /// A job type nobody registered a handler for must say so by name. Letting DI throw instead
     /// would report a missing service and leave the operator to work out which type it meant.

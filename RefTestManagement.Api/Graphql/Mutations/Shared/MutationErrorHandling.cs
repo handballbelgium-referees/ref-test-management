@@ -15,6 +15,9 @@ public static class MutationErrorHandling
         ScoringException { Error: ScoringError.Stale } => "REFTEST_SCORING_STALE",
         ScoringException { Error: ScoringError.Forbidden } => "REFTEST_SCORING_FORBIDDEN",
         ScoringException => "REFTEST_SCORING_INVALID",
+        PublicationException { Error: PublicationError.Stale } => "REFTEST_PUBLICATION_STALE",
+        PublicationException { Error: PublicationError.Forbidden } => "REFTEST_PUBLICATION_FORBIDDEN",
+        PublicationException => "REFTEST_PUBLICATION_INVALID",
         RefTestExpiredException => "REFTEST_WINDOW_CLOSED",
         RefTestScheduleConflictException or DbUpdateConcurrencyException => "REFTEST_SCHEDULE_STALE",
         UnauthorizedAccessException => "REFTEST_FORBIDDEN",
@@ -26,6 +29,7 @@ public static class MutationErrorHandling
 
     public static string GetUserSafeMessage(Exception exception) => exception switch
     {
+        PublicationException => "Review the publication rules and permissions.",
         RefTestExpiredException => "The start window has closed. Reschedule before trying again.",
         RefTestScheduleConflictException or DbUpdateConcurrencyException =>
             "The RefTest changed or delivery is in progress. Refresh before trying again.",

@@ -23,6 +23,8 @@ public sealed class RefTestEmailHandlerTests
         refTest.AcceptPrivacyNotice("v1", Now.AddMinutes(-50));
         refTest.Start("v1", Now.AddMinutes(-50));
         refTest.Complete(1, 1, 2, 50, ["a1"], ["q2"], ["a2"], now: Now.AddMinutes(-30));
+        refTest.AdoptPublication(RefTestPublicationDefaults.Adopt(false, true, Now),
+            new(Guid.NewGuid(), new(Now, PublicationTrigger.Adoption, null)), false);
         return refTest;
     }
 
@@ -131,6 +133,21 @@ public sealed class RefTestEmailHandlerTests
         {
             _pending = refTest;
             Log.Add($"invitation:{refTest.Id}");
+            return Task.CompletedTask;
+        }
+
+        public readonly List<ResultDeliveryIntent> Deliveries = [];
+        public Task<IReadOnlyList<ResultDeliveryIntent>> GetResultDeliveriesAsync(Guid key, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ResultDeliveryIntent>>(Deliveries.Where(i => i.CompletionKey == key).ToArray());
+
+        public Task StageResultDeliveryAsync(ResultDeliveryIntent intent, CancellationToken cancellationToken)
+        {
+            var attempt = stored.Single(t => t.Id == intent.RefTestId);
+            Assert.Equal(attempt.PublicationKey, intent.CompletionKey);
+            Assert.Equal(PublicationContent.Score, intent.Content);
+            Assert.False(intent.IsAutomatic);
+            Deliveries.Add(intent);
+            Log.Add($"result:{attempt.Id}:{attempt.QuestionScore}:{attempt.QuestionTotal}");
             return Task.CompletedTask;
         }
 

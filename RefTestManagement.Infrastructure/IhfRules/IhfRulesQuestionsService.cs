@@ -81,7 +81,10 @@ public class IhfRulesQuestionsService(
                     return new Answer(a.Id, answerTranslations)
                     {
                         Number = a.Number,
-                        IsCorrect = a.IsCorrect ?? false
+                        // The running exam omits this field. A review requires the official value.
+                        IsCorrect = includeIsCorrect
+                            ? a.IsCorrect ?? throw new InvalidDataException("Missing answer correctness.")
+                            : false
                     };
                 }).ToList() ?? [];
 

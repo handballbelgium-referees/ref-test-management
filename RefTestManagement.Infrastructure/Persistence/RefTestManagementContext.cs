@@ -18,6 +18,9 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
     public DbSet<ExamSession> ExamSessions { get; set; } = null!;
     public DbSet<ExamSessionEntry> ExamSessionEntries { get; set; } = null!;
     public DbSet<ExamSessionSubmission> ExamSessionSubmissions { get; set; } = null!;
+    public DbSet<SessionPublicationCycle> SessionPublicationCycles { get; set; } = null!;
+    public DbSet<PublicationReceipt> PublicationReceipts { get; set; } = null!;
+    public DbSet<ResultDeliveryIntent> ResultDeliveryIntents { get; set; } = null!;
     public DbSet<Job> Jobs { get; set; } = null!;
     public DbSet<PersonalDataExportRequest> PersonalDataExportRequests { get; set; } = null!;
     public DbSet<PrivacyWithdrawalChallenge> PrivacyWithdrawalChallenges { get; set; } = null!;
@@ -33,6 +36,9 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
         modelBuilder.ApplyConfiguration(new ExamSessionConfiguration());
         modelBuilder.ApplyConfiguration(new ExamSessionEntryConfiguration());
         modelBuilder.ApplyConfiguration(new ExamSessionSubmissionConfiguration());
+        modelBuilder.ApplyConfiguration(new SessionPublicationCycleConfiguration());
+        modelBuilder.ApplyConfiguration(new PublicationReceiptConfiguration());
+        modelBuilder.ApplyConfiguration(new ResultDeliveryIntentConfiguration());
         modelBuilder.ApplyConfiguration(new JobConfiguration());
         modelBuilder.ApplyConfiguration(new PersonalDataExportRequestConfiguration());
         modelBuilder.ApplyConfiguration(new PrivacyWithdrawalChallengeConfiguration());

@@ -115,6 +115,9 @@ unauthorized.
 | Permission                        | Protects                                          | Type     |
 | --------------------------------- | ------------------------------------------------- | -------- |
 | `ref-tests:create`                | `createRefTests` mutation                         | Mutation |
+| `ref-tests:create`                | `publicationDefaults` for the selected scope, with live verification | Query |
+| `ref-tests:configure-publication` | Additional live grant for `publicationOverride` on `createRefTests` or `createExamSession` | Mutation input |
+| `ref-tests:publish-results` | `previewRefTestPublication`, `previewExamSessionPublication`, `publishRefTestResults`, `publishExamSessionResults` with the [release checks](#releasing-results) | Query and mutation |
 | `ref-tests:configure-scoring`     | Additional live grant for an explicit scoring override on `createRefTests` or `createExamSession` | Mutation input |
 | `ref-tests:create-exam-session`   | `createExamSession` mutation, also requires `ref-tests:create` | Mutation |
 | `ref-tests:add-exam-session-entries` | `addExamSessionEntries` mutation, also requires creation and session read access | Mutation |
@@ -130,9 +133,9 @@ unauthorized.
 | `ref-tests:reschedule`            | `rescheduleRefTest` with `ref-tests:view-detail`, also required for replacing a closed window on single reset or revival | Mutation |
 | `ref-tests:reschedule-exam-session` | `rescheduleExamSession` with `ref-tests:view-exam-session` and `ref-tests:view-list` | Mutation |
 | `ref-tests:approve`               | `approveRefTests` / `rejectRefTests` mutations    | Mutation |
-| `ref-tests:send-invitations`      | `sendRefTestInvitations` mutation                 | Mutation |
-| `ref-tests:send-results`          | `sendRefTestResults` mutation                     | Mutation |
-| `ref-tests:send-report`           | `sendRefTestReport` mutation                      | Mutation |
+| `ref-tests:send-invitations`      | `sendInvitations` mutation                        | Mutation |
+| `ref-tests:send-results`          | `sendResults` mutation                            | Mutation |
+| `ref-tests:send-report`           | `sendReport` mutation                             | Mutation |
 | `ref-tests:view-list`             | `refTests` query + `refTestsUpdated` subscription | Query    |
 | `ref-tests:view-exam-sessions`    | `examSessions` query, also requires `ref-tests:view-list` | Query |
 | `ref-tests:view-exam-session`     | `examSession` query, also requires `ref-tests:view-list` | Query |
@@ -162,7 +165,7 @@ per-entry cooldown capped at five minutes and at the original seven-day deadline
 
 Use a fresh request ID for each new action. On a lost response, replay the identical
 session request, including the original ID, row keys, schedule and reviewed scoring
-inputs. Authorization runs before receipt lookup, including the override grant when
+and publication inputs. Authorization runs before receipt lookup, including the override grant when
 applicable. If that grant was revoked, preserve the unconfirmed request and reconcile
 the original submission before creating anything else. An authorized replay of committed
 work returns the original receipt even after the deployment defaults change.
@@ -203,18 +206,35 @@ changes the header version between the detail lookup and the roster read, the qu
 
 The existing RefTest detail policy requires `ref-tests:view-detail` or
 `ref-tests:view-detail-questions` for `percentage`, `questionScore`, `answerScore`,
-`answerTotal`, `gradedCount`, `meanPercentage`, `withdrawnCount` and `anonymizedCount`.
+`questionTotal`, `answerTotal`, `gradedCount`, `meanPercentage`, `withdrawnCount` and `anonymizedCount`.
 Only eligible completed attempts with a recorded percentage contribute to the mean.
 The same detail policy protects `RefTest.scoringPolicy`, `RefTest.scoringOutcome` and the
 roster's per-attempt `passingPercentage` and `scoringOutcome`. Operational session viewers
 can see the session's configured rules. These defaults cannot establish a historical verdict.
 No global subscription, filter or sort exposes the stored policy or decision.
 
+**Staff publication fields.** `RefTest.publication` requires live `ref-tests:view-detail`,
+including through a node lookup. A grouped attempt and `ExamSession.publication`
+also require live `ref-tests:view-list` and `ref-tests:view-exam-session`. The
+attempt shows its saved rules, release times, triggers, cycles and blocking reasons.
+The sitting shows aggregate counts, deadlines, close status and prior key exposure.
+These reads confer no power to publish. A changed version requires a fresh read.
+
 The participant link and session-token checks also apply to `ParticipantRefTest.passingPercentage`
 and `scoringOutcome`. Both fields are null before an eligible completion. An unknown
 historical policy yields no threshold. No staff metadata or internal completion identifier
 is exposed. Email status never grants access to the result or to correct answers.
-Scoring records the grade. Result publication controls tracked in #903 remain separate.
+Credential lookup, notice acceptance, start, progress, completion and revisit share the
+same publication projection. A completed attempt needs recorded consent, its current
+completion and release stamps, and active membership when grouped. Until score release,
+points, percentage, `answerTotal`, threshold and outcome stay null. The required
+`questionTotal` stays zero. The configured exam length remains visible.
+Until review release, completed selections, progress, question and answer identifiers,
+numbers and correctness are withheld without fetching the key. A running participant
+can answer questions without seeing official correctness. `scoreAvailability` and
+`reviewAvailability` distinguish `PENDING`, `RELEASED` and `UNAVAILABLE` independently.
+An empty set of questions after review release means the participant can retry loading
+the review. No participant login or ID-only credential is issued.
 
 `specificQuestionNumbers` and `sharedQuestionIds` require `ref-tests:view-detail-questions`.
 Session permissions confer no question, reporting, approval or update rights.
@@ -225,13 +245,19 @@ attempts. The update handler independently enforces the identity restriction.
 The `RefTest.questions` field requires `ref-tests:view-detail-questions`; `ref-tests:view-detail`
 alone does not expose question content or its nested identifiers. The shared `Question.id` field
 also accepts the existing `questions:search` and `questions:view` permissions for their direct
-question queries. `wrongQuestionIds`, `wrongAnswerIds`, and `selectedAnswerIds` remain available
-to `ref-tests:view-detail` users as limited result metadata. Only the per-RefTest
-`ViewDetail` completion event includes `selectedAnswerIds`. The existing global
-`ViewList` completion event still allows selection of numeric scores, totals,
-percentage and language. It carries no stored policy or verdict. The staff UI
-uses the event as a signal to refresh the authorized query. Review this distinction
-before granting list access.
+question queries. The detail policy also protects `wrongQuestionIds`, `wrongAnswerIds`,
+`selectedAnswerIds`, `currentQuestionIndex` and `resultsSent`.
+
+**Staff subscription fields.** The same detail policy protects `RefTestCompleted`
+scores, totals, percentage, language and selection IDs, `RefTestCreated.resultsSent`
+and `RefTestResultSent.sentAt`. Only the individual stream carries selected IDs.
+List-only viewers receive a completion summary without result values. The global
+stream checks detail rights live for completion and result delivery events.
+
+`RefTestPublicationChanged.id` and `ExamSessionPublicationChanged.sessionId` are
+refresh hints only. Publication events require live detail access in addition to
+the stream grant. Grouped changes require live session detail and list access,
+including on the individual stream. Reload the protected query to see current state.
 
 The `refTestTimeExtended` subscription is public for participants who need to see time
 extensions in real time. It requires the participant credential (`token`: the invitation or
@@ -287,10 +313,83 @@ current attempt version. A bulk request cannot replace dates. The audit entry re
 the actor, attempt and schedule change in the same transaction. The new grant alone
 cannot reset a test, approve it or change a session's defaults.
 
+A change that reopens a closed sitting requires `acknowledgeReopening` with the
+current schedule preview or, for a reset or revival, the returned
+`reopeningFingerprint`. A stale warning requires a fresh review. Affected bulk
+entries require individual confirmation. A new cycle preserves existing releases
+and the prior key exposure warning even if the original recipient was erased.
+Neither reset type can clear a published score. An eligible unpublished reset
+invalidates the old completion and its pending work.
+
 An update to participant details, notification preferences or a token that queues
 an invitation also requires live `ref-tests:send-invitations` permission. A closed
 start window blocks invitation delivery. An authorized manual send rotates the link
 and respects any planned dispatch time, even if opening is later.
+
+#### Releasing results
+
+Both preview and confirmation require live `ref-tests:publish-results` and
+`ref-tests:view-detail`. Session operations also require `ref-tests:view-list`
+and `ref-tests:view-exam-session`. An individual operation cannot target a session
+member. Any release that includes answers requires `ref-tests:view-detail-questions`,
+including a manual score that unlocks an automatic review. Send, approve, create and
+configure permissions alone cannot release results.
+
+The server binds a five-minute confirmation to the authenticated subject, scope, action,
+cycle, active cohort, versions, delivery settings and existing releases. Review all pages
+before confirming. A changed roster or new completion invalidates the preview. Excluded
+entries contribute only to counts. A confirmation covers only the reviewed eligible
+attempts. Retry an uncertain response with the same request ID and fingerprint.
+The server checks grants again before replaying a receipt and rejects reuse for
+a different action. Release facts, audit, receipt and email intents commit together.
+Audit records distinguish staff and automatic actions by trigger, time, target and
+cycle. A staff refresh failure does not roll back an already committed release.
+
+The separate live `ref-tests:send-results` grant queues only released content and
+reports withheld scores per attempt. Supply the same `requestId` when retrying
+`sendResults` after a lost response. Its `successfullySent` count records accepted
+requests for processing. Check provider acceptance separately. The live
+`ref-tests:send-report` grant permits a report only when no selected completed
+attempt has a withheld score. Publication itself can schedule automatic notices
+under the saved notification preferences. [Delivery checks](CONFIGURATION.md#result-publication)
+apply even to a caller who holds all grants.
+
+**Publication at creation.** Creators can confirm the current defaults without another
+grant. Assign `ref-tests:configure-publication` separately to staff who may set an
+explicit score and review rule, even if those values match the defaults. Both the
+cached and live grants must allow the override. The API checks the values and revision
+of `expectedPublicationDefaults` before drawing questions. Older clients that omit
+both inputs receive the current defaults. The original decision remains in force
+through approval, additions and retries. A creation grant alone cannot publish results.
+
+#### Contracts for future result features
+
+The following consumers must preserve the [publication rules](../README.md#publishing-results).
+These integration requirements describe future work.
+
+| Consumer | Required behavior |
+| --- | --- |
+| Admin settings (#905) and templates (#896, #907, #910) | Use revisioned defaults for future confirmations. Copy only the rule pair and revalidate scope and permissions. Never copy release times, close records or recipients. |
+| Retakes (#901) | Bind each release to one completion. Preserve the first attempt and choose the effective result separately. |
+| Notifications (#908) | Inspect delivery intents by completion and content. Retry only eligible failures after checking provider acceptance. |
+| Scheduled reports (#914) | Use the durable session and cycle close record. Check score release separately. A reopened cycle must avoid replaying earlier recipients. |
+| Certificates (#913) | Require an active completion, an explicit saved pass and a published score. Review and email status are independent. |
+| Internal analysis (#904, #906, #916) | Enforce staff permissions separately from participant access. |
+| Exam changes (#909, #915) | Preserve confirmed rules and include extensions in the running-attempt check. |
+
+**Official references (#917).** At upstream revision `8c53a81d`, the
+[IHF schema](https://github.com/KristofGilis/api-ihf-rules-questions/blob/8c53a81dc65005b01d86b274d2381d02a9ce44e0/IHF.Rules.Questions.Api/schema.graphql#L201-L241)
+lists question ID, number, rule ID, `ruleReferences` and `ruleReferenceTranslations`.
+The [resolver](https://github.com/KristofGilis/api-ihf-rules-questions/blob/8c53a81dc65005b01d86b274d2381d02a9ce44e0/IHF.Rules.Questions.Application/Questions/QuestionNode.cs#L99-L120)
+tries the requested language, English, then another available translation. The
+[English importer](https://github.com/KristofGilis/api-ihf-rules-questions/blob/8c53a81dc65005b01d86b274d2381d02a9ce44e0/IHF.Rules.Questions.Tooling/Extracts/ExtractEnglish.cs#L68-L80)
+matches by question number. The inspected question and answer types had no dedicated
+explanation field. Verify the deployed schema, official provenance, language coverage
+and historical revisions before use. Bind by official item IDs, never display position.
+Any future references, explanations, downloads or attachments revealing answers
+require the same released review. This release adds no IHF content.
+
+#### Reviewing scoring settings
 
 **Scoring at creation.** Only a staff creator with both the cached and live
 [`ref-tests:configure-scoring` grant](#assigning-scoring-permissions) can
@@ -349,12 +448,12 @@ listed with the control that replaces authorization. Any new public operation mu
 
 | Operation                    | Type         | Control                                                                                                 |
 | ---------------------------- | ------------ | ------------------------------------------------------------------------------------------------------- |
-| `refTestByToken`             | Query        | Participant credential, own schedule and state only before start                                        |
+| `refTestByToken`             | Query        | Participant credential, own schedule and state before start, own released content after completion |
 | `createRefTestSession`       | Mutation     | Participant credential (see [The Participant Invitation Token](#the-participant-invitation-token))      |
-| `acceptPrivacyNotice`        | Mutation     | Participant credential                                                                                  |
+| `acceptPrivacyNotice`        | Mutation     | Participant credential and the same release checks on the returned attempt |
 | `startRefTest`               | Mutation     | Participant credential, current notice acceptance, approval and server-side start window                 |
 | `saveRefTestProgress`        | Mutation     | Participant credential; status and deadline re-checked                                                  |
-| `completeRefTest`            | Mutation     | Participant credential; status and deadline re-checked                                                  |
+| `completeRefTest`            | Mutation     | Participant credential, status and deadline checks, response restricted to released content |
 | `withdrawConsent`            | Mutation     | Participant credential                                                                                  |
 | `refTestTimeExtended`        | Subscription | Participant credential                                                                                  |
 | `refTestSessionLock`         | Subscription | Participant session credential, revalidated every 30 seconds                                            |
@@ -395,6 +494,23 @@ the address bar/history, and sends it to `confirmPersonalDataExport` only after 
 explicitly clicks Confirm. The server stores a hash for one-time atomic consumption and keeps only
 a data-protected transient copy while retrying email delivery. The job carries the request ID only;
 the raw key is not persisted in job or audit data.
+
+### Export follow-up
+
+A verified export can proceed while publication is pending. The PDF explains
+withheld sections and includes a grade only after score release. The worker limits
+audit history to permitted fields, including for legacy, nested and free-form
+content. It leaves the staff audit trail intact. Release adds no new export
+categories. After rendering, the worker rechecks the verified recipient, consent,
+completion and allowed content before handing off the document.
+
+When material is withheld the request audit records
+`PersonalDataExportFollowUpRequired` with a nonpersonal flag. The designated
+privacy contact reviews flagged requests through the [staff-assisted process](PRIVACY.md#staff-assisted-requests-correction-erasure-and-export-support),
+checks delivery and remaining holds, and records the outcome in the case file.
+For an updated copy after release, the participant submits a new request at
+`/privacy/export-request` and confirms the fresh mailbox challenge. There is no automatic
+resend, alternate recipient or staff bypass.
 
 ## Public Consent-Withdrawal Verification
 
@@ -454,6 +570,22 @@ For OR-semantics (a field accessible with any one of several permissions), the `
 | `Creator`  | `ref-tests:create`, `ref-tests:view-list`, `ref-tests:view-detail`, `ref-tests:view-detail-questions`, `ref-tests:view-titles`                                     |
 | `Manager`  | `ref-tests:view-list`, `ref-tests:view-detail`, `ref-tests:view-detail-questions`, `ref-tests:send-invitations`, `ref-tests:send-results`, `ref-tests:send-report` |
 | `Viewer`   | `ref-tests:view-list`, `ref-tests:view-detail`                                                                                                                     |
+
+### Assigning publication permissions
+
+Example additions to existing roles for [publishing results](../README.md#publishing-results)
+are shown below. Check inherited groups, composite roles, `ref-tests:*` and
+`superadmin` before assigning an Auth0 API permission or Keycloak resource-client
+role. Verify effective access after a fresh sign-in and after revocation.
+
+| Task | Example assignment |
+| --- | --- |
+| Use the defaults | Keep the existing creation grants, including `ref-tests:create-exam-session` for a sitting. |
+| Choose custom rules | Add `ref-tests:configure-publication` to an authorized creator. |
+| Preview and release a standalone manual score | Grant `ref-tests:view-detail` and `ref-tests:publish-results`. |
+| Release session scores | Also grant `ref-tests:view-list` and `ref-tests:view-exam-session`. Add `ref-tests:view-exam-sessions` for directory navigation. |
+| Include answers, even implicitly | Add `ref-tests:view-detail-questions` to the applicable release grants. |
+| Send existing results or reports | Grant `ref-tests:send-results` or `ref-tests:send-report` independently. |
 
 ### Assigning scoring permissions
 
@@ -526,16 +658,17 @@ process bounds work without asserting an Auth0 tenant quota.
 Permission grants are changed outside this application, and the application has no permission-change
 event callback. Revocation is therefore handled in two layers:
 
-- **Mutations marked `live:` check the identity provider at call time.** Policies that use the
+- **Policies marked `live:` check the identity provider at call time.** Policies that use the
   `live:` prefix (every GraphQL mutation that changes RefTest, approval, deletion, email, reset, or
   update state) first consult the cached snapshot. If the cache denies the permission, the request is
   denied without a live lookup for that permission. For each required grant that passes the
   cache check, the API checks the Management API (Auth0) or Admin API (Keycloak) directly.
   `Identity:LivePermissionTimeoutSeconds` (default `2`) applies to each check. A revoked
-  required grant, timeout, provider error or missing subject denies the write. A separate
+  required grant, timeout, provider error or missing subject denies the operation. This
+  applies to publication defaults, protected publication fields and previews too. A separate
   check controls whether a standalone or session creation command can skip approval. If that check fails,
   accepted attempts require approval.
-- **Reads and UI visibility use the cache.** Queries and the `/Account/Permissions` snapshot use the
+- **Other reads and UI visibility use the cache.** Non-live queries and the `/Account/Permissions` snapshot use the
   cached snapshot. A revocation there is observed at the next authentication validation after the
   cached snapshot expires, with a maximum four-minute snapshot age per API process. The UI can still
   show a control for up to that long; the mutation check above is what enforces it.
@@ -656,13 +789,13 @@ A competing write requires a fresh decision. A `RUNNING` attempt retains its ori
 even with no saved answers. Passing the start deadline never shortens the timer or an approved
 extension. At the end of the timer the server stops returning questions and refuses resume.
 The existing 60-second grace still accepts answers in flight and final submission.
-Answer correctness and question numbers are requested only for `COMPLETED` attempts.
+Participant reads request answer correctness and question numbers only after review release.
 The answer order stays stable across refreshes and result review.
 
 After acceptance, the public `createRefTestSession` mutation exchanges an invitation for a
 data-protected session credential. Possession of the participant credential authorizes the
-operation. Repeated exchange of a pending session keeps the original 12-hour expiry. If that
-credential expires before opening, the participant can reopen the original valid invitation.
+operation. Repeated exchange of a browser credential keeps its original expiry. If that
+credential expires, including while waiting for results, reopen the original valid invitation.
 Only a start strictly before expiry can extend the credential through a running exam. Its
 validity then covers at least one hour beyond the current deadline, including approved
 extensions. Credentials issued during an exam are valid for at least 12 hours or until one hour

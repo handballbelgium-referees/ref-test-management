@@ -341,9 +341,10 @@ expiry (60 seconds before) and must sign in again.
 
 Emails sent by background jobs carry a Brevo `idempotencyKey` derived from the job, recipient and
 subject. If a send's response is lost and the job retries, Brevo recognises the key (it remembers
-keys for 30 minutes) and answers `duplicate_parameter`, which the API treats as already delivered.
-Job retries run within seconds, well inside that window. Emails sent directly by a request, outside
-a job, carry no key.
+keys for 30 minutes) and answers `duplicate_parameter`, which the API treats as accepted.
+For result mail, an uncertain response after dispatch requires
+[reconciliation](DEPLOYMENT.md#publication-monitoring-and-recovery) before another send.
+Emails sent directly by a request, outside a job, carry no key.
 
 ### RulesQuestions
 
@@ -403,6 +404,36 @@ Manual submission and expiry use the same policy. If IHF scoring is unavailable,
 the application leaves the attempt ungraded until completion succeeds. Result views,
 email, PDFs and spreadsheet reports use the recorded outcome. Numeric performance
 bands are independent of the pass mark. A later report cannot regrade the attempt.
+
+### Result publication
+
+[`RefTestPublicationDefaults`](../RefTestManagement.Application/RefTests/RefTestPublicationDefaults.cs)
+supplies revision 1. Both scopes publish scores on completion. Standalone answers
+require manual release and session answers wait for closure. There is no appsettings
+switch. The staff query `publicationDefaults` supplies the pair and revision for
+the requested scope. See the [complete matrix](../README.md#publishing-results)
+and [override grant](SECURITY.md#assigning-publication-permissions).
+
+Confirmation freezes the policy per attempt and in the sitting's settings, even if
+every initial row fails. Approval leaves it intact. Additions and retries inherit
+the sitting's pair. Changes to defaults affect future confirmations only. Schedules,
+notification preferences and publication are independent.
+
+The server stores UTC instants and the UI displays Brussels time. A session checks
+the latest default or effective individual start deadline over the entire active
+roster, including unstarted, pending-approval and rejected attempts. Legacy windows
+use [the existing expiry rules](#reftestexpirationconfiguration). Failed rows without
+a RefTest and excluded or anonymized entries add no deadline. The expiration worker
+owns timeout, extensions, submission grace and grading. A due check can record
+closure only once no active attempt is running. A deadline alone releases nothing.
+An eligible [reopening](../README.md#releasing-a-manual-result) starts a new cycle.
+
+[`EmailConfiguration:ScheduledDelayMinutes`](#emailconfiguration) delays automatic
+delivery from the relevant release. A review replaces a still-queued automatic score
+message and keeps its due time, or becomes due immediately if that time has passed.
+Turning automation off suppresses outstanding automatic sends at dispatch. Turning it
+on after completion checks the currently released content and prior delivery history.
+An explicit send requests only the scope already released.
 
 ### ReportConfiguration
 
@@ -525,17 +556,24 @@ with automatic invitations enabled. Review any unsent exceptions before issuing 
 manual request. Rescheduling updates pending work, preserves manual intent and leaves
 delivered links valid. See [invitation data](PRIVACY.md#exam-schedules-and-invitations).
 
-**Result and report jobs.** A new result job identifies one completion. The worker
-rechecks the current attempt and delivery eligibility before sending. A reset or
-recompletion invalidates an earlier delivery, even if the score is identical. A
-fresh resend for a historical result checks the saved completion time and scores.
-Old unversioned result jobs lack this binding and cannot be sent safely.
+**Result and report jobs.** A result delivery intent binds one completion to
+either a score or a full review. The worker checks the lease, recipient, consent,
+eligibility and content again before dispatch. Score-only mail uses the saved
+result without fetching the key or attaching a PDF. Full review mail requires
+complete official questions and includes localized PDFs. A replaced completion
+cannot inherit queued work even when its grade is identical.
 
-Reports must still match every eligible row. An older report can proceed only
-when its historical completions can be verified. The worker ignores old pass flags.
-Review failed or quarantined work and any prior delivery before requesting an
-authorized resend or generating a fresh report. Never edit queued grades or replay
-sent mail. See [scoring cutover](DEPLOYMENT.md#scoring-cutover).
+At processing time the worker can convert a verifiable legacy job for an adopted,
+unsent completion with automation enabled into a delivery for the released scope.
+It checks the saved completion and grade, skips work already covered and rejects
+unverifiable payloads. Old jobs never authorize a review. Reconcile exceptions
+using the [cutover procedure](DEPLOYMENT.md#result-publication-cutover).
+
+One withheld score on a selected completed attempt blocks the whole emailed
+report. Verify all rows before queueing and again before each recipient. Changed
+results invalidate the old report. Regenerate it from current authorized data.
+PDF and spreadsheet reports omit the answer key even after review release.
+Verified [personal-data exports](SECURITY.md#export-follow-up) follow a separate process.
 
 ### AuditLogConfiguration
 
@@ -737,12 +775,42 @@ migration. Never drop live policy columns to recover from an interrupted upgrade
 
 The initializer refuses eligible running attempts and conflicting session rules. It
 skips anonymized attempts and inactive roster entries. Rerunning it with the same
-verified settings after successful adoption leaves existing policies intact. On an
-authorized reset of a completed legacy attempt, the new run inherits its session's
-adopted rules or, for a standalone test, the validated deployment defaults.
+verified settings after successful adoption leaves existing policies intact.
+Complete [publication initialization](#result-publication-migration) before startup.
+An adopted completed attempt retains its score and cannot be reset.
 Follow the [scoring cutover and recovery procedure](DEPLOYMENT.md#scoring-cutover)
 before reopening traffic, including on combined hosts that apply schema migrations
 automatically.
+
+### Result publication migration
+
+Apply the provider's `AddResultPublication` after `AddRefTestScoring`. For an existing
+store, complete scoring initialization first. Quiesce old API and worker instances and
+back up the database before adoption. With the verified provider and connection configured,
+run the following against the offline store.
+
+```text
+dotnet run --project RefTestManagement.Worker -- --migrate --initialize-publication
+```
+
+Both hosts check readiness before serving traffic or processing work. An empty store
+needs only schema migration. Initialization can be repeated after interruption. It
+preserves frozen settings, completion identities, previous disclosures and delivery
+history. It does not send results. The adoption timestamp records the cutover.
+
+Existing eligible scores stay available. Adoption uses the saved completion ID or
+a stable key from the attempt and completion time for older grades. It creates no
+historical verdict. Only at adoption can a prior full delivery preserve the review.
+The recorded times must satisfy `StartedAt <= CompletedAt <= ResultsSentAt <= nowUtc`.
+Missing delivery evidence leaves the review manual. Inconsistent delivery stamps
+also set `PublicationNeedsReview` and suppress automatic mail. Reconcile before
+resending. After adoption, delivery timestamps cannot grant access.
+
+An older sitting can therefore contain released reviews, manual holds and unfinished
+attempts that use the [new defaults](#result-publication). New entries and retries
+inherit the adopted sitting defaults. Keep old instances stopped because they can
+bypass holds. Never downgrade a database that has recorded releases. Follow the
+[publication cutover](DEPLOYMENT.md#result-publication-cutover) for checks and recovery.
 
 ### Exam scheduling migration
 

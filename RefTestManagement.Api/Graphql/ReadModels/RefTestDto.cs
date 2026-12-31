@@ -32,6 +32,8 @@ public sealed class RefTestDto
 {
     public Guid Id { get; init; }
     public long Version { get; init; }
+    // Null on list, mutation and subscription projections. Only a detail read may resolve publication.
+    internal bool? PublicationInSession { get; init; }
 
     public RefTestTitleDto? Title { get; init; }
 

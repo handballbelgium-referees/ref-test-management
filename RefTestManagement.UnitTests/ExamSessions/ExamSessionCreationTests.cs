@@ -69,6 +69,8 @@ public sealed class ExamSessionCreationTests
             true, false, scheduled ? opens : null);
         var legacy = ExamSession.Create(Guid.NewGuid(), "Legacy", title.Id, settings, created);
         legacy.AdoptScoringPolicy(RefTestScoringPolicy.Adopt(new(), created));
+        var publication = RefTestPublicationDefaults.Adopt(true, false, created);
+        legacy.AdoptPublication(publication, opens.AddDays(1));
         await using (var seed = fixture.CreateDbContext())
         {
             seed.AddRange(title, legacy);
@@ -83,6 +85,7 @@ public sealed class ExamSessionCreationTests
         var attempt = await read.RefTests.SingleAsync(Cancellation);
         Assert.Equal(opens, attempt.ScheduledAt);
         Assert.Equal(opens.AddDays(1), attempt.StartBeforeUtc);
+        Assert.Equal(publication, attempt.PublicationPolicy);
         Assert.Null((await read.ExamSessions.SingleAsync(Cancellation)).Settings.Schedule);
         Assert.Equal(fixture.Now.UtcDateTime, (await read.Jobs.SingleAsync(Cancellation)).ExecuteAfter);
         Assert.Equal(0, fixture.Draws);
@@ -96,6 +99,9 @@ public sealed class ExamSessionCreationTests
         var settings = new ExamSessionSettings(2, 30, ExamQuestionSelection.RandomPerParticipant, [], [],
             true, false, null);
         var session = ExamSession.Create(Guid.NewGuid(), "Legacy", title.Id, settings, fixture.Now.UtcDateTime);
+        session.AdoptScoringPolicy(RefTestScoringPolicy.Adopt(new(), fixture.Now.UtcDateTime));
+        session.AdoptPublication(RefTestPublicationDefaults.Adopt(true, false, fixture.Now.UtcDateTime),
+            fixture.Now.UtcDateTime.AddDays(7));
         await using var db = fixture.CreateDbContext();
         db.AddRange(title, session);
         await db.SaveChangesAsync(Cancellation);
@@ -106,6 +112,28 @@ public sealed class ExamSessionCreationTests
         Assert.Equal(0, fixture.Draws);
         Assert.False(await db.Jobs.AnyAsync(Cancellation));
         Assert.False(await db.ExamSessionEntries.AnyAsync(Cancellation));
+    }
+
+    [Fact]
+    public async Task Missing_publication_snapshot_blocks_additions_before_drawing_or_staging()
+    {
+        using var fixture = new ExamSessionFixture();
+        var title = RefTestTitle.Create("Legacy session");
+        var now = fixture.Now.UtcDateTime;
+        var settings = new ExamSessionSettings(2, 30, ExamQuestionSelection.RandomPerParticipant, [], [],
+            true, false, null, scoringPolicy: RefTestScoringPolicy.Adopt(new(), now));
+        var legacy = ExamSession.Create(Guid.NewGuid(), "Legacy", title.Id, settings, now);
+        await using var db = fixture.CreateDbContext();
+        db.AddRange(title, legacy);
+        await db.SaveChangesAsync(Cancellation);
+
+        var add = new AddExamSessionEntriesCommand(legacy.Id, Guid.NewGuid(), legacy.Version, [Row()]);
+        var error = await Assert.ThrowsAsync<PublicationException>(() => fixture.Handler().HandleAsync(add, Cancellation));
+        Assert.Equal(PublicationError.Invalid, error.Error);
+        Assert.Equal(0, fixture.Draws);
+        Assert.False(await db.Jobs.AnyAsync(Cancellation));
+        Assert.False(await db.ExamSessionEntries.AnyAsync(Cancellation));
+        Assert.False(await db.ExamSessionSubmissions.AnyAsync(Cancellation));
     }
 
     [Fact]

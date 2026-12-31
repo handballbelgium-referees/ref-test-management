@@ -15,6 +15,8 @@ public static class Permissions
         // Mutations
         public const string Create = "ref-tests:create";
         public const string ConfigureScoring = "ref-tests:configure-scoring";
+        public const string ConfigurePublication = "ref-tests:configure-publication";
+        public const string PublishResults = "ref-tests:publish-results";
         public const string CreateExamSession = "ref-tests:create-exam-session";
         public const string AddExamSessionEntries = "ref-tests:add-exam-session-entries";
         public const string RetryExamSessionEntries = "ref-tests:retry-exam-session-entries";
@@ -69,6 +71,8 @@ public static class Permissions
     [
         RefTests.Create,
         RefTests.ConfigureScoring,
+        RefTests.ConfigurePublication,
+        RefTests.PublishResults,
         RefTests.CreateExamSession,
         RefTests.AddExamSessionEntries,
         RefTests.RetryExamSessionEntries,

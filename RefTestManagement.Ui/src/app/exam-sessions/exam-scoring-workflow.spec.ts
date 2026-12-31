@@ -37,6 +37,7 @@ function completedSession(input: CreateExamSessionInput, scoringOutcome: 'PASSED
   return {
     __typename: 'ExamSession', id: sessionId, name: input.name, title: 'Winter',
     createdAtUtc, rosterLockedAtUtc: createdAtUtc, version: 2,
+    publication: null,
     settings: {
       scoringPolicy, schedule, scheduledAt: null, selection: input.selection,
       numberOfQuestions: input.numberOfQuestions, maxTimeInMinutes: input.maxTimeInMinutes,
@@ -69,6 +70,12 @@ async function open(partial = false, outcome?: 'PASSED' | 'FAILED') {
   const server = { reads: 0, defaults: original, rejection: '' };
   const link = new ApolloLink(({ operationName, variables }) => {
     if (operationName === 'ExamSessionsInvalidated') return NEVER;
+    if (operationName === 'GetPublicationDefaults') {
+      return of({ data: { publicationDefaults: {
+        score: 'IMMEDIATE', review: 'SESSION_CLOSE', revision: 1,
+        scoreModes: ['IMMEDIATE', 'MANUAL', 'SESSION_CLOSE'], reviewModes: ['MANUAL', 'SESSION_CLOSE'],
+      } } });
+    }
     if (operationName === 'GetScoreConfiguration') {
       server.reads++;
       const scoreConfiguration = partial && server.reads === 1 ? { passingPercentage: 70 } : server.defaults;

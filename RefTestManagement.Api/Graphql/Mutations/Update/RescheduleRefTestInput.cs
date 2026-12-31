@@ -9,4 +9,5 @@ public sealed record RescheduleRefTestInput(
     long ExpectedVersion,
     RefTestScheduleInput Schedule,
     [GraphQLDescription("Omit to review without saving. Return the fingerprint from that review to confirm.")]
-    string? PreviewFingerprint = null);
+    string? PreviewFingerprint = null,
+    bool AcknowledgeReopening = false);

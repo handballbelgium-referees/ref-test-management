@@ -2,6 +2,7 @@ using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
@@ -61,7 +62,7 @@ public static partial class RefTestLifecycleMutations
         if (changed)
             await subscriptionService.PublishRefTestStartedAsync(
                 refTest.Id, refTest.Status, refTest.StartedAt!.Value, cancellationToken);
-        return refTest.ToParticipantDto(now, validity);
+        return await refTest.ToParticipantDtoAsync(now, validity, context, cancellationToken);
     }
 
     /// <summary>
@@ -92,9 +93,10 @@ public static partial class RefTestLifecycleMutations
             throw new RefTestValidationException(
                 "The privacy notice must be accepted before creating a participant session.");
 
-        return new ParticipantSessionDto(refTest.Status == RefTestStatus.Pending && !RefTest.IsValidTokenFormat(token)
-            ? token
-            : sessionTokenService.Create(refTest));
+        // A browser credential is never a renewal grant. The validator accounts for running timers.
+        return new ParticipantSessionDto(RefTest.IsValidTokenFormat(token)
+            ? sessionTokenService.Create(refTest)
+            : token);
     }
 
     /// <summary>
@@ -109,7 +111,8 @@ public static partial class RefTestLifecycleMutations
         [Service] IPrivacyNoticeAcceptanceUnitOfWork unitOfWork,
         CancellationToken cancellationToken,
         [Service] TimeProvider timeProvider,
-        [Service] RefTestExpirationConfiguration configuration)
+        [Service] RefTestExpirationConfiguration configuration,
+        [Service] IDbContextFactory<RefTestManagementContext>? factory = null)
     {
         if (noticeVersion != privacyConfiguration.NoticeVersion)
             throw new RefTestValidationException("The privacy notice has changed. Please review the current version.");
@@ -119,7 +122,11 @@ public static partial class RefTestLifecycleMutations
         var refTest = await new AcceptPrivacyNoticeHandler(unitOfWork, timeProvider)
             .HandleAsync(token, noticeVersion, cancellationToken);
 
-        return refTest.ToParticipantDto(timeProvider.GetUtcNow().UtcDateTime, configuration.ExpirationIfNotStarted);
+        var now = timeProvider.GetUtcNow().UtcDateTime;
+        if (factory == null || refTest.Status != RefTestStatus.Completed || !refTest.ExamSessionEntryId.HasValue)
+            return refTest.ToParticipantDto(now, configuration.ExpirationIfNotStarted);
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        return await refTest.ToParticipantDtoAsync(now, configuration.ExpirationIfNotStarted, db, cancellationToken);
     }
 
     /// <summary>
@@ -184,11 +191,11 @@ public static partial class RefTestLifecycleMutations
         refTest.SaveProgress(currentQuestionIndex, selectedAnswerIds, language, now);
         await context.SaveChangesWithRetryAsync(cancellationToken);
 
-        return refTest.ToParticipantDto(now, configuration.ExpirationIfNotStarted);
+        return await refTest.ToParticipantDtoAsync(now, configuration.ExpirationIfNotStarted, context, cancellationToken);
     }
     
     /// <summary>
-    /// Complete a RefTest and (optional) send results email
+    /// Complete a RefTest and record any immediate publication and owed delivery.
     /// </summary>
     /// <param name="input"></param>
     /// <param name="context"></param>
@@ -200,6 +207,7 @@ public static partial class RefTestLifecycleMutations
     /// <param name="cancellationToken"></param>
     /// <param name="timeProvider">Server clock for the participant deadline.</param>
     /// <param name="configuration">Default validity for legacy attempts.</param>
+    /// <param name="factory">Creates a clean context after a concurrent session write.</param>
     /// <returns></returns>
     /// <exception cref="RefTestNotFoundException"></exception>
     /// <exception cref="InvalidRefTestStatusException"></exception>
@@ -216,32 +224,43 @@ public static partial class RefTestLifecycleMutations
         [Service] IRefTestSessionTokenService sessionTokenService,
         CancellationToken cancellationToken,
         [Service] TimeProvider timeProvider,
-        [Service] RefTestExpirationConfiguration configuration)
+        [Service] RefTestExpirationConfiguration configuration,
+        [Service] IDbContextFactory<RefTestManagementContext>? factory = null)
     {
         var token = ParticipantInput.Token(input.Token);
         var selectedAnswerIds = ParticipantInput.AnswerIds(input.SelectedAnswerIds);
         var language = ParticipantInput.Language(input.Language);
 
-        var refTest = await context.RefTests
-            .FindByParticipantCredentialAsync(token, sessionTokenService, cancellationToken)
-            ?? throw new RefTestNotFoundException();
-
-        refTest.EnsureParticipantAccess();
-        // The completion source is fixed here: whether the time limit is enforced is not something
-        // a caller of the API may choose.
-        try
+        var handler = new CompleteRefTestHandler(ihfRulesQuestionsService, subscriptionService, emailConfiguration, timeProvider);
+        CompletionSubmission? submission = null;
+        for (var retry = 0; ; retry++)
         {
-            await new CompleteRefTestHandler(
-                    ihfRulesQuestionsService, subscriptionService, emailConfiguration,
-                    timeProvider)
-                .HandleAsync(refTest, selectedAnswerIds, language, RefTestCompletionSource.Participant,
-                    new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
+            await using var fresh = retry == 0 ? null : await factory!.CreateDbContextAsync(cancellationToken);
+            var db = fresh ?? context;
+            var refTest = await db.RefTests.FindByParticipantCredentialAsync(token, sessionTokenService, cancellationToken)
+                ?? throw new RefTestNotFoundException();
+            refTest.EnsureParticipantAccess();
+            // The caller cannot select the source or bypass participant deadline checks.
+            submission ??= new CompletionSubmission(refTest, selectedAnswerIds, language, RefTestCompletionSource.Participant);
+            try
+            {
+                await handler.HandleAsync(refTest, submission,
+                    new EfRefTestUnitOfWork(db, jobEnqueueService, timeProvider), cancellationToken);
+                return await refTest.ToParticipantDtoAsync(timeProvider.GetUtcNow().UtcDateTime,
+                    configuration.ExpirationIfNotStarted, db, cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException ex) when (retry < 2 && factory is not null &&
+                !cancellationToken.IsCancellationRequested && ex.Entries is [{ Entity: ExamSession session }] &&
+                session.Id == submission.SessionId)
+            {
+                // Another participant can advance this sitting while the question bank grades us.
+                // Recheck the credential, membership, attempt version and timer in a fresh context.
+            }
+            catch (ScoringUnavailableException)
+            {
+                throw new GraphQLException(ErrorBuilder.New().SetCode("REFTEST_SCORING_UNAVAILABLE")
+                    .SetMessage("The result could not be calculated. Please try again.").Build());
+            }
         }
-        catch (ScoringUnavailableException)
-        {
-            throw new GraphQLException(ErrorBuilder.New().SetCode("REFTEST_SCORING_UNAVAILABLE")
-                .SetMessage("The result could not be calculated. Please try again.").Build());
-        }
-        return refTest.ToParticipantDto(timeProvider.GetUtcNow().UtcDateTime, configuration.ExpirationIfNotStarted);
     }
 }

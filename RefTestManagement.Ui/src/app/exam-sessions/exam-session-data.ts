@@ -50,7 +50,8 @@ function errorCode(error: unknown): string {
     for (const code of ['EXAM_SESSION_CHANGED', 'EXAM_SESSION_INVALID', 'EXAM_SESSION_LOCKED',
       'EXAM_SESSION_STALE', 'EXAM_SESSION_RETRY_UNAVAILABLE', 'EXAM_SESSION_WINDOW_CLOSED',
       'REFTEST_SCHEDULE_INVALID', 'REFTEST_SCORING_STALE', 'REFTEST_SCORING_FORBIDDEN',
-      'REFTEST_SCORING_INVALID']) {
+      'REFTEST_SCORING_INVALID', 'REFTEST_PUBLICATION_INVALID', 'REFTEST_PUBLICATION_FORBIDDEN',
+      'REFTEST_PUBLICATION_STALE']) {
       if (codes.includes(code)) return code;
     }
   }
@@ -79,11 +80,11 @@ export class ExamSessionData {
   readonly accessKey = computed(() => this.identityKey());
   // Revoking custom scoring invalidates the choice and its review, but staff who still
   // have creation access can keep correcting the roster in the same draft.
-  readonly creationAccessKey = computed(() => this.identityKey(grants.ConfigureScoring));
+  readonly creationAccessKey = computed(() => this.identityKey(grants.ConfigureScoring, grants.ConfigurePublication));
 
-  private identityKey(exclude?: string): string {
+  private identityKey(...exclude: string[]): string {
     if (!this.auth.isAuthenticated()) return '';
-    const permissions = (this.permissions.permissions() ?? []).filter(grant => grant !== exclude);
+    const permissions = (this.permissions.permissions() ?? []).filter(grant => !exclude.includes(grant));
     return JSON.stringify([this.auth.user()?.sub, permissions.sort()]);
   }
 
@@ -146,11 +147,12 @@ export class ExamSessionData {
 
   detail(id: string, after: string | null): Promise<SessionDetail | SessionResults | null> {
     const includeScheduleAction = this.permissions.hasPermission(grants.RescheduleExamSession);
-    const options = { ...readOptions, variables: { id, after, includeScheduleAction } };
+    const includePublication = this.permissions.hasPermission(grants.ViewDetail);
+    const variables = { id, after, includeScheduleAction };
     return this.request<SessionDetail | SessionResults | null>(ExamSessionAccess.detail, () =>
       this.permissions.hasPermission(grants.ViewDetail) || this.permissions.hasPermission(grants.ViewDetailQuestions)
-        ? this.resultsQuery.fetch(options).pipe(map(r => r.data?.examSession))
-        : this.rosterQuery.fetch(options).pipe(map(r => r.data?.examSession)));
+        ? this.resultsQuery.fetch({ ...readOptions, variables: { ...variables, includePublication } }).pipe(map(r => r.data?.examSession))
+        : this.rosterQuery.fetch({ ...readOptions, variables }).pipe(map(r => r.data?.examSession)));
   }
 
   async create(input: CreateExamSessionInput): Promise<SessionReceipt> {

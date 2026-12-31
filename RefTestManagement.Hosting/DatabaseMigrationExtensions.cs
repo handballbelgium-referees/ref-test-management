@@ -34,7 +34,8 @@ public static class DatabaseMigrationExtensions
     public static async Task MigrateRefTestManagementDatabase(
         this IServiceProvider serviceProvider,
         CancellationToken cancellationToken = default,
-        ScoringPolicy? initializeScoring = null)
+        ScoringPolicy? initializeScoring = null,
+        bool initializePublication = false)
     {
         using var scope = serviceProvider.CreateScope();
         await using var context = await scope.ServiceProvider
@@ -44,6 +45,11 @@ public static class DatabaseMigrationExtensions
         await context.Database.MigrateAsync(cancellationToken);
         if (initializeScoring is not null)
             await ScoringPolicyUpgrade.InitializeAsync(context, initializeScoring, cancellationToken);
+        if (initializePublication)
+        {
+            var clock = scope.ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
+            await PublicationUpgrade.InitializeAsync(context, clock.GetUtcNow().UtcDateTime, cancellationToken);
+        }
     }
 
     public static async Task EnsureScoringReadyAsync(this IServiceProvider serviceProvider,
@@ -54,5 +60,15 @@ public static class DatabaseMigrationExtensions
             .GetRequiredService<IDbContextFactory<RefTestManagementContext>>()
             .CreateDbContextAsync(cancellationToken);
         await ScoringPolicyUpgrade.EnsureReadyAsync(context, cancellationToken);
+    }
+
+    public static async Task EnsurePublicationReadyAsync(this IServiceProvider serviceProvider,
+        CancellationToken cancellationToken = default)
+    {
+        using var scope = serviceProvider.CreateScope();
+        await using var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<RefTestManagementContext>>()
+            .CreateDbContextAsync(cancellationToken);
+        await PublicationUpgrade.EnsureReadyAsync(context, cancellationToken);
     }
 }

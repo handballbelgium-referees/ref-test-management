@@ -1,0 +1,11 @@
+mutation PublishRefTestResults($input: PublishRefTestResultsInput!) {
+  publishRefTestResults(input: $input) {
+    publicationConfirmation {
+      scoresReleased
+      reviewsReleased
+      notifications
+      replayed
+      refreshFailed
+    }
+  }
+}

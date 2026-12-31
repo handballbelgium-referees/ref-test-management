@@ -32,6 +32,8 @@ describe('RefTestFacade', () => {
   let extensionEvents: Subject<unknown>;
 
   const running = {
+    id: 'ref-test',
+    numberOfQuestions: 1,
     __typename: 'ParticipantRefTest',
     status: 'IN_PROGRESS',
     availability: 'RUNNING',
@@ -263,7 +265,7 @@ describe('RefTestFacade', () => {
 
   it('restores a completed review on reload without locking or starting the exam', () => {
     getRefTestByTokenFetch.mockReturnValue(of({ data: { refTestByToken: {
-      ...running, status: 'COMPLETED', availability: 'COMPLETED', selectedAnswerIds: ['answer-1'],
+      ...released,
       percentage: 80, scoringOutcome: 'POLICY_UNKNOWN', passingPercentage: null,
     } } }));
     facade.acquireSessionAndStart(sessionToken);
@@ -285,8 +287,106 @@ describe('RefTestFacade', () => {
 
   const completed = {
     ...running, status: 'COMPLETED', availability: 'COMPLETED',
+    scoreAvailability: 'RELEASED', reviewAvailability: 'PENDING',
     percentage: 80, scoringOutcome: 'FAILED', passingPercentage: 85, selectedAnswerIds: [],
   };
+
+  const released = {
+    ...completed, reviewAvailability: 'RELEASED', resultsSent: false, selectedAnswerIds: ['answer-1'],
+    questions: [{ ...running.questions[0], answers: [{ ...running.questions[0].answers[0], isCorrect: true }] }],
+  };
+  const pending = { ...released, scoreAvailability: 'PENDING', reviewAvailability: 'PENDING', resultsSent: true };
+  const read = (refTestByToken: unknown) => of({ data: { refTestByToken } });
+
+  it('clears the exam on submission and retries a failed immediate review without a second submit or lease', () => {
+    vi.useFakeTimers();
+    startAndSelectAnswer();
+    facade.triggerSave();
+    completeMutation.mockReturnValue(of({ data: { completeRefTest: { participantRefTest: released } } }));
+    getRefTestByTokenFetch.mockReturnValueOnce(throwError(() => new Error('offline'))).mockReturnValue(read(released));
+    facade.submit();
+    vi.advanceTimersByTime(600);
+    expect(store.refreshFailed()).toBe(true);
+    expect(store.result()?.percentage).toBe(80);
+    expect(store.questions()).toEqual([]);
+    expect(store.getSelectedAnswerIds()).toEqual([]);
+    expect(saveProgressMutation).not.toHaveBeenCalled();
+    expect(store.startTime()).toBeNull();
+    facade.refreshResults();
+    expect(store.refreshFailed()).toBe(false);
+    expect(store.getSelectedAnswerIds()).toEqual(['answer-1']);
+    vi.advanceTimersByTime(900_000);
+    expect(getRefTestByTokenFetch).toHaveBeenCalledTimes(3);
+    expect(sessionLock).toHaveBeenCalledOnce();
+    expect(completeMutation).toHaveBeenCalledOnce();
+  });
+
+  it('polls only when visible, backs off, then permits a later explicit refresh without a login', () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    getRefTestByTokenFetch.mockReturnValue(read(pending));
+    facade.acquireSessionAndStart(sessionToken);
+    expect(store.result()?.percentage).toBeUndefined();
+    expect(store.questions()).toEqual([]);
+    vi.advanceTimersByTime(15_000);
+    expect(getRefTestByTokenFetch).toHaveBeenCalledOnce();
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    vi.advanceTimersByTime(29_999);
+    expect(getRefTestByTokenFetch).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(1);
+    expect(getRefTestByTokenFetch).toHaveBeenCalledTimes(3);
+    vi.advanceTimersByTime(3_600_000);
+    expect(getRefTestByTokenFetch).toHaveBeenCalledTimes(7);
+    getRefTestByTokenFetch.mockReturnValue(read(completed));
+    window.dispatchEvent(new Event('online'));
+    expect(store.result()?.percentage).toBe(80);
+    expect(store.questions()).toEqual([]);
+    getRefTestByTokenFetch.mockReturnValue(read(released));
+    facade.refreshResults();
+    expect(store.getSelectedAnswerIds()).toEqual(['answer-1']);
+    expect(sessionLock).not.toHaveBeenCalled();
+    expect(startMutation).not.toHaveBeenCalled();
+  });
+
+  it('discards late and partial responses, including on an identity change', () => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const late = new Subject<unknown>();
+    getRefTestByTokenFetch.mockReturnValueOnce(read(pending)).mockReturnValueOnce(late)
+      .mockReturnValueOnce(read({ ...released, numberOfQuestions: 2 })).mockReturnValueOnce(read(released))
+      .mockReturnValueOnce(late).mockReturnValueOnce(read({ ...pending, id: 'second' }));
+    facade.acquireSessionAndStart(sessionToken);
+    facade.refreshResults();
+    facade.refreshResults();
+    expect(late.observed).toBe(false);
+    expect(store.refreshFailed()).toBe(true);
+    expect(store.questions()).toEqual([]);
+    window.dispatchEvent(new Event('focus'));
+    expect(store.questions()).toHaveLength(1);
+    facade.refreshResults();
+    expect(late.observed).toBe(true);
+    facade.acquireSessionAndStart('rts1.other');
+    expect(late.observed).toBe(false);
+    expect(store.questions()).toEqual([]);
+    expect(store.result()?.percentage).toBeUndefined();
+    expect(store.token()).toBe('rts1.other');
+  });
+
+  it.each(['expired', 'denied', 'rotated', 'withdrawn'])('forgets released material on %s access', reason => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    getRefTestByTokenFetch.mockReturnValueOnce(read(released)).mockReturnValueOnce(
+      reason === 'denied' ? throwError(() => ({ statusCode: 403 })) :
+        read({ __typename: reason === 'expired' ? 'RefTestExpiredError' : 'RefTestNotFoundError' }));
+    facade.acquireSessionAndStart(sessionToken);
+    if (reason === 'withdrawn') facade.withdrawConsent();
+    else facade.refreshResults();
+    expect(store.questions()).toEqual([]);
+    expect(store.result()).toBeNull();
+    expect(store.token()).toBe('');
+    expect(store.startRefused() || store.withdrawalQueued()).toBe(true);
+    window.dispatchEvent(new Event('online'));
+    expect(getRefTestByTokenFetch).toHaveBeenCalledTimes(reason === 'withdrawn' ? 1 : 2);
+  });
 
   it('hides the old questions when the lock ends because staff reset the attempt', () => {
     startAndSelectAnswer();
@@ -440,6 +540,43 @@ describe('RefTestFacade', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it.each(['expired', 'forbidden'])('does not resubmit when reconciliation proves access is %s', reason => {
+    startAndSelectAnswer();
+    completeMutation.mockReturnValue(throwError(() => new Error('lost')));
+    getRefTestByTokenFetch.mockReturnValue(reason === 'expired' ?
+      read({ __typename: 'RefTestExpiredError' }) : throwError(() => ({ status: 403 })));
+    facade.submit();
+    expectRetryOnWelcome();
+    expect(store.getSelectedAnswerIds()).toEqual([]);
+    facade.submit();
+    expect(completeMutation).toHaveBeenCalledOnce();
+  });
+
+  it('clears a previously released review on a definitive withdrawal denial', () => {
+    getRefTestByTokenFetch.mockReturnValue(read(released));
+    facade.acquireSessionAndStart(sessionToken);
+    withdrawalMutation.mockReturnValue(of({ data: { withdrawConsent: {
+      boolean: false, errors: [{ __typename: 'RefTestNotFoundError' }],
+    } } }));
+    facade.withdrawConsent();
+    expectRetryOnWelcome();
+    expect(store.result()).toBeNull();
+  });
+
+  it('keeps an in-flight consent request active across completion for the same participant', () => {
+    startAndSelectAnswer();
+    const response = new Subject<unknown>();
+    withdrawalMutation.mockReturnValue(response);
+    facade.withdrawConsent();
+    getRefTestByTokenFetch.mockReturnValue(read(released));
+    window.dispatchEvent(new Event('online'));
+    expect(store.completed()).toBe(true);
+    response.next({ data: { withdrawConsent: { boolean: true, errors: [] } } });
+    expect(store.withdrawalQueued()).toBe(true);
+    expect(store.questions()).toEqual([]);
+    expect(store.result()).toBeNull();
+  });
+
   it('shows the queued state only after the API accepts the durable request', () => {
     store.token.set(sessionToken);
     store.showWithdrawDialog.set(true);
@@ -448,6 +585,7 @@ describe('RefTestFacade', () => {
 
     expect(withdrawalMutation).toHaveBeenCalledWith({
       variables: { input: { token: sessionToken } },
+      fetchPolicy: 'no-cache',
     });
     expect(store.withdrawalQueued()).toBe(true);
     expect(store.showWithdrawDialog()).toBe(false);
@@ -545,6 +683,9 @@ describe('RefTestFacade', () => {
             __typename: 'ParticipantRefTest',
             status: 'COMPLETED',
             availability: 'COMPLETED',
+            scoreAvailability: 'RELEASED',
+            reviewAvailability: 'RELEASED',
+            numberOfQuestions: 1,
             questions: [
               {
                 id: 'question-1',

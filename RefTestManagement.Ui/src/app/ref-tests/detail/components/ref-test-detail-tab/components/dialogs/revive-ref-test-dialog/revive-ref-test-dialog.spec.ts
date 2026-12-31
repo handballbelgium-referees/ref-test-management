@@ -98,4 +98,22 @@ describe('ReviveRefTestDialog', () => {
       },
     });
   });
+
+  it('requires explicit consent before reviving a participant in a closed sitting', () => {
+    fixture.componentRef.setInput('closedWindow', closedWindow);
+    fixture.detectChanges();
+    changeDeadline();
+    footer()[1].click();
+    const request = confirmed.mock.calls[0][0];
+    fixture.componentRef.setInput('reopening', { request, fingerprint: 'closed', answerKeyExposed: false });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('publicationWarnings.reopen');
+    expect(fixture.nativeElement.textContent).not.toContain('publicationWarnings.exposed');
+    footer()[1].click();
+    expect(confirmed).toHaveBeenCalledOnce();
+    fixture.nativeElement.querySelector('label > input[type=checkbox]').click();
+    fixture.detectChanges();
+    footer()[1].click();
+    expect(confirmed).toHaveBeenLastCalledWith({ ...request, acknowledgeReopening: true, reopeningFingerprint: 'closed' });
+  });
 });

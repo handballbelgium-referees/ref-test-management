@@ -31,6 +31,8 @@ namespace Handball.Belgium.RefTestManagement.Infrastructure.Services;
 /// </remarks>
 public interface IJobEnqueueService
 {
+    int ResultDelayMinutes => 0;
+
     Task EnqueueInvitationEmailAsync(RefTest refTest, DateTime? executeAfter = null,
         bool saveChanges = true,
         IJobPersistenceContext? unitOfWorkContext = null,
@@ -95,9 +97,11 @@ public class JobEnqueueService(
     RefTestManagementContext context,
     IRefTestInvitationTokenProtection tokenProtection,
     ILogger<JobEnqueueService> logger,
-    TimeProvider? timeProvider = null)
+    TimeProvider? timeProvider = null, Application.Configurations.EmailConfiguration? email = null)
     : IJobEnqueueService
 {
+    public int ResultDelayMinutes => email?.ScheduledDelayMinutes ?? 0;
+
     private DateTime Now() => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
     private readonly JsonSerializerOptions _jsonOptions = new()
@@ -149,7 +153,11 @@ public class JobEnqueueService(
         CancellationToken cancellationToken = default)
     {
         var dbContext = ResolveContext(unitOfWorkContext);
-        var payloadJson = JsonSerializer.Serialize(payload, _jsonOptions);
+        // The v2 wire contract carries bindings only. Even zero-valued grades have no place in this queue.
+        var payloadJson = payload.Version == 2 ? JsonSerializer.Serialize(new
+        {
+            payload.RefTestId, payload.Version, payload.CompletionId, payload.IntentId, payload.Content
+        }, _jsonOptions) : JsonSerializer.Serialize(payload, _jsonOptions);
         var job = Job.Create(JobType.ResultEmail, payloadJson, executeAfter, now: Now(), refTestId: payload.RefTestId);
 
         dbContext.Jobs.Add(job);

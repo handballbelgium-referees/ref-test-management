@@ -17,7 +17,10 @@ public sealed class ExamSessionListItemDto
 
 public sealed record ExamSessionDto(
     Guid Id, string Name, Guid TitleId, string Title, DateTime CreatedAtUtc, DateTime? RosterLockedAtUtc,
-    long Version, ExamSessionSettingsDto Settings, bool CanViewResults);
+    long Version, ExamSessionSettingsDto Settings, bool CanViewResults)
+{
+    internal long PublicationRevision { get; init; }
+}
 
 public sealed record ExamSessionSettingsDto(
     int NumberOfQuestions, int MaxTimeInMinutes, ExamQuestionSelection Selection,

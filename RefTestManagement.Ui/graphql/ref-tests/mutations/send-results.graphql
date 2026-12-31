@@ -16,6 +16,7 @@ mutation SendRefTestResults($input: SendResultsInput!) {
           email
         }
         errorMessage
+        errorCode
       }
     }
   }

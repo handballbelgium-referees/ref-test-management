@@ -1,5 +1,5 @@
 <!-- Hero Section -->
-@if (!error() && refTest() && !loading() && !resumingResults() && !withdrawalQueued()) {
+@if (!error() && refTest() && !completed() && !loading() && !resumingResults() && !withdrawalQueued()) {
   <app-ref-test-hero />
 }
 
@@ -35,10 +35,10 @@
     </div>
   } @else if (suspended()) {
     <p role="status" class="rounded-lg border-l-4 border-warning-500 bg-warning-50 p-4 text-neutral-800">
-      {{ 'examAccess.offline' | translate }}
+      {{ (completed() ? 'participantPublication.reconnect' : 'examAccess.offline') | translate }}
     </p>
   } @else if (error()) {
-    <app-ref-test-error [errorType]="error()!" [allowRetry]="true" (retry)="retry()" />
+    <app-ref-test-error [errorType]="error()!" [allowRetry]="error() !== 'ref_test_not_found_error'" (retry)="retry()" />
   } @else if (refTest(); as test) {
     <section
       class="rounded-xl border border-neutral-200 bg-white p-4 shadow-sm sm:p-8"
@@ -48,7 +48,7 @@
       <div
         class="mb-8 flex flex-wrap items-center justify-between gap-4 rounded-lg border-l-4 p-4"
         [class]="
-          test.availability === 'READY'
+          test.availability === 'READY' || completed()
             ? 'border-success-500 bg-success-50'
             : test.availability === 'CLOSED'
               ? 'border-red-500 bg-red-50'
@@ -63,6 +63,7 @@
                 @case ('WAITING') {
                   <path class="text-blue-700" d="M12 7v5l3 2m6-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" />
                 }
+                @case ('COMPLETED')
                 @case ('READY') {
                   <path class="text-success-700" d="m8 12 3 3 5-6m5 3a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" />
                 }
@@ -73,7 +74,9 @@
             </svg>
             {{ 'examAccess.' + test.availability | translate }}
           </h2>
-          @if (test.availability === 'WAITING') {
+          @if (completed()) {
+            <p class="mt-1 text-sm text-neutral-700">{{ 'participantPublication.revisit' | translate }}</p>
+          } @else if (test.availability === 'WAITING') {
             <p class="mt-1 text-sm text-neutral-700">{{ 'examAccess.return' | translate }}</p>
           } @else if (test.availability === 'CLOSED') {
             <p class="mt-1 text-sm text-neutral-700">
@@ -98,7 +101,7 @@
           <svg class="size-4 shrink-0 motion-reduce:animate-none" [class.animate-spin]="checking()" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v6h6M20 20v-6h-6M4 10a8 8 0 0115-2m1 6a8 8 0 01-15 2" />
           </svg>
-          {{ (checking() ? 'ref_test.loading' : 'examAccess.check') | translate }}
+          {{ (checking() ? 'ref_test.loading' : completed() ? 'participantPublication.open' : 'examAccess.check') | translate }}
         </button>
       </div>
       @if (sessionCreationError()) {
@@ -106,9 +109,11 @@
           {{ 'ref_test.session_creation_error' | translate }}
         </p>
       }
-      <app-ref-test-details [refTest]="test" />
+      @if (test.details; as details) {
+        <app-ref-test-details [refTest]="details" />
+      }
       @if (test.availability === 'READY') {
-        <app-ref-test-instructions [hasTimeLimit]="!!test.maxTimeInMinutes" />
+        <app-ref-test-instructions [hasTimeLimit]="!!test.details?.maxTimeInMinutes" />
         <label class="flex items-start gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-4 text-sm text-neutral-700">
           <input #notice type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-primary-600 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
             [checked]="privacyAccepted()" [disabled]="acceptingPrivacyNotice()"

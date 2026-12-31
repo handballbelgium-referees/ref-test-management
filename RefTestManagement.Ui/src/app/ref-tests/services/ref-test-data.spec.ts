@@ -1,6 +1,6 @@
 import { createEnvironmentInjector, DestroyRef, EnvironmentInjector, signal, WritableSignal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { ApolloCache, ApolloClient, ApolloLink, gql } from '@apollo/client';
+import { ApolloCache, ApolloClient, ApolloLink, CombinedGraphQLErrors, gql } from '@apollo/client';
 import { Router } from '@angular/router';
 import { Apollo } from 'apollo-angular';
 import type { DocumentNode } from 'graphql';
@@ -27,6 +27,7 @@ import {
   ReviveRefTestsGQL,
   SendRefTestInvitationsGQL,
   SendRefTestResultsGQL,
+  SendRefTestResultsDocument,
   SendReportGQL,
   UpdateRefTestConfigurationGQL,
   UpdateRefTestDetailsGQL,
@@ -286,7 +287,7 @@ type TestSubscriptionEvent = {
 };
 type ListQueryResult = { data?: TestListData; loading?: boolean; error?: unknown };
 type CountsQueryResult = { data?: TestCountsData; loading?: boolean };
-type DetailQueryResult = { data?: { refTest?: TestRefTest }; loading: boolean };
+type DetailQueryResult = { data?: { refTest?: TestRefTest }; loading: boolean; error?: unknown };
 type ListSubscriptionResult = {
   data?: { refTestsUpdated: TestSubscriptionEvent | { __typename: 'ExamSessionRescheduled'; sessionId: string } };
 };
@@ -651,7 +652,7 @@ function stubMutation(harness: TestHarness, mutationGql: unknown, document: Docu
           result: data,
         });
       }
-      operation?.update(harness.cache, { data });
+      operation?.update?.(harness.cache, { data });
       response.next({ data, loading: false });
       response.complete();
     },
@@ -893,6 +894,30 @@ function expectTransitionedOnce(harness: TestHarness, transition: TransitionCase
 
 describe('RefTestCacheUpdater subscription reconciliation', () => {
   afterEach(() => TestBed.resetTestingModule());
+
+  it('keeps only the authorized detail on loss of session access and rejects other errors', () => {
+    const row = { ...makeRefTest('child'), publication: { examSessionId: 'session' } };
+    const { permissions, detailData, detailQueryResults, detailWatch } = createHarness({}, row);
+    permissions.update(grants => [...grants, Permissions.RefTests.ViewExamSession]);
+    detailData.setRefTestId(row.id);
+    TestBed.tick();
+    expect(detailData.refTestData().publication?.examSessionId).toBe('session');
+    permissions.set([Permissions.RefTests.ViewDetail]);
+    expect(detailData.loading()).toBe(true);
+    TestBed.tick();
+    expect(detailWatch).toHaveBeenCalledTimes(2);
+    expect(detailData.refTestData().publication).toBeNull();
+    const denied = (scope: string) => new CombinedGraphQLErrors({
+      errors: [{ message: 'Denied', path: ['refTest', 'publication'],
+        extensions: { code: 'AUTH_NOT_AUTHORIZED', scope } }],
+    });
+    const data = { refTest: { ...row, publication: null } };
+    detailQueryResults.next({ loading: false, data, error: denied('SESSION_PUBLICATION') });
+    expect(detailData.refTestData().id).toBe(row.id);
+    expect(detailData.refTestData().publication).toBeNull();
+    detailQueryResults.next({ loading: false, data, error: denied('DETAIL') });
+    expect(detailData.refTestData()).toBeUndefined();
+  });
 
   it('revalidates active list and detail watches after another staff grant changes', () => {
     const row = makeRefTest('other-grant', { status: 'COMPLETED', percentage: 75, scoringOutcome: 'PASSED' });
@@ -1149,6 +1174,27 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
       query: REF_TEST_DETAIL_QUERY, variables: { id: row.id },
     })).toBeNull();
     expect(harness.listQueryRef.refetch).not.toHaveBeenCalled();
+  });
+
+  it('reports the held entries of a partial result-mail request without storing recipient details', () => {
+    const harness = createHarness();
+    const service = TestBed.inject(SendRefTestResultsGQL);
+    const response = stubMutation(harness, service, SendRefTestResultsDocument);
+    const onSuccess = vi.fn();
+    const requestId = crypto.randomUUID();
+    harness.data.sendResults(['first', 'second'], testDestroyRef(), { onSuccess }, requestId);
+    expect(service.mutate).toHaveBeenCalledWith({
+      variables: { input: { ids: ['first', 'second'], requestId } }, fetchPolicy: 'no-cache',
+    });
+    response.respond({
+      sendResults: { sendResultsResult: {
+        successfullySent: 1, totalRequested: 2, failed: 1, sentRefTests: [{ id: 'first', resultsSent: false }],
+        errors: [{ refTestId: '10000000-0000-0000-0000-000000000002', errorCode: 'REFTEST_RESULT_HELD', errorMessage: 'held' }],
+      } },
+    });
+    expect(onSuccess).toHaveBeenCalledWith({
+      successCount: 1, failedCount: 1, errorCode: 'REFTEST_RESULT_HELD', failedIds: ['second'],
+    });
   });
 
   it('surfaces a closed start window in mixed approval failures without returning participant details', () => {

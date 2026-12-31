@@ -4,7 +4,6 @@ import { provideTranslateService } from '@ngx-translate/core';
 import { Observable, of, Subject, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  GetResultsEmailDelayMinutesGQL,
   GetScoreConfigurationGQL,
 } from '../../../../graphql/generated';
 import { RefTestFacade } from './state/ref-test.facade';
@@ -21,7 +20,6 @@ describe('TakeRefTest', () => {
   beforeEach(() => {
     config = { watch: vi.fn(), fetch: vi.fn() };
     facade = { submit: vi.fn(), flushPendingSave: vi.fn() };
-    const watch = (data: unknown) => () => ({ valueChanges: of({ data }) });
 
     TestBed.configureTestingModule({
       imports: [TakeRefTest],
@@ -29,7 +27,6 @@ describe('TakeRefTest', () => {
         provideRouter([]),
         provideTranslateService({ fallbackLang: 'en' }),
         { provide: GetScoreConfigurationGQL, useValue: config },
-        { provide: GetResultsEmailDelayMinutesGQL, useValue: { watch: watch({ resultsEmailDelayMinutes: 0 }) } },
       ],
     });
     TestBed.overrideComponent(TakeRefTest, {
@@ -62,6 +59,15 @@ describe('TakeRefTest', () => {
     store.completed.set(true);
     expect(component.canDeactivate()).toBe(true);
     expect(store.showLeaveDialog()).toBe(false);
+  });
+
+  it('resolves a pending navigation without saving if the assessment completes during confirmation', async () => {
+    const { result } = leave();
+    store.complete({ scoreAvailability: 'PENDING', reviewAvailability: 'PENDING' });
+    await fixture.whenStable();
+    expect(result).toEqual([true]);
+    expect(store.showLeaveDialog()).toBe(false);
+    expect(facade.flushPendingSave).not.toHaveBeenCalled();
   });
 
   it('leaves only after the pending answers are saved', () => {
@@ -104,6 +110,7 @@ describe('TakeRefTest', () => {
   it('uses the completed snapshot on screen without requesting current scoring settings', async () => {
     const element = fixture.nativeElement as HTMLElement;
     store.complete({
+      scoreAvailability: 'RELEASED', reviewAvailability: 'PENDING',
       questionScore: 0, questionTotal: 1, answerScore: 3, answerTotal: 4,
       percentage: 75, scoringOutcome: 'FAILED', passingPercentage: 90,
     });
@@ -113,7 +120,7 @@ describe('TakeRefTest', () => {
     expect(element.textContent).toContain('90%');
 
     store.reset();
-    store.restoreCompletedResult('token', { percentage: 0, scoringOutcome: 'PASSED', passingPercentage: 0 });
+    store.restoreCompletedResult('token', { scoreAvailability: 'RELEASED', percentage: 0, scoringOutcome: 'PASSED', passingPercentage: 0 });
     await fixture.whenStable();
     expect(element.textContent).toContain('scoring.passed');
     expect(element.textContent).not.toContain('90%');

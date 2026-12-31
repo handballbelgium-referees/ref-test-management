@@ -9,6 +9,8 @@ public record ResetRefTestsInput(
     RefTestResetType ResetType,
     bool RegenerateToken,
     RefTestScheduleInput? ReplacementSchedule = null,
-    long? ExpectedVersion = null
+    long? ExpectedVersion = null,
+    string? ReopeningFingerprint = null,
+    bool AcknowledgeReopening = false
 );
 

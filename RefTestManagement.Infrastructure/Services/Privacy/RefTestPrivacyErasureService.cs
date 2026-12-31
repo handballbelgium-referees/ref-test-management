@@ -5,6 +5,7 @@ using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
 using Microsoft.EntityFrameworkCore;
 // Aliased: this namespace also has its own RefTestStartedEvent/RefTestCompletedEvent records
@@ -73,18 +74,32 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
         CancellationToken cancellationToken = default) =>
         EraseInTransactionAsync(refTestId, ErasureInitiator.Operator, cancellationToken, cutoff: cutoff);
 
-    private Task<bool> EraseInTransactionAsync(
+    private async Task<bool> EraseInTransactionAsync(
         Guid id, ErasureInitiator initiator, CancellationToken cancellationToken,
         RefTest? supplied = null, bool deleting = false, DateTime? cutoff = null)
     {
         var strategy = context.Database.CreateExecutionStrategy();
-        return strategy.ExecuteAsync(cancellationToken, async ct =>
+        try
+        {
+            return await strategy.ExecuteAsync(cancellationToken, EraseAsync);
+        }
+        catch (DbUpdateException ex) when (!cancellationToken.IsCancellationRequested &&
+            (ex is DbUpdateConcurrencyException || ex.Entries.Any(e => e.Entity is AuditEvent)))
+        {
+            // A close or release may have staged another delivery. Reload the whole decision,
+            // including the retention predicate, within a new transaction. The first conflicting
+            // write may be the audit stream version instead of the aggregate revision.
+            return await strategy.ExecuteAsync(cancellationToken, EraseAsync);
+        }
+
+        async Task<bool> EraseAsync(CancellationToken ct)
         {
             try
             {
                 // Erasure and optional deletion commit together. A failed delete must never
                 // leave an anonymized test whose original participant cannot be identified.
                 await using var transaction = await context.Database.BeginTransactionAsync(ct);
+                var session = await ExamSessionLifecycle.LoadGuardAsync(context, context.RefTests.Where(t => t.Id == id), ct);
                 var refTest = supplied ?? await context.RefTests.SingleOrDefaultAsync(t => t.Id == id, ct);
                 if (refTest is null)
                     return false;
@@ -103,7 +118,9 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
                 if (cutoff.HasValue && !PrivacyRetentionQueries.IsDueForErasure(cutoff.Value).Compile()(refTest))
                     return false;
 
-                await EraseCoreAsync(refTest, initiator, ct, deleting);
+                if (refTest.ExamSessionEntryId.HasValue && session is null)
+                    throw new RefTestNotFoundException(id);
+                await EraseCoreAsync(refTest, session, initiator, ct, deleting);
                 if (deleting)
                     await DeleteCoreAsync(refTest, ct);
 
@@ -119,12 +136,12 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
                 supplied?.ClearDomainEvents();
                 foreach (var entry in context.ChangeTracker.Entries().Where(e =>
                     e.Entity is RefTest test && test.Id == id ||
-                    e.Entity is ExamSessionEntry or Job or AuditEvent or PersonalDataExportRequest
+                    e.Entity is ExamSession or ExamSessionEntry or ResultDeliveryIntent or Job or AuditEvent or PersonalDataExportRequest
                         or PrivacyWithdrawalChallenge).ToArray())
                     entry.State = EntityState.Detached;
                 throw;
             }
-        });
+        }
     }
 
     /// <summary>
@@ -133,7 +150,7 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
     /// ambient transaction owned by the caller.
     /// </summary>
     private async Task EraseCoreAsync(
-        RefTest refTest, ErasureInitiator initiator, CancellationToken ct, bool deleting = false)
+        RefTest refTest, ExamSession? session, ErasureInitiator initiator, CancellationToken ct, bool deleting = false)
     {
         var wasAlreadyAnonymized = refTest.IsAnonymized;
         var erasedParticipantEmail = refTest.Email;
@@ -161,6 +178,17 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
 
         // Redact personal data in place, keep the record and its audit trail for accountability.
         var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        var outstanding = await context.ResultDeliveryIntents.Where(i => i.RefTestId == refTest.Id &&
+            (i.Status == ResultDeliveryStatus.Queued || i.Status == ResultDeliveryStatus.InFlight)).ToListAsync(ct);
+        foreach (var intent in outstanding)
+        {
+            // An in-flight provider call may have succeeded. Erasure must not authorize its retry.
+            var changedAt = now < intent.UpdatedAtUtc ? intent.UpdatedAtUtc : now;
+            if (intent.Status == ResultDeliveryStatus.InFlight)
+                intent.MarkForReconciliation(changedAt);
+            else
+                intent.Cancel(changedAt);
+        }
         if (refTest.ExamSessionEntryId is { } entryId && (deleting || !wasAlreadyAnonymized))
         {
             // A retried transaction must not reuse the previous attempt's uncommitted disposition.
@@ -172,6 +200,7 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
                 ? ExamEntryDisposition.Withdrawn
                 : deleting ? ExamEntryDisposition.Removed : ExamEntryDisposition.Anonymized;
             entry.Exclude(reason, now);
+            session!.TouchPublication(now);
         }
 
         refTest.Anonymize(now);

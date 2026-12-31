@@ -29,7 +29,7 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
     public async Task<string> BuildCompleteResultsEmailAsync(
         List<LanguageContent> enabledLanguages, string name, int questionScore, int answerScore,
         int totalQuestions, int answerTotal, double percentage, ScoringOutcome outcome,
-        ScoringPolicy? policy, string enabledLanguagesDisplay)
+        ScoringPolicy? policy, string? enabledLanguagesDisplay)
     {
         var logoTag = await CreateLogoImageTag();
 
@@ -205,7 +205,7 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
     private static string BuildAllResultsLanguageSections(List<LanguageContent> enabledLanguages, string name,
         int questionScore, int answerScore,
         int totalQuestions, int answerTotal, double percentage, ScoringOutcome outcome, ScoringPolicy? policy,
-        string enabledLanguagesDisplay)
+        string? enabledLanguagesDisplay)
     {
         var languageSections = new StringBuilder();
 
@@ -673,7 +673,7 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
     private static string BuildResultsLanguageSection(LanguageContent langContent, string name, int questionScore,
         int answerScore, int totalQuestions, int answerTotal,
         double percentage, ScoringOutcome outcome, ScoringPolicy? policy, bool isLast,
-        string enabledLanguagesDisplay)
+        string? enabledLanguagesDisplay)
     {
         var t = langContent.Translations;
         var (resultColor, resultBgColor, resultIcon, message, advice) = outcome switch
@@ -687,6 +687,11 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
             $"<p style='margin: 8px 0; color: #404040; font-size: 15px;'><strong>{t["scoringThreshold"]}:</strong> {policy.Rules.PassingPercentage} %</p>";
         var verdict = ParticipantResultText.Verdict(t, outcome);
         var formatted = ParticipantResultText.Percentage(percentage, langContent.Language);
+        var attachmentNote = enabledLanguagesDisplay is null ? "" : $@"
+                <!-- PDF Reference -->
+                <div style='background-color: #f5f5f5; border-left: 4px solid #e30613; padding: 16px; margin: 16px 0; border-radius: 4px;'>
+                    <p style='margin: 0; color: #404040; font-size: 14px;'>{t["pdfNote"]} ({enabledLanguagesDisplay}).</p>
+                </div>";
         var separator = isLast
             ? ""
             : @"
@@ -710,13 +715,9 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
                 <p style='color: #404040; font-size: 16px; margin: 0 0 20px 0;'>{t["greeting"]} {System.Web.HttpUtility.HtmlEncode(name)},</p>
 
                 <p style='color: #404040; font-size: 16px; margin: 0 0 16px 0;'>
-                    {advice}
+                    {(enabledLanguagesDisplay is null ? t["scoreOnlyText"] : advice)}
                 </p>
-
-                <!-- PDF Reference -->
-                <div style='background-color: #f5f5f5; border-left: 4px solid #e30613; padding: 16px; margin: 16px 0; border-radius: 4px;'>
-                    <p style='margin: 0; color: #404040; font-size: 14px;'>{t["pdfNote"]} ({enabledLanguagesDisplay}).</p>
-                </div>
+                {attachmentNote}
             </div>{separator}";
     }
 

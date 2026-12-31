@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -6,11 +8,16 @@ using Handball.Belgium.RefTestManagement.Api.Configurations;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Types;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Services;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Infrastructure;
+using Handball.Belgium.RefTestManagement.Infrastructure.IhfRules;
 using Handball.Belgium.RefTestManagement.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using StrawberryShake;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
 
@@ -20,6 +27,52 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 /// </summary>
 public sealed class RefTestQuestionsBatchingTests
 {
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task MissingCorrectnessIsSafeOnlyWhenTheFieldWasNotRequested(bool review, bool present)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(LanguageConfiguration.CreateDefault());
+        services.AddTransient<IhfRulesQuestionsService>();
+        services.AddIHFRulesQuestionsClient().ConfigureHttpClient(
+            (_, client) => client.BaseAddress = new Uri("https://ihf.invalid/graphql"),
+            builder => builder.ConfigurePrimaryHttpMessageHandler(() => new AnswerResponse(present)));
+        await using var provider = services.BuildServiceProvider();
+        var adapter = provider.GetRequiredService<IhfRulesQuestionsService>();
+        Task<List<Question>> Read() => adapter.GetQuestionsByIdAsync(["q"], includeIsCorrect: review,
+            randomAnswerOrder: false, cancellationToken: ct);
+        if (review && !present)
+            await Assert.ThrowsAsync<RulesQuestionsUnavailableException>(Read);
+        else
+            Assert.Equal(present, Assert.Single(Assert.Single(await Read()).Answers).IsCorrect);
+    }
+
+    private sealed class AnswerResponse(bool present) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var answer = new Dictionary<string, object?>
+            {
+                ["__typename"] = "Answer", ["id"] = "a", ["phrase"] = "A", ["translations"] = null
+            };
+            if (present)
+                answer["isCorrect"] = true;
+            var question = new
+            {
+                __typename = "Question", id = "q", phrase = "Q", translations = (object?)null,
+                answers = new { __typename = "AnswerConnection", nodes = new[] { answer } }
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new { data = new { questionsById = new[] { question } } })
+            });
+        }
+    }
+
     [Fact]
     public async Task QuestionsForManyRefTestsLoadInOneUpstreamCall()
     {
@@ -60,7 +113,8 @@ public sealed class RefTestQuestionsBatchingTests
 
     private static RefTest ScheduledAttempt() =>
         RefTest.Create(Guid.NewGuid(), "Test", "User", "test@example.org", 1, 30, ["q1"], false, false,
-            scheduledAt: Opening, now: Opening.AddDays(-10));
+            scheduledAt: Opening, now: Opening.AddDays(-10),
+            scoringPolicy: RefTestScoringPolicy.Confirm(new(), Opening.AddDays(-10)));
 
     [Theory]
     [InlineData(-1, ParticipantAvailability.Waiting)]
@@ -105,10 +159,16 @@ public sealed class RefTestQuestionsBatchingTests
     {
         var ct = TestContext.Current.CancellationToken;
         var attempt = ScheduledAttempt();
+        attempt.FreezePublication(new PublicationPolicy(new(PublicationMode.Immediate, PublicationMode.Immediate),
+            false, PublicationOrigin.Override, Opening.AddDays(-10), 1));
         attempt.AcceptPrivacyNotice("v1", Opening);
         attempt.Start("v1", Opening);
         if (completed)
+        {
             attempt.Complete(1, 1, 1, 100, ["a1"], [], [], now: Opening.AddMinutes(1));
+            var stamp = new PublicationStamp(Opening.AddMinutes(1), PublicationTrigger.Completion, null);
+            attempt.ApplyPublication(new(attempt.CompletionId!.Value, stamp, stamp));
+        }
 
         var questions = new CountingQuestionsService();
         var view = attempt.ToParticipantDto(Opening.AddMinutes(2), TimeSpan.FromDays(7));
@@ -127,6 +187,108 @@ public sealed class RefTestQuestionsBatchingTests
         Assert.Equal(completed, call.IncludeNumber);
         Assert.Equal(completed, call.IncludeIsCorrect);
     }
+
+    [Theory]
+    [InlineData(ParticipantResultAvailability.Pending, ParticipantResultAvailability.Pending)]
+    [InlineData(ParticipantResultAvailability.Released, ParticipantResultAvailability.Pending)]
+    [InlineData(ParticipantResultAvailability.Unavailable, ParticipantResultAvailability.Unavailable)]
+    [InlineData(ParticipantResultAvailability.Pending, ParticipantResultAvailability.Released)]
+    public async Task CompletedSelectionsDoNotReachTheBankUnlessBothReleasesArePresent(
+        ParticipantResultAvailability score, ParticipantResultAvailability review)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var questions = new CountingQuestionsService();
+        // Even a stale projection with question IDs must not trigger a fetch through an alias.
+        await using var app = await StartServerAsync(questions, CompletedView(score, review));
+        using var result = await ExecuteAsync(app.GetTestClient(), """
+            query { participant { scoreAvailability reviewAvailability questions { id } ...Review } }
+            fragment Review on ParticipantRefTest { hidden: questions { answers { id isCorrect } } }
+            """, ct);
+        Assert.False(result.RootElement.TryGetProperty("errors", out _));
+        var row = result.RootElement.GetProperty("data").GetProperty("participant");
+        Assert.Empty(QuestionIds(row));
+        Assert.Equal(0, row.GetProperty("hidden").GetArrayLength());
+        Assert.Equal(score.ToString().ToUpperInvariant(), row.GetProperty("scoreAvailability").GetString());
+        Assert.Equal(review.ToString().ToUpperInvariant(), row.GetProperty("reviewAvailability").GetString());
+        Assert.Empty(questions.Calls);
+    }
+
+    [Theory]
+    [InlineData("missing-question")]
+    [InlineData("duplicate-question")]
+    [InlineData("unknown-question")]
+    [InlineData("missing-selection")]
+    [InlineData("duplicate-answer")]
+    [InlineData("empty-answers")]
+    [InlineData("missing-key")]
+    [InlineData("partial-key")]
+    [InlineData("missing-phrase")]
+    [InlineData("outage")]
+    public async Task IncompleteReviewPreservesScoreAndCanBeRetriedInStableOrder(string failure)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var count = 0;
+        var questions = new CountingQuestionsService
+        {
+            Response = () =>
+            {
+                var first = new Question("q1", new Dictionary<string, string> { ["fr"] = "Question" },
+                    [new Answer("a1", new Dictionary<string, string> { ["fr"] = "A" }) { IsCorrect = true },
+                     new Answer("a2", new Dictionary<string, string> { ["fr"] = "B" })]);
+                var second = new Question("q2", new Dictionary<string, string> { ["fr"] = "Question" },
+                    [new Answer("a3", new Dictionary<string, string> { ["fr"] = "C" }) { IsCorrect = true },
+                     new Answer("a4", new Dictionary<string, string> { ["fr"] = "D" }) { IsCorrect = true }]);
+                if (++count == 1)
+                    return failure switch
+                    {
+                        "missing-question" => [first],
+                        "duplicate-question" => [first, first],
+                        "unknown-question" => [first, second with { Id = "other" }],
+                        "missing-selection" => [first with { Answers = [first.Answers[0]] }, second],
+                        "duplicate-answer" => [first, second with { Answers = [first.Answers[0]] }],
+                        "empty-answers" => [first, second with { Answers = [] }],
+                        "partial-key" => [first, second with { Answers = [second.Answers[0]] }],
+                        "missing-phrase" => [first with { Phrase = new Dictionary<string, string>() }, second],
+                        "missing-key" => [first, second with { Answers = [second.Answers[0] with { IsCorrect = false }] }],
+                        _ => throw new RulesQuestionsUnavailableException("Test outage.", new HttpRequestException())
+                    };
+                if (count == 3)
+                    first.Answers.Reverse();
+                return [first, second];
+            }
+        };
+        await using var app = await StartServerAsync(questions, CompletedView(
+            ParticipantResultAvailability.Released, ParticipantResultAvailability.Released));
+        using var client = app.GetTestClient();
+        const string query = "{ participant { percentage questions { id phrase answers { id isCorrect } } } }";
+        using var unavailable = await ExecuteAsync(client, query, ct);
+        Assert.False(unavailable.RootElement.TryGetProperty("errors", out _));
+        var row = unavailable.RootElement.GetProperty("data").GetProperty("participant");
+        Assert.Equal(50d, row.GetProperty("percentage").GetDouble());
+        Assert.Empty(QuestionIds(row));
+        using var retry = await ExecuteAsync(client, query, ct);
+        using var repeated = await ExecuteAsync(client, query, ct);
+        var review = retry.RootElement.GetProperty("data").GetProperty("participant");
+        Assert.Equal(["q2", "q1"], QuestionIds(review));
+        var question = review.GetProperty("questions")[1];
+        Assert.Equal("Question", question.GetProperty("phrase").GetProperty("fr").GetString());
+        var answers = question.GetProperty("answers").EnumerateArray().ToDictionary(
+            a => a.GetProperty("id").GetString()!, a => a.GetProperty("isCorrect").GetBoolean());
+        Assert.True(answers["a1"]);
+        Assert.False(answers["a2"]);
+        Assert.True(JsonElement.DeepEquals(retry.RootElement, repeated.RootElement));
+        Assert.Equal(3, questions.Calls.Count);
+    }
+
+    private static ParticipantRefTestDto CompletedView(ParticipantResultAvailability score,
+        ParticipantResultAvailability review) => new()
+    {
+        Id = Guid.NewGuid(), Name = "Test", Email = "test@example.invalid", NumberOfQuestions = 2,
+        ServerTimeUtc = Opening.AddHours(1), OpensAtUtc = Opening, StartBeforeUtc = Opening.AddDays(1),
+        TimeZoneId = "UTC", Availability = ParticipantAvailability.Completed, Status = RefTestStatus.Completed,
+        ScoreAvailability = score, ReviewAvailability = review, Percentage = 50, AnswerTotal = 3,
+        QuestionIds = ["q2", "q1"], SelectedAnswerIds = ["a2", "a3"]
+    };
 
     private static string[] QuestionIds(JsonElement refTest) =>
         [.. refTest.GetProperty("questions").EnumerateArray().Select(q => q.GetProperty("id").GetString()!)];
@@ -215,16 +377,19 @@ public sealed class RefTestQuestionsBatchingTests
     private sealed class CountingQuestionsService : IIhfRulesQuestionsService
     {
         public ConcurrentQueue<Call> Calls { get; } = new();
+        public Func<List<Question>>? Response { get; init; }
 
         public Task<List<Question>> GetQuestionsByIdAsync(IReadOnlyList<string> ids, bool includeNumber = false,
             bool includeIsCorrect = false, bool randomAnswerOrder = true, CancellationToken cancellationToken = default)
         {
             Calls.Enqueue(new Call([.. ids], includeNumber, includeIsCorrect));
+            if (Response != null)
+                return Task.FromResult(Response());
             // Like the real question bank: unknown IDs are simply absent from the result.
             // Return all metadata even when unrequested to exercise server-side redaction.
             return Task.FromResult<List<Question>>(
-                [.. ids.Where(id => id != "missing").Select(id => new Question(id, new Dictionary<string, string>(),
-                    [new Answer("a1", new Dictionary<string, string>()) { Number = "A", IsCorrect = true }])
+                [.. ids.Where(id => id != "missing").Select(id => new Question(id, new Dictionary<string, string> { ["en"] = "Q" },
+                    [new Answer("a1", new Dictionary<string, string> { ["en"] = "A" }) { Number = "A", IsCorrect = true }])
                     { Number = "1" })]);
         }
 

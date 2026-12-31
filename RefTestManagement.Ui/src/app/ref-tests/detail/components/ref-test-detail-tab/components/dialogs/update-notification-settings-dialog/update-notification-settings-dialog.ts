@@ -62,8 +62,9 @@ export class UpdateNotificationSettingsDialog {
   });
 
   protected readonly canEditResults = computed(() => {
-    // Can update sendResultsAutomatically only if not expired and results not yet sent
-    return this.settingsModel().status !== 'EXPIRED' && !this.settingsModel().resultsSent;
+    // A score email may have been delivered while the review is still pending.
+    return this.settingsModel().status !== 'EXPIRED' && (!this.settingsModel().resultsSent ||
+      !!this.initialData()?.publication?.scorePublishedAtUtc);
   });
 
   constructor() {

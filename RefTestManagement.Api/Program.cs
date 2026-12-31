@@ -150,6 +150,7 @@ var app = builder.Build();
 if (hostingMode == HostingMode.All)
     await app.Services.MigrateRefTestManagementDatabase();
 await app.Services.EnsureScoringReadyAsync();
+await app.Services.EnsurePublicationReadyAsync();
 
 var hasUnsafeForwardedHeadersRateLimitConfig =
     graphQlLimitsConfig.EnableRateLimiting &&

@@ -6,6 +6,8 @@ using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Email;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Update;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
@@ -26,6 +28,68 @@ public sealed class RefTestEmailMutationPersistenceTests
     private sealed class FixedClock(DateTime now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    [Fact]
+    public async Task ManualRequestsNeverPublishAndTransportRetriesKeepTheirOriginalScope()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var db = database.CreateContext();
+        var title = RefTestTitle.Create("Fixture");
+        var held = NewCompletedRefTest(title.Id, held: true);
+        var ready = NewCompletedRefTest(title.Id);
+        db.AddRange(title, held, ready);
+        await db.SaveChangesAsync(ct);
+        var jobs = new JobEnqueueService(db, new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
+            NullLogger<JobEnqueueService>.Instance);
+        Task<SendResultsResult> Send(Guid key) => RefTestEmailMutations.SendResultsAsync(
+            new SendResultsInput([held.Id, ready.Id], key), db, jobs, NullLoggerFactory.Instance, new HttpContextAccessor(), ct);
+        var requestId = Guid.NewGuid();
+        var first = await Send(requestId);
+        Assert.Equal(1, first.SuccessfullySent);
+        Assert.Equal("REFTEST_RESULT_HELD", Assert.Single(first.Errors).ErrorCode);
+        Assert.Null(held.ScorePublishedAtUtc);
+        Assert.Null(ready.ReviewPublishedAtUtc);
+        ready.ApplyPublication(ready.PublicationState! with { Review = new(DateTime.UtcNow, PublicationTrigger.Manual, null) });
+        await db.SaveChangesAsync(ct);
+        await Send(requestId);
+        Assert.Equal(PublicationContent.Score, (await db.ResultDeliveryIntents.SingleAsync(ct)).Content);
+        await Send(Guid.NewGuid());
+        var intents = await db.ResultDeliveryIntents.ToListAsync(ct);
+        Assert.All(intents, d => Assert.False(d.IsAutomatic));
+        Assert.Equal(2, intents.Count);
+        Assert.Single(intents, d => d.Content == PublicationContent.FullReview);
+        Assert.Equal(2, await db.Jobs.CountAsync(ct));
+    }
+
+    [Fact]
+    public async Task AutomaticReviewCanBeEnabledAfterScoreMailWithoutReplayingThatScore()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var db = database.CreateContext();
+        var title = RefTestTitle.Create("Fixture");
+        var attempt = NewCompletedRefTest(title.Id);
+        var now = DateTime.UtcNow;
+        var score = new ResultDeliveryIntent(attempt.Id, attempt.PublicationKey!.Value, PublicationContent.Score, now, now);
+        score.StartDispatch(now);
+        score.Accept(now);
+        attempt.SendResults(now);
+        attempt.ApplyPublication(attempt.PublicationState! with { Review = new(now, PublicationTrigger.Manual, null) });
+        db.AddRange(title, attempt, score);
+        await db.SaveChangesAsync(ct);
+        var jobs = new JobEnqueueService(db, new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
+            NullLogger<JobEnqueueService>.Instance, email: new EmailConfiguration { ScheduledDelayMinutes = 7 });
+        foreach (var enabled in new[] { true, false, true })
+            await RefTestUpdateHandler.UpdateNotificationSettingsAsync(attempt.Id, null, enabled,
+                new EfRefTestUnitOfWork(db, jobs), ct);
+        var full = await db.ResultDeliveryIntents.SingleAsync(d => d.Content == PublicationContent.FullReview, ct);
+        Assert.Equal(now.AddMinutes(7), full.DueAtUtc);
+        Assert.True(full.IsAutomatic);
+        var job = await db.Jobs.SingleAsync(ct);
+        Assert.Equal(full.DueAtUtc, job.ExecuteAfter);
+        Assert.Equal(ResultDeliveryStatus.Accepted, score.Status);
     }
 
     [Fact]
@@ -417,9 +481,11 @@ public sealed class RefTestEmailMutationPersistenceTests
         Guid titleId,
         string firstName = "Grace",
         string lastName = "Hopper",
-        string email = "grace@example.org")
+        string email = "grace@example.org", bool held = false)
     {
         var refTest = NewRefTest(titleId, firstName, lastName, email);
+        refTest.FreezePublication(new(new(held ? PublicationMode.Manual : PublicationMode.Immediate, PublicationMode.Manual), false,
+            PublicationOrigin.Default, DateTime.UtcNow, 1));
         refTest.AdoptScoringPolicy(new ScoringPolicy(new(80, 1, -1, 0, false, false), ScoringOrigin.Upgrade, DateTime.UtcNow, 1));
         refTest.AcceptPrivacyNotice("v1.0");
         refTest.Start("v1.0");
@@ -433,6 +499,8 @@ public sealed class RefTestEmailMutationPersistenceTests
             wrongAnswerIds: ["a2"],
             language: "en",
             source: RefTestCompletionSource.Participant);
+        if (!held)
+            refTest.ApplyPublication(new(refTest.CompletionId!.Value, new(DateTime.UtcNow, PublicationTrigger.Completion, null)));
         return refTest;
     }
 

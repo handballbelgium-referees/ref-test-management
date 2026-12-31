@@ -75,9 +75,9 @@ public sealed class HostingModeTests
     }
 
     [Theory]
-    [InlineData(HostingMode.All, 6)]
+    [InlineData(HostingMode.All, 7)]
     [InlineData(HostingMode.Api, 0)]
-    [InlineData(HostingMode.Worker, 6)]
+    [InlineData(HostingMode.Worker, 7)]
     public void OnlyAllAndWorkerModesRegisterBackgroundServices(
         HostingMode mode,
         int expectedServiceCount)
@@ -91,6 +91,7 @@ public sealed class HostingModeTests
         {
             typeof(PermissionSyncService),
             typeof(RefTestExpirationService),
+            typeof(SessionPublicationService),
             typeof(PrivacyRetentionService),
             typeof(PersonalDataExportRequestCleanupService),
             typeof(PrivacyWithdrawalCleanupService),

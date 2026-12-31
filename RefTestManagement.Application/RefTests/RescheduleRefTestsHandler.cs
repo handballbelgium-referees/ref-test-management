@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.ExamSessions;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
@@ -9,14 +10,14 @@ namespace Handball.Belgium.RefTestManagement.Application.RefTests;
 
 /// <summary>Omit the fingerprint to review. Confirm the same scope, version and proposal to write.</summary>
 public sealed record RescheduleRefTestsCommand(Guid Id, long ExpectedVersion, RefTestScheduleRequest Schedule,
-    string? PreviewFingerprint, bool IsExamSession);
+    string? PreviewFingerprint, bool IsExamSession, bool AcknowledgeReopening = false);
 
 public sealed record ScheduleChangeResult(
     string? ErrorCode = null, string? PreviewFingerprint = null,
     RefTestSchedule? Previous = null, RefTestSchedule? Proposed = null,
     int AffectedCount = 0, int DeliveredCount = 0, int ExcludedCount = 0,
     bool IsOverride = false, bool Applied = false, bool RefreshFailed = false,
-    LegacySchedule? LegacyPrevious = null);
+    LegacySchedule? LegacyPrevious = null, bool ReopeningRequired = false, bool AnswerKeyExposed = false);
 
 /// <summary>Apply a reviewed change to a standalone test, an unlocked sitting, or one post-lock override.</summary>
 public sealed class RescheduleRefTestsHandler(
@@ -112,16 +113,28 @@ public sealed class RescheduleRefTestsHandler(
         // Bind the normalized proposal and the entire reviewed set, not just the visible roster page.
         // An omitted opening means "now at confirmation", so bind the choice, not a ticking preview.
         var fingerprint = Fingerprint(command, target, eligible, changes);
+        var reopening = target.Session?.PublicationClosedAtUtc != null && (changes.Count != 0 || previous != proposed);
         var review = new ScheduleChangeResult(Previous: previous, Proposed: proposed,
             AffectedCount: changes.Count, DeliveredCount: changes.Count(c => c.Attempt.InvitationSentAt.HasValue),
-            ExcludedCount: target.TotalCount - eligible.Length, IsOverride: isOverride, LegacyPrevious: legacy);
+            ExcludedCount: target.TotalCount - eligible.Length, IsOverride: isOverride, LegacyPrevious: legacy,
+            ReopeningRequired: reopening, AnswerKeyExposed: reopening && target.Session!.AnswerKeyExposed);
 
         if (command.PreviewFingerprint is null)
             return review with { PreviewFingerprint = fingerprint };
-        if (command.PreviewFingerprint != fingerprint)
+        if (command.PreviewFingerprint != fingerprint || command.AcknowledgeReopening && !reopening)
             return new(Conflict);
+        if (reopening && !command.AcknowledgeReopening)
+            return review with { ErrorCode = "REFTEST_REOPEN_REQUIRED", PreviewFingerprint = fingerprint };
         if (changes.Count == 0 && previous == proposed)
             return review;
+
+        if (target.Session is { } session)
+        {
+            if (reopening)
+                session.ReopenPublication(await unitOfWork.GetClosedCycleAsync(session, ct), now);
+            else
+                session.TouchPublication(now);
+        }
 
         if (command.IsExamSession)
             target.Session!.ChangeSchedule(previous, proposed, now, changes.Count, legacy);
@@ -167,7 +180,7 @@ public sealed class RescheduleRefTestsHandler(
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new
         {
             command.Id, command.IsExamSession, command.ExpectedVersion, command.Schedule,
-            SessionVersion = target.Session?.Version, target.TotalCount,
+            Session = SessionReopening.Snapshot(target.Session), target.TotalCount,
             Attempts = eligible.Select(t => new { t.Id, t.Version, Delivered = t.InvitationSentAt.HasValue }),
             Changes = changes.Select(c => new
             {

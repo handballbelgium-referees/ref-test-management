@@ -25,6 +25,7 @@ public sealed class ScoringCompletionTests
         var policy = RefTestScoringPolicy.Confirm(new() { PassingPercentage = threshold }, Now);
         var attempt = RefTest.Create(title, Participant.FirstName, Participant.LastName, Participant.Email,
             1, 30, ["q"], false, true, now: Now, scoringPolicy: policy);
+        attempt.FreezePublication(RefTestPublicationDefaults.Freeze(false, Now));
         attempt.AcceptPrivacyNotice("v1", Now);
         attempt.Start("v1", Now);
         return attempt;
@@ -57,6 +58,7 @@ public sealed class ScoringCompletionTests
                 attempt.SoftReset();
             Assert.Equal(policy, attempt.ScoringPolicy);
             Assert.Null(attempt.CompletionId);
+            Assert.Null(attempt.PublicationKey);
             Assert.Null(attempt.Passed);
             Assert.Null(attempt.Percentage);
         }
@@ -101,8 +103,21 @@ public sealed class ScoringCompletionTests
         var result = await read.RefTests.SingleAsync(Cancellation);
         Assert.True(result.Passed);
         Assert.Equal(attempt.CompletionId, result.CompletionId);
+        Assert.Equal(result.CompletionId, result.PublicationKey);
         Assert.Equal(1, published);
-        Assert.Equal(1, await read.Jobs.CountAsync(j => j.JobType == JobType.ResultEmail, Cancellation));
+        var delivery = await read.ResultDeliveryIntents.SingleAsync(Cancellation);
+        Assert.Equal(result.CompletionId, delivery.CompletionKey);
+        Assert.Equal(PublicationContent.Score, delivery.Content);
+        var job = await read.Jobs.SingleAsync(j => j.JobType == JobType.ResultEmail, Cancellation);
+        using var wire = System.Text.Json.JsonDocument.Parse(job.Payload);
+        var data = wire.RootElement;
+        Assert.Equal(5, data.EnumerateObject().Count());
+        Assert.Equal(2, data.GetProperty("version").GetInt32());
+        Assert.Equal(result.Id, data.GetProperty("refTestId").GetGuid());
+        Assert.Equal(delivery.Id, data.GetProperty("intentId").GetGuid());
+        Assert.Equal(delivery.CompletionKey, data.GetProperty("completionId").GetGuid());
+        Assert.Equal((int)delivery.Content, data.GetProperty("content").GetInt32());
         Assert.Equal(1, await read.AuditEvents.CountAsync(e => e.Type == "RefTestCompleted", Cancellation));
+        Assert.Equal(1, await read.AuditEvents.CountAsync(e => e.Type == "RefTestPublished", Cancellation));
     }
 }

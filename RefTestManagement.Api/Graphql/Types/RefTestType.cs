@@ -5,6 +5,7 @@ using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Resolvers;
+using Microsoft.AspNetCore.Authorization;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.Types;
 
@@ -86,6 +87,10 @@ public class RefTestType : ObjectType<RefTestDto>
         descriptor.Field("scoringOutcome")
             .Authorize(viewDetails)
             .Resolve(async (ctx, ct) => (await ReadScoringAsync(ctx, ct))?.Outcome);
+        descriptor.Field("publication")
+            .Description("Frozen settings and releases for this detail view. Grouped attempts require session access.")
+            .Authorize(TaskAuthorizationPolicyProvider.Live(Permissions.RefTests.ViewDetail))
+            .Resolve(async (ctx, ct) => await ReadPublicationAsync(ctx, ct));
         descriptor.Field(x => x.Percentage)
             .Description("Percentage of available points earned")
             .Authorize(viewDetails);
@@ -166,6 +171,34 @@ public class RefTestType : ObjectType<RefTestDto>
         descriptor.Field(x => x.AnonymizedAt)
             .Description("Date/time when the RefTest was anonymized (privacy erasure/consent withdrawal)")
             .Authorize(viewDetails);
+    }
+
+    private static async Task<StaffRefTestPublicationDto?> ReadPublicationAsync(IResolverContext context, CancellationToken ct)
+    {
+        var parent = context.Parent<RefTestDto>();
+        if (parent.PublicationInSession is not { } grouped)
+            return null;
+        if (grouped)
+        {
+            // Check both cached and current grants before dispatching the protected projection.
+            var user = context.Services.GetService<IHttpContextAccessor>()?.HttpContext?.User;
+            var authorization = context.Service<IAuthorizationService>();
+            if (user is null || !(await authorization.AuthorizeAsync(user, null,
+                    TaskAuthorizationPolicyProvider.Live(Permissions.RefTests.ViewExamSession))).Succeeded ||
+                !(await authorization.AuthorizeAsync(user, null,
+                    TaskAuthorizationPolicyProvider.Live(Permissions.RefTests.ViewList))).Succeeded)
+                throw new GraphQLException(ErrorBuilder.New().SetCode("AUTH_NOT_AUTHORIZED").SetPath(context.Path)
+                    .SetExtension("scope", "SESSION_PUBLICATION")
+                    .SetMessage("You do not have permission to view this sitting.").Build());
+        }
+
+        var row = await context.DataLoader<StaffPublicationByIdDataLoader>().LoadAsync(parent.Id, ct);
+        if (row is null)
+            return null;
+        if (row.Version != parent.Version || row.SessionId.HasValue != grouped)
+            throw new GraphQLException(ErrorBuilder.New().SetCode("REFTEST_PUBLICATION_STALE")
+                .SetMessage("The RefTest changed. Refresh its publication details.").Build());
+        return StaffRefTestPublicationDto.From(row, context.Service<TimeProvider>().GetUtcNow().UtcDateTime);
     }
 
     private static async Task<StaffScoringRead?> ReadScoringAsync(IResolverContext context, CancellationToken ct)

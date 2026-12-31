@@ -16,7 +16,9 @@ public sealed record ScheduleChangePayload(
     bool IsOverride,
     bool Applied,
     [property: GraphQLDescription("The change committed but a refresh notification failed. Reload the affected views.")]
-    bool RefreshFailed)
+    bool RefreshFailed,
+    bool ReopeningRequired,
+    bool AnswerKeyExposed)
 {
     internal static ScheduleChangePayload From(ScheduleChangeResult result) =>
         new(result.ErrorCode, result.PreviewFingerprint,
@@ -24,5 +26,5 @@ public sealed record ScheduleChangePayload(
                 result.Previous is null ? null : StaffScheduleDto.From(result.Previous),
             result.Proposed is null ? null : StaffScheduleDto.From(result.Proposed),
             result.AffectedCount, result.DeliveredCount, result.ExcludedCount,
-            result.IsOverride, result.Applied, result.RefreshFailed);
+            result.IsOverride, result.Applied, result.RefreshFailed, result.ReopeningRequired, result.AnswerKeyExposed);
 }

@@ -53,6 +53,7 @@ public static partial class RefTestQueries
     [Error<RefTestNotFoundException>]
     [Error<InvalidRefTestStatusException>]
     [Error<RefTestExpiredException>]
+    [CacheControl(MaxAge = 0, Scope = CacheControlScope.Private)]
     public static async Task<ParticipantRefTestDto?> GetRefTestByTokenAsync(
         string token,
         RefTestManagementContext context,
@@ -76,7 +77,7 @@ public static partial class RefTestQueries
         var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
         if (!refTest.IsExpired(configuration.ExpirationIfNotStarted, now))
-            return refTest.ToParticipantDto(now, configuration.ExpirationIfNotStarted);
+            return await refTest.ToParticipantDtoAsync(now, configuration.ExpirationIfNotStarted, context, cancellationToken);
 
         // Enqueue a specific job to handle this expired test
         var action = refTest.Status == RefTestStatus.InProgress

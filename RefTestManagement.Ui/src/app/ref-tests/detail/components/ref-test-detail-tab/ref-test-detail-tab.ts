@@ -6,6 +6,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { TranslatePipe } from '@ngx-translate/core';
 import {
   ExtendRefTestTimeInput,
   ResetRefTestsInput,
@@ -34,6 +35,7 @@ import { TimelineCard } from './components/timeline-card/timeline-card';
 @Component({
   selector: 'app-ref-test-detail-tab',
   imports: [
+    TranslatePipe,
     DetailsCard,
     TestInfoCard,
     StatusInfoCard,
@@ -57,6 +59,12 @@ export class RefTestDetailTab {
   protected readonly operationManager = inject(RefTestDetailOperationManager);
 
   protected readonly refTest = this._dataService.refTestData;
+  protected readonly published = computed(() => !!this.refTest()?.publication?.scorePublishedAtUtc);
+  protected readonly canEditPublishedNotifications = computed(() => {
+    const test = this.refTest();
+    return this.published() && test.resultsSent && test.status === 'COMPLETED' && !test.isAnonymized &&
+      this.permissions.hasPermission(Permissions.RefTests.UpdateNotifications);
+  });
   protected readonly rescheduling = signal(false);
   protected readonly canReschedule = computed(() => {
     const test = this.refTest();
@@ -67,9 +75,9 @@ export class RefTestDetailTab {
 
   protected readonly closedWindow = computed<ClosedWindow | undefined>(() => {
     const test = this.operationManager.resetDialog.initialData() ?? this.operationManager.reviveDialog.initialData();
-    // Stored windows always have an opening. A null scheduledAt denotes a legacy unscheduled test.
-    if (!test?.scheduledAt || !test.schedule ||
-        (!this.operationManager.replacementRequired() && Date.parse(test.schedule.startBeforeUtc) > Date.now())) {
+    // Closed sessions need explicit dates even for an unscheduled legacy attempt.
+    if (!test?.schedule || (!test.publication?.closedAtUtc && !this.operationManager.replacementRequired() &&
+        (!test.scheduledAt || Date.parse(test.schedule.startBeforeUtc) > Date.now()))) {
       return undefined;
     }
     return {
@@ -84,6 +92,12 @@ export class RefTestDetailTab {
     effect(() => {
       const current = this.refTest();
       if (!this.canReschedule()) this.rescheduling.set(false);
+      const notifications = this.operationManager.updateRefTestNotificationSettingsDialog;
+      const editing = notifications.initialData();
+      if (editing && (current?.id !== editing.id || current.version !== editing.version || current.isAnonymized ||
+          !this.permissions.hasPermission(Permissions.RefTests.UpdateNotifications))) {
+        notifications.cancel();
+      }
       const { resetDialog, reviveDialog } = this.operationManager;
       const original = resetDialog.initialData() ?? reviveDialog.initialData();
       if (!original) return;
@@ -97,6 +111,7 @@ export class RefTestDetailTab {
   }
 
   protected beginRetake(action: 'reset' | 'revive'): void {
+    this.operationManager.reopening.set(null);
     this.operationManager.replacementRequired.set(false);
     const dialog = action === 'reset' ? this.operationManager.resetDialog : this.operationManager.reviveDialog;
     dialog.initiate(this.refTest());
@@ -124,6 +139,7 @@ export class RefTestDetailTab {
   }
 
   protected confirmUpdateNotificationSettings(input: UpdateRefTestNotificationSettingsInput): void {
+    if (!this.permissions.hasPermission(Permissions.RefTests.UpdateNotifications)) return;
     this.operationManager.updateRefTestNotificationSettingsDialog.confirm(input);
   }
 

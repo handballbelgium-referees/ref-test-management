@@ -5,13 +5,16 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 
 public static class RefTestMappings
 {
-    public static readonly Expression<Func<RefTest, RefTestDto>> ToDto = ForList(true);
+    public static readonly Expression<Func<RefTest, RefTestDto>> ToDto = Project(true, true);
 
-    public static Expression<Func<RefTest, RefTestDto>> ForList(bool includeResults) =>
+    public static Expression<Func<RefTest, RefTestDto>> ForList(bool includeResults) => Project(includeResults, false);
+
+    private static Expression<Func<RefTest, RefTestDto>> Project(bool includeResults, bool detail) =>
         refTest => new RefTestDto
         {
             Id = refTest.Id,
             Version = refTest.Version,
+            PublicationInSession = detail ? refTest.ExamSessionEntryId.HasValue : null,
             Title = refTest.Title == null
                 ? null
                 : new RefTestTitleDto

@@ -1,6 +1,8 @@
 fragment ScheduleChange on ScheduleChangePayload {
   errorCode
   previewFingerprint
+  reopeningRequired
+  answerKeyExposed
   previous {
     ...StaffSchedule
   }

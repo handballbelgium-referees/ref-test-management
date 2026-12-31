@@ -156,7 +156,8 @@ misinterpret the new invitation payload. An older API can ignore the start deadl
    and the [disposable server settings](CONFIGURATION.md#exam-sessions-migration).
 2. Check for pending model changes and list migrations for the matching provider project.
    Expect `AddExamSessions` followed by `AddExamScheduling`. For releases including
-   `AddRefTestScoring`, follow the [scoring cutover](#scoring-cutover) as well.
+   `AddRefTestScoring` and `AddResultPublication`, complete the [scoring](#scoring-cutover)
+   and [publication](#result-publication-cutover) steps before starting any host.
    Test an empty upgrade, then
    upgrade a populated copy and repeat. Compare counts, settings, links, results and the
    index on `Status`, `IsAnonymized` and `StartBeforeUtc`. Rehearse downgrade to
@@ -231,7 +232,8 @@ after `AddExamScheduling` in both the API and worker outputs.
    participants to resume and submit. Keep expiration processing running until all
    active timers, including extensions, finish on the old version. Resolve failed
    completions there. Keep withdrawn records excluded.
-3. Drain eligible mail and reports where possible. Stop old workers and writers,
+3. When upgrading to publication, pause delivery and retain pending mail and reports
+   for the compatible worker. Reconcile in-flight requests. Stop old workers and writers,
    verify zero runnable exams in progress and take a consistent recovery copy.
    Preserve the queue. Do not complete or delete exams to get past the check.
 
@@ -252,7 +254,8 @@ audit counts against the inventory and confirm all historical grades and queue
 counts are unchanged. Repeating the command with the same settings should produce
 no new adoption event. A running exam or conflicting session rules block adoption.
 Keep traffic closed and investigate any failure. A successful schema migration by
-itself does not prove readiness.
+itself does not prove readiness. For a release including `AddResultPublication`,
+continue with [publication adoption](#result-publication-cutover) before starting hosts.
 
 Start the new API and worker with traffic still paused. A combined host applies
 schema migrations automatically. Both hosting modes check for missing policies
@@ -279,6 +282,75 @@ Before reopening, recover from a failed cutover by restoring the verified copy
 with the matching previous binaries. After new writes, pause and reconcile them,
 protect recorded grades and prefer a forward fix. Never drop live policy columns,
 overwrite new results with an older backup or replay delivered mail.
+
+## Result publication cutover
+
+Deploy matching migration, API, UI and worker builds together. An old API or sender
+can bypass a hold. Keep incompatible instances and automatic restarts disabled.
+
+1. **Rehearse offline.** Use synthetic data, captured mail and disposable stores
+   for SQL Server, PostgreSQL, SQLite and MySQL. Check each provider's own migration
+   history and pending model changes. Exercise empty and populated upgrades from
+   `AddRefTestScoring` to `AddResultPublication`. Only on an isolated copy before
+   any release, rehearse a downgrade to `AddRefTestScoring` and reapply. Verify
+   recovery from backup separately.
+2. **Prepare the maintenance window.** Check UTC clock agreement, protection keys,
+   [defaults](CONFIGURATION.md#result-publication) and [staff grants](SECURITY.md#assigning-publication-permissions).
+   Inventory active attempts, historical completions missing IDs, mixed sittings,
+   prior deliveries and outstanding result, report and export jobs. Pause creation,
+   new starts and staff changes. Allow running exams, extensions and grading to finish.
+   Postpone if timers remain. Quiesce workers, resolve in-flight provider acceptance,
+   stop old APIs and take a verified recovery copy with the queue intact.
+3. **Adopt offline.** Set the verified provider and connection on the migration
+   worker. Complete [scoring initialization](#scoring-cutover) first if needed.
+   An empty store needs only the [schema migration](CONFIGURATION.md#applying-migrations).
+   For an existing store run this one-shot command from the new worker's published
+   directory, including for a normally combined host.
+
+   ```text
+   dotnet RefTestManagement.Worker.dll --migrate --initialize-publication
+   ```
+
+4. **Reconcile.** Compare `PublicationUpgrade` audit counts (`sessionCount`,
+   `attemptCount`, `reviewCount`, `ambiguousCount`) with the inventory and
+   [adoption rules](CONFIGURATION.md#result-publication-migration). Verify that
+   timers, grades and pending jobs survived. Repeat the command with unchanged
+   settings. Expect no new disclosures, adoption event or notification. Investigate
+   ambiguous history and missing bindings before allowing sends.
+5. **Verify before resuming.** Both runtime hosts check readiness. Keep traffic
+   paused and start the compatible UI and API in `Api` mode with shared state.
+   Check a cached client's raw responses for withheld grades and answers. Retire
+   obsolete assets. After delivery is authorized, start the matching `Worker` or
+   replace the isolated API with the combined `All` host. Only `Worker` and `All`
+   process closes and delivery. On the rehearsal system exercise both topologies
+   with one pending score and one delayed review. Revisit through valid invitations,
+   verify a later close after an extension and inspect captured mail and exports.
+   Resume traffic only after these checks pass.
+
+### Publication monitoring and recovery
+
+During a rolling restart, an existing worker can close a sitting between the
+new host's session and attempt readiness reads. If readiness fails during a
+release, keep the new instance out of rotation and retry against fresh state.
+If the failure persists, investigate the stored bindings before considering
+offline adoption. Never run the initializer against an active deployment.
+
+Use restricted, read-only aggregate checks. Retain counts and age bands only. Keep
+identifiers, addresses, tokens, grades, answers, payloads and exception text out
+of dashboards and incident notes.
+
+| Watch | Investigate and recover |
+| --- | --- |
+| Open sittings with overdue `NextPublicationCheckUtc` | Check worker health, clocks, running attempts and expiration failures. The 15-second sweep takes up to 32 sittings and can defer a failed check for two minutes. Restart the compatible worker to catch up. Never force a close by editing timestamps. |
+| Completed scores and reviews still held, grouped by blocking reason | Separate manual holds and open sittings from repeated processing failures. Check the last start deadline, extension, grace and successful grading. Route manual decisions to authorized staff. |
+| Failed jobs, overdue queued deliveries, stranded `InFlight` and `Reconciliation` intents | Check live claims and provider acceptance. A confirmed rejection can retry within queue limits. Uncertain acceptance blocks further dispatch for that completion. Preserve the evidence and escalate unresolved cases. Never replay accepted mail or clear a hold to force a send. |
+| `PersonalDataExportFollowUpRequired` events and unresolved privacy cases | Have the designated privacy contact reconcile [follow-up](SECURITY.md#export-follow-up) against the restricted case record. A flag can precede a failed delivery. |
+
+During an incident pause affected writes and delivery, including combined hosts.
+Before new writes or disclosure, recover the verified copy in isolation and repeat
+the upgrade. Once results have been published, preserve releases, cycles, receipts,
+audit and delivery intents. Reconcile outstanding work and roll forward. A stale
+restore can re-expose withheld content or resend accepted mail.
 
 ## Deployment gates
 

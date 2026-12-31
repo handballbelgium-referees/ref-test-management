@@ -55,6 +55,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<IRefTestSubscriptionService, RefTestSubscriptionService>();
         services.AddScoped<IIhfRulesQuestionsService, IhfRulesQuestionsService>();
         services.AddScoped<IRefTestUnitOfWork, EfRefTestUnitOfWork>();
+        services.AddScoped<IResultDeliveryTiming>(sp => (EfRefTestUnitOfWork)sp.GetRequiredService<IRefTestUnitOfWork>());
         services.AddExamSessionServices();
         services.AddScoped<IPrivacyNoticeAcceptanceUnitOfWork, EfPrivacyNoticeAcceptanceUnitOfWork>();
         services.AddScoped<IJobQueueStore, EfJobQueueStore>();
@@ -81,6 +82,7 @@ public static class InfrastructureServiceCollectionExtensions
         // A single GraphQL request can contain multiple submissions. Each needs its own context.
         services.AddTransient<IExamSessionUnitOfWork, EfExamSessionUnitOfWork>();
         services.AddTransient<IRefTestScheduleUnitOfWork, EfRefTestScheduleUnitOfWork>();
+        services.AddTransient<IPublicationUnitOfWork, EfPublicationUnitOfWork>();
         return services;
     }
 

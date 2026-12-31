@@ -71,16 +71,20 @@ public static partial class RefTestCreationMutations
 
         var result = new CreateRefTestsResult { TotalRequested = input.Users.Count };
 
-        var canOverride = input.ScoringOverride is not null &&
+        var canOverrideScoring = input.ScoringOverride is not null &&
             await RefTestCreationPolicy.CanOverrideScoringAsync(user, authorization);
+        var canOverridePublication = input.PublicationOverride is not null &&
+            await RefTestCreationPolicy.CanOverridePublicationAsync(user, authorization);
         var handler = new CreateRefTestsHandler(
-            ihfRulesQuestionsService, subscriptionService, timeProvider ?? TimeProvider.System, expiration, defaults, canOverride);
+            ihfRulesQuestionsService, subscriptionService, timeProvider ?? TimeProvider.System, expiration, defaults,
+            canOverrideScoring, canOverridePublication);
         var command = new CreateRefTestsCommand(
             [.. input.Users.Select(user => new RefTestParticipant(user.FirstName, user.LastName, user.Email))],
             input.Title.Id ?? Guid.Empty, input.Title.Name, input.NumberOfQuestions, input.MaxTimeInMinutes,
             input.RandomQuestionsForEachUser, input.SpecificQuestionNumbers, input.SendAutomatedInvitations,
             input.SendAutomatedResults, input.ScheduledAt, creator.RequiresApproval, creator.Name, creator.Email,
-            input.Schedule?.ToRequest(), new ScoringReview(input.ExpectedScoringDefaults?.ToRules(), input.ScoringOverride?.ToRules()));
+            input.Schedule?.ToRequest(), new ScoringReview(input.ExpectedScoringDefaults?.ToRules(), input.ScoringOverride?.ToRules()),
+            RefTestPublicationInput.ToReview(input.ExpectedPublicationDefaults, input.PublicationOverride));
         CreateRefTestsOutcome outcome;
         try
         {
@@ -91,6 +95,11 @@ public static partial class RefTestCreationMutations
         {
             throw new GraphQLException(ErrorBuilder.New().SetCode(MutationErrorHandling.GetErrorCode(ex))
                 .SetMessage("Review the scoring rules and permissions.").Build());
+        }
+        catch (PublicationException ex)
+        {
+            throw new GraphQLException(ErrorBuilder.New().SetCode(MutationErrorHandling.GetErrorCode(ex))
+                .SetMessage(MutationErrorHandling.GetUserSafeMessage(ex)).Build());
         }
         catch (RefTestValidationException ex)
         {

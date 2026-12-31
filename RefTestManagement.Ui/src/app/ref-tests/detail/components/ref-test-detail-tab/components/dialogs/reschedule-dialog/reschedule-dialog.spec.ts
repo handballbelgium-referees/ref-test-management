@@ -16,6 +16,7 @@ const schedule: StaffScheduleFragment = {
 const change: ScheduleChangeFragment = {
   previous: schedule, proposed: { ...schedule, startBeforeUtc: '2099-01-06T10:00:00Z' },
   errorCode: null, previewFingerprint: 'review', applied: false, refreshFailed: false,
+  reopeningRequired: false, answerKeyExposed: false,
   affectedCount: 1, deliveredCount: 1, excludedCount: 0, isOverride: true,
 };
 
@@ -199,6 +200,51 @@ describe('RescheduleDialog', () => {
     expect(saved).not.toHaveBeenCalled();
     click();
     expect(individual.mock.calls[2][0].variables.input.previewFingerprint).toBeUndefined();
+  });
+
+  it('requires a new acknowledgement after editing a reopening proposal', () => {
+    individual.mockReturnValue(response({ reopeningRequired: true, answerKeyExposed: true }));
+    click();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.textContent).toContain('publicationWarnings.exposed');
+    expect(root.textContent).toContain('publicationWarnings.reopen');
+    click();
+    expect(individual).toHaveBeenCalledOnce();
+    root.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
+    fixture.detectChanges();
+    click(-2);
+    click();
+    expect(root.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked).toBe(false);
+    expect(individual.mock.calls[1][0].variables.input.acknowledgeReopening).toBeUndefined();
+    root.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
+    fixture.detectChanges();
+    individual.mockReturnValueOnce(response({ applied: true }));
+    click();
+    expect(individual.mock.calls[2][0].variables.input).toEqual({
+      ...individual.mock.calls[1][0].variables.input, previewFingerprint: 'review', acknowledgeReopening: true,
+    });
+    expect(saved).toHaveBeenCalledOnce();
+  });
+
+  it('clears session acknowledgement on a stale review', () => {
+    const preview = { ...change, reopeningRequired: true };
+    const result = (payload: ScheduleChangeFragment) =>
+      of({ data: { rescheduleExamSession: { scheduleChangePayload: payload } } });
+    session.mockReturnValue(result(preview));
+    fixture.componentRef.setInput('session', true);
+    fixture.detectChanges();
+    click();
+    expect(fixture.nativeElement.textContent).not.toContain('publicationWarnings.exposed');
+    fixture.nativeElement.querySelector('input[type=checkbox]').click();
+    fixture.detectChanges();
+    session.mockReturnValueOnce(result({ ...preview, errorCode: 'REFTEST_SCHEDULE_STALE' }));
+    click();
+    expect(session.mock.calls[1][0].variables.input.acknowledgeReopening).toBe(true);
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(saved).not.toHaveBeenCalled();
+    click();
+    expect(session.mock.calls[2][0].variables.input.previewFingerprint).toBeUndefined();
+    expect(fixture.nativeElement.querySelector('input[type=checkbox]').checked).toBe(false);
   });
 
   it('clears the preview and rechecks permission on revocation', () => {

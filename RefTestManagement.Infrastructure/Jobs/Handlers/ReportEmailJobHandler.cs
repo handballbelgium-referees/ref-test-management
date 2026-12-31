@@ -69,7 +69,7 @@ public sealed class ReportEmailJobHandler(
                 await ResultEmailJobHandler.RequireCurrentClaimAsync(context, job,
                     (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, token);
             stale = current.Count != captured.Count ||
-                current.Any(row => !captured.TryGetValue(row.RefTestId, out var saved) || saved != row.Capture());
+                current.Any(row => !row.CanSend || !captured.TryGetValue(row.RefTestId, out var saved) || saved != row.Capture());
             return !stale;
         }
 

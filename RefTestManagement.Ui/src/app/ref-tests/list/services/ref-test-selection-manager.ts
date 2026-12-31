@@ -187,17 +187,15 @@ export class RefTestSelectionManager {
   }
 
   /**
-   * Create computed for ref tests to reset (any status except Pending)
+   * Confirm only the attempts shown in the reset dialog, even with a mixed selection.
    */
   createRefTestsToResetComputed(allRefTests: () => RefTestNode[]) {
     return computed(() => {
       const selected = this.selectedIds();
       const allTests = allRefTests();
-      return this.mapToParticipantInfo(
-        allTests.filter(
-          (t) => selected.has(t.id) && (t.status === 'IN_PROGRESS' || t.status === 'COMPLETED'),
-        ),
-      );
+      return allTests
+        .filter(t => selected.has(t.id) && (t.status === 'IN_PROGRESS' || t.status === 'COMPLETED'))
+        .map(({ id, name, email }) => ({ id, name, email }));
     });
   }
 
@@ -208,9 +206,8 @@ export class RefTestSelectionManager {
     return computed(() => {
       const selected = this.selectedIds();
       const allTests = allRefTests();
-      return this.mapToParticipantInfo(
-        allTests.filter((t) => selected.has(t.id) && t.status === 'EXPIRED'),
-      );
+      return allTests.filter(t => selected.has(t.id) && t.status === 'EXPIRED')
+        .map(({ id, name, email }) => ({ id, name, email }));
     });
   }
 

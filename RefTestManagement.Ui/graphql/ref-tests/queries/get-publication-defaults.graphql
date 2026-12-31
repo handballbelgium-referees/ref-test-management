@@ -1,0 +1,9 @@
+query GetPublicationDefaults($inSession: Boolean!) {
+  publicationDefaults(inSession: $inSession) {
+    score
+    review
+    revision
+    scoreModes
+    reviewModes
+  }
+}

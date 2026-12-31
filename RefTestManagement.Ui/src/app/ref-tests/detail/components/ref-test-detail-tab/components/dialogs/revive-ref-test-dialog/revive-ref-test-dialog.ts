@@ -1,9 +1,10 @@
-import { Component, DOCUMENT, effect, inject, input, output } from '@angular/core';
+import { Component, computed, DOCUMENT, effect, inject, input, output } from '@angular/core';
 import { TranslatePipe } from '@ngx-translate/core';
 import { IsolatedBannerManager } from '../../../../../../../services/banner';
 import { Banner } from '../../../../../../../shared/components/banner/banner';
 import { Dialog } from '../../../../../../../shared/components/dialog/dialog';
-import { ClosedWindow, Replacement, ReplacementWindow, replacementWindow } from '../reset-ref-test-dialog/reset-ref-test-dialog';
+import type { RetakeWarning } from '../../../../../services/ref-test-detail-operation-manager';
+import { ClosedWindow, reopeningReview, Replacement, ReplacementWindow, replacementWindow } from '../reset-ref-test-dialog/reset-ref-test-dialog';
 
 @Component({
   selector: 'app-revive-ref-test-dialog',
@@ -14,8 +15,13 @@ export class ReviveRefTestDialog {
   readonly loading = input.required<boolean>();
   readonly show = input.required<boolean>();
   readonly bannerManager = input.required<IsolatedBannerManager>();
+  readonly reopening = input<RetakeWarning | null>(null);
   readonly closedWindow = input<ClosedWindow>();
   protected readonly replacement = replacementWindow(this.closedWindow);
+  private readonly request = computed(() => this.replacement.value() ?? undefined);
+  protected readonly warning = reopeningReview(this.reopening, this.request);
+  protected readonly blocked = computed(() => this.loading() ||
+    (!!this.closedWindow() && !this.request()) || this.warning.blocked());
   protected readonly confirm = output<Replacement | undefined>();
   protected readonly cancel = output<void>();
 
@@ -31,8 +37,9 @@ export class ReviveRefTestDialog {
   }
 
   protected onConfirm(): void {
-    const replacement = this.replacement.value();
-    if (this.loading() || (this.closedWindow() && !replacement)) return;
-    this.confirm.emit(replacement ?? undefined);
+    if (this.blocked()) return;
+    const request = this.request();
+    const confirmation = this.warning.confirmation();
+    this.confirm.emit(request && confirmation ? { ...request, ...confirmation } : request);
   }
 }

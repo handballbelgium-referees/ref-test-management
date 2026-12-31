@@ -32,7 +32,7 @@ public sealed class ExamSessionPrivacyTests
         var original = attempt.Token;
         var jobs = new JobEnqueueService(context, new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
             NullLogger<JobEnqueueService>.Instance, fixture);
-        var unit = new EfRefTestUnitOfWork(context, jobs);
+        var unit = new EfRefTestUnitOfWork(context, jobs, fixture);
         await Assert.ThrowsAsync<InvalidRefTestStatusException>(() => RefTestUpdateHandler.UpdateDetailsAsync(
             attempt.Id, "Changed", "Fixture", "changed@example.invalid", true, unit, Cancellation));
         Assert.False(context.ChangeTracker.HasChanges());
@@ -46,11 +46,65 @@ public sealed class ExamSessionPrivacyTests
             pending.Id, "Changed", "Fixture", "changed@example.invalid", true, unit, Cancellation));
         Assert.False(context.ChangeTracker.HasChanges());
         var started = await context.RefTests.SingleAsync(t => t.Status == RefTestStatus.InProgress, Cancellation);
+        var revision = (await context.ExamSessions.AsNoTracking().SingleAsync(Cancellation)).PublicationRevision;
+        fixture.Now = fixture.Now.AddSeconds(5);
         await RefTestUpdateHandler.ExtendTimeAsync(started.Id, 5, Subscriptions(), fixture, unit, Cancellation);
         await using var read = fixture.CreateDbContext();
         Assert.Equal(35, (await read.RefTests.SingleAsync(t => t.Id == started.Id, Cancellation)).MaxTimeInMinutes);
         Assert.Equal(30, (await read.RefTests.SingleAsync(t => t.Id == pending.Id, Cancellation)).MaxTimeInMinutes);
-        Assert.NotNull((await read.ExamSessions.SingleAsync(Cancellation)).RosterLockedAtUtc);
+        var changed = await read.ExamSessions.SingleAsync(Cancellation);
+        Assert.NotNull(changed.RosterLockedAtUtc);
+        Assert.True(changed.PublicationRevision > revision);
+        Assert.Equal(fixture.Now.UtcDateTime, changed.NextPublicationCheckUtc);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Withdrawal_cancels_outstanding_deliveries_without_forgetting_prior_exposure(bool auditCollision)
+    {
+        using var fixture = new ExamSessionFixture();
+        var credentials = await SeedAsync(fixture, 1);
+        await using var context = fixture.CreateDbContext();
+        await StartAsync(context, credentials[0], fixture);
+        var test = await context.RefTests.SingleAsync(Cancellation);
+        var session = await context.ExamSessions.SingleAsync(Cancellation);
+        var completed = fixture.Now.AddMinutes(1).UtcDateTime;
+        test.Complete(2, 2, 2, 100, [], [], [], now: completed);
+        var key = test.CompletionId!.Value;
+        var deadline = session.Settings.Schedule!.StartBeforeUtc;
+        var window = SessionPublicationWindow.Calculate(deadline, [new(deadline, RefTestStatus.Completed)]);
+        context.SessionPublicationCycles.Add(session.ClosePublication(window, deadline));
+        session.MarkAnswerKeyExposed();
+        test.ApplyPublication(new(key, new(completed, PublicationTrigger.Completion, 1),
+            new(deadline, PublicationTrigger.SessionClose, 1)));
+        var accepted = new ResultDeliveryIntent(test.Id, key, PublicationContent.Score, completed, completed);
+        accepted.StartDispatch(completed);
+        accepted.Accept(completed);
+        var queued = new ResultDeliveryIntent(test.Id, key, PublicationContent.FullReview, deadline, deadline);
+        var sending = new ResultDeliveryIntent(test.Id, key, PublicationContent.FullReview, deadline, deadline, Guid.NewGuid());
+        sending.StartDispatch(deadline);
+        context.ResultDeliveryIntents.AddRange(accepted, queued, sending);
+        await context.SaveChangesAsync(Cancellation);
+        var revision = session.PublicationRevision;
+
+        fixture.Now = deadline.AddSeconds(1);
+        if (auditCollision)
+            fixture.BeforeSave = () => throw new DbUpdateException("Competing audit version",
+                [context.Entry(context.AuditEvents.Local.First(e => context.Entry(e).State == EntityState.Added))]);
+        await new RefTestPrivacyErasureService(context, fixture)
+            .EraseAsync(test, ErasureInitiator.Participant, Cancellation);
+
+        await using var read = fixture.CreateDbContext();
+        var saved = await read.ExamSessions.SingleAsync(Cancellation);
+        Assert.True(saved.AnswerKeyExposed);
+        Assert.True(saved.PublicationRevision > revision);
+        Assert.Null(saved.NextPublicationCheckUtc);
+        Assert.True((await read.RefTests.SingleAsync(Cancellation)).IsAnonymized);
+        var deliveries = await read.ResultDeliveryIntents.ToDictionaryAsync(i => i.Id, Cancellation);
+        Assert.Equal(ResultDeliveryStatus.Accepted, deliveries[accepted.Id].Status);
+        Assert.Equal(ResultDeliveryStatus.Canceled, deliveries[queued.Id].Status);
+        Assert.Equal(ResultDeliveryStatus.Reconciliation, deliveries[sending.Id].Status);
     }
 
     [Theory]
@@ -83,6 +137,8 @@ public sealed class ExamSessionPrivacyTests
         Assert.Equal(100, erased.Percentage);
         Assert.Equal(JobStatus.Cancelled, (await read.Jobs.SingleAsync(Cancellation)).Status);
         var entry = await read.ExamSessionEntries.AsNoTracking().SingleAsync(Cancellation);
+        Assert.Equal(fixture.Now.UtcDateTime,
+            (await read.ExamSessions.AsNoTracking().SingleAsync(Cancellation)).NextPublicationCheckUtc);
         Assert.Equal(expected, entry.Disposition);
         Assert.Equal(entry.Id, erased.ExamSessionEntryId);
         AssertCleared(entry);

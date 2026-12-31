@@ -270,6 +270,10 @@
           </section>
         }
       </div>
+      @if (publication() && !editing() && !scheduling()) {
+        <app-publication-panel [targetId]="sitting.id" [publication]="publication()"
+          (refreshRequested)="refreshSchedule()" />
+      }
       @if (canReschedule() && scheduling()) {
         <app-reschedule-dialog [show]="true" [session]="true" [targetId]="sitting.id"
           [version]="sitting.version" [schedule]="sitting.settings.schedule"
@@ -317,6 +321,11 @@
 
           <div class="p-4 sm:p-6">
             <app-scoring-settings [policy]="policy()" [readOnly]="true" />
+            @if (publication(); as inherited) {
+              <app-publication-settings [policy]="inherited.policy" [readOnly]="true" />
+            } @else {
+              <p class="mt-3 text-sm text-neutral-700">{{ 'publicationCreation.inherited' | translate }}</p>
+            }
           </div>
           <form (submit)="$event.preventDefault(); review()" autocomplete="off" novalidate>
             @if (action) {

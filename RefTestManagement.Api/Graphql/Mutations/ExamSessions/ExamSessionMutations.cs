@@ -20,7 +20,7 @@ public static partial class ExamSessionMutations
     public static Task<ExamSessionReceipt> CreateExamSessionAsync(
         CreateExamSessionInput input, ClaimsPrincipal user, IResolverContext context, CancellationToken cancellationToken) =>
         SubmitAsync(context, user, handler => handler.HandleAsync(input.ToCommand(), cancellationToken), cancellationToken,
-            input.ScoringOverride is not null);
+            customScoring: input.ScoringOverride is not null, customPublication: input.PublicationOverride is not null);
 
     /// <summary>Add reviewed rows to the expected version of an open roster.</summary>
     [Authorize(Policy = "live:" + Permissions.RefTests.AddExamSessionEntries)]
@@ -42,7 +42,7 @@ public static partial class ExamSessionMutations
 
     private static async Task<ExamSessionReceipt> SubmitAsync(
         IResolverContext context, ClaimsPrincipal user, Func<ExamSessionCreationHandler, Task<ExamSessionCreationOutcome>> submit,
-        CancellationToken cancellationToken, bool customScoring = false)
+        CancellationToken cancellationToken, bool customScoring = false, bool customPublication = false)
     {
         // The operation policies run on every request. The use case obtains the current
         // organizer decision before looking for a saved receipt, even on transport replay.
@@ -57,6 +57,8 @@ public static partial class ExamSessionMutations
                 return organizer with
                 {
                     CanOverrideScoring = customScoring && await RefTestCreationPolicy.CanOverrideScoringAsync(
+                        user, context.Service<Microsoft.AspNetCore.Authorization.IAuthorizationService>()),
+                    CanOverridePublication = customPublication && await RefTestCreationPolicy.CanOverridePublicationAsync(
                         user, context.Service<Microsoft.AspNetCore.Authorization.IAuthorizationService>())
                 };
             },
@@ -71,6 +73,10 @@ public static partial class ExamSessionMutations
         catch (ScoringException ex)
         {
             throw Error(MutationErrorHandling.GetErrorCode(ex), "Review the scoring rules and permissions.");
+        }
+        catch (PublicationException ex)
+        {
+            throw Error(MutationErrorHandling.GetErrorCode(ex), MutationErrorHandling.GetUserSafeMessage(ex));
         }
         catch (ExamSessionSubmissionException ex)
         {

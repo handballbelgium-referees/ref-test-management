@@ -39,15 +39,23 @@ import { IRefTestFilter, IReportResult } from '../list/services/types';
 import { RefTestCacheUpdater } from './ref-test-cache-updater';
 import { hasResultFields } from './ref-test-cache-planner';
 
-type BatchOutcome = { successCount: number; failedCount: number; errorCode?: string };
+type BatchOutcome = { successCount: number; failedCount: number; errorCode?: string; failedIds?: string[] };
+
+// Error records carry database UUIDs. Selection and successful nodes use Relay IDs.
+function failedSelection(ids: string[], successes?: readonly { id: string }[]): string[] {
+  const completed = new Set(successes?.map(row => row.id));
+  return ids.filter(id => !completed.has(id));
+}
 
 function failureCode(errors?: readonly { errorCode: string }[]): string | undefined {
-  // Mixed batches must still explain how to recover a closed attempt.
-  return errors?.find((error) => error.errorCode === 'REFTEST_WINDOW_CLOSED')?.errorCode
+  // Surface actionable refusals even if another row failed first.
+  return ['REFTEST_ALREADY_PUBLISHED', 'REFTEST_REOPEN_SINGLE', 'REFTEST_REOPEN_REQUIRED',
+    'REFTEST_WINDOW_CLOSED', 'REFTEST_RESULT_HELD'].find(code => errors?.some(row => row.errorCode === code))
     ?? errors?.[0]?.errorCode;
 }
 
-function denied(error: unknown): boolean {
+export function refTestAccessDenied(error: unknown): boolean {
+  if (error instanceof Error && error.message === 'REFTEST_FORBIDDEN') return true;
   if (!error || typeof error !== 'object') return false;
   const failure = error as {
     status?: number;
@@ -56,7 +64,7 @@ function denied(error: unknown): boolean {
   };
   return [401, 403].includes(failure.statusCode ?? failure.status ?? 0)
     || !!failure.errors?.some(({ extensions }) =>
-      ['AUTH_NOT_AUTHENTICATED', 'AUTH_NOT_AUTHORIZED', 'FORBIDDEN'].includes(extensions?.code ?? ''));
+      !!extensions?.code?.startsWith('AUTH_') || ['FORBIDDEN', 'REFTEST_FORBIDDEN'].includes(extensions?.code ?? ''));
 }
 
 /* -------------------------------------------------------------------------- */
@@ -151,7 +159,7 @@ export class RefTestData {
   }
 
   private handleAccessError(error: unknown): void {
-    if (!denied(error)) return;
+    if (!refTestAccessDenied(error)) return;
     this._accessDenied.set(true);
     this.clearList();
   }
@@ -389,13 +397,21 @@ export class RefTestData {
   sendResults(
     ids: string[],
     destroyRef: DestroyRef,
-    callbacks: MutationCallbacks<string[]> = {},
+    callbacks: MutationCallbacks<BatchOutcome> = {},
+    requestId: string = crypto.randomUUID(),
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     return runMutation(
-      this._sendResultsGQL.mutate({ variables: { input: { ids } } }),
+      this._sendResultsGQL.mutate({ variables: { input: { ids, requestId } }, fetchPolicy: 'no-cache' }),
       destroyRef,
       callbacks,
-      (r) => r.data?.sendResults?.sendResultsResult?.sentRefTests.map((s) => s.id) ?? [],
+      (r) => {
+        const result = r.data?.sendResults?.sendResultsResult;
+        const successCount = result?.sentRefTests.length ?? 0;
+        return {
+          successCount, failedCount: ids.length - successCount, errorCode: failureCode(result?.errors),
+          failedIds: failedSelection(ids, result?.sentRefTests),
+        };
+      },
     );
   }
 
@@ -413,6 +429,7 @@ export class RefTestData {
         return {
           success: res?.success ?? false,
           refTestCount: res?.refTestCount ?? 0,
+          errorCode: res?.errorCode ?? undefined,
         };
       },
     );
@@ -443,6 +460,7 @@ export class RefTestData {
           successCount: res?.successfullyReset ?? 0,
           failedCount: res?.failed ?? 0,
           errorCode: failureCode(res?.errors),
+          failedIds: failedSelection(input.ids, res?.resetRefTests),
         };
       },
     );
@@ -468,6 +486,7 @@ export class RefTestData {
           successCount: res?.successfullyRevived ?? 0,
           failedCount: res?.failed ?? 0,
           errorCode: failureCode(res?.errors),
+          failedIds: failedSelection(ids, res?.revivedRefTests),
         };
       },
     );
@@ -550,6 +569,10 @@ export class RefTestData {
         tap((event) => {
           if (!event || this.accessLost()) return;
           this.syncQueryLoadingState();
+          if (event.__typename === 'RefTestPublicationChanged' || event.__typename === 'ExamSessionPublicationChanged') {
+            this._cacheUpdater.invalidateResults();
+            return;
+          }
           if (event.__typename === 'RefTestRescheduled' || event.__typename === 'ExamSessionRescheduled') {
             this.refreshSchedules();
             return;

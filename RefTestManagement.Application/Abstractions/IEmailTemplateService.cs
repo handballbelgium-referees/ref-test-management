@@ -12,9 +12,10 @@ public interface IEmailTemplateService
     Task<string> BuildCompleteInvitationEmailAsync(List<LanguageContent> enabledLanguages,
         string name, int numberOfQuestions, int maxTimeInMinutes, RefTestWindow window);
 
+    /// <summary>Render the published score. Only a full review supplies the languages of attached PDFs.</summary>
     Task<string> BuildCompleteResultsEmailAsync(List<LanguageContent> enabledLanguages,
         string name, int questionScore, int answerScore, int totalQuestions, int answerTotal, double percentage,
-        ScoringOutcome outcome, ScoringPolicy? policy, string enabledLanguagesDisplay);
+        ScoringOutcome outcome, ScoringPolicy? policy, string? enabledLanguagesDisplay);
 
     Task<string> BuildCompleteReportEmailAsync(List<LanguageContent> enabledLanguages,
         DateTimeOffset reportDate, int refTestCount);

@@ -1,0 +1,35 @@
+query PreviewExamSessionPublication(
+  $id: UUID!
+  $action: ReleaseAction!
+  $first: Int! = 20
+  $offset: Int! = 0
+  $fingerprint: String
+) {
+  previewExamSessionPublication(id: $id, action: $action, first: $first, offset: $offset, fingerprint: $fingerprint) {
+    fingerprint
+    expiresAtUtc
+    cycle
+    closed
+    eligible
+    alreadyReleased
+    excluded
+    blocked
+    scores
+    reviews
+    scoreEmails
+    reviewEmails
+    implicitReview
+    totalCount
+    rows {
+      fullName
+      completed
+      previouslyScored
+      previouslyReviewed
+      releasesScore
+      releasesReview
+      reason
+      notification
+      needsReview
+    }
+  }
+}

@@ -140,6 +140,8 @@ public class AuthorizationSchemaTests
                 "questionTotal",
                 "questions",
                 "resultsSent",
+                "reviewAvailability",
+                "scoreAvailability",
                 "scoringOutcome",
                 "selectedAnswerIds",
                 "sendResultsAutomatically",
@@ -231,7 +233,8 @@ public class AuthorizationSchemaTests
         {
             if (context.Request.Headers.TryGetValue("X-Permissions", out var permissions))
                 context.User = new ClaimsPrincipal(new ClaimsIdentity(
-                    permissions.Select(permission => new Claim("permissions", permission!)), "test"));
+                    permissions.Select(permission => new Claim("permissions", permission!))
+                        .Append(new Claim("sub", "synthetic-staff-subject")), "test"));
             await next();
         });
         app.MapGraphQL();

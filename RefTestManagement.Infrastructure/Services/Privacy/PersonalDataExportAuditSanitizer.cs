@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.AuditLog;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Services;
 
@@ -76,6 +77,9 @@ public static class PersonalDataExportAuditSanitizer
         "correctAnswerId",
         "correctAnswerIds",
         "correctAnswers",
+        "wrongQuestionIds",
+        "wrongAnswerIds",
+        "selectedAnswerIds",
         "isCorrect"
     };
 
@@ -86,6 +90,96 @@ public static class PersonalDataExportAuditSanitizer
     /// <summary>Returns a safe export projection without changing the stored event.</summary>
     public static PersonalDataExportAuditEventData Sanitize(AuditEvent auditEvent, string participantEmail)
         => Sanitize(auditEvent, participantEmail, auditEvent.Data);
+
+    /// <summary>
+    /// Attribute events to the verified owner before filtering details. While anything is held,
+    /// even a sibling stream or an unfamiliar historical event can contain a pasted result.
+    /// Retain the timeline and verified identity fields, never arbitrary keys or free text.
+    /// </summary>
+    internal static PersonalDataExportDocumentData ForExport(
+        IEnumerable<AuditEvent> events, string email, IReadOnlyList<PersonalDataExportRefTestData> records)
+    {
+        var history = SanitizeHistory(events, email);
+        var streams = history.ToLookup(e => e.StreamId, StringComparer.Ordinal);
+        var rows = records.Select(row =>
+        {
+            var stream = streams[row.Id.ToString()];
+            // Older events are not keyed to a completion. A reset can erase the grade from
+            // the current row, and a later release belongs only to the replacement attempt.
+            var prior = stream.Any(e => e.Type is "RefTestHardReset" or "RefTestSoftReset") ||
+                stream.Count(e => e.Type == "RefTestCompleted") > (row.CompletedAt.HasValue ? 1 : 0);
+            return row with { PriorResultWithheld = prior };
+        }).ToList();
+        var byStream = rows.ToDictionary(row => row.Id.ToString(), StringComparer.Ordinal);
+        var withheld = rows.Any(row => row.RequiresPrivacyFollowUp);
+
+        var safeHistory = history.Select(e =>
+        {
+            var record = byStream[e.StreamId];
+            var type = e.Type switch
+            {
+                RefTestCreatedEventType or RefTestDetailsUpdatedEventType or "RefTestStarted" or
+                "RefTestPrivacyNoticeAccepted" or "RefTestCompleted" or "RefTestExpired" or "RefTestDeleted" or
+                "RefTestApproved" or "RefTestRejected" or "RefTestInvitationSent" or "RefTestResultsSent" or
+                "RefTestRevived" or "RefTestTokenRegenerated" or "RefTestSoftReset" or "RefTestHardReset" or
+                "RefTestConfigurationUpdated" or "RefTestNotificationSettingsUpdated" or "RefTestTimeExtended" or
+                "RefTestScheduleChanged" or "RefTestPublished" or "RefTestPublicationAdopted" => e.Type,
+                _ => "RefTest"
+            };
+            // Even after full publication, an older completion or unrecognized event cannot
+            // be bound to the current grant. Only the stored current grade is authoritative.
+            if (!withheld && type is not ("RefTest" or "RefTestCompleted"))
+                return e;
+            return e with
+            {
+                Type = type,
+                ActorName = e.ActorKind == PersonalDataExportActorKind.Participant
+                    ? $"{record.FirstName} {record.LastName}" : e.ActorName,
+                Data = IdentityDetails(e, record)
+            };
+        }).ToList();
+        return new PersonalDataExportDocumentData(email, rows, safeHistory);
+    }
+
+    private static string? IdentityDetails(PersonalDataExportAuditEventData entry, PersonalDataExportRefTestData record)
+    {
+        if (entry.Type is not (RefTestCreatedEventType or RefTestDetailsUpdatedEventType or
+            "RefTestStarted" or "RefTestPrivacyNoticeAccepted" or "RefTestCompleted") ||
+            ParseObjectData(entry.Data) is not { } payload)
+            return null;
+
+        var result = new JsonObject();
+        foreach (var (name, value) in payload)
+        {
+            var current = name switch
+            {
+                "firstName" => record.FirstName,
+                "lastName" => record.LastName,
+                "email" => record.Email,
+                "noticeVersion" => record.PrivacyNoticeVersion,
+                _ => null
+            };
+            if (current is null)
+                continue;
+
+            bool Verified(JsonNode? node) =>
+                node is JsonValue scalar && scalar.TryGetValue<string>(out var text) &&
+                (text == current || text == AuditPiiRedactor.RedactedValue);
+
+            if (Verified(value))
+                result[name] = value!.DeepClone();
+            else if (entry.Type == RefTestDetailsUpdatedEventType && value is JsonObject changes)
+            {
+                var safe = new JsonObject();
+                foreach (var key in new[] { "old", "new", "oldValue", "newValue" })
+                    if (Verified(changes[key]))
+                        safe[key] = changes[key]!.DeepClone();
+                if (safe.Count > 0)
+                    result[name] = safe;
+            }
+        }
+        return result.Count == 0 ? null : result.ToJsonString();
+    }
 
     /// <summary>
     /// Returns retained events attributable to the participant after replaying RefTest ownership

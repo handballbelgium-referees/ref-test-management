@@ -55,7 +55,8 @@ public sealed record RefTestWindow(DateTime OpensAtUtc, DateTime StartBeforeUtc,
 /// </summary>
 public sealed record ResultEmailPayload(
     Guid RefTestId, int Version, Guid? CompletionId, DateTime CompletedAt,
-    int QuestionScore, int AnswerScore, int TotalQuestions, int AnswerTotal, double Percentage) : IJobPayload;
+    int QuestionScore, int AnswerScore, int TotalQuestions, int AnswerTotal, double Percentage,
+    Guid? IntentId = null, PublicationContent? Content = null) : IJobPayload;
 
 /// <summary>
 /// Payload for report email jobs

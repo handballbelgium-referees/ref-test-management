@@ -3,11 +3,37 @@ using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
+using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
+using SessionReads = Handball.Belgium.RefTestManagement.Infrastructure.Queries.ExamSessionQueries;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 
 public static class DataLoaders
 {
+    [DataLoader]
+    public static async Task<IReadOnlyDictionary<Guid, AttemptPublicationRead>> GetStaffPublicationById(
+        IReadOnlyList<Guid> ids, IDbContextFactory<RefTestManagementContext> factory, CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        return await SessionReads.Publication(db, ids, bySession: false)
+            .ToDictionaryAsync(row => row.Id, cancellationToken);
+    }
+
+    [DataLoader]
+    public static async Task<IReadOnlyDictionary<Guid, StaffSessionPublicationRead>> GetStaffSessionPublicationById(
+        IReadOnlyList<Guid> ids, IDbContextFactory<RefTestManagementContext> factory, CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var attempts = await SessionReads.Publication(db, ids, bySession: true).ToListAsync(cancellationToken);
+        var bySession = attempts.ToLookup(row => row.SessionId);
+        // Re-read the guard after the roster. Compare it with the original detail header in the
+        // resolver so a concurrent release or exclusion cannot leave the counts out of date.
+        return await db.ExamSessions.AsNoTracking().Where(session => ids.Contains(session.Id))
+            .ToDictionaryAsync(session => session.Id, session =>
+                new StaffSessionPublicationRead(session, [.. bySession[session.Id]]), cancellationToken);
+    }
+
     /// <summary>Batch only authorized scoring selections. Keep the completion key entirely server-side.</summary>
     [DataLoader]
     public static async Task<IReadOnlyDictionary<Guid, StaffScoringRead>> GetStaffScoringById(
@@ -82,3 +108,5 @@ public static class DataLoaders
 
 /// <summary>A question ID together with the options it is loaded with.</summary>
 public sealed record QuestionKey(string Id, bool IncludeNumber, bool IncludeIsCorrect, bool RandomAnswerOrder);
+
+public sealed record StaffSessionPublicationRead(ExamSession Session, AttemptPublicationRead[] Attempts);

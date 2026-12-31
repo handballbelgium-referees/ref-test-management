@@ -36,18 +36,24 @@ public static class RefTestEmailHandler
         }, cancellationToken);
     }
 
-    /// <summary>Sends the results of each completed RefTest.</summary>
+    /// <summary>Queue an explicit send of the content already released to the participant.</summary>
     public static Task<SendRefTestEmailsOutcome> SendResultsAsync(
-        IReadOnlyList<Guid> ids, IRefTestUnitOfWork unitOfWork, CancellationToken cancellationToken) =>
-        SendAsync(ids, unitOfWork, refTest =>
+        IReadOnlyList<Guid> ids, IRefTestUnitOfWork unitOfWork, CancellationToken cancellationToken,
+        Guid? requestId = null, TimeProvider? clock = null)
+    {
+        var request = requestId ?? Guid.NewGuid();
+        ArgumentOutOfRangeException.ThrowIfEqual(request, Guid.Empty);
+        return SendAsync(ids, unitOfWork, refTest =>
         {
             if (refTest.IsAnonymized)
                 throw new InvalidRefTestStatusException("Cannot send results for a RefTest whose consent has been withdrawn");
             if (refTest.Status != RefTestStatus.Completed)
                 throw new InvalidRefTestStatusException(refTest.Status, RefTestStatus.Completed);
 
-            return unitOfWork.StageResultEmailAsync(ResultEmailPayloadFactory.For(refTest), executeAfter: null, cancellationToken);
+            return ResultDeliveryPolicy.StageAsync(refTest, unitOfWork,
+                (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, request, cancellationToken);
         }, cancellationToken);
+    }
 
     private static async Task<SendRefTestEmailsOutcome> SendAsync(
         IReadOnlyList<Guid> ids,

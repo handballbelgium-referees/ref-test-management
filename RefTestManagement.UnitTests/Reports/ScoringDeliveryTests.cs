@@ -47,8 +47,9 @@ public sealed class ScoringDeliveryTests
             switch (change)
             {
                 case "repeat":
-                    stale.SoftReset();
-                    Finish(stale); // Deliberately the same timestamp and grade, but a new completion.
+                    // Simulate a replaced historical completion. A normal reset now preserves published attempts.
+                    other.Entry(stale).Property(t => t.CompletionId).CurrentValue = Guid.NewGuid();
+                    other.Entry(stale).Property(t => t.PublicationKey).CurrentValue = stale.CompletionId;
                     Assert.NotEqual(second.CompletionId, stale.CompletionId);
                     break;
                 case "withdraw":
@@ -216,6 +217,40 @@ public sealed class ScoringDeliveryTests
         Assert.Equal(2, sends);
     }
 
+    [Fact]
+    public async Task WithdrawalAfterFirstRecipientStopsSecondReportHandoff()
+    {
+        QuestPDF.Settings.License = LicenseType.Community;
+        using var database = SqliteTestDatabase.Create();
+        await using var db = database.CreateContext();
+        var title = RefTestTitle.Create("Fixture");
+        var attempt = Attempt(title.Id, 80);
+        db.AddRange(title, attempt);
+        await db.SaveChangesAsync(Cancellation);
+        var row = Assert.Single(await new RefTestReportDataSource(db).GetAsync([attempt.Id], Cancellation));
+        var job = Job.Create(JobType.ReportEmail, JsonSerializer.Serialize(new ReportEmailPayload(
+            ["first@example.invalid", "second@example.invalid"], [row.Capture()], "2026-08-01 10:03:00", 1),
+            JsonSerializerOptions.Web));
+        var transport = DispatchProxy.Create<IEmailService, ExamSessionFixture.ServiceProxy>();
+        var logo = DispatchProxy.Create<ILogoService, ExamSessionFixture.ServiceProxy>();
+        ((ExamSessionFixture.ServiceProxy)(object)logo).Call = (_, _) => Task.FromResult<byte[]?>(null);
+        var sent = 0;
+        async Task Deliver(object?[] args)
+        {
+            if (!await Assert.IsType<Func<CancellationToken, Task<bool>>>(args[^1])(Cancellation))
+                return;
+            Assert.Equal(1, ++sent);
+            await using var withdrawal = database.CreateContext();
+            (await withdrawal.RefTests.SingleAsync(Cancellation)).Anonymize(Now.AddDays(1));
+            await withdrawal.SaveChangesAsync(Cancellation);
+        }
+        ((ExamSessionFixture.ServiceProxy)(object)transport).Call = (_, args) => Deliver(args);
+        var service = new RefTestReportService(NullLogger<RefTestReportService>.Instance, transport,
+            LanguageConfiguration.CreateDefault(), logo, new TranslationService());
+        await Assert.ThrowsAsync<LegacyReportPayloadException>(() => Handler(service, db).HandleAsync(job, Cancellation));
+        Assert.Equal(1, sent);
+    }
+
     private static RefTest Attempt(Guid titleId, int? threshold)
     {
         var policy = threshold is int passMark
@@ -225,6 +260,10 @@ public sealed class ScoringDeliveryTests
             false, false, now: Now, scoringPolicy: policy);
         attempt.AcceptPrivacyNotice("v1", Now);
         Finish(attempt);
+        var cutover = Now.AddMinutes(2);
+        attempt.AdoptPublication(new(new(PublicationMode.Immediate, PublicationMode.Manual), false,
+            PublicationOrigin.Upgrade, cutover, 1), new(attempt.CompletionId ?? Guid.NewGuid(),
+            new(cutover, PublicationTrigger.Adoption, null)), false);
         return attempt;
     }
 

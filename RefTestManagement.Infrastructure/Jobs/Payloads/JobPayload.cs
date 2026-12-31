@@ -44,6 +44,12 @@ public static class JobPayload
         {
             // The payload carries the participant's name and email; a deserialization failure
             // can quote the offending fragment back in its message.
+            if (job.JobType == JobType.ResultEmail)
+            {
+                var invalid = new JobPayloadException("Unreadable result delivery payload.");
+                ServiceLoggerMessages.LogJobDeserializationError(logger, invalid, job.Id);
+                throw invalid;
+            }
             ServiceLoggerMessages.LogJobDeserializationError(logger, LogRedaction.MaskEmails(ex), job.Id);
             throw new JobPayloadException($"Job {job.Id} has a payload that could not be deserialized", ex);
         }

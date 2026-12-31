@@ -48,6 +48,7 @@ internal sealed class RefTestBatchBuilder(IIhfRulesQuestionsService questionsSer
         RefTestSchedule schedule,
         DateTime nowUtc,
         ScoringPolicy policy,
+        PublicationPolicy publication,
         bool validateIndividualDraw = false)
     {
         var batch = new PreparedRefTestBatch();
@@ -69,6 +70,9 @@ internal sealed class RefTestBatchBuilder(IIhfRulesQuestionsService questionsSer
                     command.SendAutomatedInvitations, command.SendAutomatedResults,
                     requiresApproval: command.RequiresApproval, schedule: schedule,
                     creatorName: command.CreatorName, creatorEmail: command.CreatorEmail, now: nowUtc, scoringPolicy: policy);
+                // Session membership is established only after staging succeeds for this row.
+                if (!publication.InSession)
+                    test.FreezePublication(publication);
                 batch.Created.Add((index, test));
             }
             catch (Exception ex) when (IsFailure(ex, cancellationToken))

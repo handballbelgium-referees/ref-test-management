@@ -55,6 +55,43 @@ describe('ResetRefTestDialog', () => {
     expect(confirmed).not.toHaveBeenCalled();
   });
 
+  it('preserves a published attempt and explains how to offer another attempt', () => {
+    fixture.componentRef.setInput('published', true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('publicationWarnings.published');
+    footerButtons()[1].click();
+    expect(confirmed).not.toHaveBeenCalled();
+    footerButtons()[0].click();
+    expect(cancelled).toHaveBeenCalledOnce();
+  });
+
+  it('binds the acknowledgement to the reviewed reset options and drops it on edit', () => {
+    fixture.componentRef.setInput('closedWindow', {
+      canReplace: true, version: 3, durationMinutes: 30,
+      schedule: { mode: 'DISABLED', timeZoneId: 'Europe/Brussels', opensAtUtc: '2000-01-01T10:00:00Z',
+        startBeforeUtc: '2099-01-02T10:00:00Z', invitationAtUtc: null, validitySeconds: null },
+    });
+    fixture.detectChanges();
+    footerButtons()[1].click();
+    const request = confirmed.mock.calls[0][0] as object;
+    fixture.componentRef.setInput('reopening', { request, fingerprint: 'review', answerKeyExposed: true });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('publicationWarnings.exposed');
+    footerButtons()[1].click();
+    expect(confirmed).toHaveBeenCalledOnce();
+    fixture.nativeElement.querySelector('label > input[type=checkbox]').click();
+    fixture.detectChanges();
+    footerButtons()[1].click();
+    expect(confirmed).toHaveBeenLastCalledWith({
+      ...request, acknowledgeReopening: true, reopeningFingerprint: 'review',
+    });
+    fixture.nativeElement.querySelector('#resetTypeHard').click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('publicationWarnings.exposed');
+    footerButtons()[1].click();
+    expect(confirmed.mock.calls[2][0]).not.toHaveProperty('reopeningFingerprint');
+  });
+
   it('shows an error raised by the parent through the banner manager', async () => {
     bannerManager.error('Operation failed');
     fixture.detectChanges();

@@ -82,6 +82,20 @@ public class RefTestConfiguration : IEntityTypeConfiguration<RefTest>
         builder.Property(x => x.ScoringPolicy).HasConversion(
             value => JsonSerializer.Serialize(value, JsonSerializerOptions.Default),
             json => ReadPolicy(json));
+        builder.Property(x => x.PublicationPolicy).HasConversion(
+            value => JsonSerializer.Serialize(value, JsonSerializerOptions.Default),
+            json => ReadPublicationPolicy(json));
+        builder.Property(x => x.PublicationNeedsReview).HasDefaultValue(false);
+
+        // Preserve the full instant across providers, including sub-microsecond precision.
+        // An adoption stamp must still exactly match the policy's JSON freeze time on reload.
+        var utcTicks = new ValueConverter<DateTime, long>(
+            value => value.Ticks, ticks => new DateTime(ticks, DateTimeKind.Utc));
+        builder.Property(x => x.ScorePublishedAtUtc).HasColumnName("score_published_at_utc").HasConversion(utcTicks);
+        builder.Property(x => x.ReviewPublishedAtUtc).HasColumnName("review_published_at_utc").HasConversion(utcTicks);
+        // Lowercase identifiers need no provider-specific quoting in this shared constraint.
+        builder.ToTable(table => table.HasCheckConstraint("CK_RefTests_ReviewRequiresScore",
+            "review_published_at_utc IS NULL OR (score_published_at_utc IS NOT NULL AND review_published_at_utc >= score_published_at_utc)"));
         
         ConfigureIdList(builder.Property(x => x.SelectedAnswerIds));
 
@@ -181,4 +195,8 @@ public class RefTestConfiguration : IEntityTypeConfiguration<RefTest>
     private static ScoringPolicy ReadPolicy(string json) =>
         JsonSerializer.Deserialize<ScoringPolicy>(json, JsonSerializerOptions.Default)
         ?? throw new JsonException("Invalid stored scoring policy.");
+
+    private static PublicationPolicy ReadPublicationPolicy(string json) =>
+        JsonSerializer.Deserialize<PublicationPolicy>(json, JsonSerializerOptions.Default)
+        ?? throw new JsonException("Invalid stored publication policy.");
 }

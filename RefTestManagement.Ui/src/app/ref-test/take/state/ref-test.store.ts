@@ -40,6 +40,8 @@ export class RefTestStore {
 
   readonly completed = signal(false);
   readonly result = signal<RefTestResult | null>(null);
+  readonly refreshing = signal(false);
+  readonly refreshFailed = signal(false);
   readonly autoSubmitAttempted = signal(false);
 
   readonly showSubmitDialog = signal(false);
@@ -187,10 +189,23 @@ export class RefTestStore {
   }
 
   complete(result: RefTestResult): void {
+    // The running selections can reveal answers even when the completed response is redacted.
+    clearTimeout(this._progressRestoredTimer);
+    this.questions.set([]);
+    this.selectedAnswers.set({});
+    this.visitedQuestions.set(new Set());
+    this.currentQuestionIndex.set(0);
+    this.showProgressRestored.set(false);
+    this.showLeaveDialog.set(false);
+    this.refreshFailed.set(false);
     this.completed.set(true);
     this.startTime.set(null);
     this.timeRemainingSeconds.set(0);
-    this.result.set({ ...result, sendResultsAutomatically: result.sendResultsAutomatically ?? false });
+    const snapshot: RefTestResult = result.scoreAvailability === 'RELEASED' ? result : {
+      scoreAvailability: result.scoreAvailability ?? 'UNAVAILABLE',
+      reviewAvailability: result.reviewAvailability === 'PENDING' ? 'PENDING' : 'UNAVAILABLE',
+    };
+    this.result.set({ ...snapshot, sendResultsAutomatically: result.sendResultsAutomatically ?? false });
     this.showSubmitDialog.set(false);
   }
 
@@ -200,6 +215,7 @@ export class RefTestStore {
   }
 
   restoreCompletedReview(questions: Question[], selectedAnswerIds: string[]): void {
+    if (this.result()?.reviewAvailability !== 'RELEASED') return;
     this.questions.set(questions);
     const selected: Record<string, Set<string>> = {};
     questions.forEach((q) => (selected[q.id] = new Set()));
@@ -235,6 +251,8 @@ export class RefTestStore {
     this.currentQuestionIndex.set(0);
     this.completed.set(false);
     this.result.set(null);
+    this.refreshing.set(false);
+    this.refreshFailed.set(false);
     this.autoSubmitAttempted.set(false);
     this.showLeaveDialog.set(false);
     this.showSubmitDialog.set(false);

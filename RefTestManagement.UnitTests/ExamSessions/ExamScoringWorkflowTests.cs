@@ -31,9 +31,11 @@ public sealed class ExamScoringWorkflowTests : ILivePermissionVerifier
     private static readonly int[] Thresholds = [70, 75, 80];
     private static readonly string[] Selected = ["a1", "a2", "a3"];
     private const string Grade = "percentage scoringOutcome passingPercentage";
+    private const string ParticipantGrade = Grade + " scoreAvailability reviewAvailability selectedAnswerIds questions { id }";
     private const string StaffGrade = "id percentage scoringOutcome scoringPolicy { passingPercentage }";
     private ScoreConfiguration _defaults = new();
     private readonly List<int> _evaluated = [];
+    private int _questionReads;
 
     [Theory]
     [InlineData(false)]
@@ -110,12 +112,12 @@ public sealed class ExamScoringWorkflowTests : ILivePermissionVerifier
             var start = await MutateAsync(client, "startRefTest", new { token }, "participantRefTest { questions { id } }");
             Assert.Equal(4, start.GetProperty("participantRefTest").GetProperty("questions").GetArrayLength());
             var finish = await MutateAsync(client, "completeRefTest",
-                new { token, selectedAnswerIds = Selected, language = "en" }, $"participantRefTest {{ {Grade} }}");
-            AssertGrade(finish.GetProperty("participantRefTest"), mark);
+                new { token, selectedAnswerIds = Selected, language = "en" }, $"participantRefTest {{ {ParticipantGrade} }}");
+            AssertScoreOnly(finish.GetProperty("participantRefTest"), mark);
             var reopened = await CallAsync(client, $$"""
-                query($token: String!) { result: refTestByToken(token: $token) { ... on ParticipantRefTest { {{Grade}} } } }
+                query($token: String!) { result: refTestByToken(token: $token) { ... on ParticipantRefTest { {{ParticipantGrade}} } } }
                 """, new { token });
-            AssertGrade(reopened, mark);
+            AssertScoreOnly(reopened, mark);
         }
         Assert.Equal(Thresholds, _evaluated);
 
@@ -148,14 +150,40 @@ public sealed class ExamScoringWorkflowTests : ILivePermissionVerifier
             AssertGrade(entry, mark);
         }
         Assert.Equal(Thresholds.Length, ids.Distinct().Count());
+        var intents = await db.ResultDeliveryIntents.AsNoTracking().ToDictionaryAsync(i => i.RefTestId, Cancellation);
+        Assert.Equal(Thresholds.Length, intents.Count);
+        foreach (var attempt in await db.RefTests.AsNoTracking().ToListAsync(Cancellation))
+        {
+            var intent = intents[attempt.Id];
+            Assert.Equal(attempt.CompletionId, intent.CompletionKey);
+            Assert.Equal(PublicationContent.Score, intent.Content);
+            Assert.True(intent.IsAutomatic);
+            Assert.Equal(ResultDeliveryStatus.Queued, intent.Status);
+            // Release facts preserve UTC ticks. Native job timestamps in PostgreSQL and
+            // MySQL retain whole microseconds, so assert the exact persisted instant there.
+            var published = Assert.IsType<DateTime>(attempt.ScorePublishedAtUtc);
+            if (db.Database.ProviderName is "MySql.EntityFrameworkCore" or "Npgsql.EntityFrameworkCore.PostgreSQL")
+                published = published.AddTicks(-(published.Ticks % TimeSpan.TicksPerMicrosecond));
+            Assert.Equal(published, intent.CreatedAtUtc);
+            Assert.Null(attempt.ReviewPublishedAtUtc);
+            Assert.Null(attempt.ResultsSentAt);
+        }
+        mail.AssertEmpty();
+        var readsBeforeMail = _questionReads;
         foreach (var mark in Thresholds)
         {
             var attempt = attempts[mark];
-            var job = await db.Jobs.SingleAsync(j => j.JobType == JobType.ResultEmail && j.RefTestId == attempt.Id, Cancellation);
+            var job = await db.Jobs.AsNoTracking().SingleAsync(j =>
+                j.JobType == JobType.ResultEmail && j.RefTestId == attempt.Id && j.Status == JobStatus.Pending, Cancellation);
             await DeliverAsync(app.Services, job);
-            mail.AssertResult(mark);
+            mail.AssertResult(mark, scoreOnly: true);
         }
-        Assert.Equal(3, await db.RefTests.CountAsync(t => t.ResultsSentAt.HasValue, Cancellation));
+        Assert.Equal(readsBeforeMail, _questionReads);
+        Assert.Equal(Thresholds.Length, await db.ResultDeliveryIntents.CountAsync(i =>
+            i.Content == PublicationContent.Score && i.Status == ResultDeliveryStatus.Accepted && i.AcceptedAtUtc.HasValue,
+            Cancellation));
+        Assert.Equal(Thresholds.Length, await db.RefTests.CountAsync(t =>
+            t.ResultsSentAt.HasValue && !t.ReviewPublishedAtUtc.HasValue, Cancellation));
         foreach (var regeneration in new[] { false, true })
         {
             if (regeneration) _defaults = new() { PassingPercentage = 90, PenalizeGuessingStrategy = true };
@@ -166,6 +194,40 @@ public sealed class ExamScoringWorkflowTests : ILivePermissionVerifier
             await DeliverAsync(app.Services, job);
             mail.AssertReport();
         }
+    }
+
+    [Fact]
+    public async Task Released_review_renderer_uses_the_frozen_threshold_in_all_four_languages()
+    {
+        QuestPDF.Settings.License = LicenseType.Community;
+        using var mail = new CapturedMail();
+        var factory = new Factory(ExamSessionPersistenceTests.MigrationOptions());
+        await using var app = await StartApiTestServerAsync(factory, services => Configure(services, factory, mail));
+        await using var scope = app.Services.CreateAsyncScope();
+        var renderer = scope.ServiceProvider.GetRequiredService<IEmailService>();
+        var questions = await scope.ServiceProvider.GetRequiredService<IIhfRulesQuestionsService>()
+            .GetQuestionsByIdAsync(["q1", "q2", "q3", "q4"], true, true, false, Cancellation);
+        var now = DateTime.UtcNow;
+        // This synthetic full review is independent of the pending reviews in the workflow above.
+        foreach (var mark in Thresholds)
+        {
+            var rules = new ScoringPolicy(new(mark, 1, -1, 0, false, false), ScoringOrigin.Override, now, 1);
+            var (percentage, passed) = rules.Grade(3, 4);
+            var outcome = passed ? ScoringOutcome.Passed : ScoringOutcome.Failed;
+            Assert.True(await renderer.SendRefTestResultsAsync(Guid.NewGuid(), Participant.FirstName, Participant.Email,
+                3, 3, 4, 4, percentage, [.. Selected], ["q4"], [], questions, false, Cancellation, outcome, rules,
+                _ => Task.FromResult(true)));
+            mail.AssertResult(mark);
+        }
+    }
+
+    private static void AssertScoreOnly(JsonElement row, int mark)
+    {
+        AssertGrade(row, mark);
+        Assert.Equal("RELEASED", row.GetProperty("scoreAvailability").GetString());
+        Assert.Equal("PENDING", row.GetProperty("reviewAvailability").GetString());
+        Assert.Empty(row.GetProperty("questions").EnumerateArray());
+        Assert.Empty(row.GetProperty("selectedAnswerIds").EnumerateArray());
     }
 
     private static void AssertGrade(JsonElement row, int mark, bool staff = false)
@@ -218,9 +280,11 @@ public sealed class ExamScoringWorkflowTests : ILivePermissionVerifier
                 case nameof(IIhfRulesQuestionsService.GetRandomQuestionIdsAsync):
                     return Task.FromResult(new List<string> { "q1", "q2", "q3", "q4" });
                 case nameof(IIhfRulesQuestionsService.GetQuestionsByIdAsync):
+                    _questionReads++;
                     return Task.FromResult(((IReadOnlyList<string>)args[0]!).Select(id =>
-                        new Question(id, new Dictionary<string, string>(),
-                            [new Answer($"a{id[1]}", new Dictionary<string, string>()) { IsCorrect = true }])).ToList());
+                        new Question(id, new Dictionary<string, string> { ["en"] = "Practice item" },
+                            [new Answer($"a{id[1]}", new Dictionary<string, string> { ["en"] = "Official option" })
+                                { IsCorrect = true, Number = "A" }]) { Number = id }).ToList());
                 case nameof(IIhfRulesQuestionsService.CalculateScoreAsync):
                     Assert.Equal(Selected, Assert.IsAssignableFrom<IReadOnlyList<string>>(args[1]));
                     _evaluated.Add(Assert.IsType<ScoringPolicy>(args[2]).Rules.PassingPercentage);
@@ -272,6 +336,8 @@ public sealed class ExamScoringWorkflowTests : ILivePermissionVerifier
     {
         private readonly Queue<JsonElement> _messages = [];
 
+        public void AssertEmpty() => Assert.Empty(_messages);
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
@@ -279,19 +345,35 @@ public sealed class ExamScoringWorkflowTests : ILivePermissionVerifier
             return new HttpResponseMessage(HttpStatusCode.Accepted);
         }
 
-        public void AssertResult(int mark)
+        public void AssertResult(int mark, bool scoreOnly = false)
         {
             var message = _messages.Dequeue();
             var html = WebUtility.HtmlDecode(message.GetProperty("htmlContent").GetString()!);
-            var attachments = message.GetProperty("attachment").EnumerateArray().ToList();
-            Assert.Equal(4, attachments.Count);
+            var attachments = message.GetProperty("attachment");
+            if (scoreOnly)
+            {
+                Assert.Equal(JsonValueKind.Null, attachments.ValueKind);
+                Assert.DoesNotContain("PDF", html, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("PDF", message.GetProperty("textContent").GetString(), StringComparison.OrdinalIgnoreCase);
+                Assert.True(Guid.TryParse(message.GetProperty("headers").GetProperty("idempotencyKey").GetString(), out _));
+            }
+            else
+                Assert.Equal(4, attachments.GetArrayLength());
             var translations = new TranslationService();
             foreach (var language in LanguageConfiguration.CreateDefault().EnabledLanguages)
             {
                 var labels = translations.GetEmailResultsTranslations(language);
                 Assert.True(html.Contains(labels[mark <= 75 ? "scoringPassed" : "scoringFailed"], StringComparison.Ordinal));
                 Assert.True(html.Contains($"{labels["scoringThreshold"]}:</strong> {mark} %", StringComparison.Ordinal));
-                AssertPdf(attachments.Single(a => a.GetProperty("name").GetString()!.EndsWith($"_{language}.pdf", StringComparison.OrdinalIgnoreCase)));
+                if (scoreOnly)
+                    Assert.Contains(labels["scoreOnlyText"], html, StringComparison.Ordinal);
+                else
+                {
+                    Assert.DoesNotContain(labels["scoreOnlyText"], html, StringComparison.Ordinal);
+                    Assert.Contains(labels["pdfNote"], html, StringComparison.Ordinal);
+                    AssertPdf(attachments.EnumerateArray().Single(a =>
+                        a.GetProperty("name").GetString()!.EndsWith($"_{language}.pdf", StringComparison.OrdinalIgnoreCase)));
+                }
             }
             Assert.Empty(_messages);
         }

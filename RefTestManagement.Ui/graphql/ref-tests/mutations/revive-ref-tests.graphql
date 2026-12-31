@@ -13,6 +13,8 @@ mutation ReviveRefTests($input: ReviveRefTestsInput!) {
       errors {
         refTestId
         errorCode
+        reopeningFingerprint
+        answerKeyExposed
         errorMessage
       }
     }

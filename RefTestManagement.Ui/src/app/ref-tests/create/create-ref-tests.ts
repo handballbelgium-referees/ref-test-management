@@ -23,6 +23,7 @@ import {
   CreateRefTestsGQL,
   CreateRefTestsInput,
   CreateRefTestsMutation,
+  GetPublicationDefaultsGQL,
   GetQuestionsByNumberGQL,
   GetScoreConfigurationGQL,
   RefTestScheduleInput,
@@ -42,12 +43,14 @@ import { ExamSchedule } from '../../shared/components/exam-schedule/exam-schedul
 import { RefTestCacheUpdater } from '../services/ref-test-cache-updater';
 import { resolveSchedule, scheduleDraft, ScheduleDraft } from '../../shared/components/exam-schedule/schedule-time';
 import { runMutation } from '../../shared/utils/apollo-utils';
+import { PublicationSettings } from './components/publication-settings/publication-settings';
 import { QuestionImportModal } from './components/question-import-modal/question-import-modal';
 import { QuestionSearchAutocomplete } from './components/question-search-autocomplete/question-search-autocomplete';
 import { RefTestUserListItem } from './components/ref-test-user-list-item/ref-test-user-list-item';
 import { ScoringSettings } from './components/scoring-settings/scoring-settings';
 import { TitleAutocomplete } from './components/title-autocomplete/title-autocomplete';
 import { UserImportModal } from './components/user-import-modal/user-import-modal';
+import { allowedPublication, newPublicationDraft, PublicationDraft, publicationInput } from './publication-draft';
 import { newScoringDraft, ScoringDraft, scoringInput, validScoring, validScoringDefaults } from './scoring-draft';
 
 interface StandaloneReview {
@@ -55,9 +58,11 @@ interface StandaloneReview {
   titleName: string;
   schedule: ScheduleDraft;
   scoring: ScoringDraft;
+  publication: PublicationDraft;
 }
 
 const scoringRejections = ['REFTEST_SCORING_STALE', 'REFTEST_SCORING_FORBIDDEN', 'REFTEST_SCORING_INVALID'];
+const publicationRejections = ['REFTEST_PUBLICATION_STALE', 'REFTEST_PUBLICATION_FORBIDDEN', 'REFTEST_PUBLICATION_INVALID'];
 
 export interface IUserData {
   firstName: string;
@@ -100,6 +105,7 @@ function emptyForm(): IRefTestFormData {
     ExamSchedule,
     ExamSessionReview,
     ScoringSettings,
+    PublicationSettings,
   ],
   templateUrl: './create-ref-tests.html',
   host: {
@@ -111,6 +117,7 @@ export class CreateRefTests {
   private readonly _createRefTestsGQL = inject(CreateRefTestsGQL);
   private readonly _getQuestionsByNumberGQL = inject(GetQuestionsByNumberGQL);
   private readonly _getScoreConfigurationGQL = inject(GetScoreConfigurationGQL);
+  private readonly _getPublicationDefaultsGQL = inject(GetPublicationDefaultsGQL);
   private readonly _router = inject(Router);
   private readonly _translate = inject(TranslateService);
   private readonly _bannerService = inject(Banner);
@@ -132,9 +139,19 @@ export class CreateRefTests {
   private readonly _scoringGrant = computed(() =>
     this._permissions.hasPermission(Permissions.RefTests.ConfigureScoring));
   protected readonly canOverride = linkedSignal(this._scoringGrant);
-  protected readonly replayDenied = computed(() =>
-    this.submissionError() === 'examReview.uncertain' &&
-    !!this.review()?.input.scoringOverride && !this.canOverride());
+  protected readonly publicationDraft = signal<PublicationDraft | null>(null);
+  protected readonly loadingPublication = signal(false);
+  protected readonly publicationError = signal('');
+  private readonly _publicationGrant = computed(() =>
+    this._permissions.hasPermission(Permissions.RefTests.ConfigurePublication));
+  protected readonly canConfigurePublication = linkedSignal(this._publicationGrant);
+  protected readonly replayDenied = computed(() => {
+    if (this.submissionError() !== 'examReview.uncertain') return '';
+    const input = this.review()?.input;
+    if (input?.publicationOverride && !this.canConfigurePublication()) return 'publicationCreation.replayDenied';
+    if (input?.scoringOverride && !this.canOverride()) return 'scoring.replayDenied';
+    return '';
+  });
   protected readonly schedule = signal(scheduleDraft());
   protected readonly validSchedule = computed(() => !!resolveSchedule(this.schedule()));
   protected readonly submissionError = signal('');
@@ -158,6 +175,7 @@ export class CreateRefTests {
   private readonly _reviewButton = viewChild<ElementRef<HTMLButtonElement>>('reviewButton');
   private readonly _standaloneHeading = viewChild<ElementRef<HTMLElement>>('standaloneHeading');
   private readonly _scoringAlert = viewChild<ElementRef<HTMLElement>>('scoringAlert');
+  private readonly _publicationAlert = viewChild<ElementRef<HTMLElement>>('publicationAlert');
   private readonly _injector = inject(Injector);
 
   protected readonly messagesContainer = viewChild<ElementRef>('messagesContainer');
@@ -238,7 +256,10 @@ export class CreateRefTests {
       const allowed = this.canCreate();
       untracked(() => {
         if (!allowed || changed) this.clearDraft();
-        if (allowed) this.loadScoring();
+        if (allowed) {
+          this.loadScoring();
+          this.loadPublication();
+        }
       });
     });
     effect(() => {
@@ -247,6 +268,62 @@ export class CreateRefTests {
         untracked(() => this.rejectScoring('REFTEST_SCORING_FORBIDDEN'));
       }
     });
+    effect(() => {
+      if (!this.canConfigurePublication() && this.publicationDraft()?.override && !this.loading() &&
+        this.submissionError() !== 'examReview.uncertain') {
+        untracked(() => this.rejectPublication('REFTEST_PUBLICATION_FORBIDDEN'));
+      }
+    });
+  }
+
+  protected loadPublication(): void {
+    if (!this.canCreate() || this.loadingPublication()) return;
+    const revision = this._draftRevision;
+    this.publicationDraft.set(null);
+    this.loadingPublication.set(true);
+    this._getPublicationDefaultsGQL.fetch({
+      variables: { inSession: this.sessionMode },
+      fetchPolicy: 'no-cache',
+      context: { queryDeduplication: false },
+    }).pipe(
+      first(),
+      map(result => result.error ? null : result.data?.publicationDefaults),
+      catchError(() => of(null)),
+      takeUntilDestroyed(this._destroyRef),
+    ).subscribe(defaults => {
+      if (revision !== this._draftRevision || !this.canCreate()) return;
+      this.loadingPublication.set(false);
+      this.publicationDraft.set(newPublicationDraft(defaults, this.sessionMode));
+    });
+  }
+
+  protected changePublication(draft: PublicationDraft): void {
+    if (this.loading() || !this.canConfigurePublication() || this.submissionError() ||
+      draft.inSession !== this.sessionMode || draft.defaults !== this.publicationDraft()?.defaults ||
+      !allowedPublication(draft, draft.override ?? draft.defaults)) return;
+    this.review.set(null);
+    this.standaloneReview.set(null);
+    this.publicationDraft.set(draft);
+  }
+
+  private rejectPublication(code: string): void {
+    this.review.set(null);
+    this.standaloneReview.set(null);
+    this.submissionError.set('');
+    if (code === 'REFTEST_PUBLICATION_FORBIDDEN') {
+      this.publicationError.set('publicationCreation.forbidden');
+      this.publicationDraft.update(draft => draft && { ...draft, override: null });
+    } else {
+      this.publicationError.set(code === 'REFTEST_PUBLICATION_STALE'
+        ? 'publicationCreation.stale' : 'publicationCreation.invalid');
+      this.loadPublication();
+    }
+    afterNextRender(() => this._publicationAlert()?.nativeElement.focus(), { injector: this._injector });
+  }
+
+  private revokePublicationOverride(): void {
+    this.canConfigurePublication.set(false);
+    this._permissions.refresh();
   }
 
   protected loadScoring(): void {
@@ -310,6 +387,9 @@ export class CreateRefTests {
     this.scoringDraft.set(null);
     this.scoringError.set('');
     this.loadingScoring.set(false);
+    this.publicationDraft.set(null);
+    this.publicationError.set('');
+    this.loadingPublication.set(false);
     this.schedule.set(scheduleDraft());
     this.submissionError.set('');
     this.sessionName.set('');
@@ -550,8 +630,13 @@ export class CreateRefTests {
 
   protected onSubmit(): void {
     const scoring = this.scoringDraft();
+    const publication = this.publicationDraft();
     if (this.loading() || this.loadingQuestions() || !this.canCreate() || this.review() || this.standaloneReview() ||
-      this.submissionError() === 'scoring.uncertain' || !scoring || !this.validRules()) {
+      this.submissionError() === 'scoring.uncertain' || !scoring || !this.validRules() || !publication) {
+      return;
+    }
+    if (publication.override && !this.canConfigurePublication()) {
+      this.rejectPublication('REFTEST_PUBLICATION_FORBIDDEN');
       return;
     }
     if (scoring.override && !this.canOverride()) {
@@ -568,7 +653,7 @@ export class CreateRefTests {
 
     if (this.sessionMode) {
       if (!this.titlePending()) {
-        this.reviewSession(schedule, scoring);
+        this.reviewSession(schedule, scoring, publication);
       }
       return;
     }
@@ -594,8 +679,10 @@ export class CreateRefTests {
       .filter((q) => q.length > 0);
 
     this.scoringError.set('');
+    this.publicationError.set('');
     this.standaloneReview.set({
       scoring,
+      publication,
       schedule: this.schedule(),
       titleName: formData.title?.name ?? '',
       input: {
@@ -611,6 +698,7 @@ export class CreateRefTests {
         sendAutomatedResults: formData.sendResults,
         schedule,
         ...scoringInput(scoring),
+        ...publicationInput(publication),
       },
     });
     afterNextRender(() => this._standaloneHeading()?.nativeElement.focus(), { injector: this._injector });
@@ -619,6 +707,10 @@ export class CreateRefTests {
   protected confirmStandalone(): void {
     const review = this.standaloneReview();
     if (!review || this.loading() || !this.canCreate()) return;
+    if (review.input.publicationOverride && !this.canConfigurePublication()) {
+      this.rejectPublication('REFTEST_PUBLICATION_FORBIDDEN');
+      return;
+    }
     if (review.scoring.override && !this.canOverride()) {
       this.rejectScoring('REFTEST_SCORING_FORBIDDEN');
       return;
@@ -686,6 +778,12 @@ export class CreateRefTests {
             this._permissions.refresh();
             return;
           }
+          const publication = codes.find(code => publicationRejections.includes(code));
+          if (publication) {
+            if (publication === 'REFTEST_PUBLICATION_FORBIDDEN') this.revokePublicationOverride();
+            this.rejectPublication(publication);
+            return;
+          }
           const rejection = codes.find(code => scoringRejections.includes(code));
           if (rejection) {
             if (rejection === 'REFTEST_SCORING_FORBIDDEN') this.revokeOverride();
@@ -715,7 +813,7 @@ export class CreateRefTests {
     this._router.navigate(['/ref-tests'], { state: { fromCreate: true } });
   }
 
-  private reviewSession(schedule: RefTestScheduleInput, scoring: ScoringDraft): void {
+  private reviewSession(schedule: RefTestScheduleInput, scoring: ScoringDraft, publication: PublicationDraft): void {
     const model = this.refTestModel();
     const titleName = model.title?.name.trim() ?? '';
     const numbers = model.specificQuestionNumbers.split(',').map((n) => n.trim()).filter(Boolean);
@@ -743,6 +841,7 @@ export class CreateRefTests {
       sendAutomatedResults: model.sendResults,
       schedule,
       ...scoringInput(scoring),
+      ...publicationInput(publication),
       rows: model.users.map((user) => ({
         rowKey: crypto.randomUUID(),
         firstName: user.firstName.trim(),
@@ -751,9 +850,11 @@ export class CreateRefTests {
       })),
     };
     this.scoringError.set('');
+    this.publicationError.set('');
     this.review.set({
       input,
       scoring,
+      publication,
       schedule: this.schedule(),
       titleName,
       validSettings,
@@ -780,6 +881,10 @@ export class CreateRefTests {
       return;
     }
     const replay = this.submissionError() === 'examReview.uncertain';
+    if (review.input.publicationOverride && !this.canConfigurePublication()) {
+      if (!replay) this.rejectPublication('REFTEST_PUBLICATION_FORBIDDEN');
+      return;
+    }
     if (review.input.scoringOverride && !this.canOverride()) {
       if (!replay) this.rejectScoring('REFTEST_SCORING_FORBIDDEN');
       return;
@@ -803,6 +908,12 @@ export class CreateRefTests {
       if (code === 'EXAM_SESSION_DENIED') {
         this._denied.set(true);
         this.clearDraft();
+      } else if (publicationRejections.includes(code)) {
+        if (code === 'REFTEST_PUBLICATION_FORBIDDEN') {
+          this.revokePublicationOverride();
+          if (replay) return;
+        }
+        this.rejectPublication(code);
       } else if (scoringRejections.includes(code)) {
         if (code === 'REFTEST_SCORING_FORBIDDEN') {
           this.revokeOverride();

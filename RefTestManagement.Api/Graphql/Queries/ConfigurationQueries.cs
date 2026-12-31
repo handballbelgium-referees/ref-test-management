@@ -1,17 +1,34 @@
 using Handball.Belgium.RefTestManagement.Api.Identity;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Services;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
+using Handball.Belgium.RefTestManagement.Security;
+using HotChocolate.Authorization;
 using HotChocolate.Caching;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 
-/// <summary>
-/// Public configuration queries used to initialize the application UI.
-/// </summary>
+public sealed record PublicationDefaults(int Revision, PublicationMode Score, PublicationMode Review,
+    PublicationMode[] ScoreModes, PublicationMode[] ReviewModes);
+
+/// <summary>Configuration queries used to initialize the application and staff creation UI.</summary>
 [QueryType]
 public static partial class ConfigurationQueries
 {
+    /// <summary>Current choices for a single creation scope. Rechecked at confirmation.</summary>
+    [Authorize(Policy = "live:" + Permissions.RefTests.Create)]
+    [CacheControl(MaxAge = 0)]
+    public static PublicationDefaults GetPublicationDefaults(bool inSession)
+    {
+        var defaults = RefTestPublicationDefaults.Rules(inSession);
+        var modes = Enum.GetValues<PublicationMode>();
+        return new(RefTestPublicationDefaults.Revision, defaults.Score, defaults.Review,
+            [.. modes.Where(score => modes.Any(review => new PublicationRules(score, review).IsValid(inSession)))],
+            [.. modes.Where(review => modes.Any(score => new PublicationRules(score, review).IsValid(inSession)))]);
+    }
+
     /// <summary>
     /// Gets the enabled languages from configuration.
     /// </summary>

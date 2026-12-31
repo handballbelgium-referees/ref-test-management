@@ -33,7 +33,7 @@ public sealed class ParticipantScheduleTests : IAsyncLifetime
     private int _questionCalls;
 
     private const string Fields = """
-        availability serverTimeUtc opensAtUtc startBeforeUtc timeZoneId maxTimeInMinutes
+        availability serverTimeUtc opensAtUtc startBeforeUtc timeZoneId maxTimeInMinutes scoreAvailability reviewAvailability
         startedAt currentQuestionIndex selectedAnswerIds questionScore scoringOutcome passingPercentage percentage
         questions { id answers { id isCorrect } }
         """;
@@ -174,13 +174,19 @@ public sealed class ParticipantScheduleTests : IAsyncLifetime
         var completed = result.GetProperty("participantRefTest");
         Assert.Equal("COMPLETED", completed.GetProperty("availability").GetString());
         Assert.Equal(1, completed.GetProperty("questionScore").GetInt32());
-        Assert.True(completed.GetProperty("questions")[0].GetProperty("answers")[0].GetProperty("isCorrect").GetBoolean());
         foreach (var view in new[] { completed, await WelcomeAsync(link), await WelcomeAsync(browser) })
         {
+            Assert.Equal("RELEASED", view.GetProperty("scoreAvailability").GetString());
+            Assert.Equal("PENDING", view.GetProperty("reviewAvailability").GetString());
+            Assert.Empty(view.GetProperty("questions").EnumerateArray());
+            Assert.Empty(view.GetProperty("selectedAnswerIds").EnumerateArray());
+            Assert.Equal(JsonValueKind.Null, view.GetProperty("currentQuestionIndex").ValueKind);
             Assert.Equal(50d, view.GetProperty("percentage").GetDouble());
             Assert.Equal(80, view.GetProperty("passingPercentage").GetInt32());
             Assert.Equal("FAILED", view.GetProperty("scoringOutcome").GetString());
         }
+        // Only the grading call was needed. Review waits for the committed close.
+        Assert.Equal(calls + 1, _questionCalls);
     }
 
     [Fact]
@@ -194,10 +200,16 @@ public sealed class ParticipantScheduleTests : IAsyncLifetime
         attempt.AcceptPrivacyNotice("v1", now);
         attempt.Start("v1", now);
         attempt.Complete(0, 0, 1, 0, [], ["q"], [], now: now);
+        attempt.AdoptPublication(RefTestPublicationDefaults.Adopt(false, true, now),
+            new PublicationState(Guid.NewGuid(), new PublicationStamp(now, PublicationTrigger.Adoption, null)),
+            needsReview: true);
         db.AddRange(title, attempt);
         await db.SaveChangesAsync(Cancellation);
 
         var result = await WelcomeAsync(attempt.GetIssuedToken());
+        Assert.Equal("RELEASED", result.GetProperty("scoreAvailability").GetString());
+        Assert.Equal("PENDING", result.GetProperty("reviewAvailability").GetString());
+        Assert.Empty(result.GetProperty("questions").EnumerateArray());
         Assert.Equal(0d, result.GetProperty("percentage").GetDouble());
         Assert.Equal(JsonValueKind.Null, result.GetProperty("passingPercentage").ValueKind);
         Assert.Equal("POLICY_UNKNOWN", result.GetProperty("scoringOutcome").GetString());
@@ -330,6 +342,8 @@ public sealed class ParticipantScheduleTests : IAsyncLifetime
 
     private static void AssertNoResult(JsonElement view)
     {
+        Assert.Equal("UNAVAILABLE", view.GetProperty("scoreAvailability").GetString());
+        Assert.Equal("UNAVAILABLE", view.GetProperty("reviewAvailability").GetString());
         Assert.Equal(JsonValueKind.Null, view.GetProperty("scoringOutcome").ValueKind);
         Assert.Equal(JsonValueKind.Null, view.GetProperty("passingPercentage").ValueKind);
         Assert.Equal(JsonValueKind.Null, view.GetProperty("percentage").ValueKind);

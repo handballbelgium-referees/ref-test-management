@@ -27,15 +27,24 @@
       />
 
       <!-- Status Info -->
-      <app-status-info-card
-        [invitationSent]="test.invitationSent"
-        [resultsSent]="test.resultsSent"
-        [sendInvitationsAutomatically]="test.sendInvitationsAutomatically"
-        [sendResultsAutomatically]="test.sendResultsAutomatically"
-        [status]="test.status"
-        [isAnonymized]="test.isAnonymized"
-        (edit)="operationManager.updateRefTestNotificationSettingsDialog.initiate(test)"
-      />
+      <div class="flex flex-col gap-2">
+        <app-status-info-card
+          class="flex-1"
+          [invitationSent]="test.invitationSent"
+          [resultsSent]="test.resultsSent"
+          [sendInvitationsAutomatically]="test.sendInvitationsAutomatically"
+          [sendResultsAutomatically]="test.sendResultsAutomatically"
+          [status]="test.status"
+          [isAnonymized]="test.isAnonymized"
+          (edit)="operationManager.updateRefTestNotificationSettingsDialog.initiate(test)"
+        />
+        @if (canEditPublishedNotifications()) {
+          <button type="button" class="self-start rounded px-2 py-1 text-sm font-medium text-primary-700 hover:underline focus-visible:ring-2"
+            (click)="operationManager.updateRefTestNotificationSettingsDialog.initiate(test)">
+            {{ 'ref_tests.detail.edit_notification_settings.edit_button' | translate }}
+          </button>
+        }
+      </div>
 
       <!-- Timeline -->
       <app-timeline-card
@@ -119,6 +128,8 @@
 
   <!-- Reset Ref Test Dialog -->
   <app-reset-ref-test-dialog
+    [published]="published()"
+    [reopening]="operationManager.reopening()"
     [closedWindow]="closedWindow()"
     [loading]="operationManager.resetDialog.loading()"
     [show]="operationManager.resetDialog.show()"
@@ -129,6 +140,7 @@
 
   <!-- Revive Ref Test Dialog -->
   <app-revive-ref-test-dialog
+    [reopening]="operationManager.reopening()"
     [closedWindow]="closedWindow()"
     [loading]="operationManager.reviveDialog.loading()"
     [show]="operationManager.reviveDialog.show()"

@@ -16,6 +16,7 @@ public sealed record ScheduleInvitation(Job Job, InvitationEmailPayload? Payload
 public interface IRefTestScheduleUnitOfWork : IAsyncDisposable
 {
     Task<ScheduleTarget?> LoadAsync(Guid id, bool isExamSession, CancellationToken cancellationToken);
+    Task<SessionPublicationCycle> GetClosedCycleAsync(ExamSession session, CancellationToken cancellationToken);
     bool HasValidInvitation(RefTest attempt);
     Task StageInvitationAsync(RefTest attempt, InvitationIntent intent, DateTime? executeAfter,
         CancellationToken cancellationToken);

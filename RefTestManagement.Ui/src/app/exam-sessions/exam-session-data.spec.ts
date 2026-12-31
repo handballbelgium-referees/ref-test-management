@@ -105,7 +105,17 @@ describe('ExamSessionData', () => {
     expect(data.creationAccessKey()).not.toBe(draft);
   });
 
-  it.each(['REFTEST_SCORING_STALE', 'REFTEST_SCORING_INVALID', 'REFTEST_SCORING_FORBIDDEN'])(
+  it('only asks for publication data with the detail grant', async () => {
+    const { data, permissions, results } = setup(ref.ViewDetailQuestions);
+    await data.detail(id, null);
+    expect(results.mock.calls[0][0].variables.includePublication).toBe(false);
+    permissions.update(list => [...list, ref.ViewDetail]);
+    await data.detail(id, null);
+    expect(results.mock.calls[1][0].variables.includePublication).toBe(true);
+  });
+
+  it.each(['REFTEST_SCORING_STALE', 'REFTEST_SCORING_INVALID', 'REFTEST_SCORING_FORBIDDEN',
+    'REFTEST_PUBLICATION_STALE', 'REFTEST_PUBLICATION_INVALID', 'REFTEST_PUBLICATION_FORBIDDEN'])(
     'keeps the fixed code %s separate from an unknown transport outcome', async code => {
       const { data, create, invalidateSchedules } = setup(ref.Create, ref.CreateExamSession);
       create.mockReturnValueOnce(throwError(() => new CombinedGraphQLErrors({

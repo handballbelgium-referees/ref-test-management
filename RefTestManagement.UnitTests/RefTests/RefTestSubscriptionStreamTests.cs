@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Channels;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Subscriptions;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Execution;
@@ -15,6 +16,86 @@ public sealed class RefTestSubscriptionStreamTests
     private static readonly TimeSpan FastInterval = TimeSpan.FromMilliseconds(50);
     private static readonly TimeSpan LongInterval = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);
+
+    [Fact]
+    public async Task ListOnlyReceivesStatusAndTimeWhenDetailAccessIsRevokedWithinTheThrottle()
+    {
+        var source = new FakeSource();
+        var verifier = new Grants(Permissions.RefTests.ViewList, Permissions.RefTests.ViewDetail);
+        var id = Guid.NewGuid();
+        var completed = new RefTestCompletedEvent(id, RefTestStatus.Completed,
+            new DateTime(2026, 12, 1, 15, 0, 0, DateTimeKind.Utc), 1, 2, 2, 4, 50, "en", ["q1:a1"]);
+        foreach (var change in new object[] { completed, completed, new RefTestResultSentEvent(id, completed.CompletedAt) })
+            source.Pipe.Writer.TryWrite(RefTestSubscriptionMessage.Create(change));
+        source.Pipe.Writer.Complete();
+
+        var ct = TestContext.Current.CancellationToken;
+        await using var events = RefTestSubscriptions.SubscribeToRefTestsUpdated(
+            new ClaimsPrincipal(), new FakeReceiver(source), verifier, TimeProvider.System, ct).GetAsyncEnumerator(ct);
+        Assert.True(await events.MoveNextAsync());
+        var detailed = Assert.IsType<RefTestCompleted>(RefTestSubscriptions.RefTestsUpdated(events.Current));
+        Assert.Equal(completed.Percentage, detailed.Percentage);
+        Assert.Null(detailed.SelectedAnswerIds);
+
+        verifier.Permissions.Remove(Permissions.RefTests.ViewDetail);
+        Assert.True(await events.MoveNextAsync());
+        Assert.Equal(["Id", "Status", "CompletedAt"], events.Current.Payload.EnumerateObject().Select(p => p.Name));
+        var summary = Assert.IsType<RefTestCompleted>(RefTestSubscriptions.RefTestsUpdated(events.Current));
+        Assert.Equal(new RefTestCompleted(id, completed.Status, completed.CompletedAt,
+            null, null, null, null, null, null, null), summary);
+        Assert.False(await events.MoveNextAsync());
+    }
+
+    [Fact]
+    public async Task PublicationRefreshRequiresLiveDetailAndScopedSessionAccessWithoutEndingListAccess()
+    {
+        var source = new FakeSource();
+        var verifier = new Grants(Permissions.RefTests.ViewList, Permissions.RefTests.ViewDetail,
+            Permissions.RefTests.ViewExamSession);
+        var session = new ExamSessionPublicationChanged(Guid.NewGuid());
+        var attempt = new RefTestPublicationChanged(Guid.NewGuid());
+        var schedule = new RefTestRescheduledEvent(Guid.NewGuid());
+        foreach (var change in new object[] { session, session, attempt, attempt, schedule })
+            source.Pipe.Writer.TryWrite(RefTestSubscriptionMessage.Create(change));
+        source.Pipe.Writer.Complete();
+
+        var ct = TestContext.Current.CancellationToken;
+        await using var events = RefTestSubscriptions.SubscribeToRefTestsUpdated(
+            new ClaimsPrincipal(), new FakeReceiver(source), verifier, TimeProvider.System, ct).GetAsyncEnumerator(ct);
+        Assert.True(await events.MoveNextAsync());
+        Assert.Equal(session, RefTestSubscriptions.RefTestsUpdated(events.Current));
+        verifier.Permissions.Remove(Permissions.RefTests.ViewExamSession);
+        Assert.True(await events.MoveNextAsync());
+        Assert.Equal(attempt, RefTestSubscriptions.RefTestsUpdated(events.Current));
+        verifier.Permissions.Remove(Permissions.RefTests.ViewDetail);
+        Assert.True(await events.MoveNextAsync());
+        Assert.Equal(schedule, events.Current.DeserializeEvent());
+        Assert.False(await events.MoveNextAsync());
+    }
+
+    [Theory]
+    [InlineData(Permissions.RefTests.ViewList)]
+    [InlineData(Permissions.RefTests.ViewExamSession)]
+    [InlineData(Permissions.RefTests.ViewDetail)]
+    public async Task SessionAttemptRefreshRechecksAllThreeGrantsOnTheDetailTopic(string revoked)
+    {
+        var source = new FakeSource();
+        var verifier = new Grants(Permissions.RefTests.ViewList, Permissions.RefTests.ViewDetail,
+            Permissions.RefTests.ViewExamSession);
+        var id = Guid.NewGuid();
+        var change = RefTestSubscriptionMessage.Create(new SessionAttemptPublicationChanged(id));
+        source.Pipe.Writer.TryWrite(change);
+        source.Pipe.Writer.TryWrite(change);
+        source.Pipe.Writer.Complete();
+
+        var ct = TestContext.Current.CancellationToken;
+        await using var events = RefTestSubscriptions.SubscribeToRefTestUpdated(
+            id, new ClaimsPrincipal(), new FakeReceiver(source), verifier, TimeProvider.System, ct).GetAsyncEnumerator(ct);
+        Assert.True(await events.MoveNextAsync());
+        Assert.Equal(new RefTestPublicationChanged(id), RefTestSubscriptions.RefTestUpdated(events.Current));
+        verifier.Permissions.Remove(revoked);
+        Assert.False(await events.MoveNextAsync());
+    }
 
     [Fact]
     public async Task SessionChangesRequireLiveSessionDetailWithoutEndingListAccess()
@@ -195,6 +276,14 @@ public sealed class RefTestSubscriptionStreamTests
 
         await feeding;
         return received;
+    }
+
+    private sealed class Grants(params string[] permissions) : ILivePermissionVerifier
+    {
+        internal HashSet<string> Permissions { get; } = [.. permissions];
+
+        public Task<bool> HasPermissionAsync(ClaimsPrincipal user, string requiredPermission,
+            CancellationToken cancellationToken = default) => Task.FromResult(Permissions.Contains(requiredPermission));
     }
 
     private sealed class SessionVerifier : ILivePermissionVerifier

@@ -31,6 +31,85 @@ public sealed class ExamSessionAuthorizationTests
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task Publication_reads_check_live_group_grants_and_count_off_page_completions()
+    {
+        await using var host = await ExamSessionMutationHost.StartAsync();
+        var now = new DateTime(2031, 2, 1, 12, 0, 0, DateTimeKind.Utc);
+        host.Fixture.Now = now;
+        var command = ExamSessionFixture.Create(21);
+        var created = await host.Fixture.Handler().HandleAsync(command with
+        {
+            Setup = command.Setup with { SendAutomatedInvitations = false }
+        }, Cancellation);
+        await using (var db = host.Fixture.CreateDbContext())
+        {
+            var session = await db.ExamSessions.SingleAsync(Cancellation);
+            session.LockRoster(now);
+            var rows = await db.RefTests.ToDictionaryAsync(t => t.ExamSessionEntryId!.Value, Cancellation);
+            var later = rows[created.Rows[1].EntryId];
+            later.ReplaceSchedule(new RefTestSchedule(InvitationMode.Disabled, null, now, now.AddDays(10), "UTC"));
+            foreach (var row in new[] { created.Rows[2], created.Rows[^1] })
+            {
+                var test = rows[row.EntryId];
+                test.AcceptPrivacyNotice("v1", now);
+                test.Start("v1", now);
+                test.Complete(0, 0, 1, 0, [], [], [], now: now.AddMinutes(1));
+                test.ApplyPublication(new(test.CompletionId!.Value,
+                    new PublicationStamp(now.AddMinutes(1), PublicationTrigger.Completion, session.PublicationCycle)));
+            }
+            var withdrawn = rows[created.Rows[2].EntryId];
+            withdrawn.Anonymize(now.AddMinutes(2));
+            (await db.ExamSessionEntries.SingleAsync(e => e.Id == withdrawn.ExamSessionEntryId, Cancellation))
+                .Exclude(ExamEntryDisposition.Withdrawn, now.AddMinutes(2));
+            session.TouchPublication(now.AddMinutes(2));
+            await db.SaveChangesAsync(Cancellation);
+        }
+        host.Fixture.Now = now.AddHours(1);
+        var query = $$"""
+            { examSession(id: "{{created.SessionId}}") {
+                roster(first: 1) { nodes { refTestId } }
+                state: publication {
+                  policy { score review revision } cycle latestStartBeforeUtc closedAtUtc nextCheckUtc
+                  answerKeyExposed completedCount scoresPublished reviewsPublished runningCount closeBlock
+                }
+            } }
+            """;
+        string[] grants = [ViewList, ViewExamSession, ViewDetail];
+        using var allowed = await ExecuteGraphQlAsync(host.Client, query, Cancellation, grants);
+        Assert.Empty(GraphQlErrors(allowed));
+        var result = allowed.RootElement.GetProperty("data").GetProperty("examSession");
+        var state = result.GetProperty("state");
+        Assert.Equal(1, state.GetProperty("completedCount").GetInt32());
+        Assert.Equal(1, state.GetProperty("scoresPublished").GetInt32());
+        Assert.Equal(0, state.GetProperty("reviewsPublished").GetInt32());
+        Assert.Equal(now.AddDays(10), state.GetProperty("latestStartBeforeUtc").GetDateTime());
+        Assert.Equal("AWAITING_START_DEADLINES", state.GetProperty("closeBlock").GetString());
+        Assert.Equal("SESSION_CLOSE", state.GetProperty("policy").GetProperty("review").GetString());
+
+        var id = result.GetProperty("roster").GetProperty("nodes")[0].GetProperty("refTestId").GetString();
+        const string child = """
+            query($id: ID!) { refTest(id: $id) { ... on RefTest {
+                state: publication { examSessionId cycle scoreBlock reviewBlock }
+            } } }
+            """;
+        using var detail = await ExecuteGraphQlWithVariablesAsync(host.Client, child, new { id }, Cancellation, grants);
+        Assert.Empty(GraphQlErrors(detail));
+        var publication = detail.RootElement.GetProperty("data").GetProperty("refTest").GetProperty("state");
+        Assert.Equal(created.SessionId, Guid.Parse(publication.GetProperty("examSessionId").GetString()!));
+        Assert.Equal("INCOMPLETE", publication.GetProperty("scoreBlock").GetString());
+
+        foreach (var revoked in grants)
+        {
+            host.Revoked.Add(revoked);
+            using var denied = await ExecuteGraphQlAsync(host.Client, query, Cancellation, All);
+            AssertDenied(denied, "state");
+            using var deniedDetail = await ExecuteGraphQlWithVariablesAsync(host.Client, child, new { id }, Cancellation, All);
+            AssertDenied(deniedDetail, "state");
+            host.Revoked.Clear();
+        }
+    }
+
+    [Fact]
     public async Task Directory_and_detail_require_their_own_permission_and_list_access_before_reading()
     {
         using var database = SqliteTestDatabase.Create();
@@ -372,7 +451,7 @@ public sealed class ExamSessionAuthorizationTests
         }
 
         var view = schema.Types.GetType<ObjectType>("ExamSessionListItem");
-        Assert.DoesNotContain(view.Fields, field => field.Name is "roster" or "summary" or "settings");
+        Assert.DoesNotContain(view.Fields, field => field.Name is "roster" or "summary" or "settings" or "publication");
         var participant = schema.Types.GetType<ObjectType>("ParticipantRefTest");
         Assert.DoesNotContain(participant.Fields, field => field.Name == "canEditParticipantDetails");
         foreach (var type in new[] { participant, schema.Types.GetType<ObjectType>("RefTest"), schema.SubscriptionType! })
@@ -546,9 +625,9 @@ public sealed class ExamSessionAuthorizationTests
         var create = schema.Types.GetType<InputObjectType>("CreateExamSessionInput");
         var add = schema.Types.GetType<InputObjectType>("AddExamSessionEntriesInput");
         var retry = schema.Types.GetType<InputObjectType>("RetryExamSessionEntriesInput");
-        Assert.Equal(["expectedScoringDefaults", "maxTimeInMinutes", "name", "numberOfQuestions", "requestId", "rows",
-            "schedule", "scheduledAt", "scoringOverride", "selection", "sendAutomatedInvitations", "sendAutomatedResults",
-            "specificQuestionNumbers", "title"],
+        Assert.Equal(["expectedPublicationDefaults", "expectedScoringDefaults", "maxTimeInMinutes", "name",
+            "numberOfQuestions", "publicationOverride", "requestId", "rows", "schedule", "scheduledAt",
+            "scoringOverride", "selection", "sendAutomatedInvitations", "sendAutomatedResults", "specificQuestionNumbers", "title"],
             create.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
         foreach (var creation in new[] { create, schema.Types.GetType<InputObjectType>("CreateRefTestsInput") })
         {
@@ -560,6 +639,15 @@ public sealed class ExamSessionAuthorizationTests
                 expected.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
             Assert.Equal(["inCorrect", "negativeScore", "notAnswered", "passingPercentage", "penalizeGuessingStrategy"],
                 custom.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
+
+            var publicationDefaults = Assert.IsAssignableFrom<InputObjectType>(creation.Fields
+                .Single(f => f.Name == "expectedPublicationDefaults").Type.NamedType());
+            var publicationOverride = Assert.IsAssignableFrom<InputObjectType>(creation.Fields
+                .Single(f => f.Name == "publicationOverride").Type.NamedType());
+            Assert.Equal(["review", "revision", "score"],
+                publicationDefaults.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
+            Assert.Equal(["review", "score"],
+                publicationOverride.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
         }
         var schedule = Assert.IsAssignableFrom<InputObjectType>(create.Fields.Single(f => f.Name == "schedule").Type.NamedType());
         Assert.Equal(["invitationAt", "mode", "opensAt", "startBefore", "timeZoneId", "validity"],
@@ -594,7 +682,7 @@ public sealed class ExamSessionAuthorizationTests
               createExamSession(input: $input) { examSessionReceipt { accepted } }
             }
             """;
-        foreach (var field in new[] { "requiresApproval", "creatorName", "refTestId" })
+        foreach (var field in new[] { "requiresApproval", "creatorName", "refTestId", "scorePublishedAtUtc", "reviewPublishedAtUtc" })
         {
             var input = JsonSerializer.SerializeToNode(ExamSessionMutationHost.CreateInput())!.AsObject();
             if (field == "refTestId")

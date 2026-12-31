@@ -20,6 +20,7 @@ import { RejectRefTestsDialog } from '../list/components/dialogs/reject-ref-test
 import { SendInvitationsDialog } from '../list/components/dialogs/send-invitations-dialog/send-invitations-dialog';
 import { SendResultsDialog } from '../list/components/dialogs/send-results-dialog/send-results-dialog';
 import { RefTestDetailData } from './services/ref-test-detail-data';
+import { PublicationPanel } from './components/publication-panel/publication-panel';
 import { RefTestDetailOperationManager } from './services/ref-test-detail-operation-manager';
 
 @Component({
@@ -31,6 +32,7 @@ import { RefTestDetailOperationManager } from './services/ref-test-detail-operat
     RouterOutlet,
     SendInvitationsDialog,
     SendResultsDialog,
+    PublicationPanel,
     DeleteRefTestsDialog,
     ApproveRefTestsDialog,
     RejectRefTestsDialog,
@@ -101,7 +103,9 @@ export class RefTestDetail {
   });
 
   protected readonly canSendResults = computed(() => {
-    return this.refTestData().status === 'COMPLETED' && !this.isAnonymized();
+    return this.permissions.hasPermission(Permissions.RefTests.SendResults)
+      && this.refTestData()?.status === 'COMPLETED' && !this.isAnonymized()
+      && !!this.refTestData().publication?.scorePublishedAtUtc;
   });
 
   protected readonly invitationSummary = computed(() => {
@@ -175,7 +179,7 @@ export class RefTestDetail {
   }
 
   protected confirmSendResults(): void {
-    this.operationManager.sendResultDialog.confirm();
+    if (this.canSendResults()) this.operationManager.sendResultDialog.confirm();
   }
 
   protected confirmDelete(): void {

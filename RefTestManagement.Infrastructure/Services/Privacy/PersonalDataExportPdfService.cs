@@ -290,6 +290,13 @@ public sealed class PersonalDataExportPdfService(
                 if (section.IncludeStoredFields)
                     AddRefTestFields(column, section.RefTest, translations, culture);
 
+                // Repeat this on continuations so a split audit section also explains its omissions.
+                if (section.RefTest.PriorResultWithheld)
+                    column.Item().PaddingVertical(6).Text(translations["historyWithheld"]).SemiBold();
+                if (section.RefTest.CompletedAt.HasValue && section.RefTest.Published != PublicationContent.FullReview)
+                    column.Item().PaddingVertical(6).Text(translations[section.RefTest.Published == PublicationContent.Score
+                        ? "reviewWithheld" : "resultWithheld"]).SemiBold();
+
                 if (section.AuditEvents.Count == 0)
                     return;
 
@@ -318,6 +325,23 @@ public sealed class PersonalDataExportPdfService(
         AddField(column, translations["startedAt"], FormatDate(refTest.StartedAt, culture, translations));
         AddField(column, translations["completedAt"], FormatDate(refTest.CompletedAt, culture, translations));
         AddField(column, translations["expiredAt"], FormatDate(refTest.ExpiredAt, culture, translations));
+        if (refTest.Published is PublicationContent.Score or PublicationContent.FullReview)
+            AddResultFields(column, refTest, translations, culture);
+        AddField(column, translations["language"], refTest.Language ?? translations["notRecorded"]);
+        AddField(column, translations["privacyNoticeVersion"],
+            refTest.PrivacyNoticeVersion ?? translations["notRecorded"]);
+        AddField(column, translations["privacyNoticeAcceptedAt"],
+            FormatDate(refTest.PrivacyNoticeAcceptedAt, culture, translations));
+        AddField(column, translations["opensAt"], refTest.Window.Format(refTest.Window.OpensAtUtc, culture.Name));
+        AddField(column, translations["startBefore"], refTest.Window.Format(refTest.Window.StartBeforeUtc, culture.Name));
+    }
+
+    private static void AddResultFields(
+        ColumnDescriptor column,
+        PersonalDataExportRefTestData refTest,
+        IReadOnlyDictionary<string, string> translations,
+        CultureInfo culture)
+    {
         AddField(column, translations["questionScore"],
             FormatNumber(refTest.QuestionScore, culture, translations));
         AddField(column, translations["answerScore"], FormatNumber(refTest.AnswerScore, culture, translations));
@@ -334,13 +358,6 @@ public sealed class PersonalDataExportPdfService(
             ScoringOutcome.PolicyUnknown => translations["scoringUnknown"],
             _ => translations["scoringUngraded"]
         });
-        AddField(column, translations["language"], refTest.Language ?? translations["notRecorded"]);
-        AddField(column, translations["privacyNoticeVersion"],
-            refTest.PrivacyNoticeVersion ?? translations["notRecorded"]);
-        AddField(column, translations["privacyNoticeAcceptedAt"],
-            FormatDate(refTest.PrivacyNoticeAcceptedAt, culture, translations));
-        AddField(column, translations["opensAt"], refTest.Window.Format(refTest.Window.OpensAtUtc, culture.Name));
-        AddField(column, translations["startBefore"], refTest.Window.Format(refTest.Window.StartBeforeUtc, culture.Name));
     }
 
     private static void ComposeAuditEvent(

@@ -95,13 +95,14 @@ public static partial class RefTestEmailMutations
         [Service] IJobEnqueueService jobEnqueueService,
         [Service] ILoggerFactory loggerFactory,
         [Service] IHttpContextAccessor httpContextAccessor,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [Service] TimeProvider? clock = null)
     {
         var logger = loggerFactory.CreateLogger("RefTestEmailMutations");
         var correlationId = MutationErrorHandling.GetCorrelationId(httpContextAccessor);
 
         var outcome = await RefTestEmailHandler.SendResultsAsync(
-            input.Ids, new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
+            input.Ids, new EfRefTestUnitOfWork(context, jobEnqueueService, clock), cancellationToken, input.RequestId, clock);
 
         var result = new SendResultsResult
         {
@@ -121,7 +122,9 @@ public static partial class RefTestEmailMutations
             {
                 RefTestId = failure.RefTestId,
                 User = ToUser(failure.Participant),
-                ErrorMessage = "Failed to send result email."
+                ErrorCode = failure.Exception is ResultWithheldException ? "REFTEST_RESULT_HELD" : "REFTEST_SEND_FAILED",
+                ErrorMessage = failure.Exception is ResultWithheldException
+                    ? "Publish the score before sending results." : "Failed to send result email."
             });
         }
 
@@ -177,6 +180,13 @@ public static partial class RefTestEmailMutations
                 Success = false,
                 Message = "No RefTests found with the provided IDs",
                 RefTestCount = 0
+            },
+            SendRefTestReportFailure.Withheld => new SendReportResult
+            {
+                Success = false,
+                ErrorCode = "REFTEST_REPORT_HELD",
+                Message = "Check your selection and publish all completed scores before sending a report.",
+                RefTestCount = outcome.RefTestCount
             },
             SendRefTestReportFailure.NoRecipients => new SendReportResult
             {

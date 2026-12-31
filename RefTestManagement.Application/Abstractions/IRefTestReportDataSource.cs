@@ -20,8 +20,13 @@ public sealed record RefTestReportSnapshot(
     RefTestStatus Status,
     ScoringPolicy? ScoringPolicy,
     bool? Passed,
-    Guid? CompletionId)
+    Guid? CompletionId,
+    bool ScoreReleased = false)
 {
+    public bool CanSend => Status == RefTestStatus.Completed ? ScoreReleased :
+        CompletedAt == null && Percentage == null && AnswerScore == null && QuestionScore == null &&
+        AnswerTotal == null && Passed == null && CompletionId == null;
+
     public RefTestReportPayloadData Capture()
     {
         ScoringResults.Verify(Status == RefTestStatus.Completed, Percentage, ScoringPolicy,

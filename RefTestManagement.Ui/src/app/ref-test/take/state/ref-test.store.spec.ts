@@ -285,9 +285,23 @@ describe('RefTestStore', () => {
       expect(store.beginAutoSubmit()).toBe(true);
     });
 
+    it('never promotes an absent release or a mail flag into permission to show a score or review', () => {
+      store.initQuestions(questions);
+      store.restoreProgress(['q1a1'], 2, questions);
+      store.complete({ resultsSent: true, percentage: 80, reviewAvailability: 'RELEASED' });
+      store.restoreCompletedReview(questions, ['q1a1']);
+      expect(store.questions()).toEqual([]);
+      expect(store.visitedQuestions().size).toBe(0);
+      expect(store.currentQuestionIndex()).toBe(0);
+      expect(store.getSelectedAnswerIds()).toEqual([]);
+      expect(store.showProgressRestored()).toBe(false);
+      expect(store.result()?.percentage).toBeUndefined();
+      expect(store.result()?.reviewAvailability).toBe('UNAVAILABLE');
+    });
+
     it('records the result and closes the confirmation dialog', () => {
       store.showSubmitDialog.set(true);
-      store.complete({ percentage: 85.5, scoringOutcome: 'FAILED', passingPercentage: 90, sendResultsAutomatically: true });
+      store.complete({ scoreAvailability: 'RELEASED', percentage: 85.5, scoringOutcome: 'FAILED', passingPercentage: 90, sendResultsAutomatically: true });
 
       expect(store.completed()).toBe(true);
       expect(store.result()).toMatchObject({
@@ -303,6 +317,7 @@ describe('RefTestStore', () => {
 
     it('restores a completed result with the token needed for later participant actions', () => {
       store.restoreCompletedResult('token-123', {
+        scoreAvailability: 'RELEASED',
         questionScore: 8,
         questionTotal: 10,
         answerScore: 15,
@@ -322,13 +337,14 @@ describe('RefTestStore', () => {
 
     it('never restores the first verdict, points or email flags after reset and recompletion', () => {
       store.complete({
-        percentage: -25, answerScore: -1, answerTotal: 4, scoringOutcome: 'FAILED', passingPercentage: 75,
+        scoreAvailability: 'RELEASED', percentage: -25, answerScore: -1, answerTotal: 4, scoringOutcome: 'FAILED', passingPercentage: 75,
         sendResultsAutomatically: true, resultsSent: true,
       });
       store.reset();
       expect(store.result()).toBeNull();
-      store.complete({ percentage: 0, answerScore: 0, answerTotal: 5, scoringOutcome: 'PASSED', passingPercentage: 0 });
+      store.complete({ scoreAvailability: 'RELEASED', percentage: 0, answerScore: 0, answerTotal: 5, scoringOutcome: 'PASSED', passingPercentage: 0 });
       expect(store.result()).toEqual({
+        scoreAvailability: 'RELEASED',
         percentage: 0, answerScore: 0, answerTotal: 5, scoringOutcome: 'PASSED', passingPercentage: 0,
         sendResultsAutomatically: false,
       });

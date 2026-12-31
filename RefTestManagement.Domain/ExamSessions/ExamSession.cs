@@ -18,6 +18,55 @@ public sealed class ExamSession : IHasDomainEvents
     public ExamSessionSettings Settings { get; private set; } = null!;
     public DateTime? RosterLockedAtUtc { get; private set; }
     public long Version { get; private set; } = 1;
+    public long PublicationRevision { get; private set; } = 1;
+    public long PublicationCycle { get; private set; } = 1;
+    public DateTime? PublicationClosedAtUtc { get; private set; }
+    public DateTime? NextPublicationCheckUtc { get; private set; }
+    public bool AnswerKeyExposed { get; private set; }
+
+    /// <summary>Serialize changes to eligibility, even after the roster locks. A scan recomputes the full window.</summary>
+    public void TouchPublication(DateTime nowUtc)
+    {
+        if (nowUtc == default || nowUtc.Kind != DateTimeKind.Utc)
+            throw new ArgumentOutOfRangeException(nameof(nowUtc));
+        if (Settings.PublicationPolicy is null)
+            return;
+        PublicationRevision = checked(PublicationRevision + 1);
+        if (PublicationClosedAtUtc is null)
+            NextPublicationCheckUtc = nowUtc;
+    }
+
+    public void DeferPublicationCheck(DateTime nextUtc)
+    {
+        if (PublicationClosedAtUtc.HasValue || Settings.PublicationPolicy is null)
+            throw new InvalidOperationException("The sitting is not awaiting publication.");
+        TouchPublication(nextUtc);
+    }
+
+    /// <summary>The cycle row and all releases are saved in one guarded transaction.</summary>
+    public SessionPublicationCycle ClosePublication(SessionPublicationWindow window, DateTime nowUtc)
+    {
+        if (Settings.PublicationPolicy is null || PublicationClosedAtUtc.HasValue || !window.CanCloseAt(nowUtc))
+            throw new InvalidOperationException("The sitting cannot be closed.");
+        TouchPublication(nowUtc);
+        PublicationClosedAtUtc = nowUtc;
+        NextPublicationCheckUtc = null;
+        _domainEvents.Add(new ExamSessionPublicationClosedEvent(PublicationCycle) { OccurredAt = nowUtc });
+        return new SessionPublicationCycle(Id, PublicationCycle, nowUtc);
+    }
+
+    public void ReopenPublication(SessionPublicationCycle prior, DateTime nowUtc)
+    {
+        if (PublicationClosedAtUtc is null || prior.SessionId != Id || prior.Cycle != PublicationCycle ||
+            Settings.PublicationPolicy is null || nowUtc < PublicationClosedAtUtc)
+            throw new InvalidOperationException("The publication cycle changed.");
+        prior.Reopen(nowUtc);
+        PublicationClosedAtUtc = null;
+        PublicationCycle = checked(PublicationCycle + 1);
+        TouchPublication(nowUtc);
+        _domainEvents.Add(new ExamSessionPublicationReopenedEvent(PublicationCycle, AnswerKeyExposed)
+            { OccurredAt = nowUtc });
+    }
 
     public IReadOnlyList<IDomainEvent> DomainEvents => _domainEvents.AsReadOnly();
     public void ClearDomainEvents() => _domainEvents.Clear();
@@ -37,10 +86,34 @@ public sealed class ExamSession : IHasDomainEvents
             Name = name.Trim(),
             TitleId = titleId,
             CreatedAtUtc = now,
-            Settings = settings
+            Settings = settings,
+            NextPublicationCheckUtc = settings.PublicationPolicy is null ? null : settings.Schedule?.StartBeforeUtc ?? now
         };
-        session._domainEvents.Add(new ExamSessionCreatedEvent(titleId, settings.ScoringPolicy) { OccurredAt = now });
+        session._domainEvents.Add(new ExamSessionCreatedEvent(titleId, settings.ScoringPolicy, settings.PublicationPolicy)
+            { OccurredAt = now });
         return session;
+    }
+
+    /// <summary>Initialize an old sitting once without changing the existing roster or schedule.</summary>
+    public void AdoptPublication(PublicationPolicy policy, DateTime dueUtc)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        if (Settings.PublicationPolicy is not null || policy.Origin != PublicationOrigin.Upgrade ||
+            dueUtc.Kind != DateTimeKind.Utc || dueUtc == default)
+            throw new InvalidOperationException("Invalid session publication adoption.");
+        Settings = Settings.WithPublicationPolicy(policy);
+        NextPublicationCheckUtc = dueUtc;
+        PublicationRevision = checked(PublicationRevision + 1);
+        _domainEvents.Add(new ExamSessionPublicationAdoptedEvent(policy) { OccurredAt = policy.FrozenAtUtc });
+    }
+
+    /// <summary>Even after privacy erasure the answer key must be treated as previously disclosed.</summary>
+    public void MarkAnswerKeyExposed()
+    {
+        if (AnswerKeyExposed)
+            return;
+        AnswerKeyExposed = true;
+        PublicationRevision = checked(PublicationRevision + 1);
     }
 
     /// <summary>One-time adoption for future entries, including retries in locked sessions.</summary>

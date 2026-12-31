@@ -22,6 +22,7 @@ import { ExamSchedule } from '../../../../../../../shared/components/exam-schedu
 import {
   resolveSchedule, scheduleDraft, ScheduleDraft, StaffSchedule,
 } from '../../../../../../../shared/components/exam-schedule/schedule-time';
+import type { RetakeWarning } from '../../../../../services/ref-test-detail-operation-manager';
 
 interface IResetOptions {
   resetType: RefTestResetType;
@@ -38,6 +39,24 @@ export interface ClosedWindow {
 export interface Replacement {
   expectedVersion: number;
   replacementSchedule: RefTestScheduleInput;
+  acknowledgeReopening?: boolean;
+  reopeningFingerprint?: string;
+}
+
+// Each edit replaces the computed request. Only the exact proposal reviewed by the server
+// may carry its acknowledgement, including when a late response arrives after an edit.
+export function reopeningReview(warning: Signal<RetakeWarning | null>, request: Signal<RetakeWarning['request']>) {
+  const review = computed(() => {
+    const current = warning();
+    return current && current.request === request() ? current : null;
+  });
+  const accepted = linkedSignal({ source: review, computation: () => false });
+  const blocked = computed(() => !!review() && !accepted());
+  const confirmation = computed(() => {
+    const current = review();
+    return current && accepted() ? { acknowledgeReopening: true, reopeningFingerprint: current.fingerprint } : null;
+  });
+  return { review, accepted, blocked, confirmation };
 }
 
 // Unlike an ordinary edit, reset/revive validates against ResolveLegacy's whole-second opening.
@@ -122,8 +141,14 @@ export class ResetRefTestDialog {
   readonly loading = input.required<boolean>();
   readonly show = input.required<boolean>();
   readonly bannerManager = input.required<IsolatedBannerManager>();
+  readonly published = input(false);
+  readonly reopening = input<RetakeWarning | null>(null);
   readonly closedWindow = input<ClosedWindow>();
   protected readonly replacement = replacementWindow(this.closedWindow);
+  private readonly request = computed(() => ({ ...this.resetOptionsModel(), ...this.replacement.value() }));
+  protected readonly warning = reopeningReview(this.reopening, this.request);
+  protected readonly blocked = computed(() => this.published() || this.loading() ||
+    (!!this.closedWindow() && !this.replacement.value()) || this.warning.blocked());
   protected readonly confirm = output<IResetOptions & Partial<Replacement>>();
   protected readonly cancel = output<void>();
 
@@ -162,13 +187,13 @@ export class ResetRefTestDialog {
   }
 
   protected onConfirm(): void {
-    const replacement = this.replacement.value();
-    if (this.loading() || (this.closedWindow() && !replacement)) return;
+    if (this.blocked()) return;
     if (this.resetOptionsForm().invalid()) {
       this.resetOptionsForm().markAsTouched();
       return;
     }
 
-    this.confirm.emit({ ...this.resetOptionsModel(), ...replacement });
+    const confirmation = this.warning.confirmation();
+    this.confirm.emit(confirmation ? { ...this.request(), ...confirmation } : this.request());
   }
 }
