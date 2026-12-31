@@ -1,5 +1,7 @@
 namespace Handball.Belgium.RefTestManagement.Application.Models;
 
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
+
 /// <summary>
 /// Minimal outbox payload for sending a personal-data export verification email.
 /// It intentionally carries no recipient address or verification key.
@@ -31,7 +33,9 @@ public sealed record PersonalDataExportRefTestData(
     string? Language,
     string? PrivacyNoticeVersion,
     DateTime? PrivacyNoticeAcceptedAt,
-    RefTestWindow Window);
+    RefTestWindow Window,
+    ScoringOutcome Outcome = ScoringOutcome.Ungraded,
+    int? PassingPercentage = null);
 
 /// <summary>Identifies a participant, system, or redacted actor in an exported audit event.</summary>
 public enum PersonalDataExportActorKind

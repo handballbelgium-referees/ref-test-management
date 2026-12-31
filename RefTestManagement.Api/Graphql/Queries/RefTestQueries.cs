@@ -127,13 +127,16 @@ public static partial class RefTestQueries
     [UseProjection]
     [UseFiltering<RefTestFilterType>]
     [UseSorting<RefTestSortType>]
-    public static IQueryable<RefTestDto> GetRefTests(RefTestManagementContext context, ISortingContext sorting)
+    public static async Task<IQueryable<RefTestDto>> GetRefTests(RefTestManagementContext context, ISortingContext sorting,
+        System.Security.Claims.ClaimsPrincipal user, [Service] Microsoft.AspNetCore.Authorization.IAuthorizationService authorization)
     {
+        // Protect existing numeric filters and sorts as well as direct field selection.
+        var results = await authorization.AuthorizeAsync(user, null, RefTestType.ViewDetailsPolicy);
         OrderByIdAsDefaultOrTieBreaker(sorting, (RefTestDto x) => x.Id);
         return context.RefTests
             .AsNoTracking()
             .Include(x => x.Title)
-            .Select(RefTestMappings.ToDto);
+            .Select(RefTestMappings.ForList(results.Succeeded));
     }
 
     /// <summary>

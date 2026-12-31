@@ -3,11 +3,12 @@ import { Router } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
 import { RefTestStatus } from '../../../../../../../graphql/generated';
 import { LocalizedDate } from '../../../../../shared/pipes/localized-date';
+import { ScoringResult } from '../../../../../shared/scoring-result';
 import { RefTestNode } from '../../../services/types';
 
 @Component({
   selector: 'tr[app-ref-test-table-row]',
-  imports: [TranslatePipe, LocalizedDate],
+  imports: [TranslatePipe, LocalizedDate, ScoringResult],
   templateUrl: './ref-test-table-row.html',
   host: {
     '[class]':
@@ -21,7 +22,7 @@ export class RefTestTableRow {
   readonly refTest = input.required<RefTestNode>();
   readonly selected = input.required<boolean>();
   readonly visibleColumns = input.required<Set<string>>();
-  readonly passingPercentage = input.required<number>();
+  readonly canViewResults = input(false);
   readonly showCheckboxes = input<boolean>(false);
   readonly canNavigate = input<boolean>(true);
 

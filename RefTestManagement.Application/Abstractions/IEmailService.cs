@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Application.Abstractions;
 
@@ -11,10 +12,12 @@ public interface IEmailService
     Task<bool> SendRefTestResultsAsync(Guid refTestId, string name, string email, int questionScore, int answerScore, int totalQuestions,
         int answerTotal, double percentage, List<string> selectedAnswerIds, List<string> wrongQuestionIds,
         List<string> wrongAnswerIds, List<Question> questionsWithCorrectAnswers, bool scheduleEmail,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken, ScoringOutcome outcome, ScoringPolicy? policy,
+        Func<CancellationToken, Task<bool>> finalDeliverabilityCheck);
 
     Task SendReportEmailAsync(string recipientEmail, byte[] excelReport, byte[] pdfReport, string timestamp,
-        int refTestCount, CancellationToken cancellationToken);
+        int refTestCount, CancellationToken cancellationToken,
+        Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null);
 
     Task<bool> SendApprovalNotificationAsync(
         string approverName,

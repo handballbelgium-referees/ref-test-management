@@ -2,11 +2,26 @@ using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 
 public static class DataLoaders
 {
+    /// <summary>Batch only authorized scoring selections. Keep the completion key entirely server-side.</summary>
+    [DataLoader]
+    public static async Task<IReadOnlyDictionary<Guid, StaffScoringRead>> GetStaffScoringById(
+        IReadOnlyList<Guid> ids, IDbContextFactory<RefTestManagementContext> factory, CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var rows = db.RefTests.AsNoTracking().Where(t => ids.Contains(t.Id) && !t.IsAnonymized)
+            .Select(t => new { t.Id, t.Version, t.Status, t.ScoringPolicy, t.Passed, t.CompletionId,
+                t.Percentage, t.AnswerScore, t.AnswerTotal });
+        return await rows.ToDictionaryAsync(t => t.Id, t => new StaffScoringRead(t.Version,
+            StaffScoringPolicyDto.From(t.ScoringPolicy), ScoringResults.Verify(t.Status == RefTestStatus.Completed,
+                t.Percentage, t.ScoringPolicy, t.Passed, t.CompletionId, t.AnswerScore, t.AnswerTotal)), cancellationToken);
+    }
+
     [DataLoader]
     public static async Task<IReadOnlyDictionary<Guid, RefTestDto>> GetRefTestById(
         IReadOnlyList<Guid> ids,

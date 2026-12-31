@@ -478,6 +478,7 @@ public sealed class ExamScheduleWorkflowTests : IAsyncLifetime, ILivePermissionV
             services.AddSingleton<ILivePermissionVerifier>(this);
             services.AddSingleton<TimeProvider>(_clock);
             services.AddSingleton(new RefTestExpirationConfiguration());
+            services.AddSingleton(new ScoreConfiguration());
             services.AddSingleton(new PrivacyConfiguration { NoticeVersion = "v1" });
             services.AddSingleton<IRefTestSessionTokenService>(new RefTestSessionTokenService(protection, _clock));
             services.AddScoped(_ => _clock.CreateDbContext());
@@ -496,7 +497,7 @@ public sealed class ExamScheduleWorkflowTests : IAsyncLifetime, ILivePermissionV
             });
             services.AddSingleton(_ => new HttpClient(_mail));
             services.AddScoped<IEmailService>(sp => new EmailService(NullLogger<EmailService>.Instance,
-                sp.GetRequiredService<EmailConfiguration>(), LanguageConfiguration.CreateDefault(), new ScoreConfiguration(),
+                sp.GetRequiredService<EmailConfiguration>(), LanguageConfiguration.CreateDefault(),
                 DispatchProxy.Create<IRefTestResultsPdfService, ServiceProxy>(), new EmailTemplateService(new EmptyLogo()),
                 new TranslationService(), sp.GetRequiredService<HttpClient>(), sp.GetRequiredService<JobExecutionContext>()));
         });

@@ -1,3 +1,4 @@
+using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Microsoft.EntityFrameworkCore;
 
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Services;
@@ -8,9 +9,12 @@ public sealed class RefTestReportDataSource(RefTestManagementContext context) : 
         IReadOnlyCollection<Guid> refTestIds,
         CancellationToken cancellationToken)
     {
-        var refTests = await context.RefTests
+        // A worker can already have an older copy tracked when consent is withdrawn.
+        var refTests = await context.RefTests.AsNoTracking()
             .Include(refTest => refTest.Title)
-            .Where(refTest => refTestIds.Contains(refTest.Id))
+            .Where(refTest => refTestIds.Contains(refTest.Id) && !refTest.IsAnonymized &&
+                (refTest.ExamSessionEntryId == null || context.ExamSessionEntries.Any(entry =>
+                    entry.Id == refTest.ExamSessionEntryId && entry.Disposition == ExamEntryDisposition.Active)))
             .OrderBy(refTest => refTest.LastName)
             .ToListAsync(cancellationToken);
 
@@ -27,6 +31,10 @@ public sealed class RefTestReportDataSource(RefTestManagementContext context) : 
             refTest.AnswerTotal,
             refTest.Percentage,
             refTest.Language,
-            refTest.Duration)).ToArray();
+            refTest.Duration,
+            refTest.Status,
+            refTest.ScoringPolicy,
+            refTest.Passed,
+            refTest.CompletionId)).ToArray();
     }
 }

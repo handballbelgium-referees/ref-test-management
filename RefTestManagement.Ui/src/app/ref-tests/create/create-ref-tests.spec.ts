@@ -4,9 +4,15 @@ import { By } from '@angular/platform-browser';
 import { ActivatedRoute, provideRouter, Router } from '@angular/router';
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
-import { Subject } from 'rxjs';
+import { of, Subject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CreateRefTestsGQL, GetQuestionsByNumberGQL, GetRefTestTitlesGQL } from '../../../../graphql/generated';
+import {
+  CreateRefTestsGQL,
+  GetQuestionsByNumberGQL,
+  GetRefTestTitlesGQL,
+  GetScoreConfigurationGQL,
+  SearchQuestionsByNumberGQL,
+} from '../../../../graphql/generated';
 import { ExamSessionAccess, Permissions } from '../../auth/models/permissions';
 import { PermissionsService } from '../../auth/services/permissions';
 import { ExamSessionData } from '../../exam-sessions/exam-session-data';
@@ -15,6 +21,18 @@ import { SessionReview } from '../../exam-sessions/exam-session-review';
 import { Banner } from '../../services/banner';
 import { ScheduleDraft } from '../../shared/components/exam-schedule/schedule-time';
 import { CreateRefTests } from './create-ref-tests';
+import { ScoringDraft } from './scoring-draft';
+
+const defaults = {
+  passingPercentage: 70, correct: 1, inCorrect: -1, notAnswered: 0,
+  negativeScore: false, penalizeGuessingStrategy: true,
+};
+const override = {
+  passingPercentage: 0, inCorrect: 0, notAnswered: -1,
+  negativeScore: false, penalizeGuessingStrategy: true,
+};
+const scoreResponse = (passingPercentage = defaults.passingPercentage) =>
+  of({ data: { scoreConfiguration: { ...defaults, passingPercentage } } });
 
 interface ICreateModel {
   users: Array<{ firstName: string; lastName: string; email: string }>;
@@ -39,6 +57,14 @@ interface IQuestionImportResult {
 interface ICreateRefTestsHarness {
   refTestModel: WritableSignal<ICreateModel>;
   schedule: WritableSignal<ScheduleDraft>;
+  scoringDraft: () => ScoringDraft | null;
+  scoringError: () => string;
+  submissionError: () => string;
+  standaloneReview: () => { scoring: ScoringDraft } | null;
+  canOverride: () => boolean;
+  loadScoring(): void;
+  changeScoring(draft: ScoringDraft): void;
+  confirmStandalone(): void;
   loading: () => boolean;
   loadingQuestions: () => boolean;
   questionImportError: () => boolean;
@@ -50,6 +76,8 @@ interface ICreateRefTestsHarness {
 
 describe('CreateRefTests', () => {
   const canCreate = signal(true);
+  const canConfigure = signal(true);
+  const fetchScoring = vi.fn();
   const invalidateSchedules = vi.fn();
   const shared = { firstName: 'First', lastName: 'Row', email: 'shared@example.invalid' };
   const failed = { ...shared, firstName: 'Second' };
@@ -65,6 +93,8 @@ describe('CreateRefTests', () => {
 
   beforeEach(() => {
     canCreate.set(true);
+    canConfigure.set(true);
+    fetchScoring.mockReset().mockImplementation(() => scoreResponse());
     invalidateSchedules.mockClear();
     mutation = new Subject<unknown>();
     questionImportResults.length = 0;
@@ -78,7 +108,11 @@ describe('CreateRefTests', () => {
       providers: [
         provideRouter([]),
         provideTranslateService({ fallbackLang: 'en' }),
-        { provide: PermissionsService, useValue: { hasPermission: () => canCreate(), refresh: vi.fn() } },
+        { provide: PermissionsService, useValue: {
+          hasPermission: (key: string) => key === Permissions.RefTests.ConfigureScoring ? canConfigure() : canCreate(),
+          refresh: vi.fn(),
+        } },
+        { provide: GetScoreConfigurationGQL, useValue: { fetch: fetchScoring } },
         { provide: RefTestCacheUpdater, useValue: { invalidateSchedules } },
         { provide: CreateRefTestsGQL, useValue: { mutate } },
         { provide: GetQuestionsByNumberGQL, useValue: { fetch: fetchQuestions } },
@@ -99,7 +133,7 @@ describe('CreateRefTests', () => {
     return { fixture, component };
   }
 
-  it('keeps mutation loading active and ignores duplicate submits until the request completes', () => {
+  it('requires review, blocks duplicate confirmation and never blindly resends an uncertain batch', () => {
     const { component } = render();
     component.refTestModel.set({
       users: [{ firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.test' }],
@@ -113,13 +147,116 @@ describe('CreateRefTests', () => {
 
     component.onSubmit();
     component.onSubmit();
+    expect(mutate).not.toHaveBeenCalled();
+    component.confirmStandalone();
+    component.confirmStandalone();
 
     expect(mutate).toHaveBeenCalledOnce();
     expect(component.loading()).toBe(true);
 
     mutation.error(new Error('creation failed'));
     expect(component.loading()).toBe(false);
-    expect(banner.error).toHaveBeenCalledWith('creation failed');
+    expect(component.submissionError()).toBe('scoring.uncertain');
+    component.onSubmit();
+    component.confirmStandalone();
+    expect(mutate).toHaveBeenCalledOnce();
+  });
+
+  function prepareStandalone() {
+    const result = render();
+    result.component.refTestModel.update(model => ({
+      ...model, title: { name: 'Training' }, users: [shared],
+    }));
+    return result;
+  }
+
+  it('waits for complete, uncached defaults and lets an ordinary creator retry a failed lookup', () => {
+    canConfigure.set(false);
+    const pending = new Subject<unknown>();
+    fetchScoring.mockReturnValueOnce(pending).mockReturnValueOnce(of({
+      data: { scoreConfiguration: { ...defaults, correct: 2 } },
+    }));
+    const { component } = prepareStandalone();
+    expect(fetchScoring).toHaveBeenCalledWith({
+      fetchPolicy: 'no-cache', context: { queryDeduplication: false },
+    });
+    component.onSubmit();
+    expect(component.standaloneReview()).toBeNull();
+    pending.error(new Error('offline'));
+    component.loadScoring();
+    component.onSubmit();
+    expect(component.standaloneReview()).toBeNull();
+    component.loadScoring();
+    component.changeScoring({ defaults, override });
+    expect(component.canOverride()).toBe(false);
+    component.onSubmit();
+    expect(component.standaloneReview()?.scoring).toEqual({ defaults, override: null });
+    component.confirmStandalone();
+    expect(mutate).toHaveBeenCalledWith({ variables: { input: expect.objectContaining({
+      expectedScoringDefaults: defaults,
+    }) } });
+    expect(mutate).not.toHaveBeenCalledWith({ variables: { input: expect.objectContaining({
+      scoringOverride: expect.anything(),
+    }) } });
+  });
+
+  it.each([false, true])('requires fresh review after stale defaults (custom %s)', custom => {
+    const { component } = prepareStandalone();
+    if (custom) component.changeScoring({ defaults, override });
+    component.onSubmit();
+    component.confirmStandalone();
+    fetchScoring.mockReturnValueOnce(scoreResponse(80));
+    mutation.error(new CombinedGraphQLErrors({
+      errors: [{ message: 'Rejected', extensions: { code: 'REFTEST_SCORING_STALE' } }],
+    }));
+    expect(fetchScoring).toHaveBeenCalledTimes(2);
+    expect(component.scoringError()).toBe('scoring.stale');
+    expect(component.standaloneReview()).toBeNull();
+    expect(component.refTestModel().users).toEqual([shared]);
+    component.confirmStandalone();
+    expect(mutate).toHaveBeenCalledOnce();
+    mutation = new Subject<unknown>();
+    component.onSubmit();
+    expect(component.standaloneReview()?.scoring).toEqual({
+      defaults: { ...defaults, passingPercentage: 80 }, override: custom ? override : null,
+    });
+    component.confirmStandalone();
+    expect(mutate).toHaveBeenLastCalledWith({ variables: { input: expect.objectContaining({
+      expectedScoringDefaults: { ...defaults, passingPercentage: 80 },
+      ...(custom ? { scoringOverride: override } : {}),
+    }) } });
+  });
+
+  it('invalidates standalone review on edit and clears only the override when permission disappears', () => {
+    const { component, fixture } = prepareStandalone();
+    component.onSubmit();
+    component.changeScoring({ defaults, override });
+    component.confirmStandalone();
+    expect(mutate).not.toHaveBeenCalled();
+    component.onSubmit();
+    canConfigure.set(false);
+    fixture.detectChanges();
+    expect(component.scoringError()).toBe('scoring.forbidden');
+    expect(component.scoringDraft()).toEqual({ defaults, override: null });
+    expect(component.refTestModel().users).toEqual([shared]);
+    component.confirmStandalone();
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it.each(['FORBIDDEN', 'INVALID'])('requires review after a standalone %s rejection', code => {
+    const { component } = prepareStandalone();
+    component.changeScoring({ defaults, override });
+    component.onSubmit();
+    component.confirmStandalone();
+    mutation.error(new CombinedGraphQLErrors({
+      errors: [{ message: 'Rejected', extensions: { code: 'REFTEST_SCORING_' + code } }],
+    }));
+    expect(component.scoringError()).toBe('scoring.' + code.toLowerCase());
+    expect(component.scoringDraft()?.override).toEqual(code === 'FORBIDDEN' ? null : override);
+    expect(component.canOverride()).toBe(code !== 'FORBIDDEN');
+    expect(component.standaloneReview()).toBeNull();
+    component.confirmStandalone();
+    expect(mutate).toHaveBeenCalledOnce();
   });
 
   it('keeps the window without mail, refuses a repeated time without its offset and retains the draft on rejection', () => {
@@ -136,6 +273,7 @@ describe('CreateRefTests', () => {
     expect(mutate).not.toHaveBeenCalled();
     component.schedule.update(draft => ({ ...draft, opensAtOffset: '+01:00' }));
     component.onSubmit();
+    component.confirmStandalone();
     expect(mutate).toHaveBeenCalledWith({ variables: { input: expect.objectContaining({
       sendAutomatedInvitations: false,
       schedule: { mode: 'DISABLED', opensAt: '2027-10-31T02:30:00+01:00',
@@ -157,6 +295,7 @@ describe('CreateRefTests', () => {
     }));
     component.schedule.update(draft => ({ ...draft, days: 5, mode: 'AS_SOON_AS_ELIGIBLE' }));
     component.onSubmit();
+    component.confirmStandalone();
     const partialSuccess = () => {
       mutation.next({ data: { createRefTests: { createRefTestsResult: {
         totalRequested: 2, successfullyCreated: 1, failed: 1, errors: [{ user: failed, errorMessage: 'Failed' }],
@@ -175,6 +314,7 @@ describe('CreateRefTests', () => {
     });
     expect(component.schedule()).toMatchObject({ days: 5, mode: 'AS_SOON_AS_ELIGIBLE' });
     component.onSubmit();
+    component.confirmStandalone();
     expect(mutate).toHaveBeenLastCalledWith({ variables: { input: expect.objectContaining({
       users: [expect.objectContaining({ firstName: 'Second', lastName: 'Row', email: 'shared@example.invalid' })],
       specificQuestionNumbers: ['2.1', '1.4'], maxTimeInMinutes: 45,
@@ -218,24 +358,32 @@ describe('CreateRefTests', () => {
   });
 });
 
-describe('CreateRefTests in exam session mode', () => {
+describe('CreateRefTests review screens', () => {
   const first = { firstName: 'First', lastName: 'One', email: 'row1@example.test' };
   const second = { firstName: 'Second', lastName: 'Two', email: 'row2@example.test' };
 
-  function render(withTitles = false) {
+  function render(withTitles = false, examSession = true) {
     const create = vi.fn().mockResolvedValue({ sessionId: 'session' });
+    const fetchScoring = vi.fn(() => scoreResponse());
+    const canConfigure = signal(false);
     const accessKey = signal('staff');
     const online = signal(true);
-    const mutate = vi.fn();
+    const result = new Subject<unknown>();
+    const mutate = vi.fn(() => result);
     TestBed.configureTestingModule({
       imports: [CreateRefTests],
       providers: [
         provideRouter([]),
         provideTranslateService({ fallbackLang: 'en' }),
-        { provide: ActivatedRoute, useValue: { snapshot: { data: { examSession: true } } } },
-        { provide: ExamSessionData, useValue: { create, accessKey, online } },
+        { provide: ActivatedRoute, useValue: { snapshot: { data: { examSession } } } },
+        { provide: RefTestCacheUpdater, useValue: { invalidateSchedules: vi.fn() } },
+        { provide: SearchQuestionsByNumberGQL, useValue: {} },
+        { provide: ExamSessionData, useValue: { create, accessKey, creationAccessKey: accessKey, online } },
+        { provide: GetScoreConfigurationGQL, useValue: { fetch: fetchScoring } },
         { provide: PermissionsService, useValue: {
+          refresh: vi.fn(),
           hasPermission: (key: string) => ExamSessionAccess.create.some((p) => p === key) ||
+            (canConfigure() && key === Permissions.RefTests.ConfigureScoring) ||
             (withTitles && key === Permissions.RefTests.ViewTitles),
         } },
         { provide: CreateRefTestsGQL, useValue: { mutate } },
@@ -262,8 +410,35 @@ describe('CreateRefTests in exam session mode', () => {
       ...model, title: { name: 'Training' }, users: [first, second],
     }));
     fixture.detectChanges();
-    return { fixture, element, component, create, navigate, mutate, accessKey, online };
+    return { fixture, element, component, create, navigate, mutate, result, accessKey, online, canConfigure, fetchScoring };
   }
+
+  it('reviews standalone scoring, restores title and focus on edit and offers no blind retry', async () => {
+    const { fixture, element, mutate, result, navigate } = render(true, false);
+    const click = (selector: string) => {
+      element.querySelector<HTMLButtonElement>(selector)!.click();
+      fixture.detectChanges();
+    };
+    click('button[type=submit]');
+    await fixture.whenStable();
+    expect(document.activeElement).toBe(element.querySelector('#review-heading'));
+    expect(element.querySelector('app-scoring-settings')?.textContent).toContain('70');
+    expect(element.querySelector('app-scoring-settings input')).toBeNull();
+    expect(mutate).not.toHaveBeenCalled();
+    click('#edit-tests');
+    await fixture.whenStable();
+    expect(document.activeElement).toBe(element.querySelector('button[type=submit]'));
+    expect(element.querySelector<HTMLInputElement>('#title-autocomplete-input')?.value).toBe('Training');
+    click('button[type=submit]');
+    click('#confirm-tests');
+    result.error(new Error('offline'));
+    fixture.detectChanges();
+    expect(element.querySelector('[role=alert]')?.textContent).toContain('scoring.uncertain');
+    expect(element.querySelector('#confirm-tests, form')).toBeNull();
+    click('button');
+    expect(navigate).toHaveBeenCalledWith(['/ref-tests'], { state: { fromCreate: true } });
+    expect(mutate).toHaveBeenCalledOnce();
+  });
 
   it('reviews without writes, restores focus on back and discards old keys after edits', () => {
     const { fixture, element, component, create, navigate, mutate } = render();
@@ -330,6 +505,73 @@ describe('CreateRefTests in exam session mode', () => {
     expect(component.review()?.canConfirm).toBe(false);
     await component.confirmSession();
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('refreshes session rules without resubmitting after a stale review (custom %s)', async custom => {
+    const { component, create, fetchScoring, canConfigure, fixture, element } = render();
+    if (custom) {
+      canConfigure.set(true);
+      component.changeScoring({ defaults, override });
+    }
+    component.onSubmit();
+    const original = component.review()!.input;
+    expect(original.expectedScoringDefaults).toEqual(defaults);
+    if (custom) expect(original.scoringOverride).toEqual(override);
+    else expect(original).not.toHaveProperty('scoringOverride');
+    create.mockRejectedValueOnce(new Error('REFTEST_SCORING_STALE'));
+    fetchScoring.mockReturnValueOnce(scoreResponse(80));
+    await component.confirmSession();
+    fixture.detectChanges();
+    expect(component.review()).toBeNull();
+    expect(element.querySelector('[role=alert]')?.textContent).toContain('scoring.stale');
+    expect(component.refTestModel().users).toEqual([first, second]);
+    await component.confirmSession();
+    expect(create).toHaveBeenCalledOnce();
+    component.onSubmit();
+    expect(component.review()!.input.requestId).not.toBe(original.requestId);
+    expect(component.review()!.input.expectedScoringDefaults).toEqual({ ...defaults, passingPercentage: 80 });
+    expect(component.review()!.input.scoringOverride).toEqual(custom ? override : undefined);
+  });
+
+  it('removes a forbidden session override without submitting defaults or losing the roster', async () => {
+    const { component, create, canConfigure, fixture } = render();
+    canConfigure.set(true);
+    component.changeScoring({ defaults, override });
+    component.onSubmit();
+    create.mockRejectedValueOnce(new Error('REFTEST_SCORING_FORBIDDEN'));
+    await component.confirmSession();
+    fixture.detectChanges();
+    expect(component.canOverride()).toBe(false);
+    expect(component.review()).toBeNull();
+    expect(component.scoringError()).toBe('scoring.forbidden');
+    expect(component.refTestModel().users).toEqual([first, second]);
+    await component.confirmSession();
+    expect(create).toHaveBeenCalledOnce();
+    component.onSubmit();
+    expect(component.review()!.input).not.toHaveProperty('scoringOverride');
+    expect(component.review()!.input.expectedScoringDefaults).toEqual(defaults);
+  });
+
+  it('keeps the exact uncertain session locked until scoring permission returns', async () => {
+    const { component, create, canConfigure, fixture, element } = render();
+    canConfigure.set(true);
+    component.changeScoring({ defaults, override });
+    component.onSubmit();
+    const original = component.review()!.input;
+    create.mockRejectedValueOnce(new Error('EXAM_SESSION_RETRYABLE'));
+    await component.confirmSession();
+    canConfigure.set(false);
+    fixture.detectChanges();
+    expect(element.querySelector('[role=alert]')?.textContent).toContain('scoring.replayDenied');
+    component.changeScoring({ defaults, override: null });
+    component.editSession();
+    await component.confirmSession();
+    expect(create).toHaveBeenCalledOnce();
+    canConfigure.set(true);
+    fixture.detectChanges();
+    await component.confirmSession();
+    expect(create.mock.calls[1][0]).toBe(original);
+    expect(original.scoringOverride).toEqual(override);
   });
 
   it('ignores repeated confirmation and reconciles a lost response using the identical submission', async () => {

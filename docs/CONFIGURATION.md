@@ -181,7 +181,7 @@ apply:
 | `BackgroundJobConfiguration`     | `PollingIntervalSeconds`, `LockDurationMinutes`, `MaxAttempts`, `BatchSize`, `CleanupIntervalHours` ≥ 1; `StartupDelaySeconds` and the `Retain*Days` values ≥ 0 |
 | `EmailConfiguration`             | `ScheduledDelayMinutes` ≥ 0                                                                                                                |
 | `GraphQlLimitsConfiguration`     | `MaxFieldCost`, `MaxTypeCost`, `MaxExecutionDepth`, `RateLimitPermitLimit`, `RateLimitWindowSeconds` ≥ 1; `RateLimitQueueLimit` ≥ 0                            |
-| `ScoreConfiguration`             | `PassingPercentage` from `0` through `100`                                                                                                 |
+| `ScoreConfiguration`             | All six [scoring values and combinations](#scoreconfiguration) must be valid |
 | `RefTestExpirationConfiguration` | `ExpirationCheckIntervalMinutes` ≥ 1, `StartupDelaySeconds` ≥ 0, `ExpirationIfNotStarted` in whole seconds from 1 second to 3650 days |
 | `ForwardedHeadersConfiguration`  | `ForwardLimit` ≥ 1                                                                                                                         |
 
@@ -362,14 +362,47 @@ Unsupported non-empty `EnabledLanguages` values cause the API to fail startup wi
 
 ### ScoreConfiguration
 
-| Key                        | Description                                     | Default |
-| -------------------------- | ----------------------------------------------- | ------- |
-| `PassingPercentage`        | Percentage required to pass a RefTest           | `80`    |
-| `Correct`                  | Points for each correct answer selected         | `1`     |
-| `InCorrect`                | Points for each incorrect answer selected       | `-1`    |
-| `NotAnswered`              | Points for each correct answer NOT selected     | `0`     |
-| `NegativeScore`            | Allow a negative score per question             | `false` |
-| `PenalizeGuessingStrategy` | Zero the question score if all answers selected | `false` |
+The API and worker validate these deployment defaults at startup. Keep them consistent
+across replicas. Use the exact key spelling, for example `ScoreConfiguration__InCorrect`
+in an environment variable.
+
+| Key | Allowed values | Default | Meaning |
+| --- | --- | --- | --- |
+| `PassingPercentage` | Integer from `0` to `100` | `80` | Minimum percentage to pass, inclusive |
+| `Correct` | Fixed at `1` | `1` | Points for each correct selection |
+| `InCorrect` | `0` or `-1` | `-1` | Points for each wrong selection |
+| `NotAnswered` | `0` or `-1` | `0` | Points for each missed correct answer |
+| `NegativeScore` | Boolean | `false` | Allow a question to contribute negative points. Otherwise each question has a floor of zero. |
+| `PenalizeGuessingStrategy` | Boolean | `false` | Award zero points for a question when every answer is selected. Otherwise apply the usual scoring rules. |
+
+When `InCorrect` is `0`, set `PenalizeGuessingStrategy` to `true`. When both penalties
+are `0`, also set `NegativeScore` to `false`. The same checks apply to custom rules.
+
+**When rules become final.** A new draft loads the current defaults. Staff can review
+them or [customize scoring](SECURITY.md#assigning-scoring-permissions) for that creation.
+Confirmation freezes one policy for the batch or session. Each created attempt stores
+its own copy. Approval, rescheduling, extensions, resets and revival preserve known
+rules. Session additions and failed-entry retries use the original session policy,
+even if no attempt succeeded initially. Changing the defaults only affects new
+confirmations and explicit adoption for legacy attempts.
+
+**Reading a result.** IHF supplies the points and total. The application compares
+`points × 100` with `PassingPercentage × total` before rounding. The fully correct
+question count is separate. Selecting one of two correct answers and nothing else
+earns 1 of 2 points under the defaults. With negative marking enabled, one wrong
+selection and no correct selections can earn −1 point.
+
+| Recorded result | Meaning |
+| --- | --- |
+| `PASSED` | The score reached the saved pass mark. A score of 3/4 passes at 70% and 75%. A score of 0/4 passes at 0%. |
+| `FAILED` | The score fell short. A score of 3/4 fails at 80%, 2/3 fails at 67%, and −1/4 fails at 0%. |
+| `POLICY_UNKNOWN` | A historical score, including zero, is available. The original rules are unknown, so there is no verdict or pass mark. |
+| `UNGRADED` | There is no recorded grade. Leave the score and verdict empty. |
+
+Manual submission and expiry use the same policy. If IHF scoring is unavailable,
+the application leaves the attempt ungraded until completion succeeds. Result views,
+email, PDFs and spreadsheet reports use the recorded outcome. Numeric performance
+bands are independent of the pass mark. A later report cannot regrade the attempt.
 
 ### ReportConfiguration
 
@@ -491,6 +524,18 @@ cannot authorize a send. A legacy job without explicit intent requires a legacy 
 with automatic invitations enabled. Review any unsent exceptions before issuing a new
 manual request. Rescheduling updates pending work, preserves manual intent and leaves
 delivered links valid. See [invitation data](PRIVACY.md#exam-schedules-and-invitations).
+
+**Result and report jobs.** A new result job identifies one completion. The worker
+rechecks the current attempt and delivery eligibility before sending. A reset or
+recompletion invalidates an earlier delivery, even if the score is identical. A
+fresh resend for a historical result checks the saved completion time and scores.
+Old unversioned result jobs lack this binding and cannot be sent safely.
+
+Reports must still match every eligible row. An older report can proceed only
+when its historical completions can be verified. The worker ignores old pass flags.
+Review failed or quarantined work and any prior delivery before requesting an
+authorized resend or generating a fresh report. Never edit queued grades or replay
+sent mail. See [scoring cutover](DEPLOYMENT.md#scoring-cutover).
 
 ### AuditLogConfiguration
 
@@ -666,6 +711,38 @@ dotnet ef migrations list \
 
 # Other providers — add the same env var pair as shown above
 ```
+
+### Scoring policy migration
+
+Apply `AddRefTestScoring` after `AddExamScheduling` for the chosen provider. The three
+nullable columns on RefTests store the immutable policy, recorded verdict and completion
+identifier. Session defaults use the existing settings JSON. The schema migration alone
+does not assign rules or change historical scores.
+
+For an existing installation, pause new starts and staff changes. Keep submissions,
+extensions and expiration processing available until active exams finish under the old
+release. Stop all writers, verify the backup and reconcile the six effective
+`ScoreConfiguration` settings across hosts. Supply them explicitly to the migration worker,
+including every zero and false value. With the verified provider and connection configured,
+run the following once while the application is offline.
+
+```text
+dotnet run --project RefTestManagement.Worker -- --migrate --initialize-scoring
+```
+
+The initializer adopts rules for outstanding attempts and future session entries only.
+A completed historical score has no recorded verdict. A normal startup checks readiness
+without filling gaps from host defaults. A fresh, empty installation needs only the ordinary
+migration. Never drop live policy columns to recover from an interrupted upgrade.
+
+The initializer refuses eligible running attempts and conflicting session rules. It
+skips anonymized attempts and inactive roster entries. Rerunning it with the same
+verified settings after successful adoption leaves existing policies intact. On an
+authorized reset of a completed legacy attempt, the new run inherits its session's
+adopted rules or, for a standalone test, the validated deployment defaults.
+Follow the [scoring cutover and recovery procedure](DEPLOYMENT.md#scoring-cutover)
+before reopening traffic, including on combined hosts that apply schema migrations
+automatically.
 
 ### Exam scheduling migration
 

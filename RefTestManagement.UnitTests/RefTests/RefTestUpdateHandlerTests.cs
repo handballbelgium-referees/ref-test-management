@@ -255,8 +255,11 @@ public sealed class RefTestUpdateHandlerTests
 
         public Task StageResultEmailAsync(ResultEmailPayload payload, DateTime? executeAfter, CancellationToken cancellationToken)
         {
-            Log.Add($"result:{payload.RefTestId}:{string.Join(',', payload.SelectedAnswerIds)}:" +
-                    $"{string.Join(',', payload.WrongQuestionIds)}:{string.Join(',', payload.WrongAnswerIds)}");
+            var attempt = stored.Single(t => t.Id == payload.RefTestId);
+            Assert.Equal(attempt.CompletionId, payload.CompletionId);
+            Assert.Equal(attempt.CompletedAt, payload.CompletedAt);
+            Log.Add($"result:{payload.RefTestId}:{string.Join(',', attempt.SelectedAnswerIds)}:" +
+                    $"{string.Join(',', attempt.WrongQuestionIds)}:{string.Join(',', attempt.WrongAnswerIds)}");
             return Task.CompletedTask;
         }
 
@@ -308,7 +311,7 @@ public sealed class RefTestUpdateHandlerTests
             throw new NotSupportedException();
 
         public Task<ScoreCalculation> CalculateScoreAsync(IReadOnlyList<string> questionIds,
-            IReadOnlyList<string> selectedAnswerIds, CancellationToken cancellationToken = default) =>
+            IReadOnlyList<string> selectedAnswerIds, ScoringPolicy policy, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
 

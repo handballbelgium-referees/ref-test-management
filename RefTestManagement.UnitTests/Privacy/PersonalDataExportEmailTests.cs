@@ -3,6 +3,7 @@ using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Services;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.Extensions.Logging;
@@ -679,7 +680,6 @@ public sealed class PersonalDataExportEmailTests
             logger,
             emailConfiguration,
             LanguageConfiguration.CreateDefault(),
-            new ScoreConfiguration(),
             new EmptyResultsPdfService(),
             templateService,
             new TranslationService(),
@@ -748,7 +748,30 @@ public sealed class PersonalDataExportEmailTests
             new string('t', 32), 10, 30, Window, static _ => Task.FromResult(true), TestContext.Current.CancellationToken));
     }
 
-    private static Task<bool> SendResultEmailAsync(IEmailService service) =>
+    [Fact]
+    public async Task ResultsAndReportsAreSuppressedWhenTheFinalCheckFails()
+    {
+        var handler = new RecordingHttpMessageHandler(HttpStatusCode.Accepted);
+        using var client = new HttpClient(handler);
+        var service = CreateService(client, NullLogger<EmailService>.Instance);
+        var checks = 0;
+        Task<bool> Withdrawn(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            checks++;
+            return Task.FromResult(false);
+        }
+
+        Assert.False(await SendResultEmailAsync(service, Withdrawn));
+        Assert.Equal(1, checks);
+        await service.SendReportEmailAsync(ParticipantEmail, [], [], "20261006_2316", 1,
+            TestContext.Current.CancellationToken, Withdrawn);
+        Assert.Equal(2, checks);
+        Assert.Null(handler.RequestBody);
+    }
+
+    private static Task<bool> SendResultEmailAsync(IEmailService service,
+        Func<CancellationToken, Task<bool>>? finalCheck = null) =>
         service.SendRefTestResultsAsync(
             Guid.NewGuid(),
             "Ada Lovelace",
@@ -763,7 +786,10 @@ public sealed class PersonalDataExportEmailTests
             wrongAnswerIds: [],
             questionsWithCorrectAnswers: [],
             scheduleEmail: false,
-            TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken,
+            ScoringOutcome.Passed,
+            new ScoringPolicy(new(80, 1, -1, 0, false, false), ScoringOrigin.Deployment, DateTime.UnixEpoch, 1),
+            finalCheck ?? (static _ => Task.FromResult(true)));
 
     private static Task SendJobBackedEmailAsync(IEmailService service, string emailType)
     {
@@ -811,7 +837,9 @@ public sealed class PersonalDataExportEmailTests
             List<string> wrongQuestionIds,
             List<string> wrongAnswerIds,
             List<Question> questionsWithCorrectAnswers,
-            CancellationToken cancellationToken) => Task.FromResult<byte[]>([]);
+            CancellationToken cancellationToken,
+            ScoringOutcome outcome,
+            ScoringPolicy? policy) => Task.FromResult<byte[]>([]);
     }
 
     private sealed class EmptyLogoService : ILogoService

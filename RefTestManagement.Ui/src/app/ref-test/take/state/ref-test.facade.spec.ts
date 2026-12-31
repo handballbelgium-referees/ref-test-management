@@ -264,9 +264,12 @@ describe('RefTestFacade', () => {
   it('restores a completed review on reload without locking or starting the exam', () => {
     getRefTestByTokenFetch.mockReturnValue(of({ data: { refTestByToken: {
       ...running, status: 'COMPLETED', availability: 'COMPLETED', selectedAnswerIds: ['answer-1'],
+      percentage: 80, scoringOutcome: 'POLICY_UNKNOWN', passingPercentage: null,
     } } }));
     facade.acquireSessionAndStart(sessionToken);
     expect(store.completed()).toBe(true);
+    expect(store.result()).toMatchObject({ percentage: 80, scoringOutcome: 'POLICY_UNKNOWN', passingPercentage: null });
+    expect(store.result()).not.toHaveProperty('questions');
     expect(store.getSelectedAnswerIds()).toEqual(['answer-1']);
     expect(store.startTime()).toBeNull();
     expect(sessionLock).not.toHaveBeenCalled();
@@ -282,7 +285,7 @@ describe('RefTestFacade', () => {
 
   const completed = {
     ...running, status: 'COMPLETED', availability: 'COMPLETED',
-    percentage: 80, selectedAnswerIds: [],
+    percentage: 80, scoringOutcome: 'FAILED', passingPercentage: 85, selectedAnswerIds: [],
   };
 
   it('hides the old questions when the lock ends because staff reset the attempt', () => {
@@ -350,6 +353,8 @@ describe('RefTestFacade', () => {
     response.next({ data: { completeRefTest: { participantRefTest: completed } } });
     response.complete();
     expect(store.completed()).toBe(true);
+    expect(store.result()).toMatchObject({ percentage: 80, scoringOutcome: 'FAILED', passingPercentage: 85 });
+    expect(store.result()).not.toHaveProperty('questions');
     expect(getRefTestByTokenFetch).toHaveBeenCalledOnce();
     expect(navigate).not.toHaveBeenCalled();
   });
@@ -359,7 +364,7 @@ describe('RefTestFacade', () => {
     getRefTestByTokenFetch.mockReturnValueOnce(of({ data: { refTestByToken: completed } }));
     window.dispatchEvent(new Event('focus'));
     expect(store.completed()).toBe(true);
-    expect(store.result()?.percentage).toBe(80);
+    expect(store.result()).toMatchObject({ percentage: 80, scoringOutcome: 'FAILED', passingPercentage: 85 });
     expect(store.getSelectedAnswerIds()).toEqual([]);
     expect(store.startTime()).toBeNull();
     expect(store.timeRemainingSeconds()).toBe(0);
@@ -561,6 +566,8 @@ describe('RefTestFacade', () => {
             answerScore: 1,
             answerTotal: 1,
             percentage: 100,
+            scoringOutcome: 'PASSED',
+            passingPercentage: 100,
             sendResultsAutomatically: false,
             resultsSent: false,
           },
@@ -592,6 +599,8 @@ describe('RefTestFacade', () => {
       answerScore: 1,
       answerTotal: 1,
       percentage: 100,
+      scoringOutcome: 'PASSED',
+      passingPercentage: 100,
     });
     expect(store.getSelectedAnswerIds()).toEqual(['answer-1']);
     expect(store.error()).toBeNull();

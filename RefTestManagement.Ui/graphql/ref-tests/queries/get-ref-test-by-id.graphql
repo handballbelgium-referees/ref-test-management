@@ -44,6 +44,18 @@ query GetRefTestById(
       questionTotal
       answerTotal
       percentage
+      scoringOutcome
+      scoringPolicy {
+        passingPercentage
+        correct
+        inCorrect
+        notAnswered
+        negativeScore
+        penalizeGuessingStrategy
+        origin
+        frozenAtUtc
+        version
+      }
       selectedAnswerIds
       rejectionReason
       isAnonymized

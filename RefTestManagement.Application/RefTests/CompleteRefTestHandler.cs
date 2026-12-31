@@ -8,19 +8,19 @@ namespace Handball.Belgium.RefTestManagement.Application.RefTests;
 /// <summary>Builds the result email payload from a completed RefTest's current scores.</summary>
 public static class ResultEmailPayloadFactory
 {
-    public static ResultEmailPayload For(RefTest refTest) =>
-        new(
-            refTest.Id,
-            refTest.FullName,
-            refTest.Email,
-            refTest.QuestionScore ?? 0,
-            refTest.AnswerScore ?? 0,
-            refTest.QuestionTotal,
-            refTest.AnswerTotal ?? 0,
-            refTest.Percentage ?? 0,
-            [.. refTest.SelectedAnswerIds],
-            [.. refTest.WrongQuestionIds],
-            [.. refTest.WrongAnswerIds]);
+    public static ResultEmailPayload For(RefTest refTest)
+    {
+        if (refTest.IsAnonymized || refTest.Status != RefTestStatus.Completed ||
+            refTest.CompletedAt is not { } completed || refTest.QuestionScore is not { } questions ||
+            refTest.AnswerScore is not { } points || refTest.AnswerTotal is not > 0 ||
+            refTest.Percentage is not { } percentage)
+            throw new InvalidRefTestStatusException("A completed result is required for delivery.");
+
+        ScoringResults.Verify(true, percentage, refTest.ScoringPolicy, refTest.Passed, refTest.CompletionId,
+            points, refTest.AnswerTotal);
+        return new(refTest.Id, 1, refTest.CompletionId, completed, questions, points, refTest.QuestionTotal,
+            refTest.AnswerTotal.Value, percentage);
+    }
 }
 
 /// <summary>
@@ -49,7 +49,8 @@ public sealed class CompleteRefTestHandler(
         if (refTest.Status != RefTestStatus.InProgress)
             throw new InvalidRefTestStatusException(refTest.Status, RefTestStatus.InProgress);
 
-        var score = await questionsService.CalculateScoreAsync(refTest.QuestionIds, selectedAnswerIds, cancellationToken);
+        var policy = refTest.ScoringPolicy ?? throw new ScoringUnavailableException();
+        var score = await questionsService.CalculateScoreAsync(refTest.QuestionIds, selectedAnswerIds, policy, cancellationToken);
         var now = timeProvider.GetUtcNow().UtcDateTime;
 
         refTest.Complete(
@@ -71,11 +72,11 @@ public sealed class CompleteRefTestHandler(
             refTest.Id,
             refTest.Status,
             refTest.CompletedAt!.Value,
-            refTest.QuestionScore ?? 0,
+            score.QuestionScore,
             refTest.QuestionTotal,
-            refTest.AnswerScore ?? 0,
-            refTest.AnswerTotal ?? 0,
-            refTest.Percentage ?? 0,
+            score.AnswerScore,
+            score.AnswerTotal,
+            refTest.Percentage!.Value,
             language ?? "",
             refTest.SelectedAnswerIds,
             cancellationToken);

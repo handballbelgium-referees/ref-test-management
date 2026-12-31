@@ -189,6 +189,9 @@ public sealed class PersonalDataExportDeliveryTests
         Assert.Equal(8, completed.QuestionScore);
         Assert.Equal(9, completed.AnswerScore);
         Assert.Equal(10, completed.AnswerTotal);
+        Assert.Equal(ScoringOutcome.PolicyUnknown, completed.Outcome);
+        Assert.Null(completed.PassingPercentage);
+        Assert.Equal(ScoringOutcome.Ungraded, scheduled.Outcome);
         Assert.Equal("v2", completed.PrivacyNoticeVersion);
         Assert.NotNull(completed.PrivacyNoticeAcceptedAt);
 
@@ -2099,7 +2102,10 @@ public sealed class PersonalDataExportDeliveryTests
             List<string> wrongAnswerIds,
             List<Question> questionsWithCorrectAnswers,
             bool scheduleEmail,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            CancellationToken cancellationToken,
+            ScoringOutcome outcome,
+            ScoringPolicy? policy,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck) => throw new NotSupportedException();
 
         public Task SendReportEmailAsync(
             string recipientEmail,
@@ -2107,7 +2113,8 @@ public sealed class PersonalDataExportDeliveryTests
             byte[] pdfReport,
             string timestamp,
             int refTestCount,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            CancellationToken cancellationToken,
+            Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null) => throw new NotSupportedException();
 
         public Task<bool> SendApprovalNotificationAsync(
             string approverName,

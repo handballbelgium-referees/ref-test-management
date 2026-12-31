@@ -31,7 +31,9 @@ public sealed class ParticipantRefTestType : ObjectType<ParticipantRefTestDto>
         descriptor.Field(x => x.QuestionScore).Description("Score based on fully correct questions");
         descriptor.Field(x => x.AnswerScore).Description("Score based on individual answers");
         descriptor.Field(x => x.AnswerTotal).Description("Total possible answer score");
-        descriptor.Field(x => x.Percentage).Description("Percentage of correct answers");
+        descriptor.Field(x => x.Percentage).Description("Percentage of available points earned");
+        descriptor.Field(x => x.PassingPercentage).Description("Recorded threshold, only for a completed result with known rules");
+        descriptor.Field(x => x.ScoringOutcome).Description("Recorded outcome, only after completion");
         descriptor.Field(x => x.SendResultsAutomatically)
             .Description("Whether results are sent automatically");
         descriptor.Field(x => x.ResultsSent).Description("Whether results were sent");

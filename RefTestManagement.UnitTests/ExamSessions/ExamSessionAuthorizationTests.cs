@@ -79,7 +79,10 @@ public sealed class ExamSessionAuthorizationTests
         var operational = $$"""
             query {
               examSession(id: "{{id}}") {
-                settings { numberOfQuestions selection schedule { mode opensAtUtc startBeforeUtc } }
+                settings {
+                  numberOfQuestions selection schedule { mode opensAtUtc startBeforeUtc }
+                  scoringPolicy { passingPercentage correct inCorrect notAnswered negativeScore penalizeGuessingStrategy }
+                }
                 roster(first: 3) {
                   nodes { status excluded isScheduleOverride invitationSent schedule { timeZoneId } }
                   summary { completed uncreatedCount excludedCount deliveredCount }
@@ -89,6 +92,8 @@ public sealed class ExamSessionAuthorizationTests
             """;
         using var allowed = await ExecuteGraphQlAsync(client, operational, Cancellation, ViewList, ViewExamSession);
         Assert.Empty(GraphQlErrors(allowed));
+        Assert.Equal(70, allowed.RootElement.GetProperty("data").GetProperty("examSession")
+            .GetProperty("settings").GetProperty("scoringPolicy").GetProperty("passingPercentage").GetInt32());
         var roster = allowed.RootElement.GetProperty("data").GetProperty("examSession").GetProperty("roster");
         Assert.Equal(3, roster.GetProperty("nodes").GetArrayLength());
         Assert.Equal(5, roster.GetProperty("summary").GetProperty("completed").GetInt32());
@@ -100,6 +105,8 @@ public sealed class ExamSessionAuthorizationTests
                  {
                      "nodes { hidden: percentage }", "nodes { hidden: questionScore }",
                      "edges { node { hidden: percentage } }",
+                     "nodes { hidden: scoringOutcome }", "nodes { hidden: passingPercentage }",
+                     "edges { node { hidden: scoringOutcome } }", "edges { node { hidden: passingPercentage } }",
                      "nodes { hidden: answerScore }", "nodes { hidden: answerTotal }",
                      "summary { hidden: gradedCount }", "summary { hidden: meanPercentage }",
                      "summary { hidden: withdrawnCount }", "summary { hidden: anonymizedCount }"
@@ -124,7 +131,7 @@ public sealed class ExamSessionAuthorizationTests
                     query {
                       examSession(id: "{{id}}") {
                         roster(first: {{size}}) {
-                          nodes { score: percentage questionScore answerScore answerTotal }
+                          nodes { score: percentage questionScore answerScore answerTotal scoringOutcome passingPercentage }
                           summary { gradedCount meanPercentage withdrawnCount anonymizedCount }
                         }
                       }
@@ -135,6 +142,9 @@ public sealed class ExamSessionAuthorizationTests
                 var page = result.RootElement.GetProperty("data").GetProperty("examSession").GetProperty("roster");
                 Assert.Equal(size, page.GetProperty("nodes").GetArrayLength());
                 Assert.Equal(73.5, page.GetProperty("nodes")[0].GetProperty("score").GetDouble());
+                // Session adoption is prospective. Its 70% default cannot grade these older attempts.
+                Assert.Equal("POLICY_UNKNOWN", page.GetProperty("nodes")[0].GetProperty("scoringOutcome").GetString());
+                Assert.Equal(JsonValueKind.Null, page.GetProperty("nodes")[0].GetProperty("passingPercentage").ValueKind);
                 var summary = page.GetProperty("summary");
                 Assert.Equal(5, summary.GetProperty("gradedCount").GetInt32());
                 Assert.Equal(73.5, summary.GetProperty("meanPercentage").GetDouble());
@@ -172,7 +182,8 @@ public sealed class ExamSessionAuthorizationTests
         await using var app = await StartApiTestServerAsync(database, reads);
         using var client = app.GetTestClient();
         client.DefaultRequestHeaders.Add("X-Permissions", new[] { ViewList, ViewExamSession, ViewExamSessions });
-        foreach (var argument in new[] { "where: { percentage: { gt: 0 } }", "order: [{ percentage: ASC }]", "groupBy: [PERCENTAGE]" })
+        foreach (var argument in new[] { "where: { percentage: { gt: 0 } }", "order: [{ percentage: ASC }]", "groupBy: [PERCENTAGE]",
+                     "where: { scoringOutcome: { eq: PASSED } }", "order: [{ passingPercentage: ASC }]", "groupBy: [SCORING_OUTCOME]" })
         {
             foreach (var query in new[]
                      {
@@ -356,7 +367,8 @@ public sealed class ExamSessionAuthorizationTests
             var type = schema.Types.GetType<ObjectType>(name);
             Assert.DoesNotContain(type.Implements, implemented => implemented.Name == "Node");
             Assert.DoesNotContain(type.Fields, field => field.Name is
-                "token" or "protectedMatch" or "emailLookupKey" or "rowKey" or "creationRequestId" or "canViewResults");
+                "token" or "protectedMatch" or "emailLookupKey" or "rowKey" or "creationRequestId" or "canViewResults"
+                or "completionId" or "passed" or "includeResults" or "policy");
         }
 
         var view = schema.Types.GetType<ObjectType>("ExamSessionListItem");
@@ -534,9 +546,21 @@ public sealed class ExamSessionAuthorizationTests
         var create = schema.Types.GetType<InputObjectType>("CreateExamSessionInput");
         var add = schema.Types.GetType<InputObjectType>("AddExamSessionEntriesInput");
         var retry = schema.Types.GetType<InputObjectType>("RetryExamSessionEntriesInput");
-        Assert.Equal(["maxTimeInMinutes", "name", "numberOfQuestions", "requestId", "rows", "schedule", "scheduledAt", "selection",
-            "sendAutomatedInvitations", "sendAutomatedResults", "specificQuestionNumbers", "title"],
+        Assert.Equal(["expectedScoringDefaults", "maxTimeInMinutes", "name", "numberOfQuestions", "requestId", "rows",
+            "schedule", "scheduledAt", "scoringOverride", "selection", "sendAutomatedInvitations", "sendAutomatedResults",
+            "specificQuestionNumbers", "title"],
             create.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
+        foreach (var creation in new[] { create, schema.Types.GetType<InputObjectType>("CreateRefTestsInput") })
+        {
+            var expected = Assert.IsAssignableFrom<InputObjectType>(creation.Fields
+                .Single(f => f.Name == "expectedScoringDefaults").Type.NamedType());
+            var custom = Assert.IsAssignableFrom<InputObjectType>(creation.Fields
+                .Single(f => f.Name == "scoringOverride").Type.NamedType());
+            Assert.Equal(["correct", "inCorrect", "negativeScore", "notAnswered", "passingPercentage", "penalizeGuessingStrategy"],
+                expected.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
+            Assert.Equal(["inCorrect", "negativeScore", "notAnswered", "passingPercentage", "penalizeGuessingStrategy"],
+                custom.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
+        }
         var schedule = Assert.IsAssignableFrom<InputObjectType>(create.Fields.Single(f => f.Name == "schedule").Type.NamedType());
         Assert.Equal(["invitationAt", "mode", "opensAt", "startBefore", "timeZoneId", "validity"],
             schedule.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
@@ -601,7 +625,8 @@ public sealed class ExamSessionAuthorizationTests
         var now = DateTime.UtcNow;
         var title = RefTestTitle.Create("Title");
         var session = ExamSession.Create(Guid.NewGuid(), "Sitting", title.Id,
-            new ExamSessionSettings(1, 20, ExamQuestionSelection.Fixed, ["1"], ["q"], false, false, null), now);
+            new ExamSessionSettings(1, 20, ExamQuestionSelection.Fixed, ["1"], ["q"], false, false, null,
+                scoringPolicy: new ScoringPolicy(new(70, 1, -1, 0, false, false), ScoringOrigin.Upgrade, now, 1)), now);
         context.RefTestTitles.Add(title);
         context.ExamSessions.Add(session);
         var entries = new List<ExamSessionEntry>();
@@ -648,6 +673,9 @@ public sealed class ExamSessionAuthorizationTests
         {
             Commands++;
             ReadScores |= command.CommandText.Contains(".\"Percentage\"", StringComparison.Ordinal) ||
+                          command.CommandText.Contains(".\"ScoringPolicy\"", StringComparison.Ordinal) ||
+                          command.CommandText.Contains(".\"Passed\"", StringComparison.Ordinal) ||
+                          command.CommandText.Contains(".\"CompletionId\"", StringComparison.Ordinal) ||
                           command.CommandText.Contains(".\"QuestionScore\"", StringComparison.Ordinal) ||
                           command.CommandText.Contains(".\"AnswerScore\"", StringComparison.Ordinal) ||
                           command.CommandText.Contains(".\"AnswerTotal\"", StringComparison.Ordinal);

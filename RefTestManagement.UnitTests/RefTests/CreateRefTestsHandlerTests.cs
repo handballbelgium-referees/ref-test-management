@@ -287,7 +287,7 @@ public sealed class CreateRefTestsHandlerTests
             throw new NotSupportedException();
 
         public Task<ScoreCalculation> CalculateScoreAsync(IReadOnlyList<string> questionIds,
-            IReadOnlyList<string> selectedAnswerIds, CancellationToken cancellationToken = default) =>
+            IReadOnlyList<string> selectedAnswerIds, ScoringPolicy policy, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
 

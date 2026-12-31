@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Handball.Belgium.RefTestManagement.Api.Extensions;
 using Handball.Belgium.RefTestManagement.Application.ExamSessions;
 using Handball.Belgium.RefTestManagement.Security;
@@ -8,6 +9,11 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 /// <summary>Derive attribution and the approval workflow from the staff principal alone.</summary>
 internal static class RefTestCreationPolicy
 {
+    internal static async Task<bool> CanOverrideScoringAsync(ClaimsPrincipal? user,
+        IAuthorizationService? authorization) =>
+        user?.Identity?.IsAuthenticated == true && authorization is not null &&
+        (await authorization.AuthorizeAsync(user, "live:" + Permissions.RefTests.ConfigureScoring)).Succeeded;
+
     internal static ExamSessionOrganizer Resolve(ClaimsPrincipal? user)
     {
         var grants = user.GetPermissions();

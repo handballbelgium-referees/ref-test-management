@@ -71,7 +71,7 @@ public static partial class ExamSessionQueries
             session.CreatedAtUtc, session.RosterLockedAtUtc, session.Version,
             new ExamSessionSettingsDto(settings.NumberOfQuestions, settings.MaxTimeInMinutes,
                 settings.Selection, settings.SendAutomatedInvitations, settings.SendAutomatedResults,
-                settings.ScheduledAt, defaults,
+                settings.ScheduledAt, defaults, StaffScoringPolicyDto.From(settings.ScoringPolicy),
                 questions.Succeeded ? settings.SpecificQuestionNumbers : null,
                 questions.Succeeded ? settings.SharedQuestionIds : null),
             results.Succeeded);

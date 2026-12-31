@@ -25,12 +25,17 @@ const failed = {
   status: null, failure: 'BUILD' as const, retryExpiresAtUtc: '2099-01-10T08:30:00Z',
   retryBlockedUntilUtc: null, refTestId: null, name: null, email: null,
   schedule: null, invitationSent: null, isScheduleOverride: null,
+  scoringOutcome: null, passingPercentage: null,
   percentage: null, questionScore: null, answerScore: null, answerTotal: null,
 };
 const session: SessionResults = {
   id, version: 5, name: 'Spring', title: 'Weekend', createdAtUtc: submitted, rosterLockedAtUtc: null,
   settings: {
     schedule,
+    scoringPolicy: {
+      passingPercentage: 70, correct: 1, inCorrect: -1, notAnswered: 0, negativeScore: false,
+      penalizeGuessingStrategy: true, origin: 'OVERRIDE', frozenAtUtc: submitted, version: 1,
+    },
     numberOfQuestions: 20, maxTimeInMinutes: 45, selection: 'SHARED_RANDOM',
     sendAutomatedInvitations: true, sendAutomatedResults: false, scheduledAt: null,
   },
@@ -45,7 +50,7 @@ const session: SessionResults = {
     nodes: [
       { ...failed, id: 'completed', status: 'COMPLETED', name: 'Sample', refTestId: 'ref-id',
         schedule: { ...schedule, timeZoneId: 'UTC' }, invitationSent: true, isScheduleOverride: true,
-        failure: null, percentage: 0, questionScore: 0, answerScore: 0, answerTotal: 24 },
+        failure: null, scoringOutcome: 'FAILED', passingPercentage: 70, percentage: 0, questionScore: 0, answerScore: 0, answerTotal: 24 },
       failed,
     ],
   },
@@ -123,6 +128,59 @@ describe('ExamSessionDetail', () => {
     await click('examDetail.review');
   }
 
+  it.each(['examDetail.add', 'examDetail.retry'])('shows inherited rules through %s even with override access', async action => {
+    permissions.update(list => [...list, ref.ConfigureScoring]);
+    await fixture.whenStable();
+    const rules = () => root.querySelector('app-scoring-settings')!;
+    expect(rules().textContent).toContain('scoring.override');
+    expect(rules().textContent).toContain('70%');
+    await click(action);
+    expect(rules().closest('section')?.getAttribute('aria-labelledby')).toBe('editor');
+    await fill();
+    expect(rules().textContent).toContain('scoring.inherited');
+    expect(rules().textContent).toContain('70%');
+    expect(rules().querySelector('button, input, select')).toBeNull();
+    await click('examDetail.confirm');
+    const [submission] = (action === 'examDetail.add' ? add : retry).mock.calls[0];
+    expect(submission).not.toHaveProperty('expectedScoringDefaults');
+    expect(submission).not.toHaveProperty('scoringOverride');
+  });
+
+  it('labels adopted rules prospectively and blocks a new confirmation after a partial refresh', async () => {
+    const adopted = { ...session.settings.scoringPolicy!, origin: 'UPGRADE' as const };
+    detail.mockResolvedValue({ ...session, settings: { ...session.settings, scoringPolicy: adopted } });
+    await fixture.whenStable();
+    expect(root.textContent).toContain('scoring.upgrade');
+    await click('examDetail.retry');
+    await fill();
+    expect(button('examDetail.confirm')).toBeDefined();
+    detail.mockResolvedValue({ ...session, settings: { ...session.settings, scoringPolicy: null } });
+    await click('examDirectory.refresh');
+    expect(root.textContent).toContain('scoring.unavailable');
+    expect(button('examDetail.confirm')).toBeUndefined();
+    expect(button('examDetail.review')?.disabled).toBe(true);
+    await click('common.cancel');
+    expect(button('examDetail.retry')?.disabled).toBe(true);
+    expect(button('examDetail.add')?.disabled).toBe(true);
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['REFTEST_SCORING_STALE', 'scoring.stale'],
+    ['REFTEST_SCORING_FORBIDDEN', 'scoring.forbidden'],
+    ['REFTEST_SCORING_INVALID', 'scoring.invalid'],
+  ])('announces %s and keeps the roster editable without blind retries', async (code, key) => {
+    add.mockRejectedValueOnce(new Error(code));
+    await fixture.whenStable();
+    await click('examDetail.add');
+    await fill();
+    await click('examDetail.confirm');
+    expect(root.querySelector('[role=alert]')?.textContent).toContain(key);
+    expect(button('common.retry')).toBeUndefined();
+    expect(root.querySelector<HTMLInputElement>('input[type=email]')?.value).toBe('row@example.invalid');
+    expect(add).toHaveBeenCalledOnce();
+  });
+
   it('uses the full summary, recorded zero and server cursor, never the default question denominator', async () => {
     await fixture.whenStable();
     expect(root.textContent).toContain('Delivered 62');
@@ -153,11 +211,11 @@ describe('ExamSessionDetail', () => {
   it('keeps ungraded, failed and excluded entries in order without moving scores between rows', async () => {
     const completed = session.roster.nodes[0];
     const nodes = [
-      { ...completed, id: 'ungraded', position: 11, percentage: null, questionScore: null, answerScore: null },
+      { ...completed, id: 'ungraded', position: 11, scoringOutcome: 'UNGRADED', passingPercentage: null, percentage: null, questionScore: null, answerScore: null },
       failed,
       { ...completed, id: 'excluded', position: 14, excluded: true, name: null, refTestId: null },
       { ...completed, position: 15 },
-      { ...completed, id: 'graded', position: 16, percentage: 75, questionScore: 15, answerScore: 18 },
+      { ...completed, id: 'graded', position: 16, scoringOutcome: 'PASSED', passingPercentage: 75, percentage: 75, questionScore: 15, answerScore: 18 },
     ];
     detail.mockResolvedValue({ ...session, roster: { ...session.roster, nodes } });
     await fixture.whenStable();
@@ -173,7 +231,7 @@ describe('ExamSessionDetail', () => {
       expect(rows[i].querySelector('th[scope=row]')?.textContent).toContain('Row ' + node.position);
       expect(rows[i].querySelector('time')?.dateTime).toBe(submitted);
     });
-    expect(rows[0].cells[3].textContent).toContain('examDetail.notGraded');
+    expect(rows[0].cells[3].textContent).toContain('scoring.ungraded');
     expect(rows[1].cells[2].textContent).toContain('examDetail.BUILD');
     expect(rows[1].querySelector('button')).toBe(button('examDetail.retry'));
     expect(rows[2].cells[2].textContent).toContain('examDetail.excluded');
@@ -181,8 +239,30 @@ describe('ExamSessionDetail', () => {
     expect(rows[3].cells[3].textContent).toContain('0%');
     expect(rows[3].cells[3].textContent).toContain('0/24');
     expect(rows[4].cells[3].textContent).toContain('75%');
+    expect(rows[3].cells[3].textContent).toContain('scoring.failed');
+    expect(rows[4].cells[3].textContent).toContain('scoring.passed');
     expect(rows[4].cells[3].textContent).toContain('18/24');
     expect(root.querySelectorAll('tbody button')).toHaveLength(1);
+  });
+
+  it('keeps historical and signed results independent of a session’s adopted rules', async () => {
+    const row = session.roster.nodes[0];
+    const nodes = [
+      { ...row, percentage: 75, scoringOutcome: 'POLICY_UNKNOWN', passingPercentage: null },
+      { ...row, id: 'later', position: 2, percentage: -12.5, scoringOutcome: 'FAILED',
+        passingPercentage: 0, answerScore: -3 },
+    ];
+    detail.mockResolvedValue({ ...session, roster: { ...session.roster, nodes } });
+    await fixture.whenStable();
+    const [legacy, signed] = root.querySelectorAll('tbody app-scoring-result');
+    expect(legacy.querySelector('summary')?.textContent).toContain('75%');
+    expect(legacy.querySelector('details')?.open).toBe(false);
+    expect(legacy.textContent).toContain('scoring.unknown');
+    expect(legacy.textContent).not.toContain('70%');
+    expect(signed.textContent).toContain('-12.5%');
+    expect(signed.textContent).toContain('scoring.failed');
+    expect(signed.textContent).toContain('0%');
+    expect(signed.textContent).toContain('-3/24');
   });
 
   it('allows questions-only results without attempt links and removes all score cells on revocation', async () => {

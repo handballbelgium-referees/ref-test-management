@@ -1,10 +1,11 @@
-import { computed, DestroyRef, effect, ErrorHandler, inject, Service, Signal, signal } from '@angular/core';
+import { computed, DestroyRef, effect, ErrorHandler, inject, Service, Signal, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { ApolloClient } from '@apollo/client';
 import { Apollo } from 'apollo-angular';
 import {
   catchError,
   combineLatest,
+  distinctUntilChanged,
   EMPTY,
   map,
   Observable,
@@ -33,10 +34,10 @@ import { MutationCallbacks, runMutation } from '../../shared/utils/apollo-utils'
 import { Permissions } from '../../auth/models/permissions';
 import { PermissionsService } from '../../auth/services/permissions';
 import { REF_TEST_CONFIG } from '../list/services/constants';
-import { RefTestFilterState } from '../list/services/ref-test-filter-state';
 import { RefTestQueryBuilder } from '../list/services/ref-test-query-builder';
 import { IRefTestFilter, IReportResult } from '../list/services/types';
 import { RefTestCacheUpdater } from './ref-test-cache-updater';
+import { hasResultFields } from './ref-test-cache-planner';
 
 type BatchOutcome = { successCount: number; failedCount: number; errorCode?: string };
 
@@ -79,14 +80,18 @@ export class RefTestData {
   private readonly _approveRefTestsGQL = inject(ApproveRefTestsGQL);
   private readonly _rejectRefTestsGQL = inject(RejectRefTestsGQL);
   private readonly _refTestsUpdatedGQL = inject(RefTestsUpdatedGQL);
-  private readonly _filterState = inject(RefTestFilterState);
   private readonly _queryBuilder = inject(RefTestQueryBuilder);
   private readonly _destroyRef = inject(DestroyRef);
   private readonly _queryError = signal<unknown | null>(null);
   private readonly _queryLoading = signal(true);
   private readonly _queryRefresh = new Subject<void>();
+  private _revalidateOnEntry = false;
   private readonly _permissions = inject(PermissionsService);
   private readonly _canView = computed(() => this._permissions.hasPermission(Permissions.RefTests.ViewList));
+  readonly canViewResults = this._cacheUpdater.canViewResults;
+  private readonly _access = computed(() => !this._canView() ? 'none' : this.canViewResults() ? 'results' : 'list');
+  private readonly _access$ = toObservable(this._access);
+  private readonly _filter = this._cacheUpdater.listFilter;
   private readonly _accessDenied = signal(false);
   readonly accessLost = computed(() => !this._canView() || this._accessDenied());
 
@@ -94,13 +99,20 @@ export class RefTestData {
   /* Queries                                                                  */
   /* ------------------------------------------------------------------------ */
 
+  private listVariables(filter: IRefTestFilter) {
+    return {
+      first: filter.pagingInfo.first,
+      after: filter.pagingInfo.after,
+      where: this._queryBuilder.buildWhereFilter(filter),
+      order: this._queryBuilder.buildOrderClause(filter),
+      includeResults: this.canViewResults(),
+    };
+  }
+
   private readonly _queryRef = this._getRefTestsGQL.watch({
-    variables: {
-      first: this._filterState.filter().pagingInfo.first,
-      after: this._filterState.filter().pagingInfo.after,
-      where: this._queryBuilder.buildWhereFilter(this._filterState.filter()),
-      order: this._queryBuilder.buildOrderClause(this._filterState.filter()),
-    },
+    variables: this.listVariables(this._filter()),
+    context: { queryDeduplication: false },
+    fetchPolicy: 'network-only',
     notifyOnNetworkStatusChange: true,
   });
 
@@ -108,12 +120,23 @@ export class RefTestData {
     variables: this._cacheUpdater.buildCountsVariables(),
     notifyOnNetworkStatusChange: true,
   });
-  private readonly _lastQueryData = signal(this._queryRef.getCurrentResult().data);
-  private _activeFilter: IRefTestFilter = this._filterState.filter();
+  private readonly _lastQueryData = signal<{
+    data: GetRefTestsQuery;
+    revision: number;
+    includeResults: boolean;
+  } | undefined>(undefined);
+  private _activeFilter = this._filter();
 
   constructor() {
+    let previous = this._access();
     effect(() => {
-      if (!this._canView()) this.clearList();
+      const access = this._access();
+      if (access === 'none' || access !== previous) {
+        this.clearList();
+        // The list and detail share rows, but their grants can change independently.
+        untracked(() => this._cacheUpdater.refreshActiveDetail());
+      }
+      previous = access;
     });
     this._cacheUpdater.refreshRequests
       .pipe(takeUntilDestroyed(this._destroyRef))
@@ -139,29 +162,31 @@ export class RefTestData {
 
   private readonly _queryResult = toSignal(
     combineLatest([
-      toObservable(this._filterState.filter),
+      toObservable(this._filter),
       this._queryRefresh.pipe(startWith(undefined)),
-      toObservable(this._canView),
+      this._access$,
     ]).pipe(
-      switchMap(([filter, , canView]) => {
-        if (!canView) return of(undefined);
+      switchMap(([filter, , access]) => {
+        if (access === 'none' || access !== this._access() || filter !== this._filter()) return of(undefined);
         if (this._activeFilter !== filter) {
           this._activeFilter = filter;
           this._lastQueryData.set(undefined);
           this._queryLoading.set(true);
         }
-        this._queryRef.setVariables({
-          first: filter.pagingInfo.first,
-          after: filter.pagingInfo.after,
-          where: this._queryBuilder.buildWhereFilter(filter),
-          order: this._queryBuilder.buildOrderClause(filter),
-        });
+        this._queryRef.setVariables(this.listVariables(filter));
         return this._queryRef.valueChanges.pipe(
           tap((result) => {
             if (result.error) this.handleAccessError(result.error);
-            if (result.data && !result.error && !result.loading) {
+            if (access === this._access() && result.dataState !== 'partial' && result.data &&
+              !result.error && !result.loading) {
+              if (access === 'list' && hasResultFields(result.data)) {
+                this.clearList();
+                return;
+              }
               this._accessDenied.set(false);
-              this._lastQueryData.set(result.data);
+              this._lastQueryData.set({
+                data: result.data, revision: this._cacheUpdater.readRevision(), includeResults: access === 'results',
+              });
             }
             this._queryError.set(result.error ?? null);
             this._queryLoading.set(result.loading);
@@ -184,7 +209,9 @@ export class RefTestData {
     if (this.accessLost()) return undefined;
     const result = this._queryResult();
     const lastData = this._lastQueryData();
-    return result && !result.data && lastData ? { ...result, data: lastData } : result;
+    if (!result || !lastData || lastData.revision !== this._cacheUpdater.revision()
+      || lastData.includeResults !== this.canViewResults()) return undefined;
+    return { ...result, data: lastData.data };
   });
 
   readonly queryError = this._queryError.asReadonly();
@@ -217,9 +244,9 @@ export class RefTestData {
   });
 
   private readonly _counts = toSignal(
-    combineLatest([toObservable(this._filterState.filter), toObservable(this._canView)]).pipe(
-      switchMap(([, canView]) => {
-        if (!canView) return of(undefined);
+    combineLatest([toObservable(this._filter), this._access$]).pipe(
+      switchMap(([filter, access]) => {
+        if (access === 'none' || access !== this._access() || filter !== this._filter()) return of(undefined);
         this._countsQueryRef.setVariables(this._cacheUpdater.buildCountsVariables());
         return this._countsQueryRef.valueChanges.pipe(
           tap((result) => this.handleAccessError(result.error)),
@@ -254,16 +281,18 @@ export class RefTestData {
   /* ------------------------------------------------------------------------ */
 
   fetchMore(): Observable<ApolloClient.QueryResult<GetRefTestsQuery>> {
+    if (this.accessLost()) return EMPTY;
+    const revision = this._cacheUpdater.readRevision();
+    const access = this._access();
     return this._cacheUpdater.trackListRead(() =>
       this._queryRef.fetchMore({
         variables: {
-          first: this._filterState.filter().pagingInfo.first,
+          ...this.listVariables(this._filter()),
           after: this.queryResult()?.data?.refTests?.pageInfo?.endCursor,
-          where: this._queryBuilder.buildWhereFilter(this._filterState.filter()),
-          order: this._queryBuilder.buildOrderClause(this._filterState.filter()),
         },
       }),
-    );
+    ).pipe(map(result => revision === this._cacheUpdater.revision() && access === this._access()
+      ? result : { ...result, data: undefined }));
   }
 
   reset(): void {
@@ -282,8 +311,10 @@ export class RefTestData {
     if (!this._canView()) return;
     if (refresh.lists) {
       this._queryLoading.set(true);
-      this._queryRefresh.next();
-      this._cacheUpdater.trackListRead(() => this._queryRef.refetch()).subscribe({
+      // Reconnect only a failed stream. Resubscribing to a healthy watch may synchronously
+      // replay the old page while the authoritative refresh is still pending.
+      if (this._queryError()) this._queryRefresh.next();
+      this._cacheUpdater.trackListRead(() => this._queryRef.refetch(this.listVariables(this._filter()))).subscribe({
         error: (error: unknown) => {
           this.handleAccessError(error);
           this._queryError.set(error);
@@ -292,7 +323,8 @@ export class RefTestData {
       });
     }
     if (refresh.counts) {
-      this._cacheUpdater.trackCountsRead(() => this._countsQueryRef.refetch()).subscribe({
+      this._cacheUpdater.trackCountsRead(() =>
+        this._countsQueryRef.refetch(this._cacheUpdater.buildCountsVariables())).subscribe({
         error: (error: unknown) => {
           this.handleAccessError(error);
           this._errorHandler.handleError(error);
@@ -395,15 +427,16 @@ export class RefTestData {
     destroyRef: DestroyRef,
     callbacks: MutationCallbacks<BatchOutcome> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
-    const transition = this._cacheUpdater.beginTransition('RefTestReset', input.ids);
     return runMutation(
       this._resetRefTestsGQL.mutate({
-        variables: { input },
-        update: (_, { data }) =>
-          transition.confirm(data?.resetRefTests?.resetRefTestsResult?.resetRefTests),
+        variables: { input, includeResults: this.canViewResults() },
+        fetchPolicy: 'no-cache',
+        update: (_, { data }) => {
+          if (data?.resetRefTests?.resetRefTestsResult?.successfullyReset) this._cacheUpdater.invalidateResults();
+        },
       }),
       destroyRef,
-      transition.cancelOnError(callbacks),
+      callbacks,
       (r) => {
         const res = r.data?.resetRefTests?.resetRefTestsResult;
         return {
@@ -495,11 +528,25 @@ export class RefTestData {
   /* ------------------------------------------------------------------------ */
 
   public subscribeToRefTestUpdates(destroyRef: DestroyRef): void {
-    this._refTestsUpdatedGQL
-      .subscribe({ fetchPolicy: 'no-cache' })
+    // The list service outlives its route. Updates that occurred while away have no replay.
+    if (this._revalidateOnEntry && this._canView()) this._cacheUpdater.invalidateResults();
+    this._revalidateOnEntry = false;
+    destroyRef.onDestroy(() => { this._revalidateOnEntry = true; });
+    this._access$
       .pipe(
-        tap((result) => this.handleAccessError(result.error)),
-        map((r) => r.data?.refTestsUpdated),
+        startWith(this._access()),
+        distinctUntilChanged(),
+        switchMap(access => access === 'none' ? EMPTY : this._refTestsUpdatedGQL.subscribe({
+          fetchPolicy: 'no-cache', variables: { includeResults: access === 'results' },
+        }).pipe(
+          catchError((error: unknown) => {
+            this.handleAccessError(error);
+            return EMPTY;
+          }),
+          map(result => access === this._access() ? result : undefined),
+        )),
+        tap((result) => this.handleAccessError(result?.error)),
+        map((r) => r?.data?.refTestsUpdated),
         tap((event) => {
           if (!event || this.accessLost()) return;
           this.syncQueryLoadingState();

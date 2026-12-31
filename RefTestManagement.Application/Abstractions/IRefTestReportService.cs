@@ -1,8 +1,11 @@
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
+
 namespace Handball.Belgium.RefTestManagement.Application.Abstractions;
 
 public interface IRefTestReportService
 {
-    Task SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails, CancellationToken cancellationToken = default);
+    Task SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails, CancellationToken cancellationToken,
+        Func<CancellationToken, Task<bool>> finalDeliverabilityCheck);
 }
 
 public record RefTestReportData(
@@ -16,6 +19,17 @@ public record RefTestReportData(
     int? AnswerScore,
     int? AnswerTotal,
     double? Percentage,
-    bool Passed,
+    ScoringOutcome Outcome,
     string? Language,
-    TimeSpan? Duration);
+    TimeSpan? Duration,
+    int? PassingPercentage)
+{
+    public string VerdictKey => Outcome switch
+    {
+        ScoringOutcome.Passed => "scoringPassed",
+        ScoringOutcome.Failed => "scoringFailed",
+        ScoringOutcome.PolicyUnknown => "scoringUnknown",
+        ScoringOutcome.Ungraded => "scoringUngraded",
+        _ => throw new InvalidOperationException("Unsupported report verdict.")
+    };
+}

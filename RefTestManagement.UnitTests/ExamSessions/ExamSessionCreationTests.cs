@@ -68,6 +68,7 @@ public sealed class ExamSessionCreationTests
         var settings = new ExamSessionSettings(2, 30, ExamQuestionSelection.SharedRandom, [], ["q1", "q2"],
             true, false, scheduled ? opens : null);
         var legacy = ExamSession.Create(Guid.NewGuid(), "Legacy", title.Id, settings, created);
+        legacy.AdoptScoringPolicy(RefTestScoringPolicy.Adopt(new(), created));
         await using (var seed = fixture.CreateDbContext())
         {
             seed.AddRange(title, legacy);

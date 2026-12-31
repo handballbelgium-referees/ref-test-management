@@ -38,6 +38,29 @@ public sealed class TranslationParityTests
         };
 
     [Theory]
+    [InlineData("en", "Pass mark")]
+    [InlineData("nl", "Slaaggrens")]
+    [InlineData("fr", "Seuil de réussite")]
+    [InlineData("de", "Bestehensgrenze")]
+    public void ScoringLabelsAgreeAcrossResultsReportsAndExports(string locale, string threshold)
+    {
+        var service = new TranslationService();
+        var email = service.GetEmailResultsTranslations(locale);
+        Assert.Equal(threshold, email["scoringThreshold"]);
+        Assert.DoesNotContain("80", email["failedText"]);
+        Assert.NotEqual(email["scoringUnknown"], email["scoringUngraded"]);
+        string[] required = ["scoringThreshold", "scoringOutcome", "scoringPassed", "scoringFailed",
+            "scoringUnknown", "scoringUngraded", "scoringCorrect", "scoringWrong", "scoringMissed",
+            "scoringNegative", "scoringSelectAll", "scoringYes", "scoringNo"];
+        foreach (var set in new[] { "PdfResults", "PdfPersonalDataExport", "PdfReport", "ReportColumns" })
+        {
+            var translations = Get(service, set, locale);
+            foreach (var key in required)
+                Assert.Equal(email[key], translations[key]);
+        }
+    }
+
+    [Theory]
     [MemberData(nameof(TranslationSets))]
     public void EveryLocaleHasTheEnglishKeysAndNoOthers(string set)
     {

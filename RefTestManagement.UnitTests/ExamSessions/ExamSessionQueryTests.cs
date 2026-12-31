@@ -31,6 +31,17 @@ public sealed class ExamSessionQueryTests
             Assert.Equal(includeResults, aggregate.Contains("AVG(", StringComparison.OrdinalIgnoreCase));
             Assert.Contains("ORDER BY", page, StringComparison.OrdinalIgnoreCase);
             Assert.Contains(provider == "SqlServer" ? "TOP(" : "LIMIT", page, StringComparison.OrdinalIgnoreCase);
+            foreach (var column in new[] { "ScoringPolicy", "Passed", "CompletionId", "Percentage", "AnswerScore", "AnswerTotal" })
+            {
+                var name = provider switch
+                {
+                    "SqlServer" => $".[{column}]",
+                    "MySQL" => $".`{column}`",
+                    _ => $".\"{column}\""
+                };
+                Assert.Equal(includeResults, page.Contains(name, StringComparison.Ordinal));
+                Assert.Equal(includeResults && column == "Percentage", aggregate.Contains(name, StringComparison.Ordinal));
+            }
             foreach (var sql in new[] { aggregate, page })
             {
                 Assert.DoesNotContain("ProtectedMatch", sql);
@@ -210,7 +221,14 @@ public sealed class ExamSessionQueryTests
             var score = index == 0 ? 0 : 2;
             completed[index].Complete(score, score, 2, score * 50, [], [], [], now: now);
         }
-        // Two legacy completions lack a stored percentage. Neither belongs in the denominator.
+        // The historical zero belongs in the average, the two missing grades do not.
+        // None of the three can be assigned a retrospective verdict.
+        foreach (var test in new[] { completed[0], completed[84], completed[85] })
+        {
+            context.Entry(test).Property(t => t.ScoringPolicy).CurrentValue = null;
+            context.Entry(test).Property(t => t.Passed).CurrentValue = null;
+            context.Entry(test).Property(t => t.CompletionId).CurrentValue = null;
+        }
         foreach (var test in completed[84..86])
             context.Entry(test).Property(t => t.Percentage).CurrentValue = null;
         var withdrawn = completed[^1];
@@ -253,6 +271,17 @@ public sealed class ExamSessionQueryTests
             Assert.Equal(8300d / 84, summary.GetProperty("meanPercentage").GetDouble(), 9);
             foreach (var excluded in nodes.Where(node => node.GetProperty("excluded").GetBoolean()))
                 AssertExcluded(excluded);
+            foreach (var node in nodes.Where(node => node.GetProperty("status").GetString() == "COMPLETED"))
+            {
+                var score = node.GetProperty("percentage");
+                var expected = score.ValueKind == JsonValueKind.Null ? "UNGRADED"
+                    : score.GetDouble() == 0 ? "POLICY_UNKNOWN" : "PASSED";
+                Assert.Equal(expected, node.GetProperty("scoringOutcome").GetString());
+                if (expected == "PASSED")
+                    Assert.Equal(80, node.GetProperty("passingPercentage").GetInt32());
+                else
+                    Assert.Equal(JsonValueKind.Null, node.GetProperty("passingPercentage").ValueKind);
+            }
 
             var info = page.GetProperty("pageInfo");
             var edges = page.GetProperty("edges").EnumerateArray().ToArray();
@@ -311,6 +340,8 @@ public sealed class ExamSessionQueryTests
         var row = Assert.Single(scored.GetProperty("nodes").EnumerateArray());
         Assert.Equal(first.Rows[0].EntryId, Id(row));
         Assert.Equal(0d, row.GetProperty("percentage").GetDouble());
+        Assert.Equal("FAILED", row.GetProperty("scoringOutcome").GetString());
+        Assert.Equal(80, row.GetProperty("passingPercentage").GetInt32());
         Assert.NotNull(row.GetProperty("refTestId").GetString());
 
         var unscored = await ReadRosterAsync(client, second.SessionId);
@@ -327,6 +358,8 @@ public sealed class ExamSessionQueryTests
         var nodes = unscored.GetProperty("nodes").EnumerateArray().ToArray();
         Assert.Equal(new[] { second.Rows[0].EntryId, second.Rows[2].EntryId }, nodes.Select(Id));
         AssertExcluded(nodes[0]);
+        Assert.Equal("UNGRADED", nodes[1].GetProperty("scoringOutcome").GetString());
+        Assert.Equal(JsonValueKind.Null, nodes[1].GetProperty("passingPercentage").ValueKind);
     }
 
     [Fact]
@@ -401,7 +434,7 @@ public sealed class ExamSessionQueryTests
     {
         Assert.True(node.GetProperty("excluded").GetBoolean());
         string[] fields = ["name", "email", "status", "refTestId", "percentage", "questionScore", "answerScore", "answerTotal",
-            "schedule", "isScheduleOverride", "invitationSent"];
+            "schedule", "isScheduleOverride", "invitationSent", "scoringOutcome", "passingPercentage"];
         foreach (var field in fields)
             Assert.Equal(JsonValueKind.Null, node.GetProperty(field).ValueKind);
     }
@@ -419,7 +452,7 @@ public sealed class ExamSessionQueryTests
                   edges { cursor node { id } }
                   nodes {
                     id name email refTestId status excluded percentage questionScore answerScore answerTotal
-                    schedule { mode } isScheduleOverride invitationSent
+                    schedule { mode } isScheduleOverride invitationSent scoringOutcome passingPercentage
                   }
                   summary {
                     rosterCount confirmedCount removedCount excludedCount uncreatedCount

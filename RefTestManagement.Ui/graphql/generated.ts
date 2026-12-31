@@ -71,6 +71,7 @@ export type ConfirmPrivacyWithdrawalInput = {
 };
 
 export type CreateExamSessionInput = {
+  expectedScoringDefaults?: ExpectedScoringDefaultsInput | null | undefined;
   maxTimeInMinutes: number;
   name: string;
   numberOfQuestions: number;
@@ -78,6 +79,7 @@ export type CreateExamSessionInput = {
   rows: Array<ExamSessionRowInput>;
   schedule?: RefTestScheduleInput | null | undefined;
   scheduledAt?: string | null | undefined;
+  scoringOverride?: RefTestScoringInput | null | undefined;
   selection: ExamQuestionSelection;
   sendAutomatedInvitations?: boolean;
   sendAutomatedResults?: boolean;
@@ -90,11 +92,13 @@ export type CreateRefTestSessionInput = {
 };
 
 export type CreateRefTestsInput = {
+  expectedScoringDefaults?: ExpectedScoringDefaultsInput | null | undefined;
   maxTimeInMinutes: number;
   numberOfQuestions: number;
   randomQuestionsForEachUser: boolean;
   schedule?: RefTestScheduleInput | null | undefined;
   scheduledAt?: string | null | undefined;
+  scoringOverride?: RefTestScoringInput | null | undefined;
   sendAutomatedInvitations?: boolean;
   sendAutomatedResults?: boolean;
   specificQuestionNumbers?: Array<string> | null | undefined;
@@ -144,6 +148,15 @@ export type ExamSessionRowInput = {
   firstName: string;
   lastName: string;
   rowKey: string;
+};
+
+export type ExpectedScoringDefaultsInput = {
+  correct: number;
+  inCorrect: number;
+  negativeScore: boolean;
+  notAnswered: number;
+  passingPercentage: number;
+  penalizeGuessingStrategy: boolean;
 };
 
 export type ExtendRefTestTimeInput = {
@@ -280,6 +293,14 @@ export type RefTestScheduleInput = {
   startBefore?: string | null | undefined;
   timeZoneId: string;
   validity?: string | null | undefined;
+};
+
+export type RefTestScoringInput = {
+  inCorrect: number;
+  negativeScore: boolean;
+  notAnswered: number;
+  passingPercentage: number;
+  penalizeGuessingStrategy: boolean;
 };
 
 export type RefTestSessionStatus =
@@ -419,6 +440,17 @@ export type SaveRefTestProgressInput = {
   token: string;
 };
 
+export type ScoringOrigin =
+  | 'DEPLOYMENT'
+  | 'OVERRIDE'
+  | 'UPGRADE';
+
+export type ScoringOutcome =
+  | 'FAILED'
+  | 'PASSED'
+  | 'POLICY_UNKNOWN'
+  | 'UNGRADED';
+
 export type SendInvitationsInput = {
   ids: Array<string | number>;
 };
@@ -533,7 +565,7 @@ export type CreateExamSessionMutationVariables = Exact<{
 
 export type CreateExamSessionMutation = { createExamSession: { examSessionReceipt: { sessionId: string, version: number, accepted: number, failed: number, replayed: boolean, rows: Array<{ rowKey: string, entryId: string, failure: ExamEntryFailure | null }> } | null } };
 
-export type SessionHeaderFragment = { id: string, name: string, title: string, createdAtUtc: string, rosterLockedAtUtc: string | null, version: number, canReschedule?: boolean, settings: { numberOfQuestions: number, maxTimeInMinutes: number, selection: ExamQuestionSelection, scheduledAt: string | null, sendAutomatedInvitations: boolean, sendAutomatedResults: boolean, schedule: { mode: InvitationMode, invitationAtUtc: string | null, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, validitySeconds: number | null } } };
+export type SessionHeaderFragment = { id: string, name: string, title: string, createdAtUtc: string, rosterLockedAtUtc: string | null, version: number, canReschedule?: boolean, settings: { numberOfQuestions: number, maxTimeInMinutes: number, selection: ExamQuestionSelection, scheduledAt: string | null, sendAutomatedInvitations: boolean, sendAutomatedResults: boolean, schedule: { mode: InvitationMode, invitationAtUtc: string | null, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, validitySeconds: number | null }, scoringPolicy: { passingPercentage: number, correct: number, inCorrect: number, notAnswered: number, negativeScore: boolean, penalizeGuessingStrategy: boolean, origin: ScoringOrigin, frozenAtUtc: string, version: number } | null } };
 
 export type SessionPageFragment = { totalCount: number, pageInfo: { hasNextPage: boolean, endCursor: string | null }, summary: { confirmedCount: number, rosterCount: number, removedCount: number, excludedCount: number, uncreatedCount: number, deliveredCount: number, pendingApproval: number, rejected: number, pending: number, inProgress: number, completed: number, expired: number }, nodes: Array<{ id: string, position: number, submittedAtUtc: string, version: number | null, excluded: boolean, status: RefTestStatus | null, failure: ExamEntryFailure | null, retryExpiresAtUtc: string | null, retryBlockedUntilUtc: string | null, refTestId: string | null, invitationSent: boolean | null, isScheduleOverride: boolean | null, name: string | null, email: string | null, schedule: { mode: InvitationMode, invitationAtUtc: string | null, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, validitySeconds: number | null } | null }> };
 
@@ -544,7 +576,7 @@ export type GetExamSessionQueryVariables = Exact<{
 }>;
 
 
-export type GetExamSessionQuery = { examSession: { id: string, name: string, title: string, createdAtUtc: string, rosterLockedAtUtc: string | null, version: number, canReschedule?: boolean, roster: { totalCount: number, pageInfo: { hasNextPage: boolean, endCursor: string | null }, summary: { confirmedCount: number, rosterCount: number, removedCount: number, excludedCount: number, uncreatedCount: number, deliveredCount: number, pendingApproval: number, rejected: number, pending: number, inProgress: number, completed: number, expired: number }, nodes: Array<{ id: string, position: number, submittedAtUtc: string, version: number | null, excluded: boolean, status: RefTestStatus | null, failure: ExamEntryFailure | null, retryExpiresAtUtc: string | null, retryBlockedUntilUtc: string | null, refTestId: string | null, invitationSent: boolean | null, isScheduleOverride: boolean | null, name: string | null, email: string | null, schedule: { mode: InvitationMode, invitationAtUtc: string | null, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, validitySeconds: number | null } | null }> }, settings: { numberOfQuestions: number, maxTimeInMinutes: number, selection: ExamQuestionSelection, scheduledAt: string | null, sendAutomatedInvitations: boolean, sendAutomatedResults: boolean, schedule: { mode: InvitationMode, invitationAtUtc: string | null, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, validitySeconds: number | null } } } | null };
+export type GetExamSessionQuery = { examSession: { id: string, name: string, title: string, createdAtUtc: string, rosterLockedAtUtc: string | null, version: number, canReschedule?: boolean, roster: { totalCount: number, pageInfo: { hasNextPage: boolean, endCursor: string | null }, summary: { confirmedCount: number, rosterCount: number, removedCount: number, excludedCount: number, uncreatedCount: number, deliveredCount: number, pendingApproval: number, rejected: number, pending: number, inProgress: number, completed: number, expired: number }, nodes: Array<{ id: string, position: number, submittedAtUtc: string, version: number | null, excluded: boolean, status: RefTestStatus | null, failure: ExamEntryFailure | null, retryExpiresAtUtc: string | null, retryBlockedUntilUtc: string | null, refTestId: string | null, invitationSent: boolean | null, isScheduleOverride: boolean | null, name: string | null, email: string | null, schedule: { mode: InvitationMode, invitationAtUtc: string | null, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, validitySeconds: number | null } | null }> }, settings: { numberOfQuestions: number, maxTimeInMinutes: number, selection: ExamQuestionSelection, scheduledAt: string | null, sendAutomatedInvitations: boolean, sendAutomatedResults: boolean, schedule: { mode: InvitationMode, invitationAtUtc: string | null, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, validitySeconds: number | null }, scoringPolicy: { passingPercentage: number, correct: number, inCorrect: number, notAnswered: number, negativeScore: boolean, penalizeGuessingStrategy: boolean, origin: ScoringOrigin, frozenAtUtc: string, version: number } | null } } | null };
 
 export type GetExamSessionResultsQueryVariables = Exact<{
   id: string;
@@ -553,7 +585,7 @@ export type GetExamSessionResultsQueryVariables = Exact<{
 }>;
 
 
-export type GetExamSessionResultsQuery = { examSession: { id: string, name: string, title: string, createdAtUtc: string, rosterLockedAtUtc: string | null, version: number, canReschedule?: boolean, roster: { totalCount: number, summary: { gradedCount: number | null, meanPercentage: number | null, withdrawnCount: number | null, anonymizedCount: number | null, confirmedCount: number, rosterCount: number, removedCount: number, excludedCount: number, uncreatedCount: number, deliveredCount: number, pendingApproval: number, rejected: number, pending: number, inProgress: number, completed: number, expired: number }, nodes: Array<{ percentage: number | null, questionScore: number | null, answerScore: number | null, answerTotal: number | null, id: string, position: number, submittedAtUtc: string, version: number | null, excluded: boolean, status: RefTestStatus | null, failure: ExamEntryFailure | null, retryExpiresAtUtc: string | null, retryBlockedUntilUtc: string | null, refTestId: string | null, invitationSent: boolean | null, isScheduleOverride: boolean | null, name: string | null, email: string | null, schedule: { mode: InvitationMode, invitationAtUtc: string | null, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, validitySeconds: number | null } | null }>, pageInfo: { hasNextPage: boolean, endCursor: string | null } }, settings: { numberOfQuestions: number, maxTimeInMinutes: number, selection: ExamQuestionSelection, scheduledAt: string | null, sendAutomatedInvitations: boolean, sendAutomatedResults: boolean, schedule: { mode: InvitationMode, invitationAtUtc: string | null, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, validitySeconds: number | null } } } | null };
+export type GetExamSessionResultsQuery = { examSession: { id: string, name: string, title: string, createdAtUtc: string, rosterLockedAtUtc: string | null, version: number, canReschedule?: boolean, roster: { totalCount: number, summary: { gradedCount: number | null, meanPercentage: number | null, withdrawnCount: number | null, anonymizedCount: number | null, confirmedCount: number, rosterCount: number, removedCount: number, excludedCount: number, uncreatedCount: number, deliveredCount: number, pendingApproval: number, rejected: number, pending: number, inProgress: number, completed: number, expired: number }, nodes: Array<{ percentage: number | null, scoringOutcome: ScoringOutcome | null, passingPercentage: number | null, questionScore: number | null, answerScore: number | null, answerTotal: number | null, id: string, position: number, submittedAtUtc: string, version: number | null, excluded: boolean, status: RefTestStatus | null, failure: ExamEntryFailure | null, retryExpiresAtUtc: string | null, retryBlockedUntilUtc: string | null, refTestId: string | null, invitationSent: boolean | null, isScheduleOverride: boolean | null, name: string | null, email: string | null, schedule: { mode: InvitationMode, invitationAtUtc: string | null, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, validitySeconds: number | null } | null }>, pageInfo: { hasNextPage: boolean, endCursor: string | null } }, settings: { numberOfQuestions: number, maxTimeInMinutes: number, selection: ExamQuestionSelection, scheduledAt: string | null, sendAutomatedInvitations: boolean, sendAutomatedResults: boolean, schedule: { mode: InvitationMode, invitationAtUtc: string | null, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, validitySeconds: number | null }, scoringPolicy: { passingPercentage: number, correct: number, inCorrect: number, notAnswered: number, negativeScore: boolean, penalizeGuessingStrategy: boolean, origin: ScoringOrigin, frozenAtUtc: string, version: number } | null } } | null };
 
 export type GetExamSessionsQueryVariables = Exact<{
   after?: string | null | undefined;
@@ -611,7 +643,7 @@ export type CompleteRefTestMutationVariables = Exact<{
 }>;
 
 
-export type CompleteRefTestMutation = { completeRefTest: { participantRefTest: { id: string, questionScore: number | null, questionTotal: number, answerScore: number | null, answerTotal: number | null, percentage: number | null, sendResultsAutomatically: boolean, resultsSent: boolean } | null } };
+export type CompleteRefTestMutation = { completeRefTest: { participantRefTest: { id: string, questionScore: number | null, questionTotal: number, answerScore: number | null, answerTotal: number | null, percentage: number | null, scoringOutcome: ScoringOutcome | null, passingPercentage: number | null, sendResultsAutomatically: boolean, resultsSent: boolean } | null } };
 
 export type ConfirmPersonalDataExportMutationVariables = Exact<{
   input: ConfirmPersonalDataExportInput;
@@ -692,7 +724,7 @@ export type GetRefTestByTokenQueryVariables = Exact<{
 
 export type GetRefTestByTokenQuery = { refTestByToken:
     | { __typename: 'InvalidRefTestStatusError', message: string }
-    | { __typename: 'ParticipantRefTest', id: string, name: string, email: string, numberOfQuestions: number, maxTimeInMinutes: number, resultsSent: boolean, status: RefTestStatus, availability: ParticipantAvailability, serverTimeUtc: string, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, startedAt: string | null, currentQuestionIndex: number | null, selectedAnswerIds: Array<string>, questionScore: number | null, questionTotal: number, answerScore: number | null, answerTotal: number | null, percentage: number | null, sendResultsAutomatically: boolean, questions: Array<{ id: string, number: string | null, phrase: unknown, answers: Array<{ id: string, number: string | null, phrase: unknown, isCorrect: boolean | null }> } | null> | null }
+    | { __typename: 'ParticipantRefTest', id: string, name: string, email: string, numberOfQuestions: number, maxTimeInMinutes: number, resultsSent: boolean, status: RefTestStatus, availability: ParticipantAvailability, serverTimeUtc: string, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, startedAt: string | null, currentQuestionIndex: number | null, selectedAnswerIds: Array<string>, questionScore: number | null, questionTotal: number, answerScore: number | null, answerTotal: number | null, percentage: number | null, scoringOutcome: ScoringOutcome | null, passingPercentage: number | null, sendResultsAutomatically: boolean, questions: Array<{ id: string, number: string | null, phrase: unknown, answers: Array<{ id: string, number: string | null, phrase: unknown, isCorrect: boolean | null }> } | null> | null }
     | { __typename: 'RefTestExpiredError', message: string }
     | { __typename: 'RefTestNotFoundError', message: string }
    };
@@ -705,7 +737,7 @@ export type GetResultsEmailDelayMinutesQuery = { resultsEmailDelayMinutes: numbe
 export type GetScoreConfigurationQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type GetScoreConfigurationQuery = { scoreConfiguration: { passingPercentage: number } };
+export type GetScoreConfigurationQuery = { scoreConfiguration: { passingPercentage: number, correct: number, inCorrect: number, notAnswered: number, negativeScore: boolean, penalizeGuessingStrategy: boolean } };
 
 export type RefTestSessionLockSubscriptionVariables = Exact<{
   token: string;
@@ -781,10 +813,11 @@ export type RescheduleRefTestMutation = { rescheduleRefTest: { scheduleChangePay
 
 export type ResetRefTestsMutationVariables = Exact<{
   input: ResetRefTestsInput;
+  includeResults?: boolean;
 }>;
 
 
-export type ResetRefTestsMutation = { resetRefTests: { resetRefTestsResult: { totalRequested: number, successfullyReset: number, failed: number, resetRefTests: Array<{ id: string, status: RefTestStatus, createdAt: string, invitationSent: boolean, resultsSent: boolean, startedAt: string | null, completedAt: string | null, questionScore: number | null, answerScore: number | null, questionTotal: number, answerTotal: number | null, percentage: number | null, selectedAnswerIds: Array<string> }>, errors: Array<{ refTestId: string, errorCode: string, errorMessage: string }> } | null } };
+export type ResetRefTestsMutation = { resetRefTests: { resetRefTestsResult: { totalRequested: number, successfullyReset: number, failed: number, resetRefTests: Array<{ id: string, status: RefTestStatus, createdAt: string, invitationSent: boolean, resultsSent?: boolean, startedAt: string | null, completedAt: string | null, questionScore?: number | null, answerScore?: number | null, questionTotal?: number, answerTotal?: number | null, percentage?: number | null, selectedAnswerIds?: Array<string> }>, errors: Array<{ refTestId: string, errorCode: string, errorMessage: string }> } | null } };
 
 export type ReviveRefTestsMutationVariables = Exact<{
   input: ReviveRefTestsInput;
@@ -871,7 +904,7 @@ export type GetRefTestByIdQueryVariables = Exact<{
 
 
 export type GetRefTestByIdQuery = { refTest:
-    | { __typename: 'RefTest', id: string, firstName: string, lastName: string, name: string, email: string, invitationSent: boolean, resultsSent: boolean, sendInvitationsAutomatically: boolean, sendResultsAutomatically: boolean, status: RefTestStatus, numberOfQuestions: number, maxTimeInMinutes: number, scheduledAt: string | null, version: number, canReschedule?: boolean, startedAt: string | null, completedAt: string | null, questionScore: number | null, answerScore: number | null, questionTotal: number, answerTotal: number | null, percentage: number | null, selectedAnswerIds: Array<string>, rejectionReason: string | null, isAnonymized: boolean, anonymizedAt: string | null, language: string | null, title: { id: string, value: string } | null, schedule: { mode: InvitationMode, invitationAtUtc: string | null, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, validitySeconds: number | null } | null, questions?: Array<{ id: string, number: string, phrase: unknown, answers: Array<{ id: string, number: string | null, phrase: unknown, isCorrect: boolean }> } | null> | null }
+    | { __typename: 'RefTest', id: string, firstName: string, lastName: string, name: string, email: string, invitationSent: boolean, resultsSent: boolean, sendInvitationsAutomatically: boolean, sendResultsAutomatically: boolean, status: RefTestStatus, numberOfQuestions: number, maxTimeInMinutes: number, scheduledAt: string | null, version: number, canReschedule?: boolean, startedAt: string | null, completedAt: string | null, questionScore: number | null, answerScore: number | null, questionTotal: number, answerTotal: number | null, percentage: number | null, scoringOutcome: ScoringOutcome | null, selectedAnswerIds: Array<string>, rejectionReason: string | null, isAnonymized: boolean, anonymizedAt: string | null, language: string | null, title: { id: string, value: string } | null, schedule: { mode: InvitationMode, invitationAtUtc: string | null, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, validitySeconds: number | null } | null, scoringPolicy: { passingPercentage: number, correct: number, inCorrect: number, notAnswered: number, negativeScore: boolean, penalizeGuessingStrategy: boolean, origin: ScoringOrigin, frozenAtUtc: string, version: number } | null, questions?: Array<{ id: string, number: string, phrase: unknown, answers: Array<{ id: string, number: string | null, phrase: unknown, isCorrect: boolean }> } | null> | null }
     | { __typename: 'RefTestNotFoundError', message: string }
    };
 
@@ -899,6 +932,7 @@ export type GetRefTestsAllCountsQueryVariables = Exact<{
 export type GetRefTestsAllCountsQuery = { all: { totalCount: number } | null, pending: { totalCount: number } | null, inProgress: { totalCount: number } | null, completed: { totalCount: number } | null, expired: { totalCount: number } | null, pendingApproval: { totalCount: number } | null, rejected: { totalCount: number } | null };
 
 export type GetRefTestsQueryVariables = Exact<{
+  includeResults?: boolean;
   first?: number | null | undefined;
   after?: string | null | undefined;
   where?: RefTestFilterInput | null | undefined;
@@ -906,7 +940,7 @@ export type GetRefTestsQueryVariables = Exact<{
 }>;
 
 
-export type GetRefTestsQuery = { refTests: { totalCount: number, edges: Array<{ cursor: string, node: { id: string, firstName: string, lastName: string, name: string, email: string, invitationSent: boolean, resultsSent: boolean, sendInvitationsAutomatically: boolean, sendResultsAutomatically: boolean, status: RefTestStatus, createdAt: string, numberOfQuestions: number, maxTimeInMinutes: number, scheduledAt: string | null, startedAt: string | null, completedAt: string | null, questionScore: number | null, answerScore: number | null, questionTotal: number, answerTotal: number | null, percentage: number | null, language: string | null, rejectionReason: string | null, isAnonymized: boolean, title: { id: string, value: string } | null, schedule: { mode: InvitationMode, invitationAtUtc: string | null, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, validitySeconds: number | null } | null } }> | null, pageInfo: { hasNextPage: boolean, endCursor: string | null } } | null };
+export type GetRefTestsQuery = { refTests: { totalCount: number, edges: Array<{ cursor: string, node: { id: string, firstName: string, lastName: string, name: string, email: string, invitationSent: boolean, resultsSent?: boolean, sendInvitationsAutomatically: boolean, sendResultsAutomatically: boolean, status: RefTestStatus, createdAt: string, numberOfQuestions: number, maxTimeInMinutes: number, scheduledAt: string | null, startedAt: string | null, completedAt: string | null, questionScore?: number | null, answerScore?: number | null, questionTotal?: number, answerTotal?: number | null, percentage?: number | null, scoringOutcome?: ScoringOutcome | null, language?: string | null, rejectionReason?: string | null, isAnonymized?: boolean, title: { id: string, value: string } | null, schedule: { mode: InvitationMode, invitationAtUtc: string | null, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, validitySeconds: number | null } | null, scoringPolicy?: { passingPercentage: number } | null } }> | null, pageInfo: { hasNextPage: boolean, endCursor: string | null } } | null };
 
 export type GetRefTestTitlesQueryVariables = Exact<{
   first: number;
@@ -934,7 +968,7 @@ export type RefTestUpdatedSubscription = { refTestUpdated:
     | { __typename: 'ExamSessionRescheduled' }
     | { __typename: 'RefTestAnonymized', id: string, status: RefTestStatus, name: string, email: string }
     | { __typename: 'RefTestApproved', id: string, oldStatus: RefTestStatus, status: RefTestStatus, approvedAt: string, createdAt: string }
-    | { __typename: 'RefTestCompleted', id: string, status: RefTestStatus, completedAt: string, questionScore: number, questionTotal: number, answerScore: number, answerTotal: number, percentage: number, language: string, selectedAnswerIds: Array<string> | null }
+    | { __typename: 'RefTestCompleted', id: string, status: RefTestStatus, completedAt: string }
     | { __typename: 'RefTestCreated', id: string, firstName: string, lastName: string, createdAt: string, scheduledAt: string | null }
     | { __typename: 'RefTestDeleted', id: string }
     | { __typename: 'RefTestExpired', id: string, status: RefTestStatus }
@@ -947,19 +981,21 @@ export type RefTestUpdatedSubscription = { refTestUpdated:
     | { __typename: 'RefTestStarted', id: string, status: RefTestStatus, startedAt: string }
    };
 
-export type RefTestsUpdatedSubscriptionVariables = Exact<{ [key: string]: never; }>;
+export type RefTestsUpdatedSubscriptionVariables = Exact<{
+  includeResults?: boolean;
+}>;
 
 
 export type RefTestsUpdatedSubscription = { refTestsUpdated:
     | { __typename: 'ExamSessionRescheduled', sessionId: string }
     | { __typename: 'RefTestAnonymized', id: string, status: RefTestStatus, name: string, email: string }
     | { __typename: 'RefTestApproved', id: string, oldStatus: RefTestStatus, status: RefTestStatus, approvedAt: string, createdAt: string }
-    | { __typename: 'RefTestCompleted', id: string, status: RefTestStatus, completedAt: string, questionScore: number, questionTotal: number, answerScore: number, answerTotal: number, percentage: number, language: string }
-    | { __typename: 'RefTestCreated', id: string, name: string, email: string, titleId: string | null, titleValue: string | null, invitationSent: boolean, resultsSent: boolean, sendInvitationsAutomatically: boolean, sendResultsAutomatically: boolean, status: RefTestStatus, numberOfQuestions: number, maxTimeInMinutes: number, firstName: string, lastName: string, createdAt: string, scheduledAt: string | null }
+    | { __typename: 'RefTestCompleted', id: string, status: RefTestStatus, completedAt: string }
+    | { __typename: 'RefTestCreated', id: string, name: string, email: string, titleId: string | null, titleValue: string | null, invitationSent: boolean, resultsSent?: boolean, sendInvitationsAutomatically: boolean, sendResultsAutomatically: boolean, status: RefTestStatus, numberOfQuestions: number, maxTimeInMinutes: number, firstName: string, lastName: string, createdAt: string, scheduledAt: string | null }
     | { __typename: 'RefTestDeleted', id: string, status: RefTestStatus }
     | { __typename: 'RefTestExpired', id: string, status: RefTestStatus }
     | { __typename: 'RefTestInvitationSent', id: string }
-    | { __typename: 'RefTestRejected', id: string, status: RefTestStatus, reason: string, rejectedAt: string }
+    | { __typename: 'RefTestRejected', id: string, status: RefTestStatus, reason?: string, rejectedAt: string }
     | { __typename: 'RefTestRescheduled', id: string }
     | { __typename: 'RefTestReset', id: string, oldStatus: RefTestStatus, status: RefTestStatus, resetType: RefTestResetType, createdAt: string, invitationSent: boolean }
     | { __typename: 'RefTestResultSent', id: string }
@@ -1010,6 +1046,17 @@ export const SessionHeaderFragmentDoc = gql`
     }
     sendAutomatedInvitations
     sendAutomatedResults
+    scoringPolicy {
+      passingPercentage
+      correct
+      inCorrect
+      notAnswered
+      negativeScore
+      penalizeGuessingStrategy
+      origin
+      frozenAtUtc
+      version
+    }
   }
 }
     ${StaffScheduleFragmentDoc}`;
@@ -1187,6 +1234,8 @@ export const GetExamSessionResultsDocument = gql`
       }
       nodes {
         percentage
+        scoringOutcome
+        passingPercentage
         questionScore
         answerScore
         answerTotal
@@ -1333,6 +1382,8 @@ export const CompleteRefTestDocument = gql`
       answerScore
       answerTotal
       percentage
+      scoringOutcome
+      passingPercentage
       sendResultsAutomatically
       resultsSent
     }
@@ -1606,6 +1657,8 @@ export const GetRefTestByTokenDocument = gql`
       answerScore
       answerTotal
       percentage
+      scoringOutcome
+      passingPercentage
       sendResultsAutomatically
       questions {
         id
@@ -1662,6 +1715,11 @@ export const GetScoreConfigurationDocument = gql`
     query GetScoreConfiguration {
   scoreConfiguration {
     passingPercentage
+    correct
+    inCorrect
+    notAnswered
+    negativeScore
+    penalizeGuessingStrategy
   }
 }
     `;
@@ -1915,7 +1973,7 @@ export const RescheduleRefTestDocument = gql`
     }
   }
 export const ResetRefTestsDocument = gql`
-    mutation ResetRefTests($input: ResetRefTestsInput!) {
+    mutation ResetRefTests($input: ResetRefTestsInput!, $includeResults: Boolean! = false) {
   resetRefTests(input: $input) {
     resetRefTestsResult {
       totalRequested
@@ -1926,15 +1984,15 @@ export const ResetRefTestsDocument = gql`
         status
         createdAt
         invitationSent
-        resultsSent
+        resultsSent @include(if: $includeResults)
         startedAt
         completedAt
-        questionScore
-        answerScore
-        questionTotal
-        answerTotal
-        percentage
-        selectedAnswerIds
+        questionScore @include(if: $includeResults)
+        answerScore @include(if: $includeResults)
+        questionTotal @include(if: $includeResults)
+        answerTotal @include(if: $includeResults)
+        percentage @include(if: $includeResults)
+        selectedAnswerIds @include(if: $includeResults)
       }
       errors {
         refTestId
@@ -2271,6 +2329,18 @@ export const GetRefTestByIdDocument = gql`
       questionTotal
       answerTotal
       percentage
+      scoringOutcome
+      scoringPolicy {
+        passingPercentage
+        correct
+        inCorrect
+        notAnswered
+        negativeScore
+        penalizeGuessingStrategy
+        origin
+        frozenAtUtc
+        version
+      }
       selectedAnswerIds
       rejectionReason
       isAnonymized
@@ -2364,7 +2434,7 @@ export const GetRefTestsAllCountsDocument = gql`
     }
   }
 export const GetRefTestsDocument = gql`
-    query GetRefTests($first: Int, $after: String, $where: RefTestFilterInput, $order: [RefTestSortInput!]) {
+    query GetRefTests($includeResults: Boolean! = false, $first: Int, $after: String, $where: RefTestFilterInput, $order: [RefTestSortInput!]) {
   refTests(first: $first, after: $after, where: $where, order: $order) {
     edges {
       cursor
@@ -2379,7 +2449,7 @@ export const GetRefTestsDocument = gql`
         name
         email
         invitationSent
-        resultsSent
+        resultsSent @include(if: $includeResults)
         sendInvitationsAutomatically
         sendResultsAutomatically
         status
@@ -2392,14 +2462,18 @@ export const GetRefTestsDocument = gql`
         }
         startedAt
         completedAt
-        questionScore
-        answerScore
-        questionTotal
-        answerTotal
-        percentage
-        language
-        rejectionReason
-        isAnonymized
+        questionScore @include(if: $includeResults)
+        answerScore @include(if: $includeResults)
+        questionTotal @include(if: $includeResults)
+        answerTotal @include(if: $includeResults)
+        percentage @include(if: $includeResults)
+        scoringOutcome @include(if: $includeResults)
+        scoringPolicy @include(if: $includeResults) {
+          passingPercentage
+        }
+        language @include(if: $includeResults)
+        rejectionReason @include(if: $includeResults)
+        isAnonymized @include(if: $includeResults)
       }
     }
     pageInfo {
@@ -2486,13 +2560,6 @@ export const RefTestUpdatedDocument = gql`
       id
       status
       completedAt
-      questionScore
-      questionTotal
-      answerScore
-      answerTotal
-      percentage
-      language
-      selectedAnswerIds
     }
     ... on RefTestExpired {
       id
@@ -2562,7 +2629,7 @@ export const RefTestUpdatedDocument = gql`
     }
   }
 export const RefTestsUpdatedDocument = gql`
-    subscription RefTestsUpdated {
+    subscription RefTestsUpdated($includeResults: Boolean! = false) {
   refTestsUpdated {
     __typename
     ... on RefTestRescheduled {
@@ -2580,12 +2647,6 @@ export const RefTestsUpdatedDocument = gql`
       id
       status
       completedAt
-      questionScore
-      questionTotal
-      answerScore
-      answerTotal
-      percentage
-      language
     }
     ... on RefTestExpired {
       id
@@ -2628,7 +2689,7 @@ export const RefTestsUpdatedDocument = gql`
       titleId
       titleValue
       invitationSent
-      resultsSent
+      resultsSent @include(if: $includeResults)
       sendInvitationsAutomatically
       sendResultsAutomatically
       status
@@ -2649,7 +2710,7 @@ export const RefTestsUpdatedDocument = gql`
     ... on RefTestRejected {
       id
       status
-      reason
+      reason @include(if: $includeResults)
       rejectedAt
     }
   }

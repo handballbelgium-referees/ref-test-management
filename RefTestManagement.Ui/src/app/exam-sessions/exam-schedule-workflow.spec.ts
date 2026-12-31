@@ -123,6 +123,10 @@ function sitting() {
       __typename: 'ExamSession', id: sessionId, name: 'Morning', title: 'Winter', createdAtUtc: issued,
       rosterLockedAtUtc: null, version: current === schedule ? 2 : 1, ...(allowed && { canReschedule: true }),
       settings: {
+        scoringPolicy: {
+          passingPercentage: 70, correct: 1, inCorrect: -1, notAnswered: 0, negativeScore: false,
+          penalizeGuessingStrategy: true, origin: 'DEPLOYMENT', frozenAtUtc: issued, version: 1,
+        },
         numberOfQuestions: 1, maxTimeInMinutes: 30, selection: 'SHARED_RANDOM',
         scheduledAt: current.opensAtUtc, schedule: current, sendAutomatedInvitations: true, sendAutomatedResults: false,
       },
@@ -175,6 +179,7 @@ function participant(profile: 'a' | 'b', effectiveSchedule = () => schedule) {
         : now < window.startBeforeUtc ? 'READY' : 'CLOSED',
       serverTimeUtc: now, opensAtUtc: window.opensAtUtc, startBeforeUtc: window.startBeforeUtc,
       timeZoneId: window.timeZoneId, startedAt, currentQuestionIndex: null, selectedAnswerIds: [],
+      scoringOutcome: null, passingPercentage: null,
       questionScore: null, questionTotal: 1, answerScore: null, answerTotal: null, percentage: null,
       questions: startedAt ? [{
         id: 'question', number: null, phrase: { en: 'Exam question' },
@@ -198,8 +203,6 @@ function participant(profile: 'a' | 'b', effectiveSchedule = () => schedule) {
       case 'CreateRefTestSession':
         if (token !== invitation) throw new Error('Expected the original invitation');
         return of({ data: { createRefTestSession: { participantSessionDto: { sessionToken: credential }, errors: [] } } });
-      case 'GetScoreConfiguration':
-        return of({ data: { scoreConfiguration: { passingPercentage: 70 } } });
       case 'getResultsEmailDelayMinutes':
         return of({ data: { resultsEmailDelayMinutes: 0 } });
       case 'RefTestSessionLock':
@@ -217,7 +220,8 @@ function participant(profile: 'a' | 'b', effectiveSchedule = () => schedule) {
       case 'CompleteRefTest':
         return of({ data: { completeRefTest: { participantRefTest: {
           id, questionScore: 0, questionTotal: 1, answerScore: 0, answerTotal: 1,
-          percentage: 0, sendResultsAutomatically: false, resultsSent: false,
+          percentage: 0, scoringOutcome: 'FAILED', passingPercentage: 70,
+          sendResultsAutomatically: false, resultsSent: false,
         } } } });
       default:
         throw new Error('Unexpected participant operation');
@@ -248,6 +252,11 @@ describe('Exam scheduling through the application routes', () => {
     const browser = await open('/exam-sessions/' + sessionId, server.link, language, 'organizer');
     const { root, click, translate } = browser;
     const roster = translate.instant('examReview.roster', { count: 21 });
+    const policy = root.querySelector('app-scoring-settings')!;
+    expect(policy.querySelector('h2')?.textContent).toContain(translate.instant('scoring.title'));
+    expect(policy.textContent).toContain(translate.instant('scoring.inherited'));
+    expect(policy.textContent).toContain('70%');
+    expect(policy.querySelector('input, select, button')).toBeNull();
     expect(root.querySelector('#roster')?.textContent.trim()).toBe(roster);
     await click('common.next');
     const rows = root.querySelectorAll('table[aria-labelledby=roster] tbody tr');
@@ -334,6 +343,8 @@ describe('Exam scheduling through the application routes', () => {
     await resumed.click('ref_test.submit');
     await resumed.click('ref_test.dialog.submit.confirm');
     await vi.waitFor(() => expect(resumed.root.querySelector('app-ref-test-results')).not.toBeNull());
+    expect(resumed.root.querySelector('app-scoring-result')?.textContent).toContain('70%');
+    expect(first.operations).not.toContain('GetScoreConfiguration');
     expect(first.operations.filter(op => op === 'CompleteRefTest')).toHaveLength(1);
 
     const second = participant('b');

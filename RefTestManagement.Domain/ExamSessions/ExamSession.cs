@@ -39,8 +39,19 @@ public sealed class ExamSession : IHasDomainEvents
             CreatedAtUtc = now,
             Settings = settings
         };
-        session._domainEvents.Add(new ExamSessionCreatedEvent(titleId) { OccurredAt = now });
+        session._domainEvents.Add(new ExamSessionCreatedEvent(titleId, settings.ScoringPolicy) { OccurredAt = now });
         return session;
+    }
+
+    /// <summary>One-time adoption for future entries, including retries in locked sessions.</summary>
+    public void AdoptScoringPolicy(ScoringPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        if (Settings.ScoringPolicy is not null)
+            throw new InvalidOperationException("Session scoring is already fixed.");
+        Settings = Settings.WithScoringPolicy(policy);
+        Version = checked(Version + 1);
+        _domainEvents.Add(new ExamSessionScoringAdoptedEvent(policy));
     }
 
     /// <summary>Replace only the timing defaults, preserving the original draw and other settings.</summary>

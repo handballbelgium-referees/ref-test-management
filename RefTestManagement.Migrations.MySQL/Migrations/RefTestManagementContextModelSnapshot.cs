@@ -15,7 +15,7 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230233854_AddExamScheduling";
+    public override string LastMigrationId => "20261231025330_AddRefTestScoring";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -520,6 +520,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime?>("CompletedAt")
                     .HasColumnType("datetime(6)");
 
+                b.Property<Guid?>("CompletionId")
+                    .HasColumnType("char(36)");
+
                 b.Property<DateTime>("CreatedAt")
                     .HasColumnType("datetime(6)");
 
@@ -585,6 +588,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<int>("NumberOfQuestions")
                     .HasColumnType("int");
 
+                b.Property<bool?>("Passed")
+                    .HasColumnType("tinyint(1)");
+
                 b.Property<double?>("Percentage")
                     .HasColumnType("double");
 
@@ -630,6 +636,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<string>("ScheduledInvitationMode")
                     .HasMaxLength(32)
                     .HasColumnType("varchar(32)");
+
+                b.Property<string>("ScoringPolicy")
+                    .HasColumnType("longtext");
 
                 b.Property<string>("SelectedAnswerIds")
                     .IsRequired()

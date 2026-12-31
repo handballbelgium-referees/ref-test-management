@@ -1,11 +1,14 @@
 import { afterNextRender, Component, ElementRef, input, output, viewChild } from '@angular/core';
 import { TranslatePipe } from '@ngx-translate/core';
 import { CreateExamSessionInput } from '../../../graphql/generated';
+import { ScoringSettings } from '../ref-tests/create/components/scoring-settings/scoring-settings';
+import { ScoringDraft } from '../ref-tests/create/scoring-draft';
 import { ExamSchedule } from '../shared/components/exam-schedule/exam-schedule';
 import { ScheduleDraft } from '../shared/components/exam-schedule/schedule-time';
 
 export interface SessionReview {
   input: CreateExamSessionInput;
+  scoring: ScoringDraft;
   schedule: ScheduleDraft;
   titleName: string;
   invalidRows: boolean[];
@@ -41,7 +44,7 @@ export function duplicateMailboxes(rows: { email: string }[]): Set<string> {
 
 @Component({
   selector: 'app-exam-session-review',
-  imports: [ExamSchedule, TranslatePipe],
+  imports: [ExamSchedule, ScoringSettings, TranslatePipe],
   templateUrl: './exam-session-review.html',
 })
 export class ExamSessionReview {
@@ -50,6 +53,7 @@ export class ExamSessionReview {
   readonly loading = input(false);
   readonly offline = input(false);
   readonly error = input('');
+  readonly replayDenied = input(false);
   readonly back = output<void>();
   readonly cancel = output<void>();
   readonly confirm = output<void>();

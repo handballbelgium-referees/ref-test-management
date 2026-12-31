@@ -12,10 +12,13 @@ import {
 } from '../../../graphql/generated';
 import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
 import { PermissionsService } from '../auth/services/permissions';
+import { ScoringSettings } from '../ref-tests/create/components/scoring-settings/scoring-settings';
+import { validScoringDefaults } from '../ref-tests/create/scoring-draft';
 import { RescheduleDialog } from '../ref-tests/detail/components/ref-test-detail-tab/components/dialogs/reschedule-dialog/reschedule-dialog';
 import { ScheduleSummary } from '../ref-tests/detail/components/ref-test-detail-tab/components/timeline-card/timeline-card';
 import { RefTestUIHelpers } from '../ref-tests/list/services/ref-test-ui-helpers';
 import { Banner } from '../shared/components/banner/banner';
+import { ScoringResult } from '../shared/scoring-result';
 import { LocalizedDate } from '../shared/pipes/localized-date';
 import {
   ExamSessionData, RosterEntry, SessionDetail, SessionReceipt, SessionResults,
@@ -28,7 +31,7 @@ const blank = () => ({ firstName: '', lastName: '', email: '' });
 const grants = Permissions.RefTests;
 
 @Component({
-  imports: [Banner, FormField, LocalizedDate, RescheduleDialog, RouterLink, ScheduleSummary, TranslatePipe],
+  imports: [Banner, FormField, LocalizedDate, RescheduleDialog, RouterLink, ScheduleSummary, ScoringResult, ScoringSettings, TranslatePipe],
   selector: 'app-exam-session-detail',
   templateUrl: './exam-session-detail.html',
 })
@@ -70,6 +73,11 @@ export class ExamSessionDetail {
   protected readonly denied = computed(() =>
     !this.access() || this.page.error()?.message === 'EXAM_SESSION_DENIED');
   protected readonly session = computed(() => this.page.hasValue() ? this.page.value().session : null);
+  protected readonly policy = computed(() => {
+    const policy = this.session()?.settings.scoringPolicy;
+    return validScoringDefaults(policy) && policy.origin && policy.frozenAtUtc && policy.version === 1
+      ? policy : null;
+  });
   protected readonly canReschedule = computed(() => this.has(grants.RescheduleExamSession)
     && this.session()?.canReschedule === true && !this.session()?.rosterLockedAtUtc);
   protected readonly scheduling = signal(false);
@@ -80,7 +88,8 @@ export class ExamSessionDetail {
     return !!deadline && (deadline === this.rejectedDeadline() || Date.parse(deadline) <= Date.now());
   });
   protected readonly results = computed(() => {
-    const page = this.session()?.roster;
+    // A reset or privacy event can invalidate a result while the page is refreshing.
+    const page = !this.page.isLoading() ? this.session()?.roster : null;
     return page && 'gradedCount' in page.summary
       && (this.has(grants.ViewDetail) || this.has(grants.ViewDetailQuestions))
       ? page as SessionResults['roster'] : null;
@@ -157,6 +166,10 @@ export class ExamSessionDetail {
       if (!session || !this.editing() || this.sending() || this.uncertain()) return;
       const target = this.target();
       const action = this.reviewed();
+      if (action && !this.policy()) {
+        this.back();
+        return;
+      }
       if (target) {
         const current = session.roster.nodes.find(row => row.id === target.id);
         if (!current || current.version !== target.version || !this.eligible(current)) {
@@ -219,7 +232,7 @@ export class ExamSessionDetail {
 
   protected begin(origin: HTMLElement, target: RosterEntry | null = null): void {
     const session = this.session();
-    if (!session || this.scheduling() || this.editing() || this.windowClosed()
+    if (!session || !this.policy() || this.scheduling() || this.editing() || this.windowClosed()
       || (target ? !this.canRetry() || !this.eligible(target)
       : !this.canAdd() || session.rosterLockedAtUtc)) return;
     this.origin = origin;
@@ -252,7 +265,7 @@ export class ExamSessionDetail {
 
   protected review(): void {
     const session = this.session();
-    if (!session || this.reviewed() || this.sending() || this.windowClosed()) return;
+    if (!session || !this.policy() || this.reviewed() || this.sending() || this.windowClosed()) return;
     this.attempted.set(true);
     if (this.invalid()) {
       this.focus('fieldset input[aria-invalid="true"]');
@@ -283,7 +296,7 @@ export class ExamSessionDetail {
     const action = this.reviewed();
     if (!action || this.sending() || !this.online() || this.denied()) return;
     // Unknown outcomes must still be replayable with the original keys after the cutoff.
-    if (!this.uncertain() && this.windowClosed()) return;
+    if (!this.uncertain() && (this.windowClosed() || !this.policy())) return;
     const context = this.context();
     const deadline = this.session()?.settings.schedule.startBeforeUtc ?? null;
     this.sending.set(true);
@@ -305,6 +318,14 @@ export class ExamSessionDetail {
           this.rejectedDeadline.set(deadline);
           this.uncertain.set(false);
           this.back();
+          break;
+        case 'REFTEST_SCORING_STALE':
+        case 'REFTEST_SCORING_FORBIDDEN':
+        case 'REFTEST_SCORING_INVALID':
+          this.uncertain.set(false);
+          this.back();
+          this.notice.set(code === 'REFTEST_SCORING_STALE' ? 'scoring.stale'
+            : code === 'REFTEST_SCORING_FORBIDDEN' ? 'scoring.forbidden' : 'scoring.invalid');
           break;
         case 'REFTEST_SCHEDULE_INVALID':
         case 'EXAM_SESSION_INVALID':

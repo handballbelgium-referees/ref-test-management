@@ -18,7 +18,7 @@ import { RefTestMobileCard } from '../ref-test-display/ref-test-mobile-card/ref-
 export class RefTestMobileList {
   readonly refTests = input.required<RefTestNode[]>();
   readonly visibleColumns = input.required<Set<string>>();
-  readonly passingPercentage = input.required<number>();
+  readonly canViewResults = input(false);
   readonly allSelected = input.required<boolean>();
   readonly someSelected = input.required<boolean>();
   readonly selectedCount = input.required<number>();

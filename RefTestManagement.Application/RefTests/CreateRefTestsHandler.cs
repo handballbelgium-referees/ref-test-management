@@ -1,5 +1,6 @@
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Application.RefTests;
@@ -22,7 +23,8 @@ public sealed record CreateRefTestsCommand(
     bool RequiresApproval,
     string CreatorName,
     string CreatorEmail,
-    RefTestScheduleRequest? Schedule = null);
+    RefTestScheduleRequest? Schedule = null,
+    ScoringReview? Scoring = null);
 
 /// <summary>The step at which a participant's RefTest could not be created.</summary>
 public enum CreateRefTestsFailureStage
@@ -58,7 +60,8 @@ public sealed class CreateRefTestsHandler(
     IIhfRulesQuestionsService questionsService,
     IRefTestSubscriptionService subscriptionService,
     TimeProvider timeProvider,
-    RefTestExpirationConfiguration? expiration = null)
+    RefTestExpirationConfiguration? expiration = null,
+    ScoreConfiguration? defaults = null, bool canOverrideScoring = false)
 {
     public async Task<CreateRefTestsOutcome> HandleAsync(
         CreateRefTestsCommand command,
@@ -68,6 +71,7 @@ public sealed class CreateRefTestsHandler(
     {
         cancellationToken.ThrowIfCancellationRequested();
         var now = timeProvider.GetUtcNow().UtcDateTime;
+        var policy = RefTestScoringPolicy.Confirm(defaults ?? new(), now, command.Scoring, canOverrideScoring);
         var schedule = RefTestSchedulePolicy.ResolveCreation(command.Schedule, command.ScheduledAt,
             command.SendAutomatedInvitations, now, (expiration ?? new RefTestExpirationConfiguration()).ExpirationIfNotStarted);
 
@@ -80,7 +84,7 @@ public sealed class CreateRefTestsHandler(
 
         var builder = new RefTestBatchBuilder(questionsService);
         var shared = await builder.ResolveSharedQuestionIdsAsync(command, cancellationToken);
-        var batch = await builder.PrepareAsync(command, shared, unitOfWork, cancellationToken, schedule, now);
+        var batch = await builder.PrepareAsync(command, shared, unitOfWork, cancellationToken, schedule, now, policy);
         var outcome = new CreateRefTestsOutcome(
             [.. batch.Created.Select(row => row.Attempt)],
             [.. batch.Failures.Select(row => row.Failure)]);

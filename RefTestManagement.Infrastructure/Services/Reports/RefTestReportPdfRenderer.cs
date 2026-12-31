@@ -1,5 +1,6 @@
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
+using QuestPDF.Infrastructure;
 
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Services.Reports;
 
@@ -7,12 +8,16 @@ namespace Handball.Belgium.RefTestManagement.Infrastructure.Services.Reports;
 internal static class RefTestReportPdfRenderer
 {
     public static byte[] Render(List<RefTestReportData> refTestReportDataList, string[] enabledLanguages, byte[]? logo,
-        ITranslationService translationService)
+        ITranslationService translationService) =>
+        Compose(refTestReportDataList, enabledLanguages, logo, translationService).GeneratePdf();
+
+    internal static IDocument Compose(List<RefTestReportData> refTestReportDataList, string[] enabledLanguages,
+        byte[]? logo, ITranslationService translationService)
     {
         var cetTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Central European Standard Time");
         var nowCet = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, cetTimeZone);
 
-        var document = Document.Create(container =>
+        return Document.Create(container =>
         {
             // Generate one section per language
             foreach (var lang in enabledLanguages)
@@ -81,51 +86,32 @@ internal static class RefTestReportPdfRenderer
 
                             column.Item().Table(table =>
                             {
-                                // Define columns with fixed widths
-                                table.ColumnsDefinition(columns =>
-                                {
-                                    columns.RelativeColumn(1.5f);
-                                    columns.RelativeColumn();
-                                    columns.RelativeColumn();
-                                    columns.RelativeColumn(1.5f);
-                                    columns.RelativeColumn(1.5f);
-                                    columns.RelativeColumn(0.8f);
-                                    columns.RelativeColumn(0.6f);
-                                    columns.RelativeColumn(0.7f);
-                                    columns.RelativeColumn(0.7f);
-                                    columns.RelativeColumn(0.7f);
-                                    columns.RelativeColumn(0.7f);
-                                    columns.RelativeColumn(0.8f);
-                                    columns.RelativeColumn(0.6f);
-                                });
+                                // One table cell per visual row keeps a wrapped verdict with its attempt
+                                // across page breaks. The same widths apply to the repeating header.
+                                table.ColumnsDefinition(columns => columns.RelativeColumn());
+                                float[] widths = [76, 63, 63, 68, 68, 50, 45, 34, 34, 34, 34, 56, 110, 56];
+                                table.Header(header => RenderRow(header.Cell().Background(Colors.Grey.Lighten2),
+                                [
+                                    trans["Title"], trans["First Name"], trans["Last Name"], trans["Started At"],
+                                    trans["Completed At"], trans["Duration"], trans["Language"], trans["Q Score"],
+                                    trans["Q Total"], trans["A Score"], trans["A Total"], trans["Percentage"],
+                                    trans["scoringOutcome"], trans["scoringThreshold"]
+                                ], true));
 
-                                // Translated headers - these will automatically repeat on each page
-                                table.Header(header =>
+                                void RenderRow(IContainer cell, string[] values, bool heading = false)
                                 {
-                                    HeaderCell(trans["Title"], true);
-                                    HeaderCell(trans["First Name"], true);
-                                    HeaderCell(trans["Last Name"], true);
-                                    HeaderCell(trans["Started At"]);
-                                    HeaderCell(trans["Completed At"]);
-                                    HeaderCell(trans["Duration"]);
-                                    HeaderCell(trans["Language"]);
-                                    HeaderCell(trans["Q Score"]);
-                                    HeaderCell(trans["Q Total"]);
-                                    HeaderCell(trans["A Score"]);
-                                    HeaderCell(trans["A Total"]);
-                                    HeaderCell(trans["Percentage"]);
-                                    HeaderCell(trans["Passed"]);
-                                    return;
-
-                                    void HeaderCell(string text, bool alignLeft = false)
+                                    cell.PreventPageBreak().Row(row =>
                                     {
-                                        var cell = header.Cell().Background(Colors.Grey.Lighten2).Padding(5);
-                                        if (alignLeft)
-                                            cell.AlignLeft().Text(text).FontSize(8).Bold();
-                                        else
-                                            cell.AlignCenter().Text(text).FontSize(8).Bold();
-                                    }
-                                });
+                                        for (var index = 0; index < widths.Length; index++)
+                                        {
+                                            var item = row.RelativeItem(widths[index]).Padding(3);
+                                            var text = (index < 3 ? item.AlignLeft() : item.AlignCenter())
+                                                .Text(values[index]).FontSize(8);
+                                            if (heading)
+                                                text.Bold();
+                                        }
+                                    });
+                                }
 
                                 // Data rows
                                 foreach (var refTestReportData in refTestReportDataList)
@@ -142,35 +128,19 @@ internal static class RefTestReportPdfRenderer
                                         ? $"{(int)refTestReportData.Duration.Value.TotalHours:D2}:{refTestReportData.Duration.Value.Minutes:D2}:{refTestReportData.Duration.Value.Seconds:D2}"
                                         : "-";
 
-                                    var passedText = refTestReportData.Passed ? trans["Yes"] : trans["No"];
-
-                                    table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(5)
-                                        .AlignLeft().Text(refTestReportData.TitleName);
-                                    table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(5)
-                                        .AlignLeft().Text(refTestReportData.FirstName);
-                                    table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(5)
-                                        .AlignLeft().Text(refTestReportData.LastName);
-                                    table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(5)
-                                        .AlignCenter().Text(startedAtCet);
-                                    table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(5)
-                                        .AlignCenter().Text(completedAtCet);
-                                    table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(5)
-                                        .AlignCenter().Text(durationText);
-                                    table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(5)
-                                        .AlignCenter().Text(refTestReportData.Language?.ToUpper() ?? "-");
-                                    table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(5)
-                                        .AlignCenter().Text(refTestReportData.QuestionScore?.ToString() ?? "-");
-                                    table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(5)
-                                        .AlignCenter().Text(refTestReportData.QuestionTotal.ToString());
-                                    table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(5)
-                                        .AlignCenter().Text(refTestReportData.AnswerScore?.ToString() ?? "-");
-                                    table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(5)
-                                        .AlignCenter().Text(refTestReportData.AnswerTotal?.ToString() ?? "-");
-                                    table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(5)
-                                        .AlignCenter()
-                                        .Text(refTestReportData.Percentage.HasValue ? $"{refTestReportData.Percentage.Value:F2} %" : "-");
-                                    table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(5)
-                                        .AlignCenter().Text(passedText);
+                                    RenderRow(table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2),
+                                    [
+                                        refTestReportData.TitleName, refTestReportData.FirstName, refTestReportData.LastName,
+                                        startedAtCet, completedAtCet, durationText,
+                                        refTestReportData.Language?.ToUpperInvariant() ?? "-",
+                                        refTestReportData.QuestionScore?.ToString() ?? "-",
+                                        refTestReportData.QuestionTotal.ToString(),
+                                        refTestReportData.AnswerScore?.ToString() ?? "-",
+                                        refTestReportData.AnswerTotal?.ToString() ?? "-",
+                                        refTestReportData.Percentage is double grade ? ParticipantResultText.Percentage(grade, lang) : "-",
+                                        trans[refTestReportData.VerdictKey],
+                                        refTestReportData.PassingPercentage is int threshold ? $"{threshold} %" : "-"
+                                    ]);
                                 }
                             });
                         });
@@ -197,7 +167,5 @@ internal static class RefTestReportPdfRenderer
                 });
             }
         });
-
-        return document.GeneratePdf();
     }
 }

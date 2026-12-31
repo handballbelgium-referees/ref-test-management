@@ -4,6 +4,7 @@ using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Services;
 using Handball.Belgium.RefTestManagement.AuditLog;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -323,6 +324,16 @@ public sealed class PersonalDataExportPdfService(
         AddField(column, translations["answerTotal"], FormatNumber(refTest.AnswerTotal, culture, translations));
         AddField(column, translations["percentage"],
             refTest.Percentage?.ToString("F2", culture) ?? translations["notRecorded"]);
+        AddField(column, translations["scoringThreshold"], refTest.PassingPercentage is int threshold
+            ? (threshold / 100d).ToString("P0", culture)
+            : translations["notRecorded"]);
+        AddField(column, translations["scoringOutcome"], refTest.Outcome switch
+        {
+            ScoringOutcome.Passed => translations["scoringPassed"],
+            ScoringOutcome.Failed => translations["scoringFailed"],
+            ScoringOutcome.PolicyUnknown => translations["scoringUnknown"],
+            _ => translations["scoringUngraded"]
+        });
         AddField(column, translations["language"], refTest.Language ?? translations["notRecorded"]);
         AddField(column, translations["privacyNoticeVersion"],
             refTest.PrivacyNoticeVersion ?? translations["notRecorded"]);

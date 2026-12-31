@@ -15,6 +15,66 @@
   <div class="max-w-7xl mx-auto">
     @if (!canCreate()) {
       <p role="alert" class="rounded-lg bg-red-50 p-4 text-red-800">{{ (sessionMode ? 'examReview.revoked' : 'examDetail.denied') | translate }}</p>
+    } @else if (submissionError() === 'scoring.uncertain') {
+      <div class="space-y-4 rounded-xl border border-neutral-200 bg-white p-6 shadow-sm">
+        <p role="alert" class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          {{ 'scoring.uncertain' | translate }}
+        </p>
+        <button type="button" (click)="checkTests()"
+          class="rounded-lg bg-primary-600 px-6 py-3 font-semibold text-white shadow-md transition-all hover:bg-primary-700 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2">
+          {{ 'scoring.checkTests' | translate }}
+        </button>
+      </div>
+    } @else if (standaloneReview(); as draft) {
+      <section aria-labelledby="review-heading" class="space-y-6 text-neutral-900">
+        <div class="rounded-xl border border-neutral-200 bg-white shadow-sm">
+          <div class="flex items-center gap-3 border-b border-neutral-200 px-6 py-4">
+            <div class="rounded-lg bg-primary-50 p-2">
+              <svg class="size-5 text-primary-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+              </svg>
+            </div>
+            <h2 #standaloneHeading tabindex="-1" id="review-heading" aria-describedby="review-title"
+              class="rounded-sm text-lg font-bold wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary-600">
+              {{ 'scoring.review' | translate }}
+            </h2>
+          </div>
+          <div class="space-y-6 p-6">
+            <p id="review-title" class="font-semibold wrap-anywhere">
+              {{ draft.titleName }} · {{ 'examReview.roster' | translate: { count: draft.input.users.length } }}
+            </p>
+            <app-scoring-settings class="block" [draft]="draft.scoring" [readOnly]="true" />
+            <app-exam-schedule class="block" [draft]="draft.schedule"
+              [durationMinutes]="draft.input.maxTimeInMinutes" [readOnly]="true" />
+            <p class="rounded-lg border border-primary-100 bg-primary-50 p-4 text-sm font-medium text-primary-900">
+              {{ (requiresApproval() ? 'examReview.approval' : 'examReview.direct') | translate }}
+            </p>
+          </div>
+        </div>
+        <div class="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-white p-6 shadow-sm sm:flex-row sm:flex-wrap sm:items-center">
+          <button type="button" id="edit-tests" (click)="editSession()" [disabled]="loading()"
+            class="inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-300 bg-white px-4 py-2.5 font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+            <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+            </svg>
+            {{ 'scoring.edit' | translate }}
+          </button>
+          <button type="button" id="confirm-tests" (click)="confirmStandalone()" [disabled]="loading()"
+            class="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-6 py-3 font-semibold text-white shadow-md hover:bg-primary-700 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed sm:ml-auto">
+            @if (loading()) {
+              <span aria-hidden="true" class="size-5 shrink-0 rounded-full border-2 border-white/40 border-t-white motion-safe:animate-spin"></span>
+            } @else {
+              <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+              </svg>
+            }
+            <span aria-live="polite">
+              {{ (loading() ? 'ref_tests.create.form.submitting' : 'scoring.confirm') | translate }}
+            </span>
+          </button>
+        </div>
+      </section>
     } @else if (review(); as draft) {
       <app-exam-session-review
         [draft]="draft"
@@ -22,6 +82,7 @@
         [loading]="loading()"
         [offline]="offline()"
         [error]="submissionError()"
+        [replayDenied]="replayDenied()"
         (back)="editSession()"
         (cancel)="cancel()"
         (confirm)="confirmSession()"
@@ -277,7 +338,7 @@
               <div>
                 @if (canSearchTitles()) {
                   <app-title-autocomplete
-                    [initialTitle]="sessionMode ? refTestModel().title : null"
+                    [initialTitle]="refTestModel().title"
                     (input)="onTitleInput($event)"
                     (selectTitle)="onTitleSelect($event)"
                   />
@@ -402,6 +463,39 @@
           <app-exam-schedule class="order-4 block min-w-0 rounded-xl border border-neutral-200 bg-white p-5 shadow-sm lg:order-0"
             [(draft)]="schedule" [durationMinutes]="refTestModel().maxTimeInMinutes" [disabled]="loading()" />
 
+          <section aria-labelledby="scoring-heading" class="order-4 min-w-0 rounded-xl border border-neutral-200 bg-white shadow-sm lg:order-0">
+            <div class="flex items-center gap-3 border-b border-neutral-200 p-6">
+              <div class="rounded-lg bg-primary-50 p-2">
+                <svg class="size-5 text-primary-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                    d="M4 6l2 2 3-4m3 2h8M4 13l2 2 3-4m3 2h8M4 20l2 2 3-4m3 2h8" />
+                </svg>
+              </div>
+              <h3 id="scoring-heading" class="text-lg font-bold text-neutral-900 wrap-anywhere">{{ 'scoring.title' | translate }}</h3>
+            </div>
+            <div class="space-y-4 p-6">
+              @if (scoringError()) {
+                <p #scoringAlert tabindex="-1" role="alert" class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                  {{ scoringError() | translate }}
+                </p>
+              }
+              @if (loadingScoring()) {
+                <p role="status" class="text-sm text-neutral-700">{{ 'scoring.loading' | translate }}</p>
+              } @else if (scoringDraft(); as scoring) {
+                <app-scoring-settings class="block" [draft]="scoring" (draftChange)="changeScoring($event)"
+                  [canOverride]="canOverride()" [disabled]="loading()" />
+              } @else {
+                <p role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+                  {{ 'scoring.unavailable' | translate }}
+                </p>
+                <button type="button" (click)="loadScoring()"
+                  class="rounded-lg border border-neutral-300 bg-white px-4 py-2.5 font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2">
+                  {{ 'scoring.retry' | translate }}
+                </button>
+              }
+            </div>
+          </section>
+
           <!-- Email Options Card -->
           <div class="bg-white rounded-xl shadow-sm border border-neutral-200 order-4 lg:order-0">
             <div class="p-6 border-b border-neutral-200">
@@ -464,7 +558,7 @@
                 type="submit"
                 [attr.aria-disabled]="titlePending() || null"
                 [attr.aria-describedby]="titlePending() ? 'title-pending' : null"
-                [disabled]="loading() || !validSchedule() || (sessionMode ? loadingQuestions() : refTestForm().invalid())"
+                [disabled]="loading() || !validSchedule() || !validRules() || loadingQuestions() || (!sessionMode && refTestForm().invalid())"
                 class="w-full py-3 bg-primary-600 text-white rounded-lg hover:bg-primary-700 font-semibold shadow-md hover:shadow-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
               >
                 @if (loading()) {
@@ -481,7 +575,7 @@
                       d="M5 13l4 4L19 7"
                     />
                   </svg>
-                  {{ (sessionMode ? 'examReview.heading' : 'ref_tests.create.form.submit') | translate }}
+                  {{ (sessionMode ? 'examReview.heading' : 'scoring.review') | translate }}
                 }
               </button>
               <button

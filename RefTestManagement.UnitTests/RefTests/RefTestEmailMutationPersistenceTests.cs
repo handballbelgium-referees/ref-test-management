@@ -300,7 +300,6 @@ public sealed class RefTestEmailMutationPersistenceTests
             new RefTestReportDataSource(context),
             new ReportEmailJobQueue(jobEnqueueService),
             new ReportConfiguration { RecipientEmails = ["staff@example.org"] },
-            new ScoreConfiguration { PassingPercentage = 80 },
             NullLoggerFactory.Instance,
             new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
             cancellationToken);
@@ -421,6 +420,7 @@ public sealed class RefTestEmailMutationPersistenceTests
         string email = "grace@example.org")
     {
         var refTest = NewRefTest(titleId, firstName, lastName, email);
+        refTest.AdoptScoringPolicy(new ScoringPolicy(new(80, 1, -1, 0, false, false), ScoringOrigin.Upgrade, DateTime.UtcNow, 1));
         refTest.AcceptPrivacyNotice("v1.0");
         refTest.Start("v1.0");
         refTest.Complete(
@@ -563,7 +563,8 @@ public sealed class RefTestEmailMutationPersistenceTests
             List<string> wrongAnswerIds,
             List<Question> questionsWithCorrectAnswers,
             bool scheduleEmail,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            CancellationToken cancellationToken, ScoringOutcome outcome, ScoringPolicy? policy,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck) => throw new NotSupportedException();
 
         public Task SendReportEmailAsync(
             string recipientEmail,
@@ -571,7 +572,8 @@ public sealed class RefTestEmailMutationPersistenceTests
             byte[] pdfReport,
             string timestamp,
             int refTestCount,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            CancellationToken cancellationToken, Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null)
+            => throw new NotSupportedException();
 
         public Task<bool> SendApprovalNotificationAsync(
             string approverName,

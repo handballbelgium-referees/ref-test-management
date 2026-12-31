@@ -22,7 +22,6 @@ public sealed class SendRefTestReportHandler(
     IRefTestReportDataSource reportDataSource,
     IReportEmailJobQueue reportEmailJobQueue,
     ReportConfiguration reportConfiguration,
-    ScoreConfiguration scoreConfiguration,
     TimeProvider timeProvider)
 {
     public async Task<SendRefTestReportOutcome> HandleAsync(
@@ -37,26 +36,11 @@ public sealed class SendRefTestReportHandler(
         if (recipients.Length == 0)
             return new(refTests.Count, 0, SendRefTestReportFailure.NoRecipients);
 
-        var reportData = refTests.Select(refTest => new RefTestReportPayloadData(
-            refTest.RefTestId,
-            refTest.TitleName,
-            refTest.FirstName,
-            refTest.LastName,
-            refTest.StartedAt,
-            refTest.CompletedAt,
-            refTest.QuestionScore,
-            refTest.QuestionTotal,
-            refTest.AnswerScore,
-            refTest.AnswerTotal,
-            refTest.Percentage,
-            refTest.Percentage >= scoreConfiguration.PassingPercentage,
-            refTest.Language,
-            refTest.Duration)).ToList();
-
         var payload = new ReportEmailPayload(
             recipients,
-            reportData,
-            timeProvider.GetUtcNow().UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss"));
+            refTests.Select(refTest => refTest.Capture()).ToList(),
+            timeProvider.GetUtcNow().UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss"),
+            Version: 1);
 
         try
         {

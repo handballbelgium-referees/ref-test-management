@@ -26,7 +26,8 @@ public sealed class ExamSessionSettings
         bool sendAutomatedResults,
         DateTime? scheduledAt,
         RefTestSchedule? schedule = null,
-        long? scheduleRevision = null)
+        long? scheduleRevision = null,
+        ScoringPolicy? scoringPolicy = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(numberOfQuestions, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(numberOfQuestions, 200);
@@ -51,6 +52,7 @@ public sealed class ExamSessionSettings
 
         ScheduledAt = schedule?.OpensAtUtc ?? scheduledAt;
         Schedule = schedule;
+        ScoringPolicy = scoringPolicy;
         ScheduleRevision = schedule is null ? null : scheduleRevision ?? 1;
     }
 
@@ -70,10 +72,17 @@ public sealed class ExamSessionSettings
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? ScheduleRevision { get; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ScoringPolicy? ScoringPolicy { get; }
+
+    internal ExamSessionSettings WithScoringPolicy(ScoringPolicy policy) =>
+        new(NumberOfQuestions, MaxTimeInMinutes, Selection, SpecificQuestionNumbers, SharedQuestionIds,
+            SendAutomatedInvitations, SendAutomatedResults, ScheduledAt, Schedule, ScheduleRevision, policy);
+
     internal ExamSessionSettings WithSchedule(RefTestSchedule schedule) =>
         new(NumberOfQuestions, MaxTimeInMinutes, Selection, SpecificQuestionNumbers, SharedQuestionIds,
             schedule.Mode != InvitationMode.Disabled, SendAutomatedResults, schedule.OpensAtUtc, schedule,
-            Schedule?.HasSameTiming(schedule) == true ? ScheduleRevision : checked((ScheduleRevision ?? 0) + 1));
+            Schedule?.HasSameTiming(schedule) == true ? ScheduleRevision : checked((ScheduleRevision ?? 0) + 1), ScoringPolicy);
 
     private static IReadOnlyList<string> Snapshot(IReadOnlyList<string> values, int count)
     {

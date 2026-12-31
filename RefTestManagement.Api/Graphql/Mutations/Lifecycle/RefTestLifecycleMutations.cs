@@ -229,11 +229,19 @@ public static partial class RefTestLifecycleMutations
         refTest.EnsureParticipantAccess();
         // The completion source is fixed here: whether the time limit is enforced is not something
         // a caller of the API may choose.
-        await new CompleteRefTestHandler(
-                ihfRulesQuestionsService, subscriptionService, emailConfiguration,
-                timeProvider)
-            .HandleAsync(refTest, selectedAnswerIds, language, RefTestCompletionSource.Participant,
-                new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
+        try
+        {
+            await new CompleteRefTestHandler(
+                    ihfRulesQuestionsService, subscriptionService, emailConfiguration,
+                    timeProvider)
+                .HandleAsync(refTest, selectedAnswerIds, language, RefTestCompletionSource.Participant,
+                    new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
+        }
+        catch (ScoringUnavailableException)
+        {
+            throw new GraphQLException(ErrorBuilder.New().SetCode("REFTEST_SCORING_UNAVAILABLE")
+                .SetMessage("The result could not be calculated. Please try again.").Build());
+        }
         return refTest.ToParticipantDto(timeProvider.GetUtcNow().UtcDateTime, configuration.ExpirationIfNotStarted);
     }
 }

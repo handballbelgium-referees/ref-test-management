@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Application.Abstractions;
 
@@ -13,7 +14,7 @@ public interface IEmailTemplateService
 
     Task<string> BuildCompleteResultsEmailAsync(List<LanguageContent> enabledLanguages,
         string name, int questionScore, int answerScore, int totalQuestions, int answerTotal, double percentage,
-        bool passed, string resultColor, string resultBgColor, string resultIcon, string enabledLanguagesDisplay);
+        ScoringOutcome outcome, ScoringPolicy? policy, string enabledLanguagesDisplay);
 
     Task<string> BuildCompleteReportEmailAsync(List<LanguageContent> enabledLanguages,
         DateTime reportDate, int refTestCount);

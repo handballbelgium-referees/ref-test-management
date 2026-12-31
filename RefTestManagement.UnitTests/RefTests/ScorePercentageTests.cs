@@ -1,35 +1,26 @@
-using Handball.Belgium.RefTestManagement.Application.Services;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 /// <summary>
-/// Covers <see cref="ScorePercentage"/>, the boundary where the external scoring API's string
-/// answer becomes the number stored on a participant's result.
+/// The numeric contract avoids the old culture-sensitive parsing boundary, where a comma-decimal
+/// server could misread a percentage such as 85.5 as 855.
 /// </summary>
 public class ScorePercentageTests
 {
-    [Theory]
-    [InlineData("85.5%", 85.5)]
-    [InlineData("85.5", 85.5)]
-    [InlineData("100%", 100)]
-    [InlineData("0", 0)]
-    [InlineData("0%", 0)]
-    public void ItReadsBothTheSuffixedAndBareForms(string value, double expected) =>
-        Assert.Equal(expected, ScorePercentage.Parse(value));
+    private static readonly ScoringPolicy Policy = new(new(80, 1, -1, 0, false, false),
+        ScoringOrigin.Deployment, DateTime.UnixEpoch, 1);
 
-    /// <summary>
-    /// The regression this extraction exists to pin. Under a comma-decimal server locale a
-    /// culture-sensitive parse reads "85.5" as 855 and reports an eight-hundred-percent pass, so
-    /// the parse has to stay explicitly culture-invariant.
-    /// </summary>
     [Fact]
-    public void ItReadsDotDecimalsRegardlessOfTheServerLocale()
+    public void ItUsesTheExactPointsRegardlessOfTheServerLocale()
     {
         var original = Thread.CurrentThread.CurrentCulture;
         try
         {
             Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("nl-BE");
-            Assert.Equal(85.5, ScorePercentage.Parse("85.5"));
+            Assert.Equal((85.5, true), Policy.Grade(171, 200));
+            Assert.Equal((0d, false), Policy.Grade(0, 4));
+            Assert.Equal((100d, true), Policy.Grade(4, 4));
         }
         finally
         {
@@ -37,17 +28,11 @@ public class ScorePercentageTests
         }
     }
 
-    /// <summary>
-    /// A comma-decimal value is not something the API sends; accepting it would mean guessing at
-    /// which separator was meant, and guessing wrong turns 85,5 into 855.
-    /// </summary>
     [Theory]
-    [InlineData("85,5")]
-    [InlineData("abc")]
-    [InlineData("%")]
-    [InlineData("")]
-    [InlineData("   ")]
-    [InlineData(null)]
-    public void ItRejectsAnythingItCannotReadRatherThanScoringZero(string? value) =>
-        Assert.Throws<FormatException>(() => ScorePercentage.Parse(value));
+    [InlineData(0, 0)]
+    [InlineData(1, -1)]
+    [InlineData(-1, 4)]
+    [InlineData(5, 4)]
+    public void InvalidOfficialPointsNeverBecomeAZeroGrade(int score, int total) =>
+        Assert.Throws<InvalidOperationException>(() => Policy.Grade(score, total));
 }

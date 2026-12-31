@@ -1,0 +1,49 @@
+import { TestBed } from '@angular/core/testing';
+import { provideTranslateService, TranslateService } from '@ngx-translate/core';
+import { describe, expect, it } from 'vitest';
+import { formatScorePercentage, scoringResult, ScoringResult } from './scoring-result';
+
+describe('Recorded scoring result', () => {
+  it('uses the decision even on a rounded near miss and keeps zero thresholds', () => {
+    const score = { percentage: 75, scoringOutcome: 'FAILED' as const, passingPercentage: 75 };
+    expect(scoringResult(score)).toMatchObject({ passed: false, key: 'scoring.failed', threshold: 75 });
+    expect(scoringResult({ ...score, percentage: -25, passingPercentage: 0 })).toMatchObject({
+      passed: false, threshold: 0, percentage: -25, progress: 0,
+    });
+    expect(scoringResult({ percentage: 0, scoringPolicy: { passingPercentage: 0 }, scoringOutcome: 'PASSED' }))
+      .toMatchObject({ threshold: 0, percentage: 0, passed: true });
+  });
+
+  it('does not infer a verdict from a historical score or expose a stale result', () => {
+    const saved = { percentage: 0, scoringPolicy: { passingPercentage: 80 } };
+    expect(scoringResult(saved)).toMatchObject({ state: 'POLICY_UNKNOWN', percentage: 0, threshold: null });
+    expect(scoringResult({ ...saved, scoringOutcome: 'UNGRADED' })).toMatchObject({
+      state: 'UNGRADED', percentage: null, threshold: null, passed: null,
+    });
+    expect(scoringResult(null).state).toBe('LOADING');
+    expect(scoringResult({ ...saved, scoringOutcome: 'FAILED' }, false))
+      .toMatchObject({ state: 'DENIED', percentage: null, threshold: null, passed: null });
+  });
+
+  it.each(['en', 'fr', 'nl', 'de'])('formats signed points and marks in %s', lang => {
+    expect(formatScorePercentage(-12.5, lang).replace(/\s/g, ''))
+      .toBe(lang === 'en' ? '-12.5%' : '-12,5%');
+  });
+
+  it('removes all protected content immediately on grant loss', () => {
+    TestBed.configureTestingModule({ imports: [ScoringResult], providers: [provideTranslateService()] });
+    const translate = TestBed.inject(TranslateService);
+    translate.setTranslation('en', { scoring: { passed: 'Passed', denied: 'Hidden' } });
+    translate.use('en');
+    const fixture = TestBed.createComponent(ScoringResult);
+    fixture.componentRef.setInput('result', { percentage: 75, scoringOutcome: 'PASSED', passingPercentage: 70 });
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.textContent).toContain('Passed');
+    expect(root.textContent).toContain('70%');
+    expect(root.querySelector('svg[aria-hidden=true]')).not.toBeNull();
+    fixture.componentRef.setInput('allowed', false);
+    fixture.detectChanges();
+    expect(root.textContent?.trim()).toBe('Hidden');
+  });
+});

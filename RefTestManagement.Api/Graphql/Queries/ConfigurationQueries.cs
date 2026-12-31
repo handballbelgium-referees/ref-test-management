@@ -26,7 +26,7 @@ public static partial class ConfigurationQueries
     /// </summary>
     /// <param name="scoreConfiguration">The score configuration containing score settings.</param>
     /// <returns>The score configuration.</returns>
-    [CacheControl(MaxAge = 3600)]
+    [CacheControl(MaxAge = 0)]
     public static ScoreConfiguration GetScoreConfiguration([Service] ScoreConfiguration scoreConfiguration)
         => scoreConfiguration;
 

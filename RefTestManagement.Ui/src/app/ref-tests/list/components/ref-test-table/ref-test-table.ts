@@ -19,7 +19,7 @@ export class RefTestTable {
   readonly refTests = input.required<RefTestNode[]>();
   readonly visibleColumns = input.required<Set<string>>();
   readonly filter = input.required<IRefTestFilter>();
-  readonly passingPercentage = input.required<number>();
+  readonly canViewResults = input(false);
   readonly allSelected = input.required<boolean>();
   readonly someSelected = input.required<boolean>();
   readonly selectedIds = input.required<Set<string>>();

@@ -7,6 +7,7 @@ import {
   ElementRef,
   inject,
   Injector,
+  linkedSignal,
   signal,
   untracked,
   viewChild,
@@ -16,12 +17,14 @@ import { applyEach, disabled, email, form, FormField, min, required } from '@ang
 import { ActivatedRoute, Router } from '@angular/router';
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { catchError, map, of, tap } from 'rxjs';
+import { catchError, first, map, of, tap } from 'rxjs';
 import {
   CreateExamSessionInput,
   CreateRefTestsGQL,
+  CreateRefTestsInput,
   CreateRefTestsMutation,
   GetQuestionsByNumberGQL,
+  GetScoreConfigurationGQL,
   RefTestScheduleInput,
 } from '../../../../graphql/generated';
 import { ExamSessionAccess, Permissions } from '../../auth/models/permissions';
@@ -37,13 +40,24 @@ import {
 import { Banner } from '../../services/banner';
 import { ExamSchedule } from '../../shared/components/exam-schedule/exam-schedule';
 import { RefTestCacheUpdater } from '../services/ref-test-cache-updater';
-import { resolveSchedule, scheduleDraft } from '../../shared/components/exam-schedule/schedule-time';
+import { resolveSchedule, scheduleDraft, ScheduleDraft } from '../../shared/components/exam-schedule/schedule-time';
 import { runMutation } from '../../shared/utils/apollo-utils';
 import { QuestionImportModal } from './components/question-import-modal/question-import-modal';
 import { QuestionSearchAutocomplete } from './components/question-search-autocomplete/question-search-autocomplete';
 import { RefTestUserListItem } from './components/ref-test-user-list-item/ref-test-user-list-item';
+import { ScoringSettings } from './components/scoring-settings/scoring-settings';
 import { TitleAutocomplete } from './components/title-autocomplete/title-autocomplete';
 import { UserImportModal } from './components/user-import-modal/user-import-modal';
+import { newScoringDraft, ScoringDraft, scoringInput, validScoring, validScoringDefaults } from './scoring-draft';
+
+interface StandaloneReview {
+  input: CreateRefTestsInput;
+  titleName: string;
+  schedule: ScheduleDraft;
+  scoring: ScoringDraft;
+}
+
+const scoringRejections = ['REFTEST_SCORING_STALE', 'REFTEST_SCORING_FORBIDDEN', 'REFTEST_SCORING_INVALID'];
 
 export interface IUserData {
   firstName: string;
@@ -85,6 +99,7 @@ function emptyForm(): IRefTestFormData {
     TitleAutocomplete,
     ExamSchedule,
     ExamSessionReview,
+    ScoringSettings,
   ],
   templateUrl: './create-ref-tests.html',
   host: {
@@ -95,6 +110,7 @@ export class CreateRefTests {
   private readonly _destroyRef = inject(DestroyRef);
   private readonly _createRefTestsGQL = inject(CreateRefTestsGQL);
   private readonly _getQuestionsByNumberGQL = inject(GetQuestionsByNumberGQL);
+  private readonly _getScoreConfigurationGQL = inject(GetScoreConfigurationGQL);
   private readonly _router = inject(Router);
   private readonly _translate = inject(TranslateService);
   private readonly _bannerService = inject(Banner);
@@ -108,6 +124,17 @@ export class CreateRefTests {
   protected readonly sessionNameField = form(this.sessionName);
   protected readonly titlePending = signal(false);
   protected readonly review = signal<SessionReview | null>(null);
+  protected readonly standaloneReview = signal<StandaloneReview | null>(null);
+  protected readonly scoringDraft = signal<ScoringDraft | null>(null);
+  protected readonly loadingScoring = signal(false);
+  protected readonly scoringError = signal('');
+  protected readonly validRules = computed(() => validScoring(this.scoringDraft()));
+  private readonly _scoringGrant = computed(() =>
+    this._permissions.hasPermission(Permissions.RefTests.ConfigureScoring));
+  protected readonly canOverride = linkedSignal(this._scoringGrant);
+  protected readonly replayDenied = computed(() =>
+    this.submissionError() === 'examReview.uncertain' &&
+    !!this.review()?.input.scoringOverride && !this.canOverride());
   protected readonly schedule = signal(scheduleDraft());
   protected readonly validSchedule = computed(() => !!resolveSchedule(this.schedule()));
   protected readonly submissionError = signal('');
@@ -129,6 +156,8 @@ export class CreateRefTests {
       this._permissions.hasPermission(Permissions.Questions.View)),
   );
   private readonly _reviewButton = viewChild<ElementRef<HTMLButtonElement>>('reviewButton');
+  private readonly _standaloneHeading = viewChild<ElementRef<HTMLElement>>('standaloneHeading');
+  private readonly _scoringAlert = viewChild<ElementRef<HTMLElement>>('scoringAlert');
   private readonly _injector = inject(Injector);
 
   protected readonly messagesContainer = viewChild<ElementRef>('messagesContainer');
@@ -203,16 +232,84 @@ export class CreateRefTests {
     // Permission polls return new arrays even if the grants have not changed.
     let previous: string | undefined;
     effect(() => {
-      const current = this._sessions?.accessKey();
+      const current = this._sessions?.creationAccessKey();
       const changed = previous !== undefined && current !== previous;
       previous = current;
-      if (!this.canCreate() || changed) untracked(() => this.clearDraft());
+      const allowed = this.canCreate();
+      untracked(() => {
+        if (!allowed || changed) this.clearDraft();
+        if (allowed) this.loadScoring();
+      });
     });
+    effect(() => {
+      if (!this.canOverride() && this.scoringDraft()?.override && !this.loading() &&
+        this.submissionError() !== 'examReview.uncertain') {
+        untracked(() => this.rejectScoring('REFTEST_SCORING_FORBIDDEN'));
+      }
+    });
+  }
+
+  protected loadScoring(): void {
+    if (!this.canCreate() || this.loadingScoring()) return;
+    const revision = this._draftRevision;
+    const override = this.scoringDraft()?.override;
+    this.scoringDraft.set(null);
+    this.loadingScoring.set(true);
+    this._getScoreConfigurationGQL.fetch({
+      fetchPolicy: 'no-cache',
+      context: { queryDeduplication: false },
+    }).pipe(
+      first(),
+      map(result => result.error ? null : result.data?.scoreConfiguration),
+      catchError(() => of(null)),
+      takeUntilDestroyed(this._destroyRef),
+    ).subscribe(defaults => {
+      if (revision !== this._draftRevision || !this.canCreate()) return;
+      this.loadingScoring.set(false);
+      if (validScoringDefaults(defaults)) {
+        const draft = newScoringDraft(defaults);
+        if (override && this.canOverride()) draft.override = override;
+        this.scoringDraft.set(draft);
+      }
+    });
+  }
+
+  protected changeScoring(draft: ScoringDraft): void {
+    if (this.loading() || !this.canOverride() || this.submissionError()) return;
+    this.review.set(null);
+    this.standaloneReview.set(null);
+    this.scoringDraft.set(draft);
+  }
+
+  private rejectScoring(code: string): void {
+    this.review.set(null);
+    this.standaloneReview.set(null);
+    this.submissionError.set('');
+    if (code === 'REFTEST_SCORING_STALE') {
+      this.scoringError.set('scoring.stale');
+      this.loadScoring();
+    } else if (code === 'REFTEST_SCORING_FORBIDDEN') {
+      this.scoringError.set('scoring.forbidden');
+      const draft = this.scoringDraft();
+      if (draft) this.scoringDraft.set(newScoringDraft(draft.defaults));
+    } else {
+      this.scoringError.set('scoring.invalid');
+    }
+    afterNextRender(() => this._scoringAlert()?.nativeElement.focus(), { injector: this._injector });
+  }
+
+  private revokeOverride(): void {
+    this.canOverride.set(false);
+    this._permissions.refresh();
   }
 
   private clearDraft(): void {
     this._draftRevision++;
     this.review.set(null);
+    this.standaloneReview.set(null);
+    this.scoringDraft.set(null);
+    this.scoringError.set('');
+    this.loadingScoring.set(false);
     this.schedule.set(scheduleDraft());
     this.submissionError.set('');
     this.sessionName.set('');
@@ -452,7 +549,13 @@ export class CreateRefTests {
   }
 
   protected onSubmit(): void {
-    if (this.loading() || !this.canCreate()) {
+    const scoring = this.scoringDraft();
+    if (this.loading() || this.loadingQuestions() || !this.canCreate() || this.review() || this.standaloneReview() ||
+      this.submissionError() === 'scoring.uncertain' || !scoring || !this.validRules()) {
+      return;
+    }
+    if (scoring.override && !this.canOverride()) {
+      this.rejectScoring('REFTEST_SCORING_FORBIDDEN');
       return;
     }
 
@@ -464,8 +567,8 @@ export class CreateRefTests {
     }
 
     if (this.sessionMode) {
-      if (!this.review() && !this.loadingQuestions() && !this.titlePending()) {
-        this.reviewSession(schedule);
+      if (!this.titlePending()) {
+        this.reviewSession(schedule, scoring);
       }
       return;
     }
@@ -479,7 +582,6 @@ export class CreateRefTests {
     }
 
     const formData = this.refTestModel();
-    const revision = this._draftRevision;
 
     if (formData.users.length === 0) {
       this._bannerService.error(this._translate.instant('ref_tests.create.form.no_participants'));
@@ -491,30 +593,51 @@ export class CreateRefTests {
       .map((q) => q.trim())
       .filter((q) => q.length > 0);
 
+    this.scoringError.set('');
+    this.standaloneReview.set({
+      scoring,
+      schedule: this.schedule(),
+      titleName: formData.title?.name ?? '',
+      input: {
+        users: formData.users,
+        title: formData.title?.id
+          ? { id: formData.title.id }
+          : { name: formData.title?.name ?? '' },
+        numberOfQuestions: formData.numberOfQuestions,
+        randomQuestionsForEachUser: formData.randomQuestionsForEachUser,
+        maxTimeInMinutes: formData.maxTimeInMinutes,
+        specificQuestionNumbers: specificQuestions.length > 0 ? specificQuestions : undefined,
+        sendAutomatedInvitations: schedule.mode !== 'DISABLED',
+        sendAutomatedResults: formData.sendResults,
+        schedule,
+        ...scoringInput(scoring),
+      },
+    });
+    afterNextRender(() => this._standaloneHeading()?.nativeElement.focus(), { injector: this._injector });
+  }
+
+  protected confirmStandalone(): void {
+    const review = this.standaloneReview();
+    if (!review || this.loading() || !this.canCreate()) return;
+    if (review.scoring.override && !this.canOverride()) {
+      this.rejectScoring('REFTEST_SCORING_FORBIDDEN');
+      return;
+    }
+    if (!resolveSchedule(review.schedule)) {
+      this.editSession();
+      this._bannerService.error(this._translate.instant('examSchedule.invalid'));
+      return;
+    }
+    const revision = this._draftRevision;
     runMutation(
-      this._createRefTestsGQL.mutate({
-        variables: {
-          input: {
-            users: formData.users,
-            title: formData.title?.id
-              ? { id: formData.title.id }
-              : { name: formData.title?.name ?? '' },
-            numberOfQuestions: formData.numberOfQuestions,
-            randomQuestionsForEachUser: formData.randomQuestionsForEachUser,
-            maxTimeInMinutes: formData.maxTimeInMinutes,
-            specificQuestionNumbers: specificQuestions.length > 0 ? specificQuestions : undefined,
-            sendAutomatedInvitations: schedule.mode !== 'DISABLED',
-            sendAutomatedResults: formData.sendResults,
-            schedule,
-          },
-        },
-      }),
+      this._createRefTestsGQL.mutate({ variables: { input: review.input } }),
       this._destroyRef,
       {
         onStart: () => this.loading.set(true),
         onSuccess: (data: CreateRefTestsMutation['createRefTests']['createRefTestsResult']) => {
           if (revision !== this._draftRevision || !this.canCreate()) return;
           if (data) {
+            this.standaloneReview.set(null);
             if (data.errors.length > 0) {
               // Show error banner with failed count
               this._bannerService.error(
@@ -555,29 +678,44 @@ export class CreateRefTests {
         },
         onError: (err) => {
           if (revision !== this._draftRevision || !this.canCreate()) return;
-          if (CombinedGraphQLErrors.is(err) &&
-            err.errors.some(e => String(e.extensions?.['code']).startsWith('AUTH_'))) {
+          const codes = CombinedGraphQLErrors.is(err)
+            ? err.errors.map(e => String(e.extensions?.['code']))
+            : [];
+          if (codes.some(code => code.startsWith('AUTH_'))) {
             this._denied.set(true);
             this._permissions.refresh();
             return;
           }
-          if (CombinedGraphQLErrors.is(err) &&
-            err.errors.some(e => e.extensions?.['code'] === 'REFTEST_SCHEDULE_INVALID')) {
-            this._bannerService.error(this._translate.instant('examSchedule.invalid'));
+          const rejection = codes.find(code => scoringRejections.includes(code));
+          if (rejection) {
+            if (rejection === 'REFTEST_SCORING_FORBIDDEN') this.revokeOverride();
+            this.rejectScoring(rejection);
             return;
           }
-          const message = err instanceof Error ? err.message : null;
-          this._bannerService.error(
-            message || this._translate.instant('ref_tests.create.form.submit_error'),
-          );
+          if (codes.includes('REFTEST_SCHEDULE_INVALID')) {
+            this.standaloneReview.set(null);
+            this._bannerService.error(this._translate.instant('examSchedule.invalid'));
+          }
         },
-        onComplete: () => this.loading.set(false),
+        onComplete: () => {
+          this.loading.set(false);
+          // A standalone batch has no request ID. Never offer to repeat an unconfirmed write.
+          if (this.standaloneReview() === review && this.canCreate() && !this._destroyRef.destroyed) {
+            this.clearDraft();
+            this.submissionError.set('scoring.uncertain');
+            this._standaloneCache?.invalidateSchedules();
+          }
+        },
       },
       (result) => result.data?.createRefTests?.createRefTestsResult ?? null,
     );
   }
 
-  private reviewSession(schedule: RefTestScheduleInput): void {
+  protected checkTests(): void {
+    this._router.navigate(['/ref-tests'], { state: { fromCreate: true } });
+  }
+
+  private reviewSession(schedule: RefTestScheduleInput, scoring: ScoringDraft): void {
     const model = this.refTestModel();
     const titleName = model.title?.name.trim() ?? '';
     const numbers = model.specificQuestionNumbers.split(',').map((n) => n.trim()).filter(Boolean);
@@ -604,6 +742,7 @@ export class CreateRefTests {
       sendAutomatedInvitations: schedule.mode !== 'DISABLED',
       sendAutomatedResults: model.sendResults,
       schedule,
+      ...scoringInput(scoring),
       rows: model.users.map((user) => ({
         rowKey: crypto.randomUUID(),
         firstName: user.firstName.trim(),
@@ -611,8 +750,10 @@ export class CreateRefTests {
         email: user.email.trim(),
       })),
     };
+    this.scoringError.set('');
     this.review.set({
       input,
+      scoring,
       schedule: this.schedule(),
       titleName,
       validSettings,
@@ -624,8 +765,10 @@ export class CreateRefTests {
   }
 
   protected editSession(): void {
-    if (this.loading() || this.submissionError() === 'examReview.uncertain') return;
+    if (this.loading() || this.submissionError() === 'examReview.uncertain' ||
+      this.submissionError() === 'scoring.uncertain') return;
     this.review.set(null);
+    this.standaloneReview.set(null);
     this.submissionError.set('');
     afterNextRender(() => this._reviewButton()?.nativeElement.focus(), { injector: this._injector });
   }
@@ -636,8 +779,13 @@ export class CreateRefTests {
       this.offline() || this.submissionError() === 'examSchedule.invalid') {
       return;
     }
+    const replay = this.submissionError() === 'examReview.uncertain';
+    if (review.input.scoringOverride && !this.canOverride()) {
+      if (!replay) this.rejectScoring('REFTEST_SCORING_FORBIDDEN');
+      return;
+    }
     // A resubmission must be allowed to recover an existing receipt after the opening has passed.
-    if (this.submissionError() !== 'examReview.uncertain' && !resolveSchedule(review.schedule)) {
+    if (!replay && !resolveSchedule(review.schedule)) {
       this.submissionError.set('examSchedule.invalid');
       return;
     }
@@ -655,6 +803,13 @@ export class CreateRefTests {
       if (code === 'EXAM_SESSION_DENIED') {
         this._denied.set(true);
         this.clearDraft();
+      } else if (scoringRejections.includes(code)) {
+        if (code === 'REFTEST_SCORING_FORBIDDEN') {
+          this.revokeOverride();
+          // Permission is checked before receipt lookup. Preserve the only safe retry.
+          if (replay) return;
+        }
+        this.rejectScoring(code);
       } else if (code === 'REFTEST_SCHEDULE_INVALID' || code === 'EXAM_SESSION_WINDOW_CLOSED') {
         this.submissionError.set('examSchedule.invalid');
       } else {

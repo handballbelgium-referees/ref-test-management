@@ -21,6 +21,7 @@
     <!-- Filters and Sorting -->
     <div class="mb-6">
       <app-ref-test-filters-card
+        [canViewResults]="canViewResults()"
         [filter]="filterState.filter()"
         [statusCounts]="dataService.statusCounts()"
         (statusFilterChange)="setStatusFilter($event)"
@@ -36,9 +37,14 @@
     </div>
 
     <!-- Actions Bar -->
+    @if (missingResultAccess()) {
+      <p role="status" class="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+        {{ 'scoring.sendAccess' | translate }}
+      </p>
+    }
     <app-ref-test-actions
       [selectedCount]="selectionManager.selectedCount()"
-      [hasCompletedRefTestsSelected]="hasCompletedRefTestsSelected()"
+      [hasCompletedRefTestsSelected]="canSendResults() && hasCompletedRefTestsSelected()"
       [hasPendingRefTestsSelected]="hasPendingRefTestsSelected()"
       [hasInProgressOrCompletedRefTestsSelected]="hasInProgressOrCompletedRefTestsSelected()"
       [hasExpiredRefTestsSelected]="hasExpiredRefTestsSelected()"
@@ -54,7 +60,7 @@
       [approvingRefTests]="operationManager.approveDialog.loading()"
       [rejectingRefTests]="operationManager.rejectDialog.loading()"
       (sendInvitations)="operationManager.sendInvitationsDialog.initiate()"
-      (sendResults)="operationManager.sendResultsDialog.initiate()"
+      (sendResults)="canSendResults() && operationManager.sendResultsDialog.initiate()"
       (deleteSelected)="operationManager.deleteDialog.initiate()"
       (generateReport)="operationManager.generateReportDialog.initiate()"
       (resetSelected)="operationManager.resetDialog.initiate()"
@@ -120,7 +126,7 @@
           [refTests]="refTests()"
           [visibleColumns]="columnVisibility.visibleColumns()"
           [filter]="filterState.filter()"
-          [passingPercentage]="passingPercentage()"
+          [canViewResults]="canViewResults()"
           [allSelected]="allSelected()"
           [someSelected]="someSelected()"
           [selectedIds]="selectionManager.selectedIds()"
@@ -135,7 +141,7 @@
         <app-ref-test-mobile-list
           [refTests]="refTests()"
           [visibleColumns]="columnVisibility.visibleColumns()"
-          [passingPercentage]="passingPercentage()"
+          [canViewResults]="canViewResults()"
           [allSelected]="allSelected()"
           [someSelected]="someSelected()"
           [selectedCount]="selectedCount()"
@@ -179,7 +185,7 @@
   <!-- Send Results Dialog -->
   <app-send-results-dialog
     [loading]="operationManager.sendResultsDialog.loading()"
-    [show]="operationManager.sendResultsDialog.show()"
+    [show]="canSendResults() && operationManager.sendResultsDialog.show()"
     [bannerManager]="operationManager.sendResultsDialog.bannerManager()"
     [summary]="resultsSummary()"
     (confirm)="confirmSendResults()"

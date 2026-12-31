@@ -59,8 +59,8 @@ public sealed class ExamSchedulePersistenceTests
         // before upgrading a populated copy of the preceding schema.
         await migrator.MigrateAsync("AddExamSessions", Cancellation);
         Assert.Equal(5, await db.RefTests.CountAsync(Cancellation));
-        await migrator.MigrateAsync("AddExamScheduling", Cancellation);
-        await migrator.MigrateAsync("AddExamScheduling", Cancellation);
+        await migrator.MigrateAsync(cancellationToken: Cancellation);
+        await migrator.MigrateAsync(cancellationToken: Cancellation);
         var attempts = await db.RefTests.AsNoTracking().ToDictionaryAsync(t => t.Id, Cancellation);
         Assert.Equal(5, attempts.Count);
         Assert.All(attempts.Values, attempt =>

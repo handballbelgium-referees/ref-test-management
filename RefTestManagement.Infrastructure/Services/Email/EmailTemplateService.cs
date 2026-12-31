@@ -1,5 +1,6 @@
 ﻿using System.Text;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Services;
 
@@ -26,14 +27,13 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
 
     public async Task<string> BuildCompleteResultsEmailAsync(
         List<LanguageContent> enabledLanguages, string name, int questionScore, int answerScore,
-        int totalQuestions, int answerTotal, double percentage, bool passed, string resultColor,
-        string resultBgColor, string resultIcon, string enabledLanguagesDisplay)
+        int totalQuestions, int answerTotal, double percentage, ScoringOutcome outcome,
+        ScoringPolicy? policy, string enabledLanguagesDisplay)
     {
         var logoTag = await CreateLogoImageTag();
 
         var languageSections = BuildAllResultsLanguageSections(enabledLanguages, name, questionScore, answerScore,
-            totalQuestions, answerTotal, percentage, passed, resultColor, resultBgColor, resultIcon,
-            enabledLanguagesDisplay);
+            totalQuestions, answerTotal, percentage, outcome, policy, enabledLanguagesDisplay);
         return BuildResultsEmail(logoTag, languageSections);
     }
 
@@ -203,8 +203,8 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
 
     private static string BuildAllResultsLanguageSections(List<LanguageContent> enabledLanguages, string name,
         int questionScore, int answerScore,
-        int totalQuestions, int answerTotal, double percentage, bool passed, string resultColor, string resultBgColor,
-        string resultIcon, string enabledLanguagesDisplay)
+        int totalQuestions, int answerTotal, double percentage, ScoringOutcome outcome, ScoringPolicy? policy,
+        string enabledLanguagesDisplay)
     {
         var languageSections = new StringBuilder();
 
@@ -213,8 +213,7 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
             var langContent = enabledLanguages[i];
             var isLast = i == enabledLanguages.Count - 1;
             languageSections.Append(BuildResultsLanguageSection(langContent, name, questionScore, answerScore,
-                totalQuestions, answerTotal, percentage, passed, resultColor, resultBgColor, resultIcon, isLast,
-                enabledLanguagesDisplay));
+                totalQuestions, answerTotal, percentage, outcome, policy, isLast, enabledLanguagesDisplay));
         }
 
         return languageSections.ToString();
@@ -672,10 +671,21 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
 
     private static string BuildResultsLanguageSection(LanguageContent langContent, string name, int questionScore,
         int answerScore, int totalQuestions, int answerTotal,
-        double percentage, bool passed, string resultColor, string resultBgColor, string resultIcon, bool isLast,
+        double percentage, ScoringOutcome outcome, ScoringPolicy? policy, bool isLast,
         string enabledLanguagesDisplay)
     {
         var t = langContent.Translations;
+        var (resultColor, resultBgColor, resultIcon, message, advice) = outcome switch
+        {
+            ScoringOutcome.Passed => ("#166534", "#dcfce7", "✓", t["passedMessage"], t["passedText"]),
+            ScoringOutcome.Failed => ("#991b1b", "#fee2e2", "✗", t["failedMessage"], t["failedText"]),
+            _ => ("#374151", "#f3f4f6", "", "", "")
+        };
+        // Historical scores retain their numeric value without failed-exam advice or a guessed threshold.
+        var threshold = policy is null ? "" :
+            $"<p style='margin: 8px 0; color: #404040; font-size: 15px;'><strong>{t["scoringThreshold"]}:</strong> {policy.Rules.PassingPercentage} %</p>";
+        var verdict = ParticipantResultText.Verdict(t, outcome);
+        var formatted = ParticipantResultText.Percentage(percentage, langContent.Language);
         var separator = isLast
             ? ""
             : @"
@@ -688,17 +698,18 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
                 
                 <!-- Score Display -->
                 <div style='background-color: {resultBgColor}; border-left: 4px solid {resultColor}; padding: 20px; margin-bottom: 20px; border-radius: 4px;'>
-                    <h3 style='color: {resultColor}; margin: 0 0 12px 0; font-size: 16px; font-weight: bold;'>{resultIcon} {(passed ? t["passed"] : t["notPassed"])}</h3>
-                    <p style='margin: 8px 0; color: #404040; font-size: 15px;'><strong>{t["percentage"]}:</strong> {percentage:F2} %</p>
+                    <h3 style='color: {resultColor}; margin: 0 0 12px 0; font-size: 16px; font-weight: bold;'>{resultIcon} {verdict}</h3>
+                    <p style='margin: 8px 0; color: #404040; font-size: 15px;'><strong>{t["percentage"]}:</strong> {formatted}</p>
+                    {threshold}
                     <p style='margin: 8px 0; color: #404040; font-size: 15px;'><strong>{t["score"]}:</strong> {t["questions"]}: {questionScore} / {totalQuestions} &nbsp; &nbsp; &nbsp;  {t["answers"]}: {answerScore} / {answerTotal}</p>
-                    <p style='margin: 8px 0; color: #737373; font-size: 14px;'><em>{(passed ? t["passedMessage"] : t["failedMessage"])}</em></p>
+                    <p style='margin: 8px 0; color: #525252; font-size: 14px;'><em>{message}</em></p>
                 </div>
 
                 <!-- Greeting -->
-                <p style='color: #404040; font-size: 16px; margin: 0 0 20px 0;'>{t["greeting"]} {name},</p>
+                <p style='color: #404040; font-size: 16px; margin: 0 0 20px 0;'>{t["greeting"]} {System.Web.HttpUtility.HtmlEncode(name)},</p>
 
                 <p style='color: #404040; font-size: 16px; margin: 0 0 16px 0;'>
-                    {(passed ? t["passedText"] : t["failedText"])}
+                    {advice}
                 </p>
 
                 <!-- PDF Reference -->
@@ -737,4 +748,21 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
                 </p>
             </div>{separator}";
     }
+}
+
+/// <summary>Shared formatting for a participant's message and its individual PDF.</summary>
+internal static class ParticipantResultText
+{
+    public static string Percentage(double value, string language) =>
+        value.ToString("F2", System.Globalization.CultureInfo.GetCultureInfo(language)) + " %";
+
+    public static string Verdict(IReadOnlyDictionary<string, string> translations, ScoringOutcome outcome) =>
+        translations[outcome switch
+        {
+            ScoringOutcome.Passed => "scoringPassed",
+            ScoringOutcome.Failed => "scoringFailed",
+            ScoringOutcome.PolicyUnknown => "scoringUnknown",
+            ScoringOutcome.Ungraded => "scoringUngraded",
+            _ => throw new InvalidOperationException("Unsupported scoring outcome.")
+        }];
 }

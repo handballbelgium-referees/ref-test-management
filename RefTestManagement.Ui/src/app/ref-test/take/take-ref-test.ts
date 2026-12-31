@@ -3,11 +3,8 @@ import { Component, effect, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, CanDeactivate, Router } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { Observable, Subscription, catchError, interval, map, of, take } from 'rxjs';
-import {
-  GetResultsEmailDelayMinutesGQL,
-  GetScoreConfigurationGQL,
-} from '../../../../graphql/generated';
+import { Observable, Subscription, interval, map, take } from 'rxjs';
+import { GetResultsEmailDelayMinutesGQL } from '../../../../graphql/generated';
 import { RefTestError } from '../components/ref-test-error/ref-test-error';
 import { WithdrawConsentDialog } from '../components/withdraw-consent-dialog/withdraw-consent-dialog';
 import { LeaveRefTestDialog } from './components/leave-ref-test-dialog/leave-ref-test-dialog';
@@ -45,7 +42,6 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
   private readonly _route = inject(ActivatedRoute);
   private readonly _router = inject(Router);
   private readonly _location = inject(Location);
-  private readonly _scoreConfigGQL = inject(GetScoreConfigurationGQL);
   private readonly _emailDelayGQL = inject(GetResultsEmailDelayMinutesGQL);
   private readonly _translate = inject(TranslateService);
 
@@ -68,26 +64,6 @@ export class TakeRefTest implements CanDeactivate<TakeRefTest> {
   private _tempLeaveHandlers?: { confirm: () => void; cancel: () => void };
   readonly leaveSavePending = signal(false);
   readonly leaveSaveFailed = signal(false);
-
-  readonly passingPercentage = toSignal(
-    this._scoreConfigGQL
-      .watch()
-      .valueChanges.pipe(
-        map((result) => {
-          if (result.error) return null;
-
-          const percentage = result.data?.scoreConfiguration?.passingPercentage;
-          return typeof percentage === 'number' &&
-            Number.isFinite(percentage) &&
-            percentage >= 0 &&
-            percentage <= 100
-            ? percentage
-            : null;
-        }),
-        catchError(() => of(null)),
-      ),
-    { initialValue: null },
-  );
 
   readonly emailDelayMinutes = toSignal(
     this._emailDelayGQL.watch().valueChanges.pipe(map((r) => r.data?.resultsEmailDelayMinutes)),

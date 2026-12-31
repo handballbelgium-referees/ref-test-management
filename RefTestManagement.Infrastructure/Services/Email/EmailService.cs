@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Services;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Microsoft.Extensions.Logging;
@@ -15,7 +16,6 @@ public class EmailService(
     ILogger<EmailService> logger,
     EmailConfiguration configuration,
     LanguageConfiguration languageConfiguration,
-    ScoreConfiguration scoreConfiguration,
     IRefTestResultsPdfService pdfService,
     IEmailTemplateService templateService,
     ITranslationService translationService,
@@ -54,22 +54,20 @@ public class EmailService(
     public async Task<bool> SendRefTestResultsAsync(Guid refTestId, string name, string email, int questionScore, int answerScore,
         int totalQuestions, int answerTotal, double percentage,
         List<string> selectedAnswerIds, List<string> wrongQuestionIds, List<string> wrongAnswerIds,
-        List<Question> questionsWithCorrectAnswers, bool scheduleEmail, CancellationToken cancellationToken)
+        List<Question> questionsWithCorrectAnswers, bool scheduleEmail, CancellationToken cancellationToken,
+        ScoringOutcome outcome, ScoringPolicy? policy, Func<CancellationToken, Task<bool>> finalDeliverabilityCheck)
     {
+        ArgumentNullException.ThrowIfNull(finalDeliverabilityCheck);
         const string subject = "Referees Handball Belgium RefTest - Results";
-        var passed = percentage >= scoreConfiguration.PassingPercentage;
-        var resultColor = passed ? "#22c55e" : "#ef4444";
-        var resultBgColor = passed ? "#dcfce7" : "#fee2e2";
-        var resultIcon = passed ? "✓" : "✗";
+        if (outcome == ScoringOutcome.Ungraded || (policy is null) != (outcome == ScoringOutcome.PolicyUnknown))
+            throw new InvalidOperationException("The result is incomplete.");
 
         var enabledLanguages = GetEnabledLanguagesForResults();
         var enabledLanguagesDisplay = string.Join(", ",
             languageConfiguration.EnabledLanguages.Select(l => translationService.GetLanguageDisplayName(l)));
 
         var emailBody = await templateService.BuildCompleteResultsEmailAsync(enabledLanguages, name, questionScore,
-            answerScore,
-            totalQuestions, answerTotal, percentage, passed, resultColor, resultBgColor, resultIcon,
-            enabledLanguagesDisplay);
+            answerScore, totalQuestions, answerTotal, percentage, outcome, policy, enabledLanguagesDisplay);
 
         // Generate PDF attachments sequentially to reduce memory pressure
         // Only one PDF is held in memory at a time, reducing peak memory usage by 75%
@@ -78,13 +76,14 @@ public class EmailService(
         {
             var pdfBytes = await pdfService.GenerateRefTestResultsPdfAsync(name, lang, questionScore, answerScore,
                 totalQuestions, answerTotal, percentage, selectedAnswerIds, wrongQuestionIds, wrongAnswerIds,
-                questionsWithCorrectAnswers, cancellationToken);
+                questionsWithCorrectAnswers, cancellationToken, outcome, policy);
             attachments.Add(new EmailAttachment($"RefTest_Results_{lang.ToUpperInvariant()}.pdf", pdfBytes));
         }
 
         ServiceLoggerMessages.LogSendingRefTestResults(logger, refTestId, LogRedaction.MaskEmail(email));
 
-        return await SendEmailAsync(email, subject, emailBody, attachments, scheduleEmail, cancellationToken);
+        return await SendEmailAsync(email, subject, emailBody, attachments, scheduleEmail, cancellationToken,
+            finalDeliverabilityCheck: finalDeliverabilityCheck);
     }
 
 
@@ -264,7 +263,8 @@ public class EmailService(
     }
 
     public async Task SendReportEmailAsync(string recipientEmail, byte[] excelReport, byte[] pdfReport,
-        string timestamp, int refTestCount, CancellationToken cancellationToken)
+        string timestamp, int refTestCount, CancellationToken cancellationToken,
+        Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null)
     {
         var subject = $"Referees Handball Belgium RefTest - Report - {DateTime.UtcNow:dd-MM-yyyy}";
 
@@ -282,15 +282,17 @@ public class EmailService(
             new($"RefTest_Report_{timestamp}.pdf", pdfReport)
         };
 
-        await SendEmailAsync(
+        var sent = await SendEmailAsync(
             recipientEmail,
             subject,
             emailBody,
             attachments,
             cancellationToken: cancellationToken,
-            requireSuccessfulProviderResponse: true);
+            requireSuccessfulProviderResponse: true,
+            finalDeliverabilityCheck: finalDeliverabilityCheck);
 
-        ServiceLoggerMessages.LogReportEmailSent(logger, LogRedaction.MaskEmail(recipientEmail));
+        if (sent)
+            ServiceLoggerMessages.LogReportEmailSent(logger, LogRedaction.MaskEmail(recipientEmail));
     }
 
     public async Task<bool> SendApprovalNotificationAsync(

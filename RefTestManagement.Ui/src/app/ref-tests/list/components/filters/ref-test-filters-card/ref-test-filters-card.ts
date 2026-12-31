@@ -3,39 +3,12 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { TranslatePipe } from '@ngx-translate/core';
 import { RefTestStatus, SortEnumType } from '../../../../../../../graphql/generated';
 import { LanguageConfig } from '../../../../../services/language-config';
-import { SortField } from '../../../services/types';
+import { IRefTestFilter, PerformanceFilter, SortField } from '../../../services/types';
 import { DateRangeFilter } from '../date-range-filter/date-range-filter';
 import { PerformanceFilters } from '../performance-filters/performance-filters';
 import { SortingPanel } from '../sorting-panel/sorting-panel';
 import { StatusFilterTabs } from '../status-filter-tabs/status-filter-tabs';
 import { TitleFilter } from '../title-filter/title-filter';
-
-interface IRefTestFilter {
-  status?: RefTestStatus;
-  invitationSent?: boolean;
-  resultsSent?: boolean;
-  isAnonymized?: boolean;
-  titleValue?: string;
-  language?: string;
-  searchTerm: string;
-  sortField: SortField;
-  sortDirection: SortEnumType;
-  minQuestionScore?: number;
-  maxQuestionScore?: number;
-  minAnswerScore?: number;
-  maxAnswerScore?: number;
-  percentageRange?: 'low' | 'medium' | 'high';
-  minQuestions?: number;
-  maxQuestions?: number;
-  minMaxTimeInMinutes?: number;
-  maxMaxTimeInMinutes?: number;
-  startedAfter?: string;
-  startedBefore?: string;
-  completedAfter?: string;
-  completedBefore?: string;
-  scheduledAfter?: string;
-  scheduledBefore?: string;
-}
 
 interface IStatusCounts {
   all: number;
@@ -74,6 +47,17 @@ export class RefTestFiltersCard {
   private readonly _languageConfig = inject(LanguageConfig);
 
   readonly filter = input.required<IRefTestFilter>();
+  readonly canViewResults = input(false);
+  protected readonly publicSorts = [
+    { field: 'email', key: 'ref_tests.list.sorting.email' },
+    { field: 'status', key: 'ref_tests.list.sorting.status' },
+    { field: 'numberOfQuestions', key: 'ref_tests.list.sorting.number_of_questions' },
+    { field: 'maxTimeInMinutes', key: 'ref_tests.list.sorting.max_time_in_minutes' },
+    { field: 'invitationSent', key: 'ref_tests.list.sorting.invitation_sent' },
+    { field: 'startedAt', key: 'ref_tests.list.sorting.started_at' },
+    { field: 'completedAt', key: 'ref_tests.list.sorting.completed_at' },
+    { field: 'scheduledAt', key: 'ref_tests.list.sorting.scheduled_at' },
+  ] as const;
   readonly statusCounts = input.required<IStatusCounts>();
 
   protected readonly statusFilterChange = output<RefTestStatus | undefined>();
@@ -84,17 +68,7 @@ export class RefTestFiltersCard {
   protected readonly languageFilterChange = output<string | undefined>();
 
   protected readonly sortingChange = output<{ field: SortField; direction: SortEnumType }>();
-  protected readonly performanceFilterChange = output<{
-    minQuestionScore?: number;
-    maxQuestionScore?: number;
-    minAnswerScore?: number;
-    maxAnswerScore?: number;
-    percentageRange?: 'low' | 'medium' | 'high';
-    minQuestions?: number;
-    maxQuestions?: number;
-    minMaxTimeInMinutes?: number;
-    maxMaxTimeInMinutes?: number;
-  }>();
+  protected readonly performanceFilterChange = output<PerformanceFilter>();
   protected readonly dateRangeChange = output<{
     type: 'started' | 'completed' | 'scheduled';
     after?: string;
@@ -139,18 +113,9 @@ export class RefTestFiltersCard {
     this.languageFilterChange.emit(value === '' ? undefined : value);
   }
 
-  protected onPerformanceChange(changes: {
-    minScore?: number;
-    maxScore?: number;
-    percentageRange?: 'low' | 'medium' | 'high' | '';
-    minQuestions?: number;
-    maxQuestions?: number;
-  }): void {
-    this.performanceFilterChange.emit({
-      ...this.filter(),
-      ...changes,
-      percentageRange: changes.percentageRange === '' ? undefined : changes.percentageRange,
-    });
+  protected sortPublicField(value: string): void {
+    const option = this.publicSorts.find(sort => sort.field === value);
+    if (option) this.sortingChange.emit({ field: option.field, direction: this.filter().sortDirection });
   }
 
   protected onStartedDateChange(changes: { after?: string; before?: string }): void {

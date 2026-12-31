@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { describe, expect, it, vi } from 'vitest';
+import { newScoringDraft, scoringInput } from '../ref-tests/create/scoring-draft';
 import { resolveSchedule, scheduleDraft, ScheduleDraft } from '../shared/components/exam-schedule/schedule-time';
 import {
   duplicateMailboxes,
@@ -27,9 +28,15 @@ describe('ExamSessionReview', () => {
       ...scheduleDraft(), mode: 'AT_OPENING', immediate: false,
       timeZoneId: 'Europe/Brussels', opensAt: '2030-03-29T11:25',
     };
+    const scoring = newScoringDraft({
+      correct: 1, inCorrect: -1, notAnswered: 0, passingPercentage: 75,
+      negativeScore: false, penalizeGuessingStrategy: true,
+    });
     const draft: SessionReview = {
       schedule,
+      scoring,
       input: {
+        ...scoringInput(scoring),
         name: 'Evening', requestId: 'request', title: { id: 'existing' }, rows,
         selection: 'FIXED', specificQuestionNumbers: ['2.1', '1.4'], numberOfQuestions: 2,
         maxTimeInMinutes: 45, sendAutomatedInvitations: true, sendAutomatedResults: false,
@@ -54,7 +61,10 @@ describe('ExamSessionReview', () => {
     expect(Array.from(buttons, (button) => button.textContent?.trim())).toEqual([
       'examReview.back', 'common.cancel', 'examReview.confirm',
     ]);
-    const rows = element.querySelectorAll('li');
+    const rules = element.querySelector('app-scoring-settings')!;
+    expect(rules.querySelector('input,button,select')).toBeNull();
+    expect(rules.textContent).toContain('75');
+    const rows = element.querySelectorAll('ol li');
     expect(rows.length).toBe(2);
     expect(rows[0].textContent).toContain('First Row');
     expect(rows[1].textContent).toContain('Second Row');
@@ -124,6 +134,11 @@ describe('ExamSessionReview', () => {
     fixture.componentInstance.confirm.subscribe(retry);
     buttons[2].click();
     expect(retry).toHaveBeenCalledOnce();
+    fixture.componentRef.setInput('replayDenied', true);
+    fixture.detectChanges();
+    expect(element.querySelector('[role=alert]')?.textContent).toContain('scoring.replayDenied');
+    expect(buttons[2].disabled).toBe(true);
+    expect(buttons[0].disabled).toBe(true);
   });
 
   it('validates names and mailbox format before confirmation', () => {

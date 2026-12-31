@@ -31,6 +31,7 @@ import { PermissionsService } from '../../../auth/services/permissions';
 import { ErrorReporter } from '../../../services/error-reporter';
 import { MutationCallbacks, runMutation } from '../../../shared/utils/apollo-utils';
 import { RefTestCacheUpdater } from '../../services/ref-test-cache-updater';
+import { invalidatesResult } from '../../services/ref-test-cache-planner';
 
 type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
 
@@ -65,7 +66,7 @@ export class RefTestDetailData {
   private _queryRef?: QueryRef<GetRefTestByIdQuery, GetRefTestByIdQueryVariables>;
 
   private readonly _variables = computed(() => ({
-    id: this._refTestId(),
+    id: this._permissions.hasPermission(Permissions.RefTests.ViewDetail) ? this._refTestId() : '',
     skipQuestions: !this._permissions.hasPermission(Permissions.RefTests.ViewDetailQuestions),
     includeScheduleAction: this._permissions.hasPermission(Permissions.RefTests.Reschedule),
   }), {
@@ -73,53 +74,59 @@ export class RefTestDetailData {
       a.includeScheduleAction === b.includeScheduleAction,
   });
 
+  private readonly _accepted = signal<{ variables: GetRefTestByIdQueryVariables; revision: number } | null>(null);
+
   private readonly _queryResult = toSignal(
     toObservable(this._variables).pipe(
       switchMap((variables) => {
         const { id } = variables;
+        this._accepted.set(null);
         if (!id) return of(null);
 
         const ref = this._getRefTestByIdGQL.watch({
           variables,
           fetchPolicy: 'network-only',
-          // Keep the open editor mounted while revalidating its version.
-          notifyOnNetworkStatusChange: false,
+          context: { queryDeduplication: false },
+          // Keep the editor mounted during routine reads, but never trust a result from
+          // before a completion, reset or permission change.
+          notifyOnNetworkStatusChange: true,
         });
         this._queryRef = ref;
         this._cacheUpdater.setDetailQueryLoading(id, ref.getCurrentResult().loading);
         return ref.valueChanges.pipe(
-          tap((result) => this._cacheUpdater.setDetailQueryLoading(id, result.loading)),
+          tap((result) => {
+            this._cacheUpdater.setDetailQueryLoading(id, result.loading);
+            if (!result.loading && !result.error && variables === this._variables()) {
+              this._accepted.set({ variables, revision: this._cacheUpdater.readRevision() });
+            }
+            this._cacheUpdater.replayPendingEvents();
+            if (result.error || (!result.loading && result.data?.refTest?.__typename !== 'RefTest')) {
+              throw new Error('Ref Test not found');
+            }
+          }),
+          catchError(() => {
+            this.clearDetail();
+            return of(null);
+          }),
           finalize(() => {
             this._cacheUpdater.setDetailQueryLoading(id, false);
             this._cacheUpdater.replayPendingEvents();
           }),
         );
       }),
-      tap((result) => {
-        if (!result) return;
-        this._cacheUpdater.replayPendingEvents();
-        if (result.error || (!result.loading && result.data?.refTest?.__typename !== 'RefTest')) {
-          throw new Error('Ref Test not found');
-        }
-      }),
-      catchError(() => {
-        this.clearDetail();
-        return of(null);
-      }),
     ),
     { initialValue: null },
   );
 
   readonly loading = computed(() => {
+    const accepted = this._accepted();
+    if (!accepted || accepted.variables !== this._variables() ||
+      accepted.revision !== this._cacheUpdater.revision()) return true;
     const refTest = this._queryResult()?.data?.refTest;
     return refTest?.__typename !== 'RefTest' || refTest.id !== this._refTestId();
   });
   readonly refTestData = computed(() => {
-    const refTest = this._queryResult()?.data?.refTest;
-    if (!this.loading() && refTest?.__typename !== 'RefTest') {
-      throw new Error('Ref Test not found');
-    }
-    return refTest as RefTest;
+    return (this.loading() ? undefined : this._queryResult()?.data?.refTest) as RefTest;
   });
 
   /* ------------------------------------------------------------------------ */
@@ -185,21 +192,20 @@ export class RefTestDetailData {
     callbacks: MutationCallbacks<{ successCount: number; failedCount: number }> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     const ids = [this._refTestId()];
-    const transition = this._cacheUpdater.beginTransition('RefTestReset', ids);
     return runMutation(
       this._resetRefTestsGQL.mutate({
-        variables: { input: { ...input, ids } },
-        update: (_, { data }) =>
-          transition.confirm(data?.resetRefTests?.resetRefTestsResult?.resetRefTests),
+        variables: { input: { ...input, ids }, includeResults: this._cacheUpdater.canViewResults() },
+        fetchPolicy: 'no-cache',
+        update: (_, { data }) => {
+          if (data?.resetRefTests?.resetRefTestsResult?.successfullyReset) this._cacheUpdater.invalidateResults();
+        },
       }),
       destroyRef,
-      transition.cancelOnError(callbacks),
+      callbacks,
       (r) => {
         const res = r.data?.resetRefTests?.resetRefTestsResult;
         // A per-item refusal is a failed single command. Keep the dialog and its draft open.
         if (!res?.successfullyReset) throw new Error(res?.errors[0]?.errorCode ?? 'REFTEST_FAILED');
-        if (input.replacementSchedule) this.refreshSchedules();
-        else this.refreshDetail();
         return {
           successCount: res?.successfullyReset ?? 0,
           failedCount: res?.failed ?? 0,
@@ -317,14 +323,14 @@ export class RefTestDetailData {
   public subscribeToRefTestUpdates(
     destroyRef: DestroyRef,
   ): Observable<Apollo.SubscribeResult<RefTestUpdatedSubscription>> {
-    return toObservable(this._refTestId).pipe(
-      switchMap((id) =>
-        !id ? EMPTY : this._refTestUpdatedGQL.subscribe({ variables: { id } }).pipe(
+    return toObservable(this._variables).pipe(
+      switchMap(({ id }) =>
+        !id ? EMPTY : this._refTestUpdatedGQL.subscribe({ variables: { id }, fetchPolicy: 'no-cache' }).pipe(
           tap((result) => {
             const event = result.data?.refTestUpdated;
             if (!event || !('id' in event)) return;
 
-            if (this._refTestId() !== event.id) return;
+            if (this._variables().id !== event.id) return;
             if (event.__typename === 'RefTestRescheduled') {
               this.refreshSchedules();
               return;
@@ -348,7 +354,7 @@ export class RefTestDetailData {
 
             if (event.__typename === 'RefTestDeleted') {
               void this._router.navigate(['/ref-tests']);
-            } else if (event.__typename !== 'RefTestResultSent') {
+            } else if (event.__typename !== 'RefTestResultSent' && !invalidatesResult(event.__typename)) {
               // Reconcile the cache transition first. Its event omits the version, dates and
               // schedule permissions that may have changed alongside the visible status.
               this.refreshDetail();

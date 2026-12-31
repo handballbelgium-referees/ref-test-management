@@ -66,7 +66,7 @@ public sealed class ExamSessionWorkflowTests
         await jobs.EnqueueInvitationEmailAsync(pending, cancellationToken: Cancellation);
         var oldLink = pending.GetIssuedToken();
         var report = new SendRefTestReportHandler(new RefTestReportDataSource(db), new ReportEmailJobQueue(jobs),
-            new ReportConfiguration { RecipientEmails = ["reports@example.invalid"] }, new ScoreConfiguration(), clock);
+            new ReportConfiguration { RecipientEmails = ["reports@example.invalid"] }, clock);
         var queued = await report.HandleAsync([pending.Id, completed.Id], Cancellation);
         Assert.Equal(SendRefTestReportFailure.None, queued.Failure);
         Assert.Equal(2, queued.RefTestCount);
@@ -99,11 +99,13 @@ public sealed class ExamSessionWorkflowTests
         // A report queued before upgrade still renders exactly its two original rows.
         var capture = new ReportCapture();
         var job = await db.Jobs.SingleAsync(j => j.JobType == JobType.ReportEmail, Cancellation);
-        await new ReportEmailJobHandler(capture, NullLogger<ReportEmailJobHandler>.Instance)
+        await new ReportEmailJobHandler(capture, new RefTestReportDataSource(db), NullLogger<ReportEmailJobHandler>.Instance, db)
             .HandleAsync(job, Cancellation);
         Assert.Equal(2, capture.Rows.Count);
         Assert.Equal(4, capture.Rows.Sum(row => row.QuestionTotal));
         Assert.Equal(50d, Assert.Single(capture.Rows, row => row.Percentage.HasValue).Percentage);
+        Assert.Equal(ScoringOutcome.PolicyUnknown, Assert.Single(capture.Rows, row => row.Percentage.HasValue).Outcome);
+        Assert.Equal(ScoringOutcome.Ungraded, Assert.Single(capture.Rows, row => !row.Percentage.HasValue).Outcome);
         var bytes = RefTestReportExcelRenderer.Render(capture.Rows, ["en", "nl", "fr", "de"], new TranslationService());
         using var workbook = new XLWorkbook(new MemoryStream(bytes));
         var sheet = workbook.Worksheet("RefTests");
@@ -376,10 +378,11 @@ public sealed class ExamSessionWorkflowTests
     {
         public List<RefTestReportData> Rows { get; private set; } = [];
 
-        public Task SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails, CancellationToken cancellationToken)
+        public async Task SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails,
+            CancellationToken cancellationToken, Func<CancellationToken, Task<bool>> finalDeliverabilityCheck)
         {
+            Assert.True(await finalDeliverabilityCheck(cancellationToken));
             Rows = refTests;
-            return Task.CompletedTask;
         }
     }
 }

@@ -1,6 +1,7 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
@@ -35,6 +36,8 @@ public static partial class RefTestCreationMutations
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
     /// <param name="timeProvider">Clock for a single confirmation instant across the batch.</param>
     /// <param name="expiration">Default elapsed validity when the organizer omits the deadline.</param>
+    /// <param name="defaults">Deployment scoring rules for new drafts.</param>
+    /// <param name="authorization">Checks both cached and live override grants.</param>
     /// <param name="verifier">Confirms that bypassing the approval queue is still authorized.</param>
     /// <returns>The result of the RefTest creation operation.</returns>
     [Authorize(Policy = "live:" + Permissions.RefTests.Create)]
@@ -49,7 +52,9 @@ public static partial class RefTestCreationMutations
         CancellationToken cancellationToken,
         [Service] TimeProvider? timeProvider = null,
         [Service] RefTestExpirationConfiguration? expiration = null,
-        [Service] ILivePermissionVerifier? verifier = null)
+        [Service] ILivePermissionVerifier? verifier = null,
+        [Service] ScoreConfiguration? defaults = null,
+        [Service] Microsoft.AspNetCore.Authorization.IAuthorizationService? authorization = null)
     {
         if (input.Users.Count > MaxBatchSize || input.NumberOfQuestions > MaxBatchSize)
             throw new GraphQLException(ErrorBuilder.New()
@@ -66,19 +71,26 @@ public static partial class RefTestCreationMutations
 
         var result = new CreateRefTestsResult { TotalRequested = input.Users.Count };
 
+        var canOverride = input.ScoringOverride is not null &&
+            await RefTestCreationPolicy.CanOverrideScoringAsync(user, authorization);
         var handler = new CreateRefTestsHandler(
-            ihfRulesQuestionsService, subscriptionService, timeProvider ?? TimeProvider.System, expiration);
+            ihfRulesQuestionsService, subscriptionService, timeProvider ?? TimeProvider.System, expiration, defaults, canOverride);
         var command = new CreateRefTestsCommand(
             [.. input.Users.Select(user => new RefTestParticipant(user.FirstName, user.LastName, user.Email))],
             input.Title.Id ?? Guid.Empty, input.Title.Name, input.NumberOfQuestions, input.MaxTimeInMinutes,
             input.RandomQuestionsForEachUser, input.SpecificQuestionNumbers, input.SendAutomatedInvitations,
             input.SendAutomatedResults, input.ScheduledAt, creator.RequiresApproval, creator.Name, creator.Email,
-            input.Schedule?.ToRequest());
+            input.Schedule?.ToRequest(), new ScoringReview(input.ExpectedScoringDefaults?.ToRules(), input.ScoringOverride?.ToRules()));
         CreateRefTestsOutcome outcome;
         try
         {
             outcome = await handler.HandleAsync(command, new EfRefTestUnitOfWork(context, jobEnqueueService),
                 cancellationToken, ct => ResolveTitleAsync(input.Title, context, ct));
+        }
+        catch (ScoringException ex)
+        {
+            throw new GraphQLException(ErrorBuilder.New().SetCode(MutationErrorHandling.GetErrorCode(ex))
+                .SetMessage("Review the scoring rules and permissions.").Build());
         }
         catch (RefTestValidationException ex)
         {

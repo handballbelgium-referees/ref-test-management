@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
@@ -20,7 +21,8 @@ public sealed class ExamSessionCreationHandler(
     TimeProvider clock,
     AuthorizeExamSessionAsync authorize,
     Func<IExamSessionUnitOfWork> openUnitOfWork,
-    RefTestExpirationConfiguration? expiration = null)
+    RefTestExpirationConfiguration? expiration = null,
+    ScoreConfiguration? defaults = null)
 {
     private readonly RefTestBatchBuilder _builder = new(questions);
     private readonly TimeSpan _defaultValidity = (expiration ?? new RefTestExpirationConfiguration()).ExpirationIfNotStarted;
@@ -44,6 +46,8 @@ public sealed class ExamSessionCreationHandler(
     {
         cancellationToken.ThrowIfCancellationRequested();
         var organizer = await authorize(operation, cancellationToken) ?? throw new UnauthorizedAccessException();
+        if (setup?.Scoring?.Override is not null && !organizer.CanOverrideScoring)
+            throw new ScoringException(ScoringError.Forbidden);
         var rows = input.Take(201).ToArray();
         var keys = rows.Select(row => row.Key).ToArray();
         if (requestId == Guid.Empty || sessionId == Guid.Empty || rows.Length is < 1 or > 200 ||
@@ -65,6 +69,7 @@ public sealed class ExamSessionCreationHandler(
         if (operation == ExamSessionOperation.Create)
         {
             ValidateSetup(setup!);
+            var policy = RefTestScoringPolicy.Confirm(defaults ?? new(), now, setup!.Scoring, organizer.CanOverrideScoring);
             schedule = ResolveSchedule(setup!, now);
             var title = await work.ResolveTitleAsync(setup!.TitleId, setup.TitleName?.Trim(), cancellationToken);
             batchCommand = new CreateRefTestsCommand(
@@ -81,7 +86,7 @@ public sealed class ExamSessionCreationHandler(
             var settings = new ExamSessionSettings(
                 setup.NumberOfQuestions, setup.MaxTimeInMinutes, setup.Selection,
                 batchCommand.SpecificQuestionNumbers ?? [], shared,
-                setup.SendAutomatedInvitations, setup.SendAutomatedResults, null, schedule);
+                setup.SendAutomatedInvitations, setup.SendAutomatedResults, null, schedule, scoringPolicy: policy);
             session = ExamSession.Create(requestId, setup.Name, title.Id, settings, now);
             entries = AddEntries(session, requestId, keys, session.CreatedAtUtc);
         }
@@ -122,6 +127,8 @@ public sealed class ExamSessionCreationHandler(
                 throw;
             }
 
+            if (settings.ScoringPolicy is null)
+                throw new ScoringException(ScoringError.Invalid);
             var title = await work.ResolveTitleAsync(session.TitleId, null, cancellationToken);
             batchCommand = new CreateRefTestsCommand(
                 participants, title.Id, title.Value, settings.NumberOfQuestions, settings.MaxTimeInMinutes,
@@ -132,7 +139,7 @@ public sealed class ExamSessionCreationHandler(
 
         var batch = await _builder.PrepareAsync(
             batchCommand, session.Settings.SharedQuestionIds, work.RefTests, cancellationToken,
-            schedule: schedule, nowUtc: now, validateIndividualDraw: true);
+            schedule: schedule, nowUtc: now, policy: session.Settings.ScoringPolicy!, validateIndividualDraw: true);
         cancellationToken.ThrowIfCancellationRequested();
         if (operation != ExamSessionOperation.Create)
         {

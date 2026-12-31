@@ -1,5 +1,4 @@
-import { signal } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { provideTranslateService } from '@ngx-translate/core';
 import { Observable, of, Subject, throwError } from 'rxjs';
@@ -13,16 +12,14 @@ import { RefTestStore } from './state/ref-test.store';
 import { TakeRefTest } from './take-ref-test';
 
 describe('TakeRefTest', () => {
+  let fixture: ComponentFixture<TakeRefTest>;
   let component: TakeRefTest;
-  let store: { completed: ReturnType<typeof signal<boolean>>; showLeaveDialog: ReturnType<typeof signal<boolean>> };
+  let store: RefTestStore;
+  let config: { watch: ReturnType<typeof vi.fn>; fetch: ReturnType<typeof vi.fn> };
   let facade: { submit: ReturnType<typeof vi.fn>; flushPendingSave: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
-    store = {
-      completed: signal(false),
-      showLeaveDialog: signal(false),
-      ...{ startTime: signal(null), currentLanguage: signal('en') },
-    } as typeof store;
+    config = { watch: vi.fn(), fetch: vi.fn() };
     facade = { submit: vi.fn(), flushPendingSave: vi.fn() };
     const watch = (data: unknown) => () => ({ valueChanges: of({ data }) });
 
@@ -31,21 +28,21 @@ describe('TakeRefTest', () => {
       providers: [
         provideRouter([]),
         provideTranslateService({ fallbackLang: 'en' }),
-        { provide: GetScoreConfigurationGQL, useValue: { watch: watch({ scoreConfiguration: null }) } },
+        { provide: GetScoreConfigurationGQL, useValue: config },
         { provide: GetResultsEmailDelayMinutesGQL, useValue: { watch: watch({ resultsEmailDelayMinutes: 0 }) } },
       ],
     });
     TestBed.overrideComponent(TakeRefTest, {
       set: {
-        template: '',
-        imports: [],
         providers: [
-          { provide: RefTestStore, useValue: store },
+          RefTestStore,
           { provide: RefTestFacade, useValue: facade },
         ],
       },
     });
-    component = TestBed.createComponent(TakeRefTest).componentInstance;
+    fixture = TestBed.createComponent(TakeRefTest);
+    component = fixture.componentInstance;
+    store = component.store;
   });
 
   afterEach(() => TestBed.resetTestingModule());
@@ -102,5 +99,25 @@ describe('TakeRefTest', () => {
     component.cancelLeave();
     expect(result).toEqual([false]);
     expect(facade.flushPendingSave).not.toHaveBeenCalled();
+  });
+
+  it('uses the completed snapshot on screen without requesting current scoring settings', async () => {
+    const element = fixture.nativeElement as HTMLElement;
+    store.complete({
+      questionScore: 0, questionTotal: 1, answerScore: 3, answerTotal: 4,
+      percentage: 75, scoringOutcome: 'FAILED', passingPercentage: 90,
+    });
+    await fixture.whenStable();
+    expect(element.textContent).toContain('75%');
+    expect(element.textContent).toContain('scoring.failed');
+    expect(element.textContent).toContain('90%');
+
+    store.reset();
+    store.restoreCompletedResult('token', { percentage: 0, scoringOutcome: 'PASSED', passingPercentage: 0 });
+    await fixture.whenStable();
+    expect(element.textContent).toContain('scoring.passed');
+    expect(element.textContent).not.toContain('90%');
+    expect(config.watch).not.toHaveBeenCalled();
+    expect(config.fetch).not.toHaveBeenCalled();
   });
 });

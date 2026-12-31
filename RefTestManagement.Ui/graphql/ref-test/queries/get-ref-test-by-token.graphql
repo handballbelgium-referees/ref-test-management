@@ -22,6 +22,8 @@ query GetRefTestByToken($token: String!) {
       answerScore
       answerTotal
       percentage
+      scoringOutcome
+      passingPercentage
       sendResultsAutomatically
       questions {
         id

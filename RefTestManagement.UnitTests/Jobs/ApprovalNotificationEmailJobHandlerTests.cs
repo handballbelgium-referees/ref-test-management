@@ -237,7 +237,10 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
             List<string> wrongAnswerIds,
             List<Question> questionsWithCorrectAnswers,
             bool scheduleEmail,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            CancellationToken cancellationToken,
+            ScoringOutcome outcome,
+            ScoringPolicy? policy,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck) => throw new NotSupportedException();
 
         public Task SendReportEmailAsync(
             string recipientEmail,
@@ -245,7 +248,8 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
             byte[] pdfReport,
             string timestamp,
             int refTestCount,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            CancellationToken cancellationToken,
+            Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null) => throw new NotSupportedException();
 
         public async Task<bool> SendApprovalDecisionAsync(
             string creatorName,

@@ -15,7 +15,7 @@ public class RefTestReportService(
     : IRefTestReportService
 {
     public async Task SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken, Func<CancellationToken, Task<bool>> finalDeliverabilityCheck)
     {
         if (recipientEmails.Length == 0)
         {
@@ -33,7 +33,8 @@ public class RefTestReportService(
 
         foreach (var recipientEmail in recipientEmails)
         {
-            await emailService.SendReportEmailAsync(recipientEmail, excelReport, pdfReport, timestamp, refTests.Count, cancellationToken);
+            await emailService.SendReportEmailAsync(recipientEmail, excelReport, pdfReport, timestamp, refTests.Count,
+                cancellationToken, finalDeliverabilityCheck);
         }
     }
 }

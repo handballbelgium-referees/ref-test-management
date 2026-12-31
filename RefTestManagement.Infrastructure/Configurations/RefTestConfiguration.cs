@@ -1,6 +1,7 @@
 ﻿using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
@@ -78,6 +79,9 @@ public class RefTestConfiguration : IEntityTypeConfiguration<RefTest>
         builder.Property(x => x.ExpiredAt);
 
         builder.Property(x => x.Percentage);
+        builder.Property(x => x.ScoringPolicy).HasConversion(
+            value => JsonSerializer.Serialize(value, JsonSerializerOptions.Default),
+            json => ReadPolicy(json));
         
         ConfigureIdList(builder.Property(x => x.SelectedAnswerIds));
 
@@ -173,4 +177,8 @@ public class RefTestConfiguration : IEntityTypeConfiguration<RefTest>
                 (c1, c2) => c1!.SequenceEqual(c2!),
                 c => c.Aggregate(0, (a, v) => HashCode.Combine(a, v.GetHashCode())),
                 c => c.ToList()));
+
+    private static ScoringPolicy ReadPolicy(string json) =>
+        JsonSerializer.Deserialize<ScoringPolicy>(json, JsonSerializerOptions.Default)
+        ?? throw new JsonException("Invalid stored scoring policy.");
 }

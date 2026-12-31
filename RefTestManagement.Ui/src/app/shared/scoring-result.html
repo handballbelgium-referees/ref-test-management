@@ -1,0 +1,56 @@
+@let score = view();
+@let row = result();
+<ng-template #summary>
+  <span class="flex flex-wrap items-center gap-x-2 gap-y-1">
+    @if (showScore() && score.percentage !== null) {
+      <strong class="tabular-nums">{{ format(score.percentage) }}</strong>
+    }
+    @if (score.passed !== null) {
+      <span class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold"
+        [class]="score.passed ? 'bg-success-100 text-success-800' : 'bg-error-100 text-error-800'">
+        <svg class="size-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" stroke-width="2" />
+          <path [attr.d]="score.passed ? 'M8 12l3 3 5-6' : 'M9 9l6 6m0-6-6 6'"
+            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        {{ score.key | translate }}
+      </span>
+    } @else {
+      <span class="text-sm font-medium text-neutral-700">{{ (compact() && score.state === 'POLICY_UNKNOWN' ? 'scoring.unknownShort' : score.key) | translate }}</span>
+    }
+  </span>
+</ng-template>
+<ng-template #mark>
+  @if (score.threshold !== null) {
+    <p class="text-xs font-medium text-neutral-600">
+      {{ 'scoring.passMark' | translate }} <span class="tabular-nums">{{ format(score.threshold) }}</span>
+    </p>
+  }
+</ng-template>
+@if (compact() && score.percentage !== null && row) {
+  <details class="group/score" (click)="$event.stopPropagation()">
+    <summary class="flex cursor-pointer list-none items-center gap-1 rounded py-1 focus-visible:ring-2 focus-visible:ring-primary-500">
+      <ng-container [ngTemplateOutlet]="summary" />
+      <span class="sr-only">{{ 'scoring.breakdown' | translate }}</span>
+      <svg class="size-4 shrink-0 text-neutral-600 transition-transform group-open/score:rotate-180"
+        fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m6 9 6 6 6-6" />
+      </svg>
+    </summary>
+    <div class="mt-1 space-y-1 text-xs text-neutral-700 tabular-nums">
+      @if (score.state === 'POLICY_UNKNOWN') {
+        <p>{{ score.key | translate }}</p>
+      }
+      <ng-container [ngTemplateOutlet]="mark" />
+      @if (row.answerScore != null && row.answerTotal != null) {
+        <p>{{ 'scoring.points' | translate }} · {{ row.answerScore }}/{{ row.answerTotal }}</p>
+      }
+      @if (row.questionScore != null) {
+        <p>{{ 'ref_tests.detail.question_score' | translate }} · {{ row.questionScore }}@if (row.questionTotal != null) {/{{ row.questionTotal }}}</p>
+      }
+    </div>
+  </details>
+} @else {
+  <ng-container [ngTemplateOutlet]="summary" />
+  <ng-container [ngTemplateOutlet]="mark" />
+}

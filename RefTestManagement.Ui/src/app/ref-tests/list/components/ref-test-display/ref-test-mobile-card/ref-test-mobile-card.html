@@ -28,7 +28,7 @@
       {{ 'ref_tests.list.status.' + refTest().status | translate }}
     </span>
   </div>
-  @if (refTest().isAnonymized) {
+  @if (canViewResults() && refTest().isAnonymized) {
     <div class="mb-3">
       <span
         class="px-2 py-1 inline-flex items-center gap-1 text-xs font-medium rounded-md bg-handball-black text-white"
@@ -52,7 +52,7 @@
       </span>
     </div>
   }
-  @if (refTest().status === 'REJECTED' && refTest().rejectionReason) {
+  @if (canViewResults() && refTest().status === 'REJECTED' && refTest().rejectionReason) {
     <div
       class="mb-3 flex items-start gap-1.5 text-xs text-error-800 bg-error-50 border border-error-200 rounded-md px-2.5 py-2"
     >
@@ -145,7 +145,7 @@
           }
         </div>
       }
-      @if (isColumnVisible('results')) {
+      @if (canViewResults() && isColumnVisible('results')) {
         <div class="flex items-center gap-1.5 py-1.5 px-2 bg-neutral-50 rounded">
           <span class="text-neutral-600 text-[11px]">{{
             'ref_tests.list.table.results' | translate
@@ -188,34 +188,10 @@
       }
     </div>
 
-    @if (refTest().questionScore !== null && isColumnVisible('score')) {
-      <div class="flex flex-col gap-2 py-3 px-3 bg-neutral-50 rounded">
-        <div class="flex items-center justify-between">
-          <span class="text-neutral-600 text-sm font-medium">{{
-            'ref_tests.list.table.score' | translate
-          }}</span>
-          <span
-            class="font-semibold text-lg"
-            [class]="
-              (refTest().percentage ?? 0) >= passingPercentage()
-                ? 'text-success-600'
-                : 'text-red-600'
-            "
-          >
-            {{ refTest().percentage }}%
-          </span>
-        </div>
-        <div class="flex items-center gap-4 text-xs text-neutral-500">
-          <span
-            >{{ 'ref_test.results.question_score_short' | translate }}:
-            {{ refTest().questionScore }}/{{ refTest().questionTotal }}</span
-          >
-          <span
-            >{{ 'ref_test.results.answer_score_short' | translate }}: {{ refTest().answerScore }}/{{
-              refTest().answerTotal
-            }}</span
-          >
-        </div>
+    @if (isColumnVisible('score')) {
+      <div class="min-w-0 space-y-2 rounded bg-neutral-50 p-3 wrap-anywhere">
+        <p class="text-sm font-medium text-neutral-600">{{ 'ref_tests.list.table.score' | translate }}</p>
+        <app-scoring-result [result]="refTest()" [allowed]="canViewResults()" [compact]="true" />
       </div>
     }
     @if (refTest().startedAt && isColumnVisible('started')) {
