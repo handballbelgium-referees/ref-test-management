@@ -347,7 +347,7 @@ for the complete matrix, access requirements and recovery steps.
 | Technology | Version | Purpose |
 | --- | --- | --- |
 | **.NET** | 11.0 | Runtime and framework for the Web API |
-| **Hot Chocolate** | 16.8.2 | GraphQL server with authorization, data loaders, and filtering |
+| **Hot Chocolate** | 16.8.3 | GraphQL server with authorization, data loaders, and filtering |
 | **Entity Framework Core** | 11.0.1 | ORM for data access and migrations |
 | **ClosedXML** | 0.105.1 | Excel report generation |
 | **QuestPDF** | 2026.9.2 | PDF report generation |
