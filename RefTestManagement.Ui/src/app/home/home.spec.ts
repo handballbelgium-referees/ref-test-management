@@ -60,13 +60,18 @@ describe('Home', () => {
       'en',
       {
         common: { retry: 'Retry' },
+        examDirectory: { create: 'Create session', browse: 'Browse sessions' },
         home: {
           hero: { login: 'Login' },
           authenticationCheckFailed: {
             title: 'Sign-in status unavailable',
             description: 'Retry the check to continue.',
           },
-          actions: { title: 'Quick Actions' },
+          actions: {
+            title: 'Quick Actions',
+            createSession: { description: 'Review participants' },
+            browseSessions: { description: 'Check progress' },
+          },
         },
       },
       true,
@@ -86,15 +91,35 @@ describe('Home', () => {
     );
   }
 
-  it('shows authenticated quick actions after a successful check', () => {
+  it('renders each permitted session action as a single focusable card', async () => {
     authenticationState.set({ status: 'authenticated' });
-    fixture.detectChanges();
+    await fixture.whenStable();
 
-    expect(fixture.nativeElement.querySelector('a[href="/ref-tests/create"]')).not.toBeNull();
-    expect(fixture.nativeElement.querySelector('a[href="/exam-sessions"]')).not.toBeNull();
-    expect(fixture.nativeElement.querySelector('a[href="/exam-sessions/create"]')).not.toBeNull();
+    const root = fixture.nativeElement as HTMLElement;
+    const links = Array.from(root.querySelectorAll<HTMLAnchorElement>('a'));
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/ref-tests/create',
+      '/ref-tests',
+      '/exam-sessions/create',
+      '/exam-sessions',
+      '/audit-logs',
+    ]);
+
+    const cards = links.filter((link) => link.pathname.startsWith('/exam-sessions'));
+    expect(cards.map((card) => card.querySelector('h3')?.textContent?.trim())).toEqual([
+      'Create session',
+      'Browse sessions',
+    ]);
+    expect(cards.map((card) => card.querySelector('p')?.textContent?.trim())).toEqual([
+      'Review participants',
+      'Check progress',
+    ]);
+    for (const card of cards) {
+      expect(card.tabIndex).toBe(0);
+      expect(card.querySelector('a, button, input, select, textarea, [tabindex]')).toBeNull();
+    }
     expect(button('Login')).toBeUndefined();
-    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
+    expect(root.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('distinguishes browsing, creation and standalone access as grants change', async () => {
@@ -124,6 +149,7 @@ describe('Home', () => {
     button('Login')?.click();
 
     expect(login).toHaveBeenCalledOnce();
+    expect(fixture.nativeElement.querySelector('a[href^="/exam-sessions"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
   });
 

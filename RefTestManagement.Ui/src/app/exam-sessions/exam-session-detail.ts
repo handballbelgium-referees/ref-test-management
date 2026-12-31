@@ -12,11 +12,13 @@ import {
 } from '../../../graphql/generated';
 import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
 import { PermissionsService } from '../auth/services/permissions';
+import { RefTestUIHelpers } from '../ref-tests/list/services/ref-test-ui-helpers';
+import { Banner } from '../shared/components/banner/banner';
 import { LocalizedDate } from '../shared/pipes/localized-date';
 import {
   ExamSessionData, RosterEntry, SessionDetail, SessionReceipt, SessionResults,
 } from './exam-session-data';
-import { duplicateMailboxes, validParticipant } from './exam-session-review';
+import { duplicateMailboxes, validParticipant, validSessionText } from './exam-session-review';
 
 type Action = { kind: 'add'; input: AddExamSessionEntriesInput }
   | { kind: 'retry'; input: RetryExamSessionEntriesInput };
@@ -24,7 +26,7 @@ const blank = () => ({ firstName: '', lastName: '', email: '' });
 const grants = Permissions.RefTests;
 
 @Component({
-  imports: [FormField, LocalizedDate, RouterLink, TranslatePipe],
+  imports: [Banner, FormField, LocalizedDate, RouterLink, TranslatePipe],
   selector: 'app-exam-session-detail',
   templateUrl: './exam-session-detail.html',
 })
@@ -40,6 +42,7 @@ export class ExamSessionDetail {
   private readonly access = computed(() => ExamSessionAccess.detail.every(p => this.has(p))
     ? this.data.accessKey() : '');
   private readonly context = computed(() => ({ id: this.id(), access: this.access() }));
+  protected readonly uiHelpers = inject(RefTestUIHelpers);
   protected readonly online = this.data.online;
   protected readonly canList = computed(() => this.has(grants.ViewExamSessions));
   protected readonly canOpen = computed(() => this.has(grants.ViewDetail));
@@ -83,7 +86,11 @@ export class ExamSessionDetail {
   protected readonly editing = signal(false);
   protected readonly target = signal<RosterEntry | null>(null);
   protected readonly people = signal([blank()]);
-  protected readonly valid = validParticipant;
+  protected readonly participantFields = [
+    { key: 'firstName', label: 'ref_tests.create.form.users.first_name' },
+    { key: 'lastName', label: 'ref_tests.create.form.users.last_name' },
+    { key: 'email', label: 'ref_tests.create.form.users.email' },
+  ] as const;
   protected readonly fields = form(this.people);
   protected readonly duplicates = computed(() => duplicateMailboxes(this.people()));
   protected readonly invalid = computed(() => this.people().some(row => !validParticipant(row)));
@@ -190,7 +197,17 @@ export class ExamSessionDetail {
 
   protected removeRow(index: number): void {
     this.people.update(rows => rows.filter((_, i) => i !== index));
-    this.focus('input');
+    this.focus(`#entry-firstName-${Math.min(index, this.people().length - 1)}`);
+  }
+
+  protected fieldError(field: typeof this.participantFields[number], value: string): string | null {
+    if (!this.attempted()) return null;
+    if (!value.trim()) return field.label + '_required';
+    if (!validSessionText(value)) return 'examReview.invalid';
+    if (field.key === 'email' && !/^[^\s@]+@[^\s@]+$/.test(value.trim())) {
+      return 'ref_tests.create.form.users.email_invalid';
+    }
+    return null;
   }
 
   protected review(): void {
@@ -198,7 +215,7 @@ export class ExamSessionDetail {
     if (!session || this.reviewed() || this.sending()) return;
     this.attempted.set(true);
     if (this.invalid()) {
-      this.focus('[aria-invalid="true"]');
+      this.focus('fieldset input[aria-invalid="true"]');
       return;
     }
     const base = { sessionId: session.id, requestId: crypto.randomUUID() };
@@ -266,8 +283,12 @@ export class ExamSessionDetail {
     this.reset();
     this.notice.set(message);
     afterNextRender(() => {
-      if (origin?.isConnected && !origin.hasAttribute('disabled')) origin.focus();
-      else this.host.nativeElement.querySelector('h1')?.focus();
+      if (origin?.isConnected && !origin.matches(':disabled') && !origin.closest('[hidden], [inert], [aria-hidden="true"]')
+          && origin.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) !== false) {
+        origin.focus();
+        if (origin.ownerDocument.activeElement === origin) return;
+      }
+      this.host.nativeElement.querySelector('h1')?.focus();
     }, { injector: this.injector });
   }
 

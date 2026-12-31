@@ -169,16 +169,18 @@ describe('Exam session workflow', () => {
       }
       if (operationName === 'RetryExamSessionEntries') {
         retries.push(variables['input'] as RetryExamSessionEntriesInput);
+        // The first retry commits, but the client never receives its receipt.
+        if (retries.length === 1) return { retryExamSessionEntries: { examSessionReceipt: null } };
         return { retryExamSessionEntries: { examSessionReceipt: {
           __typename: 'ExamSessionReceipt',
-          sessionId: morning, version: 3, accepted: 1, failed: 0, replayed: false,
+          sessionId: morning, version: 3, accepted: 1, failed: 0, replayed: true,
           rows: [{ rowKey: creates[0].rows[1].rowKey, entryId: entry, failure: null }],
         } } };
       }
       if (operationName !== 'GetExamSession' || variables['id'] !== morning) {
         throw new Error('Unexpected request in the recovery workflow.');
       }
-      const recovered = retries.length === 1;
+      const recovered = retries.length > 0;
       const second = { ...row, id: entry, position: 2 };
       return { examSession: {
         ...session,
@@ -207,7 +209,10 @@ describe('Exam session workflow', () => {
     expect(creates[0].sendAutomatedInvitations).toBe(true);
     expect(creator.router.url).toBe('/exam-sessions/' + morning);
     expect(creator.root.textContent).toContain('Saved 1, failed 1');
-    expect(creator.root.textContent).toContain('Row 2');
+    const receipt = creator.root.querySelector('section[role=status]')!;
+    expect(receipt.textContent).toContain('examDetail.recover');
+    expect(receipt.querySelector('li')?.textContent).toContain('Row 2');
+    expect(creator.root.querySelectorAll('tbody tr')).toHaveLength(2);
     expect(creator.button('examDetail.add')).toBeDefined();
     for (const store of [creator.cache.extract(), localStorage, sessionStorage]) {
       expect(JSON.stringify(store).includes(failedEmail)).toBe(false);
@@ -224,16 +229,32 @@ describe('Exam session workflow', () => {
     expect(root.textContent).toContain('examDetail.INVITATION');
     expect(root.textContent).toContain('examDetail.deadline');
     expect(reopened.button('examDetail.add')).toBeUndefined();
+    expect(root.querySelector('header')?.textContent).toContain('examDirectory.locked');
+    expect(root.querySelectorAll('header time')[1]?.getAttribute('datetime')).toBe('2026-01-03T09:00:00Z');
+    expect(root.querySelector('tbody tr:last-child button')).toBe(reopened.button('examDetail.retry'));
     await click('examDetail.retry');
+    const editor = root.querySelector('section[aria-labelledby=editor]')!;
+    expect(editor.querySelector('time')?.dateTime).toBe(session.createdAtUtc);
+    expect(editor.querySelector('legend')?.textContent).toContain('Row 2');
+    expect(reopened.button('examDetail.more')).toBeUndefined();
     const inputs = root.querySelectorAll<HTMLInputElement>('fieldset input');
     expect(inputs).toHaveLength(3);
     expect([...inputs].every((field) => field.value === '')).toBe(true);
     ['Second', 'Row', failedEmail].forEach((value, i) => type(inputs[i], value));
     await reopened.settle();
     await click('examDetail.review');
+    expect(editor.querySelector('ol li')?.textContent?.trim().startsWith('2.')).toBe(true);
+    expect(editor.querySelector('time')?.dateTime).toBe(session.createdAtUtc);
+    expect(editor.textContent).toContain('examReview.ready');
     expect(retries.length).toBe(0);
     await click('examDetail.confirm');
     expect(retries.length).toBe(1);
+    expect(editor.querySelector('[role=alert]')?.textContent).toContain('examDetail.uncertain');
+    expect(reopened.button('examReview.back')).toBeUndefined();
+    expect(reopened.button('examDetail.confirm')).toBeUndefined();
+    await click('common.retry');
+    expect(retries).toHaveLength(2);
+    expect(retries[1]).toEqual(retries[0]);
     expect(retries[0].sessionId).toBe(morning);
     expect(retries[0].requestId).not.toBe(creates[0].requestId);
     expect(retries[0].rows.length).toBe(1);
@@ -296,14 +317,20 @@ describe('Exam session workflow', () => {
     await follow('/exam-sessions/' + morning);
     expect(root.textContent).toContain('Mean 75% of 21');
     expect(root.textContent).not.toContain('Early 21');
+    expect(root.querySelectorAll('tbody tr')).toHaveLength(20);
     await click('common.next');
     expect(cursors).toEqual([null, cursor]);
     expect(root.textContent).toContain('Early 21');
+    expect(root.querySelectorAll('tbody tr')).toHaveLength(1);
+    expect(root.querySelector('tbody tr th')?.textContent).toContain('Row 21');
+    expect(root.querySelector('tbody tr')?.textContent).toContain('30/40');
     expect(root.textContent).toContain('Mean 75% of 21');
     expect(root.querySelector('a[href^="/ref-tests/"]')).not.toBeNull();
     permissions.update((p) => p.filter((grant) => grant !== ref.ViewDetail));
     await settle();
     expect(root.textContent).not.toContain('75%');
+    expect(root.querySelector('#results')).toBeNull();
+    expect(root.querySelectorAll('thead th')).toHaveLength(3);
     expect(root.querySelector('a[href^="/ref-tests/"]')).toBeNull();
     expect(queries.at(-1)).toBe('GetExamSession');
     await follow('/exam-sessions');
@@ -316,6 +343,7 @@ describe('Exam session workflow', () => {
     await settle();
     expect(root.textContent).toContain('examDetail.denied');
     expect(root.textContent).not.toContain('Late');
+    expect(root.querySelector('table, details')).toBeNull();
     expect(JSON.stringify(browser.cache.extract())).not.toMatch(/percentage|gradedCount|meanPercentage/i);
   });
 });

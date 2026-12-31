@@ -102,7 +102,7 @@ Use **Create session** for a sitting with a shared roster. **Create RefTests** s
 standalone attempts. A title can be reused across sittings. Existing tests and reports keep
 their original meaning, and a shared title never adds an older attempt to a session.
 
-1. From **Exam sessions** on the home page, select **Create session**. Enter a recognizable
+1. On the home page, select **Create session**. Enter a recognizable
    name without personal details, choose a title and set up to 200 questions, a time limit and
    notifications. A fixed or shared random selection also applies to later additions and
    retries. Random selection per participant draws independently.

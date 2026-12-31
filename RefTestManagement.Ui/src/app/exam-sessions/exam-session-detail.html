@@ -1,51 +1,83 @@
-<div class="mx-auto max-w-6xl space-y-5 px-4 py-8 text-neutral-900 sm:px-6 lg:px-8">
-  <header class="flex flex-wrap items-end justify-between gap-4">
-    <div class="min-w-0 wrap-anywhere">
-      <a [routerLink]="canList() ? '/exam-sessions' : '/'" class="font-semibold text-primary-800 underline underline-offset-4">
-        {{ (canList() ? 'examDirectory.title' : 'home.actions.title') | translate }}
-      </a>
-      <h1 tabindex="-1" class="mt-3 text-3xl font-bold">{{ session()?.name ?? ('examDetail.title' | translate) }}</h1>
+@let loading = page.isLoading();
+
+<header class="bg-linear-to-r from-primary-600 to-primary-700 text-white py-6 px-4 sm:px-6 lg:px-8">
+  <div class="max-w-7xl mx-auto flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <div class="min-w-0 flex-1 wrap-anywhere">
+      <h1 tabindex="-1" class="text-2xl md:text-3xl font-bold focus-visible:outline-2 focus-visible:outline-offset-4">
+        {{ session()?.name ?? ('examDetail.title' | translate) }}
+      </h1>
       @if (session(); as sitting) {
-        <p class="mt-2 text-neutral-700">{{ sitting.title }} · {{ sitting.createdAtUtc | localizedDate: 'short' }}</p>
+        <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-white/90">
+          <span class="font-medium">{{ sitting.title }}</span>
+          <span>
+            {{ 'examDirectory.created' | translate }}
+            <time [attr.datetime]="sitting.createdAtUtc">{{ sitting.createdAtUtc | localizedDate: 'short' }}</time>
+          </span>
+        </div>
       }
     </div>
+    @if (session(); as sitting) {
+      <div class="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end">
+        @if (sitting.rosterLockedAtUtc; as locked) {
+          <span class="inline-block px-2 py-1 text-xs font-medium rounded-md bg-neutral-100 text-neutral-800">
+            {{ 'examDirectory.locked' | translate }}
+          </span>
+          <time class="text-sm text-white/90" [attr.datetime]="locked">{{ locked | localizedDate: 'short' }}</time>
+        } @else {
+          <span class="inline-block px-2 py-1 text-xs font-medium rounded-md bg-success-100 text-success-800">
+            {{ 'examDirectory.open' | translate }}
+          </span>
+        }
+      </div>
+    }
+  </div>
+</header>
+
+<app-banner containerClass="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4" />
+
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 text-neutral-900">
+  <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <a
+      [routerLink]="canList() ? '/exam-sessions' : '/'"
+      class="group inline-flex items-center gap-2 self-start sm:self-auto -ml-3 px-3 py-2 rounded-lg font-medium text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 focus-visible:ring-2 focus-visible:ring-primary-500"
+    >
+      <svg class="size-5 transition-transform group-hover:-translate-x-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+      </svg>
+      {{ (canList() ? 'examDetail.backToSessions' : 'ref_tests.create.back') | translate }}
+    </a>
     <div class="flex flex-wrap gap-3">
-      <button type="button" class="rounded-lg border border-neutral-300 bg-white px-4 py-3 font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-60" [disabled]="!online() || page.isLoading() || sending()" (click)="page.reload()">
+      <button
+        type="button"
+        class="inline-flex flex-auto items-center justify-center gap-2 px-4 py-3 rounded-lg border border-neutral-300 bg-white font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+        [disabled]="!online() || loading || sending()"
+        (click)="page.reload()"
+      >
+        <svg class="size-5 motion-reduce:animate-none" [class.animate-spin]="loading" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v6h6M20 20v-6h-6M4 10a8 8 0 0115-2m1 6a8 8 0 01-15 2" />
+        </svg>
         {{ 'examDirectory.refresh' | translate }}
       </button>
       @if (session() && !session()?.rosterLockedAtUtc && canAdd()) {
-        <button #add type="button" [disabled]="editing()" class="rounded-lg bg-primary-700 px-4 py-3 font-semibold text-white hover:bg-primary-800 disabled:opacity-60" (click)="begin(add)">{{ 'examDetail.add' | translate }}</button>
+        <button
+          #add
+          type="button"
+          [disabled]="editing()"
+          (click)="begin(add)"
+          class="inline-flex flex-auto items-center justify-center gap-2 px-6 py-3 bg-primary-600 text-white rounded-lg hover:bg-primary-700 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <svg class="size-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-width="2" d="M12 5v14M5 12h14" />
+          </svg>
+          {{ 'examDetail.add' | translate }}
+        </button>
       }
     </div>
-  </header>
+  </div>
 
-  @if (denied()) {
-    <p role="alert" class="rounded-lg bg-red-50 p-4 text-red-900">{{ 'examDetail.denied' | translate }}</p>
-  } @else if (!online()) {
-    <p role="status" class="rounded-lg bg-amber-50 p-4 text-amber-900">{{ 'examDetail.offline' | translate }}</p>
-  } @else if (page.error()) {
-    <p role="alert" class="rounded-lg bg-red-50 p-4 text-red-900">{{ (page.error()?.message === 'EXAM_SESSION_CHANGED' ? 'examDetail.changed' : 'examDetail.failed') | translate }}</p>
-  } @else {
-    <div role="status" class="flex flex-wrap items-center justify-between gap-3 text-sm text-neutral-700">
-      @if (session(); as sitting) {
-        <span class="rounded-md bg-primary-50 px-3 py-1 font-semibold text-primary-900">
-          {{ (sitting.rosterLockedAtUtc ? 'examDirectory.locked' : 'examDirectory.open') | translate }}
-          @if (sitting.rosterLockedAtUtc) { · {{ sitting.rosterLockedAtUtc | localizedDate: 'short' }} }
-        </span>
-      }
-      @if (page.isLoading()) {
-        {{ 'examDetail.loading' | translate }}
-      } @else if (page.value(); as loaded) {
-        @if (loaded.session) {
-          <span>{{ 'examDirectory.updated' | translate }} {{ loaded.updated | localizedDate: 'mediumTime' }}</span>
-        } @else { {{ 'examDetail.missing' | translate }} }
-      }
-    </div>
-    @if (notice() || page.value()?.changed) {
-      <p role="alert" class="rounded-lg bg-amber-50 p-4 text-amber-900">{{ 'examDetail.' + (notice() || 'changed') | translate }}</p>
-    }
+  @if (!denied()) {
     @if (receipt(); as saved) {
-      <section role="status" class="rounded-xl border border-primary-200 bg-primary-50 p-4 text-primary-950">
+      <section role="status" class="rounded-xl border border-primary-200 bg-primary-50 p-4 text-primary-900">
         <p class="font-semibold">{{ 'examDetail.receipt' | translate: { accepted: saved.accepted, failed: saved.failed } }}</p>
         @if (saved.failed) {
           <p class="mt-1 text-sm">{{ 'examDetail.recover' | translate }}</p>
@@ -59,192 +91,459 @@
         }
       </section>
     }
+  }
 
-    @if (session(); as sitting) {
+  @if (denied()) {
+    <p role="alert" class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+      {{ 'examDetail.denied' | translate }}
+    </p>
+  } @else if (!online()) {
+    <p role="status" class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+      {{ 'examDetail.offline' | translate }}
+    </p>
+  } @else if (page.error()) {
+    <p role="alert" class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+      {{ (page.error()?.message === 'EXAM_SESSION_CHANGED' ? 'examDetail.changed' : 'examDetail.failed') | translate }}
+    </p>
+  } @else if (page.value(); as loaded) {
+    @let warning = notice() || (loaded.changed ? 'changed' : '');
+    @if (warning && (!editing() || !loaded.session)) {
+      <p role="alert" class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+        {{ 'examDetail.' + warning | translate }}
+      </p>
+    }
+
+    @if (loaded.session; as sitting) {
       @let roster = sitting.roster;
       @let counts = roster.summary;
-      <section aria-labelledby="summary" class="rounded-xl border border-neutral-200 bg-white p-5 shadow-sm">
-        <h2 id="summary" class="text-xl font-bold">{{ 'examDetail.summary' | translate }}</h2>
-        <dl class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+      @let graded = results();
+      <section aria-labelledby="summary" class="rounded-xl border border-neutral-200 bg-white shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-4 sm:px-6">
+          <h2 id="summary" class="text-lg font-bold">{{ 'examDetail.summary' | translate }}</h2>
+          <span role="status" class="text-sm text-neutral-600">
+            @if (loading) {
+              {{ 'examDetail.loading' | translate }}
+            } @else {
+              {{ 'examDirectory.updated' | translate }}
+              <time [attr.datetime]="loaded.updated.toISOString()">{{ loaded.updated | localizedDate: 'mediumTime' }}</time>
+            }
+          </span>
+        </div>
+        <dl class="grid grid-cols-2 gap-px border-y border-neutral-200 bg-neutral-200 sm:grid-cols-4 xl:grid-cols-8 text-sm wrap-anywhere">
           @for (status of statuses; track status[0]) {
-            <div class="flex flex-col-reverse justify-end">
-              <dt class="text-sm wrap-anywhere text-neutral-700">{{ 'ref_tests.list.status.' + status[0] | translate }}</dt>
+            <div class="flex flex-col-reverse justify-end gap-1 bg-white p-4">
+              <dt class="text-neutral-700">{{ 'ref_tests.list.status.' + status[0] | translate }}</dt>
               <dd class="text-2xl font-bold tabular-nums">{{ counts[status[1]] }}</dd>
             </div>
           }
-          <div class="flex flex-col-reverse justify-end text-amber-900">
-            <dt class="text-sm wrap-anywhere">{{ 'examDetail.uncreated' | translate }}</dt>
-            <dd class="text-2xl font-bold">{{ counts.uncreatedCount }}</dd>
+          <div class="flex flex-col-reverse justify-end gap-1 bg-white p-4 text-amber-900">
+            <dt>{{ 'examDetail.uncreated' | translate }}</dt>
+            <dd class="text-2xl font-bold tabular-nums">{{ counts.uncreatedCount }}</dd>
           </div>
-          <div class="flex flex-col-reverse justify-end">
-            <dt class="text-sm wrap-anywhere text-neutral-700">{{ 'examDetail.excluded' | translate }}</dt>
-            <dd class="text-2xl font-bold">{{ counts.excludedCount }}</dd>
+          <div class="flex flex-col-reverse justify-end gap-1 bg-white p-4">
+            <dt class="text-neutral-700">{{ 'examDetail.excluded' | translate }}</dt>
+            <dd class="text-2xl font-bold tabular-nums">{{ counts.excludedCount }}</dd>
           </div>
         </dl>
-        <div class="mt-4 flex flex-wrap justify-between gap-3 border-t border-neutral-200 pt-4 text-sm">
-          <span>{{ 'examDetail.totals' | translate: { confirmed: counts.confirmedCount, removed: counts.removedCount } }}</span>
-          @if (results(); as graded) {
-            <span>{{ 'examDetail.exclusions' | translate: { withdrawn: graded.summary.withdrawnCount, anonymized: graded.summary.anonymizedCount } }}</span>
-            <strong class="text-primary-900">
+        <p class="px-4 py-3 sm:px-6 text-sm font-medium text-neutral-700">
+          {{ 'examDetail.totals' | translate: { confirmed: counts.confirmedCount, removed: counts.removedCount } }}
+        </p>
+        @if (graded) {
+          <section aria-labelledby="results" class="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-b-xl border-t border-primary-100 bg-primary-50 px-4 py-4 sm:px-6 text-sm">
+            <h3 id="results" class="font-bold text-base">{{ 'ref_tests.list.table.results' | translate }}</h3>
+            <strong class="text-primary-900 tabular-nums">
               @if (graded.summary.meanPercentage === null) {
                 {{ 'examDetail.noGrades' | translate }}
               } @else {
                 {{ 'examDetail.mean' | translate: { mean: percent(graded.summary.meanPercentage), count: graded.summary.gradedCount } }}
               }
             </strong>
-          }
-        </div>
-        <details class="mt-4 border-t border-neutral-200 pt-3 text-sm">
-          <summary class="cursor-pointer font-semibold text-primary-800">{{ 'examDetail.settings' | translate }}</summary>
-          <ul class="mt-2 space-y-1">
-            <li>{{ 'ref_tests.create.form.number_of_questions.label' | translate }} · {{ sitting.settings.numberOfQuestions }} · {{ 'examReview.' + sitting.settings.selection | translate }}</li>
-            <li>{{ 'ref_tests.create.form.max_time_in_minutes.label' | translate }} · {{ sitting.settings.maxTimeInMinutes }}</li>
-            <li>{{ 'ref_tests.create.form.send_invitations.label' | translate }} · {{ (sitting.settings.sendAutomatedInvitations ? 'common.yes' : 'common.no') | translate }}</li>
-            <li>{{ 'ref_tests.create.form.send_results.label' | translate }} · {{ (sitting.settings.sendAutomatedResults ? 'common.yes' : 'common.no') | translate }}</li>
-            @if (sitting.settings.scheduledAt) {
-              <li>{{ sitting.settings.scheduledAt | localizedDate: 'short' }} ({{ 'examReview.local' | translate }})</li>
-            }
-          </ul>
-        </details>
+            <span class="text-neutral-700 sm:ml-auto">
+              {{ 'examDetail.exclusions' | translate: { withdrawn: graded.summary.withdrawnCount, anonymized: graded.summary.anonymizedCount } }}
+            </span>
+          </section>
+        }
       </section>
 
+      <details class="rounded-xl border border-neutral-200 bg-white shadow-sm">
+        <summary class="cursor-pointer rounded-xl px-4 py-4 sm:px-6 font-semibold hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500">
+          {{ 'examDetail.settings' | translate }}
+        </summary>
+        <dl class="grid grid-cols-1 gap-4 border-t border-neutral-200 p-4 sm:grid-cols-2 sm:p-6 lg:grid-cols-4 text-sm">
+          <div>
+            <dt class="text-neutral-600">{{ 'ref_tests.create.form.number_of_questions.label' | translate }}</dt>
+            <dd class="mt-1 font-semibold">
+              {{ sitting.settings.numberOfQuestions }} · {{ 'examReview.' + sitting.settings.selection | translate }}
+            </dd>
+          </div>
+          <div>
+            <dt class="text-neutral-600">{{ 'ref_tests.create.form.max_time_in_minutes.label' | translate }}</dt>
+            <dd class="mt-1 font-semibold">{{ sitting.settings.maxTimeInMinutes }}</dd>
+          </div>
+          <div>
+            <dt class="text-neutral-600">{{ 'ref_tests.create.form.send_invitations.label' | translate }}</dt>
+            <dd class="mt-1 font-semibold">
+              {{ (sitting.settings.sendAutomatedInvitations ? 'common.yes' : 'common.no') | translate }}
+              @if (sitting.settings.scheduledAt; as scheduled) {
+                · <time [attr.datetime]="scheduled">{{ scheduled | localizedDate: 'short' }}</time>
+                ({{ 'examReview.local' | translate }})
+              }
+            </dd>
+          </div>
+          <div>
+            <dt class="text-neutral-600">{{ 'ref_tests.create.form.send_results.label' | translate }}</dt>
+            <dd class="mt-1 font-semibold">{{ (sitting.settings.sendAutomatedResults ? 'common.yes' : 'common.no') | translate }}</dd>
+          </div>
+        </dl>
+      </details>
+
       @if (editing()) {
-        <section aria-labelledby="editor" class="space-y-4 rounded-xl border border-primary-300 bg-white p-5 shadow-sm">
-          <h2 id="editor" data-editor tabindex="-1" class="text-xl font-bold">
-            {{ (target() ? 'examDetail.retry' : 'examDetail.add') | translate }}
-          </h2>
-          @if (target(); as original) {
-            <p>{{ 'examDetail.match' | translate }} {{ 'examDetail.row' | translate: { number: original.position } }} · {{ original.submittedAtUtc | localizedDate: 'short' }}</p>
-          }
-          @if (reviewed(); as action) {
-            <ol class="list-inside list-decimal space-y-2">
-              @for (row of action.input.rows; track $index) {
-                <li class="wrap-anywhere">{{ row.firstName }} {{ row.lastName }} · {{ row.email }}
-                  @if (duplicates().has(row.email.toLowerCase())) {
-                    <strong class="text-amber-900">{{ 'examReview.duplicate' | translate }}</strong>
-                  }
-                </li>
-              }
-            </ol>
-            <p class="text-sm">{{ (canApprove() ? 'examReview.direct' : 'examReview.approval') | translate }}</p>
-            @if (!target()) { <p class="text-sm">{{ 'examReview.lock' | translate }}</p> }
-            <div class="flex flex-wrap gap-3">
-              <button type="button" class="rounded-lg bg-primary-700 px-4 py-3 font-semibold text-white hover:bg-primary-800 disabled:opacity-60" [disabled]="sending()" (click)="confirm()">
-                {{ (uncertain() ? 'common.retry' : 'examDetail.confirm') | translate }}
-              </button>
-              @if (!uncertain()) {
-                <button type="button" class="rounded-lg border border-neutral-300 bg-white px-4 py-3 font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-60" [disabled]="sending()" (click)="back()">{{ 'examReview.back' | translate }}</button>
-              }
-              <button type="button" class="rounded-lg border border-neutral-300 bg-white px-4 py-3 font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-60" [disabled]="sending()" (click)="close()">{{ 'common.cancel' | translate }}</button>
+        @let original = target();
+        @let action = reviewed();
+        <section aria-labelledby="editor" class="rounded-xl border border-neutral-200 bg-white shadow-sm">
+          <div class="flex items-center gap-3 border-b border-neutral-200 px-4 py-4 sm:px-6">
+            <div class="shrink-0 rounded-lg bg-primary-50 p-2 text-primary-600">
+              <svg class="size-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M16 21v-2a6 6 0 00-6-6H8a6 6 0 00-6 6v2h14zM13 7a4 4 0 11-8 0 4 4 0 018 0zM19 8v6m-3-3h6" />
+              </svg>
             </div>
-          } @else {
-            <form (submit)="$event.preventDefault(); review()" autocomplete="off" novalidate class="space-y-4">
-              @if (attempted() && invalid()) {
-                <p id="entry-error" role="alert" class="rounded-lg bg-red-50 p-4 text-red-900">{{ 'examDetail.invalid' | translate }}</p>
+            <div class="min-w-0 wrap-anywhere">
+              <h2
+                id="editor"
+                data-editor
+                tabindex="-1"
+                class="text-lg font-bold rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary-600"
+              >
+                {{ (action ? 'examDetail.review' : original ? 'examDetail.retry' : 'examDetail.add') | translate }}
+              </h2>
+              @if (original) {
+                <p class="mt-1 text-sm text-neutral-700">
+                  {{ 'examDetail.row' | translate: { number: original.position } }} ·
+                  {{ 'examDetail.batch' | translate }}
+                  <time [attr.datetime]="original.submittedAtUtc">{{ original.submittedAtUtc | localizedDate: 'dd/MM/yyyy, HH:mm:ss' }}</time>
+                </p>
+              } @else {
+                <p class="mt-1 text-sm text-neutral-600">{{ 'examReview.roster' | translate: { count: people().length } }}</p>
               }
-              @for (row of fields; track row; let i = $index) {
-                @let error = attempted() && !valid(people()[i]);
-                <fieldset class="min-w-0">
-                  <legend class="mb-2 text-sm font-bold">{{ 'examDetail.row' | translate: { number: target()?.position ?? i + 1 } }}</legend>
-                  <div class="grid items-end gap-3 sm:grid-cols-3">
-                    <label class="min-w-0 text-sm">{{ 'ref_tests.create.form.users.first_name' | translate }}
-                      <input type="text" [formField]="row.firstName" [attr.aria-invalid]="error" [attr.aria-describedby]="error ? 'entry-error' : null"
-                        class="mt-1 block w-full rounded-md border border-neutral-400 p-2 text-base" />
-                    </label>
-                    <label class="min-w-0 text-sm">{{ 'ref_tests.create.form.users.last_name' | translate }}
-                      <input type="text" [formField]="row.lastName" [attr.aria-invalid]="error" [attr.aria-describedby]="error ? 'entry-error' : null"
-                        class="mt-1 block w-full rounded-md border border-neutral-400 p-2 text-base" />
-                    </label>
-                    <label class="min-w-0 text-sm">{{ 'ref_tests.create.form.users.email' | translate }}
-                      <input type="email" [formField]="row.email" [attr.aria-invalid]="error" [attr.aria-describedby]="error ? 'entry-error' : null"
-                        class="mt-1 block w-full rounded-md border border-neutral-400 p-2 text-base" />
-                    </label>
-                  </div>
-                  @if (people().length > 1) {
-                    <button type="button" class="mt-2 text-sm text-red-800 underline" (click)="removeRow(i)">
-                      {{ 'ref_tests.create.form.users.remove_participant' | translate }}
-                    </button>
-                  }
-                </fieldset>
-              }
-              <div class="flex flex-wrap gap-3">
-                @if (!target() && people().length < 200) {
-                  <button type="button" class="rounded-lg border border-neutral-300 bg-white px-4 py-3 font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-60" (click)="addRow()">{{ 'examDetail.more' | translate }}</button>
-                }
-                <button type="submit" class="rounded-lg bg-primary-700 px-4 py-3 font-semibold text-white hover:bg-primary-800 disabled:opacity-60">{{ 'examDetail.review' | translate }}</button>
-                <button type="button" class="rounded-lg border border-neutral-300 bg-white px-4 py-3 font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-60" (click)="close()">{{ 'common.cancel' | translate }}</button>
-              </div>
-            </form>
+            </div>
+          </div>
+
+          @if (warning) {
+            <p role="alert" class="mx-4 mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 sm:mx-6">
+              {{ 'examDetail.' + warning | translate }}
+            </p>
           }
+
+          <form (submit)="$event.preventDefault(); review()" autocomplete="off" novalidate>
+            @if (action) {
+              <ol class="divide-y divide-neutral-100 text-sm">
+                @for (person of action.input.rows; track $index; let i = $index) {
+                  <li class="flex items-start gap-3 px-4 py-4 sm:px-6">
+                    <span class="min-w-6 font-medium tabular-nums text-neutral-600">{{ original?.position ?? i + 1 }}.</span>
+                    <div class="grid min-w-0 flex-1 items-start gap-1 wrap-anywhere md:grid-cols-3 md:gap-4">
+                      <span class="font-medium">{{ person.firstName }} {{ person.lastName }}</span>
+                      <span class="text-neutral-700">{{ person.email }}</span>
+                      <div class="mt-1 md:mt-0 md:text-right">
+                        @if (duplicates().has(person.email.toLowerCase())) {
+                          <span class="inline-block rounded-md bg-amber-100 px-2 py-1 text-left text-xs font-medium text-amber-900">
+                            {{ 'examReview.duplicate' | translate }}
+                          </span>
+                        } @else {
+                          <span class="inline-block rounded-md bg-success-100 px-2 py-1 text-left text-xs font-medium text-success-800">
+                            {{ 'examReview.ready' | translate }}
+                          </span>
+                        }
+                      </div>
+                    </div>
+                  </li>
+                }
+              </ol>
+              <div class="mx-4 mb-4 space-y-1 rounded-lg border border-primary-100 bg-primary-50 p-4 text-sm text-primary-900 sm:mx-6 sm:mb-6">
+                <p class="font-medium">{{ (canApprove() ? 'examReview.direct' : 'examReview.approval') | translate }}</p>
+                @if (!original) {
+                  <p>{{ 'examReview.lock' | translate }}</p>
+                }
+              </div>
+            } @else {
+              <div class="space-y-3 p-4 sm:p-6">
+                @if (original) {
+                  <p id="entry-match" class="text-sm text-neutral-700">{{ 'examDetail.match' | translate }}</p>
+                }
+                @if (attempted() && invalid()) {
+                  <p id="entry-error" role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+                    {{ 'examDetail.invalid' | translate }}
+                  </p>
+                }
+                <div class="max-h-[60vh] space-y-2 overflow-y-auto pr-2 -mr-2">
+                  @for (row of fields; track row; let i = $index) {
+                    <fieldset class="min-w-0" [attr.aria-describedby]="original ? 'entry-match' : null">
+                      <legend class="mb-1 text-sm font-semibold text-neutral-700">
+                        {{ 'examDetail.row' | translate: { number: original?.position ?? i + 1 } }}
+                      </legend>
+                      <div class="flex items-start gap-2 rounded-lg border border-neutral-200 bg-neutral-50 p-3 transition-colors hover:border-primary-200 hover:bg-primary-50/30">
+                        <div class="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-3">
+                          @for (field of participantFields; track field.key) {
+                            @let id = 'entry-' + field.key + '-' + i;
+                            @let error = fieldError(field, people()[i][field.key]);
+                            <div>
+                              <label [for]="id" class="mb-1 block text-xs font-medium text-neutral-700">
+                                {{ field.label | translate }} <span aria-hidden="true">*</span>
+                              </label>
+                              <input
+                                [id]="id"
+                                [type]="field.key === 'email' ? 'email' : 'text'"
+                                [formField]="row[field.key]"
+                                [placeholder]="field.label + '_placeholder' | translate"
+                                aria-required="true"
+                                [attr.aria-invalid]="error ? 'true' : null"
+                                [attr.aria-describedby]="error ? id + '-error entry-error' : null"
+                                [class.border-red-600]="error"
+                                [class.border-neutral-500]="!error"
+                                class="w-full rounded-lg border bg-white px-3 py-2 text-sm placeholder:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                              />
+                              @if (error) {
+                                <p [id]="id + '-error'" class="mt-1 text-xs text-red-800">{{ error | translate }}</p>
+                              }
+                            </div>
+                          }
+                        </div>
+                        @if (people().length > 1) {
+                          <button
+                            type="button"
+                            [attr.aria-label]="('ref_tests.create.form.users.remove_participant' | translate) + ' ' + (i + 1)"
+                            (click)="removeRow(i)"
+                            class="mt-5 shrink-0 rounded-lg p-2 text-neutral-600 transition-colors hover:bg-red-50 hover:text-red-800 focus-visible:ring-2 focus-visible:ring-primary-500"
+                          >
+                            <svg class="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                            </svg>
+                          </button>
+                        }
+                      </div>
+                    </fieldset>
+                  }
+                </div>
+                @if (!original && people().length < 200) {
+                  <button
+                    type="button"
+                    (click)="addRow()"
+                    class="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-300 py-2.5 text-sm font-medium text-neutral-600 transition-colors hover:border-primary-400 hover:bg-primary-50 hover:text-primary-600 focus-visible:ring-2 focus-visible:ring-primary-500"
+                  >
+                    <svg class="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path stroke-linecap="round" stroke-width="2" d="M12 4v16m8-8H4" />
+                    </svg>
+                    {{ 'examDetail.more' | translate }}
+                  </button>
+                }
+              </div>
+            }
+
+            <div class="flex flex-col gap-3 border-t border-neutral-200 p-4 sm:flex-row sm:flex-wrap sm:items-center sm:p-6">
+              @if (action && !uncertain()) {
+                <button
+                  type="button"
+                  class="inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-300 bg-white px-4 py-2.5 font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  [disabled]="sending()"
+                  (click)="back()"
+                >
+                  <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                  </svg>
+                  {{ 'examReview.back' | translate }}
+                </button>
+              }
+              <button
+                type="button"
+                class="rounded-lg px-4 py-2.5 font-medium text-neutral-700 hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                [disabled]="sending()"
+                (click)="close()"
+              >
+                {{ 'common.cancel' | translate }}
+              </button>
+              @if (action) {
+                <button
+                  type="button"
+                  class="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-6 py-3 font-semibold text-white shadow-md hover:bg-primary-700 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed sm:ml-auto"
+                  [disabled]="sending() || !online()"
+                  (click)="confirm()"
+                >
+                  @if (sending()) {
+                    <span aria-hidden="true" class="size-5 shrink-0 rounded-full border-2 border-white/40 border-t-white motion-safe:animate-spin"></span>
+                  } @else if (!uncertain()) {
+                    <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                    </svg>
+                  }
+                  <span aria-live="polite">
+                    {{ (sending() ? 'common.saving' : uncertain() ? 'common.retry' : 'examDetail.confirm') | translate }}
+                  </span>
+                </button>
+              } @else {
+                <button
+                  type="submit"
+                  class="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-6 py-3 font-semibold text-white shadow-md transition-all hover:bg-primary-700 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 sm:ml-auto"
+                >
+                  {{ 'examDetail.review' | translate }}
+                  <svg class="size-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7-7 7M3 12h18" />
+                  </svg>
+                </button>
+              }
+            </div>
+          </form>
         </section>
       }
 
       <section aria-labelledby="roster">
-        <h2 id="roster" tabindex="-1" class="mb-3 text-xl font-bold">
+        <h2 id="roster" tabindex="-1" class="mb-3 text-lg font-bold">
           {{ 'examReview.roster' | translate: { count: counts.rosterCount } }}
         </h2>
-        <ul class="divide-y divide-neutral-200 rounded-xl border border-neutral-200 bg-white shadow-sm">
-          @for (row of roster.nodes; track row.id; let i = $index) {
-            <li class="grid items-center gap-3 p-4 wrap-anywhere sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)]">
-              <div>
-                @if (row.name && canOpen() && row.refTestId) {
-                  <a [routerLink]="['/ref-tests', row.refTestId]" class="font-semibold text-primary-800 underline underline-offset-4">{{ row.name }}</a>
-                } @else if (row.name) { <strong>{{ row.name }}</strong> }
-                @if (row.email) { <p class="text-sm text-neutral-700">{{ row.email }}</p> }
-                <p class="text-sm text-neutral-600">
-                  {{ 'examDetail.batch' | translate }} {{ row.submittedAtUtc | localizedDate: 'dd/MM/yyyy, HH:mm:ss' }} ·
-                  {{ 'examDetail.row' | translate: { number: row.position } }}
-                </p>
-              </div>
-              @if (row.excluded) {
-                <span>{{ 'examDetail.excluded' | translate }}</span>
-              } @else if (row.status) {
-                <span class="font-semibold">{{ 'ref_tests.list.status.' + row.status | translate }}</span>
-                @if (results()?.nodes?.[i]; as score) {
-                  @if (row.status === 'COMPLETED') {
-                    <div class="text-sm">
-                      <strong>{{ percent(score.percentage) }}</strong>
-                      @if (score.questionScore != null) {
-                        <p>{{ 'examDetail.questions' | translate }} {{ score.questionScore }}</p>
-                      }
-                      @if (score.answerScore != null && score.answerTotal != null) {
-                        <p>{{ 'examDetail.answers' | translate }} {{ score.answerScore }}/{{ score.answerTotal }}</p>
-                      }
-                    </div>
+        @if (roster.nodes.length) {
+          <!-- One row per entry keeps the retry trigger and score attached when the table stacks into cards. -->
+          <div class="md:rounded-xl md:border md:border-neutral-200 md:bg-white md:shadow-sm md:overflow-hidden">
+            <table role="table" aria-labelledby="roster" class="block w-full table-fixed text-left text-sm wrap-anywhere md:table">
+              <thead role="rowgroup" class="sr-only md:not-sr-only md:table-header-group bg-neutral-100 text-xs font-semibold text-neutral-700 uppercase tracking-wide">
+                <tr role="row">
+                  <th scope="col" class="w-[30%] px-4 py-3">{{ 'ref_tests.list.table.participant' | translate }}</th>
+                  <th scope="col" class="px-4 py-3">{{ 'examDetail.submission' | translate }}</th>
+                  <th scope="col" class="px-4 py-3">{{ 'ref_tests.list.table.status' | translate }}</th>
+                  @if (graded) {
+                    <th scope="col" class="px-4 py-3">{{ 'ref_tests.list.table.results' | translate }}</th>
                   }
-                }
-              } @else if (row.failure) {
-                <strong class="text-amber-900">{{ 'examDetail.' + row.failure | translate }}</strong>
-                <div class="space-y-2 text-sm">
-                  @if (expired(row)) {
-                    <span>{{ 'examDetail.expired' | translate }}</span>
-                  } @else {
-                    <p>{{ 'examDetail.deadline' | translate }} {{ row.retryExpiresAtUtc | localizedDate: 'short' }}</p>
-                    @if (canRetry()) {
-                      @if (eligible(row)) {
-                        <button #retry type="button" class="rounded-lg border border-neutral-300 bg-white px-4 py-3 font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-60" [disabled]="editing()" (click)="begin(retry, row)">
-                          {{ 'examDetail.retry' | translate }}
-                        </button>
-                      } @else {
-                        <p>{{ 'examDetail.blocked' | translate }} {{ row.retryBlockedUntilUtc | localizedDate: 'mediumTime' }}</p>
+                </tr>
+              </thead>
+              <tbody role="rowgroup" class="grid gap-3 md:table-row-group md:border-t md:border-neutral-200">
+                @for (row of roster.nodes; track row.id; let i = $index) {
+                  <tr role="row" class="grid gap-3 rounded-xl border border-neutral-200 bg-white p-4 shadow-sm md:table-row md:rounded-none md:border-x-0 md:border-t-0 md:border-neutral-100 md:last:border-b-0 md:p-0 md:shadow-none md:hover:bg-neutral-50">
+                    <th role="rowheader" scope="row" [id]="'entry-' + i" class="text-left font-normal align-top md:px-4 md:py-3">
+                      @if (row.name && canOpen() && row.refTestId) {
+                        <a
+                          [routerLink]="['/ref-tests', row.refTestId]"
+                          class="rounded-sm font-semibold text-primary-700 underline underline-offset-4 hover:text-primary-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-700"
+                        >{{ row.name }}</a>
+                      } @else if (row.name) {
+                        <span class="font-semibold">{{ row.name }}</span>
                       }
+                      @if (row.email) {
+                        <p class="text-neutral-700">{{ row.email }}</p>
+                      }
+                      <p class="text-neutral-600">{{ 'examDetail.row' | translate: { number: row.position } }}</p>
+                    </th>
+                    <td role="cell" [id]="'submission-' + i" class="text-neutral-700 align-top tabular-nums md:px-4 md:py-3">
+                      <span aria-hidden="true" class="block text-xs font-medium text-neutral-600 md:hidden">
+                        {{ 'examDetail.batch' | translate }}
+                      </span>
+                      <time [attr.datetime]="row.submittedAtUtc">{{ row.submittedAtUtc | localizedDate: 'dd/MM/yyyy, HH:mm:ss' }}</time>
+                    </td>
+                    <td role="cell" class="space-y-2 align-top md:px-4 md:py-3">
+                      <span aria-hidden="true" class="block text-xs font-medium text-neutral-600 md:hidden">
+                        {{ 'ref_tests.list.table.status' | translate }}
+                      </span>
+                      @if (row.excluded) {
+                        <span class="inline-block rounded-md bg-neutral-100 px-2 py-1 text-xs font-medium text-neutral-800">
+                          {{ 'examDetail.excluded' | translate }}
+                        </span>
+                      } @else if (row.status) {
+                        <span class="inline-block rounded-md px-2 py-1 text-xs font-medium" [class]="uiHelpers.getStatusClass(row.status)">
+                          {{ 'ref_tests.list.status.' + row.status | translate }}
+                        </span>
+                      } @else if (row.failure) {
+                        <span class="inline-block rounded-md bg-amber-100 px-2 py-1 text-xs font-medium text-amber-900">
+                          {{ 'examDetail.' + row.failure | translate }}
+                        </span>
+                        @if (expired(row)) {
+                          <p>{{ 'examDetail.expired' | translate }}</p>
+                        } @else {
+                          <p>
+                            {{ 'examDetail.deadline' | translate }}
+                            <time [attr.datetime]="row.retryExpiresAtUtc">{{ row.retryExpiresAtUtc | localizedDate: 'short' }}</time>
+                          </p>
+                          @if (canRetry()) {
+                            @if (eligible(row)) {
+                              <button
+                                #retry
+                                type="button"
+                                [attr.aria-describedby]="'entry-' + i + ' submission-' + i"
+                                [disabled]="editing()"
+                                (click)="begin(retry, row)"
+                                class="rounded-lg border border-neutral-300 bg-white px-3 py-2 font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                              >
+                                {{ 'examDetail.retry' | translate }}
+                              </button>
+                            } @else {
+                              <p>{{ 'examDetail.blocked' | translate }} {{ row.retryBlockedUntilUtc | localizedDate: 'mediumTime' }}</p>
+                            }
+                          }
+                        }
+                      }
+                    </td>
+                    @if (graded) {
+                      <td role="cell" class="align-top tabular-nums md:px-4 md:py-3">
+                        @if (!row.excluded && row.status === 'COMPLETED') {
+                          @let score = graded.nodes[i];
+                          <span aria-hidden="true" class="block text-xs font-medium text-neutral-600 md:hidden">
+                            {{ 'ref_tests.list.table.results' | translate }}
+                          </span>
+                          <strong>{{ score.percentage == null ? ('examDetail.notGraded' | translate) : percent(score.percentage) }}</strong>
+                          @if (score.questionScore != null) {
+                            <p>{{ 'examDetail.questions' | translate }} {{ score.questionScore }}</p>
+                          }
+                          @if (score.answerScore != null && score.answerTotal != null) {
+                            <p>{{ 'examDetail.answers' | translate }} {{ score.answerScore }}/{{ score.answerTotal }}</p>
+                          }
+                        } @else {
+                          <span class="sr-only md:not-sr-only">—</span>
+                        }
+                      </td>
                     }
-                  }
-                </div>
-              }
-            </li>
-          } @empty {
-            <li class="p-5">{{ 'examDetail.empty' | translate }}</li>
-          }
-        </ul>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        } @else {
+          <p role="status" class="rounded-xl border border-neutral-200 bg-white p-12 text-center text-neutral-600 shadow-sm">
+            {{ 'examDetail.empty' | translate }}
+          </p>
+        }
         @if (cursors().length || roster.pageInfo.hasNextPage) {
-          <nav class="mt-4 flex flex-wrap items-center justify-between gap-2" [attr.aria-label]="'examDetail.pages' | translate">
-            <button type="button" class="rounded-lg border border-neutral-300 bg-white px-4 py-3 font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-60" [disabled]="editing() || !cursors().length || page.isLoading()" (click)="turnPage(null)">{{ 'common.previous' | translate }}</button>
-            <span>{{ 'examDirectory.page' | translate: { number: cursors().length + 1 } }}</span>
-            <button type="button" class="rounded-lg border border-neutral-300 bg-white px-4 py-3 font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-60" [disabled]="editing() || !roster.pageInfo.hasNextPage || !roster.pageInfo.endCursor || page.isLoading()" (click)="turnPage(roster.pageInfo.endCursor)">{{ 'common.next' | translate }}</button>
+          <nav
+            [attr.aria-label]="'examDetail.pages' | translate"
+            class="mt-6 flex flex-wrap items-center justify-center gap-3 text-sm sm:gap-6"
+          >
+            <button
+              type="button"
+              [disabled]="editing() || !cursors().length || loading"
+              (click)="turnPage(null)"
+              class="rounded-lg border border-neutral-300 bg-white px-4 py-3 font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {{ 'common.previous' | translate }}
+            </button>
+            <span aria-current="page" class="text-neutral-600">
+              {{ 'examDirectory.page' | translate: { number: cursors().length + 1 } }}
+            </span>
+            <button
+              type="button"
+              [disabled]="editing() || !roster.pageInfo.hasNextPage || !roster.pageInfo.endCursor || loading"
+              (click)="turnPage(roster.pageInfo.endCursor)"
+              class="rounded-lg border border-neutral-300 bg-white px-4 py-3 font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {{ 'common.next' | translate }}
+            </button>
           </nav>
         }
       </section>
+    } @else {
+      <p role="status" class="rounded-xl border border-neutral-200 bg-white p-12 text-center text-lg font-medium shadow-sm">
+        {{ 'examDetail.missing' | translate }}
+      </p>
     }
+  } @else {
+    <div role="status" class="rounded-xl border border-neutral-200 bg-white p-12 text-center shadow-sm">
+      <div class="motion-safe:animate-spin rounded-full size-12 border-b-4 border-primary-600 mx-auto mb-4" aria-hidden="true"></div>
+      <p class="text-neutral-600">{{ 'examDetail.loading' | translate }}</p>
+    </div>
   }
 </div>

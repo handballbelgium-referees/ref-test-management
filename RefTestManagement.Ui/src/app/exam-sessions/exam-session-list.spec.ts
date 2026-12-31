@@ -9,6 +9,7 @@ import { routes } from '../app.routes';
 import { Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
+import { Banner } from '../services/banner';
 import { ExamSessionData } from './exam-session-data';
 import { ExamSessionList } from './exam-session-list';
 
@@ -29,7 +30,8 @@ const first = {
 const second = {
   ...first,
   id: '20304050-0000-0000-0000-000000000002',
-  rosterLockedAtUtc: '2026-01-03T09:30:00Z',
+  createdAtUtc: '2026-01-04T08:30:00Z',
+  rosterLockedAtUtc: '2026-01-04T09:30:00Z',
 };
 
 function page(nodes = [first], endCursor: string | null = null) {
@@ -77,41 +79,100 @@ describe('ExamSessionList', () => {
     root = fixture.nativeElement;
   });
 
-  it('distinguishes same-name sessions and exposes links only with the corresponding grants', async () => {
+  function button(label: string): HTMLButtonElement {
+    const match = Array.from(root.querySelectorAll('button')).find(
+      (element) => element.textContent?.trim() === label,
+    );
+    if (!match) throw new Error(`Missing button: ${label}`);
+    return match;
+  }
+
+  it('distinguishes same-name sessions in both layouts and gates links independently', async () => {
     directory.mockResolvedValue(page([first, second]));
     await fixture.whenStable();
-    expect(root.querySelectorAll('li')).toHaveLength(2);
-    expect(root.textContent).toContain(first.title);
-    expect(root.textContent).toContain('10203040');
-    expect(root.textContent).toContain('20304050');
-    expect(root.textContent).toContain('examDirectory.locked');
-    expect(root.textContent).toContain('examDirectory.open');
-    expect(root.querySelector('a[href^="/exam-sessions"]')).toBeNull();
 
-    grants.update((current) => [...current, ref.ViewExamSession, ref.Create, ref.CreateExamSession]);
+    expect(root.querySelector('a[href="/"]')).not.toBeNull();
+    expect(root.querySelectorAll('table thead th[scope="col"]')).toHaveLength(4);
+    expect(root.querySelector('table caption')?.textContent).toContain('examDirectory.title');
+    expect(root.querySelector('a[href^="/exam-sessions"]')).toBeNull();
+    for (const selector of ['ul[aria-label] > li', 'table tbody tr']) {
+      const rows = root.querySelectorAll(selector);
+      expect(rows).toHaveLength(2);
+      for (const [index, session] of [first, second].entries()) {
+        const row = rows[index];
+        expect(row.textContent).toContain(session.name);
+        expect(row.textContent).toContain(session.title);
+        expect(row.textContent).toContain(session.id.slice(0, 8));
+        expect(row.querySelector('time')?.dateTime).toBe(session.createdAtUtc);
+        expect(row.textContent).toContain(index ? 'examDirectory.locked' : 'examDirectory.open');
+      }
+    }
+
+    grants.update((current) => [...current, ref.ViewExamSession]);
     await fixture.whenStable();
-    expect(root.querySelector(`a[href="/exam-sessions/${first.id}"]`)).not.toBeNull();
-    expect(root.querySelector(`a[href="/exam-sessions/${second.id}"]`)).not.toBeNull();
-    expect(root.querySelector('a[href="/exam-sessions/create"]')).not.toBeNull();
+    for (const layout of ['ul[aria-label]', 'table']) {
+      const links = root.querySelectorAll(`${layout} a`);
+      expect(links).toHaveLength(2);
+      for (const [index, session] of [first, second].entries()) {
+        expect(links[index].getAttribute('href')).toBe('/exam-sessions/' + session.id);
+        expect(links[index].textContent).toContain(session.id.slice(0, 8));
+      }
+    }
+    expect(root.querySelector('a[href="/exam-sessions/create"]')).toBeNull();
+
+    grants.update((current) => [...current, ref.Create, ref.CreateExamSession]);
+    await fixture.whenStable();
+    expect(root.querySelectorAll('a[href="/exam-sessions/create"]')).toHaveLength(1);
   });
 
   it('uses the returned cursor, refetches previous pages and moves focus to the heading', async () => {
     directory.mockResolvedValueOnce(page([first], 'opaque+/=')).mockResolvedValueOnce(page([second]));
     await fixture.whenStable();
-    root.querySelector<HTMLButtonElement>('nav button:last-child')!.click();
+    expect(root.querySelectorAll('nav[aria-label="examDirectory.pages"]')).toHaveLength(1);
+    expect(button('common.previous').disabled).toBe(true);
+    button('common.next').click();
     await fixture.whenStable();
     expect(document.activeElement).toBe(root.querySelector('h1'));
     expect(root.textContent).toContain('20304050');
-    root.querySelector<HTMLButtonElement>('nav button:first-child')!.click();
+    expect(button('common.next').disabled).toBe(true);
+    button('common.previous').click();
     await fixture.whenStable();
     expect(directory.mock.calls).toEqual([[null], ['opaque+/='], [null]]);
     expect(root.textContent).toContain('10203040');
+    expect(root.querySelector('nav')).toBeNull();
   });
 
+  it.each(['ul[aria-label]', 'table'])(
+    'keeps the active %s link focused during a background refresh',
+    async (layout) => {
+      grants.update((current) => [...current, ref.ViewExamSession]);
+      directory.mockResolvedValueOnce(page([first], 'next'));
+      await fixture.whenStable();
+      const link = root.querySelector<HTMLAnchorElement>(`${layout} a`)!;
+      link.focus();
+
+      let finish!: (value: ReturnType<typeof page>) => void;
+      directory.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+      invalidated.update((value) => value + 1);
+      TestBed.tick();
+      expect(root.querySelector('[role="status"]')?.textContent).toContain('examDirectory.loading');
+      expect(button('examDirectory.refresh').disabled).toBe(true);
+      expect(button('common.next').disabled).toBe(true);
+      expect(document.activeElement).toBe(link);
+
+      finish(page([{ ...first, title: 'Updated' }], 'next'));
+      await fixture.whenStable();
+      expect(root.querySelector(layout)?.textContent).toContain('Updated');
+      expect(document.activeElement).toBe(link);
+      expect(button('common.next').disabled).toBe(false);
+    },
+  );
+
   it('refreshes manually, on invalidation and after reconnect without retaining offline data', async () => {
+    grants.update((current) => [...current, ref.ViewExamSession, ref.Create, ref.CreateExamSession]);
     await fixture.whenStable();
-    expect(root.querySelector('time')).not.toBeNull();
-    root.querySelector('button')!.click();
+    expect(root.querySelector('[role="status"] time')).not.toBeNull();
+    button('examDirectory.refresh').click();
     await fixture.whenStable();
     invalidated.update((value) => value + 1);
     await fixture.whenStable();
@@ -120,10 +181,34 @@ describe('ExamSessionList', () => {
     await fixture.whenStable();
     expect(root.textContent).toContain('examDirectory.offline');
     expect(root.textContent).not.toContain(first.name);
+    expect(root.querySelector('a[href^="/exam-sessions"]')).toBeNull();
+    expect(button('examDirectory.refresh').disabled).toBe(true);
     online.set(true);
     invalidated.update((value) => value + 1);
     await fixture.whenStable();
     expect(directory).toHaveBeenCalledTimes(4);
+    expect(root.querySelector('a[href="/exam-sessions/create"]')).not.toBeNull();
+  });
+
+  it('removes both layouts and the pager when directory access is revoked during refresh', async () => {
+    grants.update((current) => [...current, ref.ViewExamSession, ref.Create, ref.CreateExamSession]);
+    directory.mockResolvedValueOnce(page([first], 'next'));
+    await fixture.whenStable();
+    let finish!: (value: ReturnType<typeof page>) => void;
+    directory.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    invalidated.update((value) => value + 1);
+    TestBed.tick();
+    expect(root.querySelector('table')).not.toBeNull();
+    expect(root.querySelector('ul[aria-label]')).not.toBeNull();
+
+    grants.update((current) => current.filter((grant) => grant !== ref.ViewExamSessions));
+    TestBed.tick();
+    expect(root.querySelector('table, ul[aria-label], nav, a[href^="/exam-sessions"]')).toBeNull();
+    expect(root.textContent).not.toContain(first.name);
+    finish(page([second]));
+    await fixture.whenStable();
+    expect(root.textContent).not.toContain(second.id.slice(0, 8));
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain('examDirectory.denied');
   });
 
   it('discards an in-flight response on sign-out and blocks reads after permission loss', async () => {
@@ -142,10 +227,11 @@ describe('ExamSessionList', () => {
     signedIn.set(true);
     await fixture.whenStable();
     expect(directory).toHaveBeenCalledTimes(1);
-    expect(root.querySelector('li')).toBeNull();
+    expect(root.querySelector('table, ul[aria-label]')).toBeNull();
   });
 
-  it('distinguishes empty, failed and revoked responses and clears any prior directory', async () => {
+  it('keeps global messages separate from local failures and clears revoked data', async () => {
+    TestBed.inject(Banner).info('Global notice', '', 0);
     directory
       .mockResolvedValueOnce(page([]))
       .mockRejectedValueOnce(new Error('Unavailable'))
@@ -153,13 +239,23 @@ describe('ExamSessionList', () => {
       .mockRejectedValueOnce(new Error('EXAM_SESSION_DENIED'));
     await fixture.whenStable();
     expect(root.textContent).toContain('examDirectory.empty');
-    for (const label of ['examDirectory.failed', first.name, 'examDirectory.denied']) {
-      root.querySelector('button')!.click();
-      await fixture.whenStable();
-      expect(root.textContent).toContain(label);
-    }
-    expect(root.querySelector('[role="alert"]')).not.toBeNull();
+    expect(root.querySelector('table, ul[aria-label]')).toBeNull();
+
+    button('examDirectory.refresh').click();
+    await fixture.whenStable();
+    const retry = button('common.retry');
+    expect(retry.closest('app-banner')).toBeNull();
+    expect(retry.closest('[role="alert"]')?.textContent).toContain('examDirectory.failed');
+    expect(root.querySelector('app-banner')?.textContent).toContain('Global notice');
+    retry.click();
+    await fixture.whenStable();
+    expect(root.textContent).toContain(first.name);
+
+    button('examDirectory.refresh').click();
+    await fixture.whenStable();
+    expect(root.textContent).toContain('examDirectory.denied');
     expect(root.textContent).not.toContain(first.name);
+    expect(root.querySelector('table, ul[aria-label]')).toBeNull();
   });
 });
 

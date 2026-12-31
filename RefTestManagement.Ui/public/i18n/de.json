@@ -71,6 +71,9 @@
     "logout": "Abmelden"
   },
   "examDetail": {
+    "backToSessions": "Zur\u00fcck zu den Pr\u00fcfungsterminen",
+    "submission": "Eingereicht",
+    "notGraded": "Nicht bewertet",
     "title": "Pr\u00fcfungstermin",
     "summary": "Gesamt\u00fcbersicht",
     "settings": "Pr\u00fcfungseinstellungen",
@@ -112,6 +115,11 @@
     "answers": "Antworten"
   },
   "examDirectory": {
+    "subtitle": "Unterscheiden Sie gleichnamige Pr\u00fcfungstermine anhand von Datum und Kurz-ID.",
+    "shortId": "Kurz-ID",
+    "created": "Erstellt am",
+    "rosterStatus": "Status der Teilnehmerliste",
+    "pages": "Seiten der Pr\u00fcfungs\u00fcbersicht",
     "title": "Pr\u00fcfungstermine",
     "browse": "Termine anzeigen",
     "create": "Termin erstellen",
@@ -146,6 +154,12 @@
       "manage": {
         "title": "RefTests Verwalten",
         "description": "RefTests verfolgen und verwalten"
+      },
+      "createSession": {
+        "description": "Richten Sie eine Pr\u00fcfung ein und pr\u00fcfen Sie die Teilnehmerliste."
+      },
+      "browseSessions": {
+        "description": "Finden Sie einen Pr\u00fcfungstermin und verfolgen Sie den Fortschritt."
       },
       "auditLogs": {
         "title": "Auditprotokoll",
