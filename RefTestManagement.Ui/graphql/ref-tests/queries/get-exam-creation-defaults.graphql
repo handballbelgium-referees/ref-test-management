@@ -1,0 +1,21 @@
+query GetExamCreationDefaults($inSession: Boolean!) {
+  examCreationDefaults(inSession: $inSession) {
+    marker
+    validitySeconds
+    scoring {
+      passingPercentage
+      correct
+      inCorrect
+      notAnswered
+      negativeScore
+      penalizeGuessingStrategy
+    }
+    publication {
+      revision
+      score
+      review
+      scoreModes
+      reviewModes
+    }
+  }
+}

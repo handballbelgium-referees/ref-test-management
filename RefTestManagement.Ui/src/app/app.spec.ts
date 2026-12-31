@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +16,7 @@ describe('App language selector', () => {
     TestBed.configureTestingModule({
       imports: [App],
       providers: [
-        provideRouter([]),
+        provideRouter([{ path: 'ref-test/welcome', children: [] }]),
         provideTranslateService({ fallbackLang: 'en' }),
         {
           provide: Auth,
@@ -68,7 +68,29 @@ describe('App language selector', () => {
     fixture.detectChanges();
   });
 
-  afterEach(() => TestBed.resetTestingModule());
+  afterEach(() => {
+    localStorage.removeItem('app-language');
+    TestBed.resetTestingModule();
+  });
+
+  it('keeps issued links usable without selecting a disabled catalog', async () => {
+    translate.addLangs(['de']);
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl('/ref-test/welcome?lang=de');
+    await fixture.whenStable();
+    expect(router.url).toBe('/ref-test/welcome?lang=de');
+    expect(translate.getCurrentLang()).toBe('en');
+    expect(localStorage.getItem('app-language')).toBeNull();
+    const root = fixture.nativeElement as HTMLElement;
+    root.querySelector<HTMLButtonElement>('[aria-label="Language"]')?.click();
+    await fixture.whenStable();
+    expect(root.querySelectorAll('#language-options button')).toHaveLength(2);
+    expect(root.querySelector('#language-options')?.textContent).not.toContain('Deutsch');
+    await router.navigateByUrl('/ref-test/welcome?lang=nl');
+    await fixture.whenStable();
+    expect(translate.getCurrentLang()).toBe('nl');
+    expect(localStorage.getItem('app-language')).toBe('nl');
+  });
 
   it('shows the Brussels year in the footer at New Year', () => {
     vi.setSystemTime(new Date('2027-12-31T23:15:00Z'));

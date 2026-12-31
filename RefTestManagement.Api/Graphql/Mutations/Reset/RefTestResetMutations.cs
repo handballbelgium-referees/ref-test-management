@@ -9,6 +9,9 @@ using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
+using HotChocolate.Resolvers;
+using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using IAuthorizationService = Microsoft.AspNetCore.Authorization.IAuthorizationService;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Reset;
@@ -32,6 +35,7 @@ public static partial class RefTestResetMutations
     /// <param name="timeProvider">Server clock used to check the start deadline.</param>
     /// <param name="expiration">Legacy validity for attempts without a stored cutoff.</param>
     /// <param name="authorization">Additional live permission check when replacing a closed window.</param>
+    /// <param name="resolver">Effective scoring defaults for the existing adoption path.</param>
     /// <param name="defaults">Validated deployment settings for standalone legacy attempts only.</param>
     /// <returns></returns>
     [Authorize(Policy = "live:" + Permissions.RefTests.Reset)]
@@ -46,7 +50,7 @@ public static partial class RefTestResetMutations
         [Service] TimeProvider? timeProvider = null,
         [Service] RefTestExpirationConfiguration? expiration = null,
         [Service] IAuthorizationService? authorization = null,
-        [Service] ScoreConfiguration? defaults = null)
+        [Service] ScoreConfiguration? defaults = null, IResolverContext? resolver = null)
     {
         var logger = loggerFactory.CreateLogger(nameof(RefTestResetMutations));
         var correlationId = MutationErrorHandling.GetCorrelationId(httpContextAccessor);
@@ -60,6 +64,20 @@ public static partial class RefTestResetMutations
         var canReschedule = input.ReplacementSchedule is not null &&
             await CanRescheduleAsync(httpContextAccessor, authorization);
         var unitOfWork = new EfRefTestUnitOfWork(context, jobEnqueueService);
+        // Only the existing policy-adoption path uses these values. Known rules stay frozen.
+        if (resolver?.Services.GetService<ISettingsReader>() is { } reader)
+        {
+            try
+            {
+                var current = ConfigurationQueries.ForCreation(reader, resolver.Services.GetService<SettingsHostStore>());
+                defaults = (await current!.ReadAsync(cancellationToken)).Values.ToScoreConfiguration();
+            }
+            catch (SettingsValidationException)
+            {
+                // The handler rejects only attempts that actually need defaults.
+                defaults = null;
+            }
+        }
         var outcome = await new ResetRefTestsHandler(subscriptionService, timeProvider ?? TimeProvider.System, expiration, defaults)
             .HandleAsync(input.Ids, input.ResetType, input.RegenerateToken, unitOfWork, cancellationToken,
                 input.ReplacementSchedule?.ToRequest(), input.ExpectedVersion, canReschedule,

@@ -31,8 +31,8 @@ const grant = Permissions.RefTests.RescheduleExamSession;
 const issued = '2027-02-01T08:00:00Z';
 const schedule: StaffScheduleFragment = {
   mode: 'AS_SOON_AS_ELIGIBLE', invitationAtUtc: null, timeZoneId: 'Europe/Brussels',
-  opensAtUtc: '2027-02-11T08:00:00Z', startBeforeUtc: '2027-02-18T08:00:00Z',
-  validitySeconds: 604800,
+  opensAtUtc: '2027-02-11T08:00:00Z', startBeforeUtc: '2027-02-18T08:00:07Z',
+  validitySeconds: 604807,
 };
 
 /** Reset the injector, router, history and Apollo cache between visits. Only the identity
@@ -87,7 +87,7 @@ async function open(url: string, link: ApolloLink, language: Language, staff?: '
 
 function sitting() {
   let current = {
-    ...schedule, opensAtUtc: '2027-02-10T08:00:00Z', startBeforeUtc: '2027-02-17T08:00:00Z',
+    ...schedule, opensAtUtc: '2027-02-10T08:00:00Z', startBeforeUtc: '2027-02-17T08:00:07Z',
   };
   const changes: RescheduleExamSessionInput[] = [];
   const reads: boolean[] = [];
@@ -277,7 +277,7 @@ describe('Exam scheduling through the application routes', () => {
     const input = {
       id: sessionId, expectedVersion: 1, schedule: {
         mode: schedule.mode, timeZoneId: schedule.timeZoneId, opensAt: '2027-02-11T09:00:00+01:00',
-        validity: 'PT604800S',
+        validity: 'PT604807S',
       },
     };
     expect(server.changes).toEqual([input]);
@@ -345,10 +345,11 @@ describe('Exam scheduling through the application routes', () => {
     first.attempt.now = schedule.startBeforeUtc;
     const resumed = await first.visit();
     const clock = () => resumed.root.querySelector('app-ref-test-header')?.textContent;
-    await vi.waitFor(() => expect(clock()).toContain('29:00'));
+    // The configured deadline is 67 seconds after this start, including its seconds component.
+    await vi.waitFor(() => expect(clock()).toContain('28:53'));
     expect(resumed.router.url).toBe('/ref-test/take');
     first.extend(40);
-    await vi.waitFor(() => expect(clock()).toContain('39:00'));
+    await vi.waitFor(() => expect(clock()).toContain('38:53'));
     expect(first.attempt.starts).toBe(1);
     expect(first.operations.filter(op => op === 'AcceptPrivacyNotice')).toHaveLength(1);
     await resumed.click('ref_test.submit');

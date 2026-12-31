@@ -1,10 +1,14 @@
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { FactoryProvider, LOCALE_ID } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ApolloClient, ApolloLink, InMemoryCache } from '@apollo/client';
+import { Apollo } from 'apollo-angular';
 import { parse } from 'graphql';
 import { createClient } from 'graphql-sse';
+import { of } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { appConfig, createSseLink } from './app.config';
+import { ErrorReporter } from './services/error-reporter';
 import { LanguageConfig } from './services/language-config';
 
 const subscriptionOperations = [
@@ -146,6 +150,67 @@ describe('app locale configuration', () => {
     });
 
     expect(TestBed.inject(LOCALE_ID)).toBe('fr-BE');
+  });
+});
+
+describe('settings GraphQL transport', () => {
+  afterEach(() => TestBed.resetTestingModule());
+
+  function startOperation(document: string) {
+    const report = vi.fn();
+    TestBed.configureTestingModule({
+      providers: [
+        ...appConfig.providers,
+        provideHttpClientTesting(),
+        { provide: ErrorReporter, useValue: { report } },
+        {
+          provide: LanguageConfig,
+          useValue: {
+            initialLanguage: 'en',
+            getAvailableLanguages: () => of([]),
+            initializeLanguages: () => of('en'),
+          },
+        },
+      ],
+    });
+    const http = TestBed.inject(HttpTestingController);
+    const client = TestBed.inject(Apollo).client;
+    const error = vi.fn();
+    ApolloLink.execute(client.link, { query: parse(document) }, { client }).subscribe({ error });
+    return { http, request: http.expectOne('/graphql'), report, error };
+  }
+
+  it.each([
+    'query GetEnabledLanguages',
+    'query GetExamCreationDefaults',
+    'query GetApplicationSettings',
+    'mutation PreviewApplicationSettings',
+    'mutation ApplyApplicationSettings',
+  ])('delivers the first network failure of %s without retrying or reporting', (operation) => {
+    const { request, error, report, http } = startOperation(`${operation} { __typename }`);
+    expect(request.request.withCredentials).toBe(true);
+    expect(request.request.headers.get('Cache-Control')).toBe('no-store');
+    expect(request.request.headers.get('ngsw-bypass')).toBe('true');
+    request.flush('Service unavailable', { status: 503, statusText: 'Unavailable' });
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(report).not.toHaveBeenCalled();
+    http.verify();
+  });
+
+  it('keeps GraphQL error details private while retaining unrelated reporting', () => {
+    const { request, report, http } = startOperation('query GetApplicationSettings { __typename }');
+    const failure = { errors: [{ message: 'Synthetic validation error' }] };
+    request.flush(failure);
+    expect(report).not.toHaveBeenCalled();
+    const client = TestBed.inject(Apollo).client;
+    ApolloLink.execute(
+      client.link,
+      { query: parse('query OrdinaryQuery { __typename }') },
+      { client },
+    ).subscribe();
+    http.expectOne('/graphql').flush(failure);
+    expect(report).toHaveBeenCalledWith('graphql:OrdinaryQuery', expect.any(Error));
+    http.verify();
   });
 });
 

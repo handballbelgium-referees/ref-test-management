@@ -1,3 +1,4 @@
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
@@ -12,6 +13,8 @@ public static class MutationErrorHandling
 
     public static string GetErrorCode(Exception exception) => exception switch
     {
+        SettingsValidationException { Code: "CREATION_DEFAULTS_STALE" } => "CREATION_DEFAULTS_STALE",
+        SettingsValidationException => "SETTINGS_UNAVAILABLE",
         ScoringException { Error: ScoringError.Stale } => "REFTEST_SCORING_STALE",
         ScoringException { Error: ScoringError.Forbidden } => "REFTEST_SCORING_FORBIDDEN",
         ScoringException => "REFTEST_SCORING_INVALID",
@@ -29,6 +32,8 @@ public static class MutationErrorHandling
 
     public static string GetUserSafeMessage(Exception exception) => exception switch
     {
+        SettingsValidationException { Code: "CREATION_DEFAULTS_STALE" } => "Review the updated exam defaults.",
+        SettingsValidationException => "Exam defaults are temporarily unavailable.",
         PublicationException => "Review the publication rules and permissions.",
         RefTestExpiredException => "The start window has closed. Reschedule before trying again.",
         RefTestScheduleConflictException or DbUpdateConcurrencyException =>

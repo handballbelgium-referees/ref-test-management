@@ -604,6 +604,32 @@ public sealed class ExamSessionAuthorizationTests
     }
 
     [Fact]
+    public async Task Creation_marker_is_checked_after_access_and_only_for_an_uncommitted_request()
+    {
+        await using var host = await ExamSessionMutationHost.StartAsync();
+        var input = JsonSerializer.SerializeToNode(ExamSessionMutationHost.CreateInput())!.AsObject();
+        input["expectedCreationMarker"] = "stale-review";
+        const string operation = "createExamSession";
+        using var denied = await host.SubmitAsync(operation, input, Create);
+        AssertDenied(denied, operation);
+        using var stale = await host.SubmitAsync(operation, input, Create, CreateExamSession);
+        Assert.Contains(GraphQlErrors(stale), error =>
+            error.GetProperty("extensions").GetProperty("code").GetString() == "CREATION_DEFAULTS_STALE");
+        await host.Fixture.AssertEmptyAsync();
+
+        input.Remove("expectedCreationMarker");
+        using var accepted = await host.SubmitAsync(operation, input, Create, CreateExamSession);
+        Assert.Empty(GraphQlErrors(accepted));
+        var writes = await WriteCountsAsync(host.Fixture);
+        input["expectedCreationMarker"] = "stale-review";
+        using var replay = await host.SubmitAsync(operation, input, Create, CreateExamSession);
+        Assert.Empty(GraphQlErrors(replay));
+        Assert.True(replay.RootElement.GetProperty("data").GetProperty(operation)
+            .GetProperty("examSessionReceipt").GetProperty("replayed").GetBoolean());
+        Assert.Equal(writes, await WriteCountsAsync(host.Fixture));
+    }
+
+    [Fact]
     public async Task Revoked_approval_cannot_turn_a_session_submission_into_an_invitation()
     {
         await using var host = await ExamSessionMutationHost.StartAsync();
@@ -625,7 +651,7 @@ public sealed class ExamSessionAuthorizationTests
         var create = schema.Types.GetType<InputObjectType>("CreateExamSessionInput");
         var add = schema.Types.GetType<InputObjectType>("AddExamSessionEntriesInput");
         var retry = schema.Types.GetType<InputObjectType>("RetryExamSessionEntriesInput");
-        Assert.Equal(["expectedPublicationDefaults", "expectedScoringDefaults", "maxTimeInMinutes", "name",
+        Assert.Equal(["expectedCreationMarker", "expectedPublicationDefaults", "expectedScoringDefaults", "maxTimeInMinutes", "name",
             "numberOfQuestions", "publicationOverride", "requestId", "rows", "schedule", "scheduledAt",
             "scoringOverride", "selection", "sendAutomatedInvitations", "sendAutomatedResults", "specificQuestionNumbers", "title"],
             create.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));

@@ -1,9 +1,19 @@
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
-import { ActivatedRouteSnapshot, provideRouter, Router, RouterStateSnapshot, UrlTree } from '@angular/router';
+import {
+  ActivatedRouteSnapshot,
+  CanActivateFn,
+  provideRouter,
+  Router,
+  RouterStateSnapshot,
+  UrlTree,
+} from '@angular/router';
 import { firstValueFrom, Observable } from 'rxjs';
 import { afterEach, describe, expect, it } from 'vitest';
+import { routes } from '../../app.routes';
+import { Permissions } from '../models/permissions';
 import { PermissionsService } from '../services/permissions';
+import { authGuard } from './auth-guard';
 import { permissionGuard } from './permission-guard';
 
 describe('permissionGuard', () => {
@@ -29,19 +39,38 @@ describe('permissionGuard', () => {
     TestBed.resetTestingModule();
   });
 
-  function runGuard(): Observable<boolean | UrlTree> {
+  function runGuard(
+    guard: CanActivateFn = permissionGuard('ref-tests:read'),
+    url = '/ref-tests',
+  ): Observable<boolean | UrlTree> {
     return TestBed.runInInjectionContext(
       () =>
-        permissionGuard('ref-tests:read')(
-          {} as ActivatedRouteSnapshot,
-          { url: '/ref-tests' } as RouterStateSnapshot,
-        ) as Observable<boolean | UrlTree>,
+        guard({} as ActivatedRouteSnapshot, { url } as RouterStateSnapshot) as Observable<
+          boolean | UrlTree
+        >,
     );
   }
 
   function serialize(result: boolean | UrlTree): string {
     return TestBed.inject(Router).serializeUrl(result as UrlTree);
   }
+
+  it.each([
+    { grant: Permissions.Settings.View, allowed: true },
+    { grant: Permissions.Settings.Edit, allowed: false },
+    { grant: Permissions.AuditLogs.View, allowed: false },
+  ])('guards a direct settings link for $grant after authentication', async ({ grant, allowed }) => {
+    permissions.set([grant]);
+    setup();
+    const route = routes.find(({ path }) => path === 'settings');
+    expect(route?.loadComponent).toBeTypeOf('function');
+    expect(route?.canActivate?.[0]).toBe(authGuard);
+    const guard = route?.canActivate?.[1] as CanActivateFn;
+    expect(guard).toBeTypeOf('function');
+    const result = await firstValueFrom(runGuard(guard, '/settings'));
+    if (allowed) expect(result).toBe(true);
+    else expect(serialize(result)).toBe('/');
+  });
 
   it('allows access when the user holds the permission', async () => {
     permissions.set(['ref-tests:read']);

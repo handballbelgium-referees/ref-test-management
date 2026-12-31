@@ -1,5 +1,6 @@
 using Handball.Belgium.RefTestManagement.Application.ExamSessions;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
@@ -18,6 +19,31 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public sealed class ExamSessionRetryTests
 {
+    [Fact]
+    public async Task Retry_uses_confirmed_policies_and_deadline_even_during_a_settings_outage()
+    {
+        using var fixture = new ExamSessionFixture { FailInvitation = 1 };
+        var values = SettingsBaseline.Default.Values with
+        {
+            ValiditySeconds = 3601,
+            Scoring = SettingsBaseline.Default.Values.Scoring with { PassingPercentage = 69 },
+            Session = new PublicationRules(PublicationMode.SessionClose, PublicationMode.Manual)
+        };
+        var reader = new CreationSettings(values);
+        var created = await fixture.Handler(settingsReader: reader).HandleAsync(Create(1), Cancellation);
+        Assert.Equal(0, created.Accepted);
+        fixture.FailInvitation = 0;
+        reader.Values = null;
+        var result = await fixture.Handler(settingsReader: reader).HandleAsync(Retry(created, 0), Cancellation);
+        Assert.Equal(1, result.Accepted);
+        Assert.Equal(1, reader.Reads);
+        await using var db = fixture.CreateDbContext();
+        var attempt = await db.RefTests.SingleAsync(Cancellation);
+        Assert.Equal(3601L, attempt.ScheduleValiditySeconds);
+        Assert.Equal(values.Scoring, attempt.ScoringPolicy!.Rules);
+        Assert.Equal(values.Session, attempt.PublicationPolicy!.Rules);
+    }
+
     [Fact]
     public async Task Recovery_inherits_the_remaining_hour_and_closure_never_spends_a_retry()
     {

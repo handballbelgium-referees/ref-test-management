@@ -1,4 +1,6 @@
 using Handball.Belgium.RefTestManagement.Hosting;
+using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Hosting.BackgroundServices;
 using Handball.Belgium.RefTestManagement.Hosting.Services;
 using Handball.Belgium.RefTestManagement.Auth0.Services;
@@ -86,6 +88,8 @@ public sealed class HostingModeTests
         var services = new ServiceCollection();
 
         services.AddRefTestManagementHosting(configuration, mode);
+        Assert.Contains(services, descriptor =>
+            descriptor.ImplementationType == typeof(SettingsObservationService));
 
         var backgroundServices = new HashSet<Type>
         {
@@ -108,6 +112,7 @@ public sealed class HostingModeTests
         Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(IMemoryCache));
         Assert.Equal(LicenseType.Community, QuestPDF.Settings.License);
         using var provider = services.BuildServiceProvider();
+        Assert.Equal(mode.ToString(), provider.GetRequiredService<SettingsStartup>().Role);
         Assert.NotNull(provider.GetRequiredService<IAuth0ManagementService>());
 
         if (mode == HostingMode.Worker)
@@ -116,6 +121,41 @@ public sealed class HostingModeTests
                 descriptor.ServiceType == typeof(IRefTestSessionService) &&
                 descriptor.ImplementationType == typeof(RedisRefTestSessionService));
             Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(ITopicEventSender));
+        }
+    }
+
+    [Fact]
+    public void MigrationHostDoesNotRequireSettingsOrStartObservations()
+    {
+        var services = new ServiceCollection();
+        services.AddRefTestManagementMigrationServices(CreateHostingConfiguration());
+        Assert.DoesNotContain(services, descriptor => descriptor.ServiceType == typeof(SettingsStartup)
+            || descriptor.ServiceType == typeof(ISettingsReader)
+            || descriptor.ImplementationType == typeof(SettingsObservationService));
+    }
+
+    [Fact]
+    public async Task FailedOrCancelledReadsNeverPinAnInheritedFallback()
+    {
+        var services = new ServiceCollection();
+        services.AddScoped<ISettingsReader, FailedStartupReader>();
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        var startup = new SettingsStartup(provider.GetRequiredService<IServiceScopeFactory>(), HostingMode.Api);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            startup.InitializeAsync(TestContext.Current.CancellationToken));
+        Assert.Throws<InvalidOperationException>(() => startup.Snapshot);
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => startup.InitializeAsync(cancelled.Token));
+        Assert.Throws<InvalidOperationException>(() => startup.Snapshot);
+    }
+
+    private sealed class FailedStartupReader : ISettingsReader
+    {
+        public Task<SettingsSnapshot> ReadAsync(CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            throw new InvalidOperationException("Simulated unavailable settings.");
         }
     }
 

@@ -16,6 +16,7 @@ describe('AuditLogFilter', () => {
       {
         'audit-logs': {
           eventType: {
+            ApplicationSettingsChanged: 'Application settings changed',
             PersonalDataExportChallengeEmailDelivered: 'Verification email sent',
             PersonalDataExportChallengeEmailDeliveryFailed: 'Verification email failed',
             PersonalDataExportRequestVerified: 'Email address verified',
@@ -41,6 +42,14 @@ describe('AuditLogFilter', () => {
   });
 
   afterEach(() => TestBed.resetTestingModule());
+
+  it('offers the application settings event without changing the audit permission', async () => {
+    const fixture = TestBed.createComponent(AuditLogFilter);
+    await fixture.whenStable();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelector('option[value="ApplicationSettingsChanged"]')?.textContent?.trim())
+      .toBe('Application settings changed');
+  });
 
   it('associates the Stream ID label with its input', async () => {
     const fixture: ComponentFixture<AuditLogFilter> = TestBed.createComponent(AuditLogFilter);

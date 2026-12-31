@@ -114,7 +114,7 @@ describe('ExamSessionData', () => {
     expect(results.mock.calls[1][0].variables.includePublication).toBe(true);
   });
 
-  it.each(['REFTEST_SCORING_STALE', 'REFTEST_SCORING_INVALID', 'REFTEST_SCORING_FORBIDDEN',
+  it.each(['CREATION_DEFAULTS_STALE', 'SETTINGS_UNAVAILABLE', 'REFTEST_SCORING_STALE', 'REFTEST_SCORING_INVALID', 'REFTEST_SCORING_FORBIDDEN',
     'REFTEST_PUBLICATION_STALE', 'REFTEST_PUBLICATION_INVALID', 'REFTEST_PUBLICATION_FORBIDDEN'])(
     'keeps the fixed code %s separate from an unknown transport outcome', async code => {
       const { data, create, invalidateSchedules } = setup(ref.Create, ref.CreateExamSession);

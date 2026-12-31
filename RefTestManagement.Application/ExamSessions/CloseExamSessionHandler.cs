@@ -9,7 +9,7 @@ namespace Handball.Belgium.RefTestManagement.Application.ExamSessions;
 
 /// <summary>A scan is only a wake-up hint. Time, cycle and membership are rechecked on every attempt.</summary>
 public sealed class CloseExamSessionHandler(Func<IPublicationUnitOfWork> open, EmailConfiguration email,
-    TimeProvider clock, RefTestExpirationConfiguration expiration)
+    TimeProvider clock, RefTestExpirationConfiguration expiration, ISettingsReader? settings = null)
 {
     public async Task<bool> HandleAsync(Guid id, long expectedCycle, CancellationToken ct)
     {
@@ -39,11 +39,12 @@ public sealed class CloseExamSessionHandler(Func<IPublicationUnitOfWork> open, E
             }
             else
             {
+                var delay = settings == null ? email.ScheduledDelayMinutes : (await settings.ReadAsync(ct)).Values.DelayMinutes;
                 work.RecordClose(session.ClosePublication(window, now));
                 foreach (var attempt in target.Attempts.Where(t => t.Status == RefTestStatus.Completed))
                 {
-                    var decision = await ApplyPublication.ApplyAsync(attempt, session, PublicationAction.Automatic,
-                        now, email, work.RefTests, ct);
+                    var decision = await ApplyPublication.ApplyWithDelayAsync(attempt, session, PublicationAction.Automatic,
+                        now, delay, work.RefTests, ct);
                     if (decision.Block is PublicationBlock.InvalidState or PublicationBlock.Inactive)
                         throw new InvalidOperationException("Inconsistent completion at session close.");
                 }

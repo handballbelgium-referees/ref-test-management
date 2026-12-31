@@ -12,7 +12,8 @@ public class RefTestReportService(
     IEmailService emailService,
     LanguageConfiguration languageConfiguration,
     ILogoService logoService,
-    ITranslationService translationService)
+    ITranslationService translationService,
+    ISettingsReader? settingsReader = null)
     : IRefTestReportService
 {
     public async Task SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails,
@@ -25,13 +26,14 @@ public class RefTestReportService(
             return;
         }
 
+        var languages = await languageConfiguration.ForRenderingAsync(settingsReader, cancellationToken);
         // Download logo once for all PDFs
         var logo = await logoService.GetLogoBytesAsync(cancellationToken);
 
         var reportDate = BrusselsTime.ToLocal(reportCreatedAtUtc);
-        var excelReport = RefTestReportExcelRenderer.Render(refTests, languageConfiguration.EnabledLanguages, translationService);
+        var excelReport = RefTestReportExcelRenderer.Render(refTests, [.. languages], translationService);
         var pdfReport = RefTestReportPdfRenderer.Render(
-            refTests, languageConfiguration.EnabledLanguages, logo, translationService, reportDate);
+            refTests, [.. languages], logo, translationService, reportDate);
 
         foreach (var recipientEmail in recipientEmails)
         {

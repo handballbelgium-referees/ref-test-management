@@ -1,5 +1,6 @@
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
+using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
@@ -11,8 +12,12 @@ namespace Handball.Belgium.RefTestManagement.Application.RefTests;
 /// </summary>
 public static class ApplyPublication
 {
-    public static async Task<PublicationDecision> ApplyAsync(RefTest attempt, ExamSession? session,
-        PublicationAction action, DateTime nowUtc, EmailConfiguration email, IRefTestUnitOfWork work, CancellationToken ct)
+    public static Task<PublicationDecision> ApplyAsync(RefTest attempt, ExamSession? session,
+        PublicationAction action, DateTime nowUtc, EmailConfiguration email, IRefTestUnitOfWork work, CancellationToken ct) =>
+        ApplyWithDelayAsync(attempt, session, action, nowUtc, email.ScheduledDelayMinutes, work, ct);
+
+    internal static async Task<PublicationDecision> ApplyWithDelayAsync(RefTest attempt, ExamSession? session,
+        PublicationAction action, DateTime nowUtc, int? delayMinutes, IRefTestUnitOfWork work, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var current = attempt.PublicationState;
@@ -34,8 +39,15 @@ public static class ApplyPublication
         if (!attempt.SendResultsAutomatically || attempt.PublicationNeedsReview)
             return decision;
 
-        var due = nowUtc.AddMinutes(email.ScheduledDelayMinutes);
         var key = decision.State!.CompletionKey;
+        if (!delayMinutes.HasValue)
+        {
+            // Save the obligation atomically with the grade. A planning job may never deliver mail itself.
+            await work.StageResultEmailAsync(ResultEmailPayload.Plan(attempt.Id, key, decision.Notification), null, ct);
+            return decision;
+        }
+
+        var due = nowUtc.AddMinutes(delayMinutes.Value);
         if (decision.ReviewReleased && current?.Score is not null)
         {
             var deliveries = await work.GetResultDeliveriesAsync(key, ct);

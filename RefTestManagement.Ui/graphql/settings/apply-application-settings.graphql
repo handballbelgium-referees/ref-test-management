@@ -1,0 +1,7 @@
+mutation ApplyApplicationSettings($input: ApplyApplicationSettingsInput!) {
+  applyApplicationSettings(input: $input) {
+    revision
+    errorCode
+    errorId
+  }
+}

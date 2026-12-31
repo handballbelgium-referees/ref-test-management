@@ -9,13 +9,25 @@ namespace Handball.Belgium.RefTestManagement.Application.RefTests;
 public sealed class PublishResultsHandler(Func<IPublicationUnitOfWork> open, EmailConfiguration email,
     TimeProvider clock, string actor, Func<bool, CancellationToken, Task<bool>> authorize,
     Func<string, string> protect, Func<string, string?> unprotect,
-    Func<PublicationScope, IReadOnlyList<Guid>, CancellationToken, Task> refresh)
+    Func<PublicationScope, IReadOnlyList<Guid>, CancellationToken, Task> refresh, ISettingsReader? settings = null)
 {
     private const string Invalid = "REFTEST_PUBLICATION_INVALID";
     private const string Stale = "REFTEST_PUBLICATION_STALE";
     private const string Forbidden = "REFTEST_PUBLICATION_FORBIDDEN";
     private const string Conflict = "REFTEST_PUBLICATION_CONFLICT";
     private readonly string _actorHash = PublicationPlan.Hash(actor);
+
+    private async Task<int> DelayAsync(CancellationToken ct)
+    {
+        try
+        {
+            return settings is null ? email.ScheduledDelayMinutes : (await settings.ReadAsync(ct)).Values.DelayMinutes;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            throw new PublicationCommandException("SETTINGS_UNAVAILABLE");
+        }
+    }
 
     public async Task<PublicationPreview> PreviewAsync(PublicationScope scope, int first, int offset, CancellationToken ct,
         string? fingerprint = null)
@@ -29,7 +41,7 @@ public sealed class PublishResultsHandler(Func<IPublicationUnitOfWork> open, Ema
         var plan = new PublicationPlan(target, scope.Action, now);
         await CheckAsync(scope, plan.ReleasesAnswers, ct);
         var expires = now.AddMinutes(5);
-        var digest = plan.Digest(target, scope, _actorHash, email.ScheduledDelayMinutes);
+        var digest = plan.Digest(target, scope, _actorHash, await DelayAsync(ct));
         if (fingerprint is null)
             fingerprint = protect(FormattableString.Invariant($"{expires.Ticks}:{digest}"));
         else
@@ -52,8 +64,9 @@ public sealed class PublishResultsHandler(Func<IPublicationUnitOfWork> open, Ema
         var target = await LoadAsync(scope, work, ct);
         var plan = new PublicationPlan(target, scope.Action, clock.GetUtcNow().UtcDateTime);
         await CheckAsync(scope, plan.ReleasesAnswers, ct);
+        var delay = await DelayAsync(ct);
         var now = clock.GetUtcNow().UtcDateTime;
-        if (!ValidUntil(fingerprint, plan.Digest(target, scope, _actorHash, email.ScheduledDelayMinutes), now).HasValue)
+        if (!ValidUntil(fingerprint, plan.Digest(target, scope, _actorHash, delay), now).HasValue)
         {
             // A transport retry can miss the receipt, then read the winner's already-published cohort.
             if (await work.FindReceiptAsync(requestId, ct) is { } committed)
@@ -65,7 +78,7 @@ public sealed class PublishResultsHandler(Func<IPublicationUnitOfWork> open, Ema
         int scores = 0, reviews = 0, notifications = 0;
         foreach (var entry in plan.Entries.Where(e => e.Decision.Changed))
         {
-            var applied = await ApplyPublication.ApplyAsync(entry.Attempt, target.Session, plan.Action, now, email, work.RefTests, ct);
+            var applied = await ApplyPublication.ApplyWithDelayAsync(entry.Attempt, target.Session, plan.Action, now, delay, work.RefTests, ct);
             if (applied.ScoreReleased != entry.Decision.ScoreReleased || applied.ReviewReleased != entry.Decision.ReviewReleased)
                 throw new PublicationCommandException(Stale);
             ids.Add(entry.Attempt.Id);

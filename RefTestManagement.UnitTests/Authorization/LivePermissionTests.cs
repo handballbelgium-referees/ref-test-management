@@ -16,6 +16,24 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public class LivePermissionTests
 {
     [Theory]
+    [InlineData(Permissions.Settings.View, Permissions.Settings.Edit)]
+    [InlineData(Permissions.Settings.Edit, Permissions.Settings.View)]
+    public async Task CachedSuperadminStillNeedsEachCurrentSettingsGrant(string required, string other)
+    {
+        var provider = new FakeSync(granted: [other]);
+        var verifier = CreateVerifier(provider, "2");
+        var user = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("sub", "synthetic-editor"),
+             new Claim(TaskPermissionHandler.PermissionClaimType, Permissions.Superadmin)], "test"));
+        var context = new AuthorizationHandlerContext([new LivePermissionRequirement(required)], user, null);
+        await new LivePermissionHandler(verifier).HandleAsync(context);
+        Assert.False(context.HasSucceeded);
+        Assert.Equal(1, provider.CallCount);
+        Assert.True(await verifier.HasPermissionAsync(user, other, Cancellation));
+        Assert.Equal(2, provider.CallCount);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Reschedule_review_and_confirmation_require_every_live_grant(bool session)

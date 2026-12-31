@@ -115,7 +115,7 @@ unauthorized.
 | Permission                        | Protects                                          | Type     |
 | --------------------------------- | ------------------------------------------------- | -------- |
 | `ref-tests:create`                | `createRefTests` mutation                         | Mutation |
-| `ref-tests:create`                | `publicationDefaults` for the selected scope, with live verification | Query |
+| `ref-tests:create`                | `publicationDefaults` and `examCreationDefaults` for the selected scope, with live verification | Query |
 | `ref-tests:configure-publication` | Additional live grant for `publicationOverride` on `createRefTests` or `createExamSession` | Mutation input |
 | `ref-tests:publish-results` | `previewRefTestPublication`, `previewExamSessionPublication`, `publishRefTestResults`, `publishExamSessionResults` with the [release checks](#releasing-results) | Query and mutation |
 | `ref-tests:configure-scoring`     | Additional live grant for an explicit scoring override on `createRefTests` or `createExamSession` | Mutation input |
@@ -399,7 +399,12 @@ creating records. Confirmed policies are audited and immutable. Roster additions
 failed-entry retries inherit the session policy under their existing permissions. They
 cannot submit overrides. A creator using defaults needs no additional grant.
 
-The public `scoreConfiguration` query returns only the six [deployment defaults](CONFIGURATION.md#scoreconfiguration).
+The public `scoreConfiguration` query returns only the six [effective scoring defaults](CONFIGURATION.md#scoreconfiguration).
+Live creators can query `examCreationDefaults(inSession)` for the relative validity, scoring rules,
+publication choices and a marker covering just those values and the selected scope. The optional
+`expectedCreationMarker` on new standalone and session submissions detects an obsolete review
+before creation. It grants no permissions. The settings source, locks and worker status are private.
+Already accepted session receipts continue to replay with their original policies.
 The UI fetches them afresh and sends all six as `expectedScoringDefaults` on both
 creation paths. A custom request also sends all five editable values in
 `scoringOverride`. The server fixes `correct` at +1 and supplies the policy origin,
@@ -417,6 +422,29 @@ validated defaults. A client cannot supply a verdict.
 with the GraphQL error code `REFTEST_BATCH_TOO_LARGE` before any database or question-bank work,
 so one `ref-tests:create` holder cannot tie up the API or the external IHF service with a single
 oversized batch.
+
+### Application settings
+
+| Permission | Operations | Authorization |
+|---|---|---|
+| `settings:view` | `applicationSettings` | Live read of the approved catalog and aggregate host status |
+| `settings:edit` | `previewApplicationSettings`, `applyApplicationSettings` | Both live `settings:view` and `settings:edit` required |
+| `settings:*` | All three settings operations | Settings namespace wildcard |
+
+Register the two individual permissions on the Auth0 API or as Keycloak client roles on the
+configured API audience. Assign only view to readers and both grants to editors. Superadmin
+retains access. RefTest permissions and participant credentials grant no settings access.
+If the identity provider cannot verify a grant, the request fails closed.
+
+A five-minute protected confirmation binds the authenticated issuer and subject, revision,
+inherited settings, locks, expected roles and reviewed operations. Saving repeats the live
+checks and rejects a stale or altered confirmation. The server audits committed changes as
+`ApplicationSettingsChanged` in the same transaction. The audit log retains its own permission.
+The schema exposes typed values only for approved settings. Credentials, recipients, connection
+details and other protected deployment values stay outside the API, client and audit payload.
+Settings responses use private, no-store caching. Treat confirmation material as transient.
+Use the [application settings guide](APPLICATION-SETTINGS.md) to review key ownership,
+deployment locks, activation times and recovery without exposing provider values.
 
 ### Questions
 
@@ -571,6 +599,19 @@ For OR-semantics (a field accessible with any one of several permissions), the `
 | `Manager`  | `ref-tests:view-list`, `ref-tests:view-detail`, `ref-tests:view-detail-questions`, `ref-tests:send-invitations`, `ref-tests:send-results`, `ref-tests:send-report` |
 | `Viewer`   | `ref-tests:view-list`, `ref-tests:view-detail`                                                                                                                     |
 
+### Assigning settings permissions
+
+| Provider | Viewer | Editor |
+| --- | --- | --- |
+| Auth0 | Assign `settings:view` on the configured API through a staff role. | Assign both `settings:view` and `settings:edit` on that API. |
+| Keycloak | Map the `settings:view` client role on the configured API audience. | Map both `settings:view` and `settings:edit` client roles on that audience. |
+
+Verify the two individual permissions after synchronization. Check inherited group,
+composite, `settings:*` and `superadmin` grants before opening access. The suggested
+Admin role above has no implicit settings access. An edit-only assignment cannot
+read, preview or apply changes. Test each role with a fresh session and confirm
+that removing edit after preview blocks the save. Keep audit access separate.
+
 ### Assigning publication permissions
 
 Example additions to existing roles for [publishing results](../README.md#publishing-results)
@@ -665,7 +706,8 @@ event callback. Revocation is therefore handled in two layers:
   cache check, the API checks the Management API (Auth0) or Admin API (Keycloak) directly.
   `Identity:LivePermissionTimeoutSeconds` (default `2`) applies to each check. A revoked
   required grant, timeout, provider error or missing subject denies the operation. This
-  applies to publication defaults, protected publication fields and previews too. A separate
+  applies to exam creation defaults, publication defaults, protected publication fields,
+  previews and all three [settings operations](#application-settings) too. A separate
   check controls whether a standalone or session creation command can skip approval. If that check fails,
   accepted attempts require approval.
 - **Other reads and UI visibility use the cache.** Non-live queries and the `/Account/Permissions` snapshot use the
@@ -737,6 +779,7 @@ Protected routes use `permissionGuard` after `authGuard`. The guard waits for pe
 | `/ref-tests`        | `ref-tests:view-list`   |
 | `/ref-tests/create` | `ref-tests:create`      |
 | `/ref-tests/:id`    | `ref-tests:view-detail` |
+| `/settings` | `settings:view` to open, plus `settings:edit` to review and save changes |
 | `/exam-sessions` | `ref-tests:view-list` and `ref-tests:view-exam-sessions` |
 | `/exam-sessions/:id` | `ref-tests:view-list` and `ref-tests:view-exam-session` |
 | `/exam-sessions/create` | Both session detail grants, `ref-tests:create` and `ref-tests:create-exam-session` |

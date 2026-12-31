@@ -63,6 +63,6 @@ export class ExamSchedule {
   }
 
   protected setUnit(unit: typeof this.units[number], value: number): void {
-    this.change({ [unit]: value });
+    this.change({ [unit]: value, defaultValiditySeconds: null });
   }
 }

@@ -208,6 +208,7 @@ public static partial class RefTestLifecycleMutations
     /// <param name="timeProvider">Server clock for the participant deadline.</param>
     /// <param name="configuration">Default validity for legacy attempts.</param>
     /// <param name="factory">Creates a clean context after a concurrent session write.</param>
+    /// <param name="resolver">Current operation for result timing.</param>
     /// <returns></returns>
     /// <exception cref="RefTestNotFoundException"></exception>
     /// <exception cref="InvalidRefTestStatusException"></exception>
@@ -225,13 +226,15 @@ public static partial class RefTestLifecycleMutations
         CancellationToken cancellationToken,
         [Service] TimeProvider timeProvider,
         [Service] RefTestExpirationConfiguration configuration,
-        [Service] IDbContextFactory<RefTestManagementContext>? factory = null)
+        [Service] IDbContextFactory<RefTestManagementContext>? factory = null,
+        HotChocolate.Resolvers.IResolverContext? resolver = null)
     {
         var token = ParticipantInput.Token(input.Token);
         var selectedAnswerIds = ParticipantInput.AnswerIds(input.SelectedAnswerIds);
         var language = ParticipantInput.Language(input.Language);
 
-        var handler = new CompleteRefTestHandler(ihfRulesQuestionsService, subscriptionService, emailConfiguration, timeProvider);
+        var handler = new CompleteRefTestHandler(ihfRulesQuestionsService, subscriptionService, emailConfiguration,
+            timeProvider, resolver?.Services.GetService<ISettingsReader>());
         CompletionSubmission? submission = null;
         for (var retry = 0; ; retry++)
         {

@@ -55,7 +55,7 @@ public sealed class CompleteRefTestHandler(
     IIhfRulesQuestionsService questionsService,
     IRefTestSubscriptionService subscriptionService,
     EmailConfiguration emailConfiguration,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider, ISettingsReader? settings = null)
 {
     /// <param name="source">
     /// Who completes the test. Only a participant is held to the time limit; the expiration service
@@ -94,8 +94,22 @@ public sealed class CompleteRefTestHandler(
 
         try
         {
-            var decision = await ApplyPublication.ApplyAsync(refTest, session, PublicationAction.Automatic,
-                now, emailConfiguration, unitOfWork, cancellationToken);
+            int? delayMinutes = emailConfiguration.ScheduledDelayMinutes;
+            if (settings != null && refTest.SendResultsAutomatically)
+            {
+                try
+                {
+                    delayMinutes = (await settings.ReadAsync(cancellationToken)).Values.DelayMinutes;
+                }
+                catch (Exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // A settings outage must not cost a participant their submission.
+                    delayMinutes = null;
+                }
+            }
+
+            var decision = await ApplyPublication.ApplyWithDelayAsync(refTest, session, PublicationAction.Automatic,
+                now, delayMinutes, unitOfWork, cancellationToken);
             if (decision.Block is PublicationBlock.InvalidState or PublicationBlock.Inactive)
                 throw new PublicationException(PublicationError.Invalid);
             session?.TouchPublication(now);

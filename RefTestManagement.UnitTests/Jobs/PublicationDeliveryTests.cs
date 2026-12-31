@@ -1,8 +1,10 @@
+using System.Collections.Immutable;
 using System.Data;
 using System.Reflection;
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
@@ -345,6 +347,174 @@ public sealed class PublicationDeliveryTests : TimeProvider, IDbContextFactory<R
     }
 
     [Fact]
+    public async Task OutageDefersPlanningAndRestartUsesTheOriginalReleaseTimeOnlyOnce()
+    {
+        await using var db = CreateDbContext();
+        var attempt = await CompleteAsync(db);
+        var plan = await PlanAsync(db, attempt);
+        var unavailable = Timing(0, () => throw new InvalidOperationException("Settings unavailable."));
+        await Handler(db, unavailable).HandleAsync(plan, Ct);
+        Assert.Equal(JobStatus.Pending, plan.Status);
+        Assert.Equal(0, plan.Attempts);
+        Assert.True(plan.ExecuteAfter > _now);
+        Assert.False(await db.ResultDeliveryIntents.AnyAsync(Ct));
+        await db.SaveChangesAsync(Ct);
+
+        _now = plan.ExecuteAfter;
+        await using var restarted = CreateDbContext();
+        var reclaimed = await ClaimAsync(restarted, plan.Id);
+        await Handler(restarted, Timing(12)).HandleAsync(reclaimed, Ct);
+        await Handler(restarted, Timing(90)).HandleAsync(reclaimed, Ct);
+        var intent = await restarted.ResultDeliveryIntents.AsNoTracking().SingleAsync(Ct);
+        Assert.Equal(attempt.ScorePublishedAtUtc!.Value.AddMinutes(12), intent.DueAtUtc);
+        Assert.Equal(ResultDeliveryStatus.Queued, intent.Status);
+        var dispatch = await restarted.Jobs.SingleAsync(j => j.Id != plan.Id, Ct);
+        Assert.Equal(intent.DueAtUtc, dispatch.ExecuteAfter);
+        Assert.Equal(ResultEmailPayloadFactory.For(intent),
+            JobPayload.Deserialize<ResultEmailPayload>(dispatch, NullLogger.Instance));
+        Assert.Empty(_handoffs);
+        Assert.Equal(0, _questionReads);
+        Assert.Null((await restarted.RefTests.AsNoTracking().SingleAsync(Ct)).ResultsSentAt);
+        await Handler(restarted).HandleAsync(await ClaimAsync(restarted, dispatch.Id), Ct);
+        Assert.Equal([PublicationContent.Score], _handoffs);
+    }
+
+    [Fact]
+    public async Task CompetingRecoveryPreservesTheWinningIntentAndDispatch()
+    {
+        await using var db = CreateDbContext();
+        var attempt = await CompleteAsync(db);
+        var first = await PlanAsync(db, attempt);
+        await using var other = CreateDbContext();
+        var second = await PlanAsync(other, attempt);
+        var delayed = Timing(55, () => Handler(other, Timing(7)).HandleAsync(second, Ct));
+        await Handler(db, delayed).HandleAsync(first, Ct);
+        var intent = await db.ResultDeliveryIntents.AsNoTracking().SingleAsync(Ct);
+        Assert.Equal(attempt.ScorePublishedAtUtc!.Value.AddMinutes(7), intent.DueAtUtc);
+        var dispatch = await db.Jobs.SingleAsync(j => j.Id != first.Id && j.Id != second.Id, Ct);
+        Assert.Equal(intent.DueAtUtc, dispatch.ExecuteAfter);
+        Assert.Empty(_handoffs);
+    }
+
+    [Fact]
+    public async Task FailedDispatchInsertRollsBackRecoveryAndRetryCanPlanAgain()
+    {
+        await using var db = CreateDbContext();
+        var attempt = await CompleteAsync(db);
+        var plan = await PlanAsync(db, attempt);
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER reject_dispatch BEFORE INSERT ON Jobs
+            BEGIN SELECT RAISE(ABORT, 'test rejection'); END;
+            """, Ct);
+        await Assert.ThrowsAsync<DbUpdateException>(() => Handler(db, Timing(9)).HandleAsync(plan, Ct));
+        Assert.False(await db.ResultDeliveryIntents.AnyAsync(Ct));
+        Assert.Equal(1, await db.Jobs.CountAsync(Ct));
+        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER reject_dispatch", Ct);
+        await Handler(db, Timing(9)).HandleAsync(plan, Ct);
+        Assert.Equal(1, await db.ResultDeliveryIntents.CountAsync(Ct));
+        Assert.Equal(2, await db.Jobs.CountAsync(Ct));
+        Assert.Empty(_handoffs);
+    }
+
+    [Fact]
+    public async Task LaterReviewReleaseCoalescesIntoOneFullReviewWithoutAPlanningHandoff()
+    {
+        await using var db = CreateDbContext();
+        var attempt = await CompleteAsync(db);
+        var plan = await PlanAsync(db, attempt);
+        var timing = Timing(5, async () =>
+        {
+            await using var other = CreateDbContext();
+            var current = await other.RefTests.SingleAsync(Ct);
+            current.ApplyPublication(current.PublicationState! with { Review = new(_now, PublicationTrigger.Manual, null) });
+            await other.SaveChangesAsync(Ct);
+        });
+        await Handler(db, timing).HandleAsync(plan, Ct);
+        var intent = await db.ResultDeliveryIntents.AsNoTracking().SingleAsync(Ct);
+        Assert.Equal(PublicationContent.FullReview, intent.Content);
+        Assert.Equal(_now.AddMinutes(5), intent.DueAtUtc);
+        Assert.Equal(2, await db.Jobs.CountAsync(Ct));
+        Assert.Empty(_handoffs);
+        Assert.Equal(0, _questionReads);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WithdrawalOrOptOutWhileSettingsLoadRetiresThePlan(bool withdrawal)
+    {
+        await using var db = CreateDbContext();
+        var attempt = await CompleteAsync(db);
+        var plan = await PlanAsync(db, attempt);
+        var timing = Timing(5, async () =>
+        {
+            await using var other = CreateDbContext();
+            var current = await other.RefTests.SingleAsync(Ct);
+            if (withdrawal)
+                current.Anonymize();
+            else
+                current.UpdateNotificationSettings(sendResultsAutomatically: false);
+            await other.SaveChangesAsync(Ct);
+        });
+        await Handler(db, timing).HandleAsync(plan, Ct);
+        Assert.False(await db.ResultDeliveryIntents.AnyAsync(Ct));
+        Assert.Equal(1, await db.Jobs.CountAsync(Ct));
+        Assert.Empty(_handoffs);
+    }
+
+    [Fact]
+    public async Task SupersededCompletionAndUnreleasedContentCannotCreateAnIntent()
+    {
+        await using var db = CreateDbContext();
+        var attempt = await CompleteAsync(db);
+        var superseded = await PlanAsync(db, attempt, completion: Guid.NewGuid());
+        var held = await PlanAsync(db, attempt, PublicationContent.FullReview);
+        await Handler(db, Timing(5)).HandleAsync(superseded, Ct);
+        await Handler(db, Timing(5)).HandleAsync(held, Ct);
+        Assert.False(await db.ResultDeliveryIntents.AnyAsync(Ct));
+        Assert.Equal(2, await db.Jobs.CountAsync(Ct));
+        Assert.Empty(_handoffs);
+    }
+
+    [Fact]
+    public async Task RecoveryCombinesAnExistingScoreWithoutRestartingItsDelay()
+    {
+        await using var db = CreateDbContext();
+        var attempt = await CompleteAsync(db);
+        var plan = await PlanAsync(db, attempt, PublicationContent.FullReview);
+        var due = _now.AddMinutes(4);
+        await QueueAsync(db, attempt, PublicationContent.Score, due: due);
+        attempt.ApplyPublication(attempt.PublicationState! with { Review = new(_now, PublicationTrigger.Manual, null) });
+        await db.SaveChangesAsync(Ct);
+
+        await Handler(db, Timing(29)).HandleAsync(plan, Ct);
+        var deliveries = await db.ResultDeliveryIntents.AsNoTracking().ToListAsync(Ct);
+        Assert.Equal(ResultDeliveryStatus.Superseded,
+            Assert.Single(deliveries, d => d.Content == PublicationContent.Score).Status);
+        var review = Assert.Single(deliveries, d => d.Content == PublicationContent.FullReview);
+        Assert.Equal(due, review.DueAtUtc);
+        Assert.Equal(ResultDeliveryStatus.Queued, review.Status);
+        Assert.Empty(_handoffs);
+    }
+
+    [Fact]
+    public async Task ReplayedPlanNeverReactivatesACanceledDelivery()
+    {
+        await using var db = CreateDbContext();
+        var attempt = await CompleteAsync(db);
+        var plan = await PlanAsync(db, attempt);
+        await Handler(db, Timing(25)).HandleAsync(plan, Ct);
+        var intent = await db.ResultDeliveryIntents.SingleAsync(Ct);
+        intent.Cancel(_now);
+        (await db.Jobs.SingleAsync(j => j.Id != plan.Id, Ct)).Cancel("test", _now);
+        await db.SaveChangesAsync(Ct);
+        await Handler(db, Timing(5)).HandleAsync(plan, Ct);
+        Assert.Equal(ResultDeliveryStatus.Canceled, (await db.ResultDeliveryIntents.AsNoTracking().SingleAsync(Ct)).Status);
+        Assert.Equal(2, await db.Jobs.CountAsync(Ct));
+        Assert.Empty(_handoffs);
+    }
+
+    [Fact]
     public async Task LegacyJobConvertsAtMostOnceWithTheOriginalDueTimeAndAdoptedDisclosure()
     {
         await using var db = CreateDbContext();
@@ -440,10 +610,36 @@ public sealed class PublicationDeliveryTests : TimeProvider, IDbContextFactory<R
         return Assert.IsType<Job>(await queue.ClaimJobAsync(id, 3, TimeSpan.FromMinutes(5), Ct));
     }
 
-    private ResultEmailJobHandler Handler(RefTestManagementContext db)
+    private async Task<Job> PlanAsync(RefTestManagementContext db, RefTest attempt,
+        PublicationContent content = PublicationContent.Score, Guid? completion = null)
     {
-        var queue = new JobEnqueueService(db, new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
-            NullLogger<JobEnqueueService>.Instance, this);
+        var plan = ResultEmailPayload.Plan(attempt.Id, completion ?? attempt.PublicationKey!.Value, content);
+        await Queue(db).EnqueueResultEmailAsync(plan, cancellationToken: Ct);
+        var id = await db.Jobs.Where(j => j.Status == JobStatus.Pending).Select(j => j.Id).SingleAsync(Ct);
+        return await ClaimAsync(db, id);
+    }
+
+    private static ISettingsReader Timing(int minutes, Func<Task>? duringRead = null)
+    {
+        return Proxy<ISettingsReader>((_, _) => Read());
+
+        async Task<SettingsSnapshot> Read()
+        {
+            if (duringRead != null)
+                await duringRead();
+            var defaults = SettingsBaseline.Default;
+            return SettingsResolver.Resolve(defaults with { Values = defaults.Values with { DelayMinutes = minutes } },
+                1, ImmutableDictionary<SettingId, SettingValue>.Empty);
+        }
+    }
+
+    private JobEnqueueService Queue(RefTestManagementContext db, ISettingsReader? reader = null) =>
+        new(db, new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
+            NullLogger<JobEnqueueService>.Instance, this, settingsReader: reader);
+
+    private ResultEmailJobHandler Handler(RefTestManagementContext db, ISettingsReader? reader = null)
+    {
+        var queue = Queue(db, reader);
         var bank = Proxy<IIhfRulesQuestionsService>((method, _) =>
         {
             Assert.Equal(nameof(IIhfRulesQuestionsService.GetQuestionsByIdAsync), method);

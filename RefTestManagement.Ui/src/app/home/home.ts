@@ -1,11 +1,12 @@
 import { Component, computed, inject } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
-import { TranslatePipe, TranslateService } from '@ngx-translate/core';
+import { TranslatePipe } from '@ngx-translate/core';
 import { HasPermission } from '../auth/directives/has-permission.directive';
 import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
-import { LANGUAGE_NAMES } from '../services/language-config';
+import { LanguageConfig } from '../services/language-config';
 import { Banner } from '../shared/components/banner/banner';
 
 @Component({
@@ -18,7 +19,9 @@ import { Banner } from '../shared/components/banner/banner';
 })
 export class Home {
   private readonly _auth = inject(Auth);
-  private readonly _translate = inject(TranslateService);
+  private readonly _languages = toSignal(inject(LanguageConfig).getAvailableLanguages(), {
+    initialValue: [],
+  });
   private readonly _permissions = inject(PermissionsService);
 
   protected readonly Permissions = Permissions;
@@ -33,15 +36,13 @@ export class Home {
     () =>
       this._permissions.hasPermission(Permissions.RefTests.Create) ||
       this._permissions.hasPermission(Permissions.RefTests.ViewList) ||
-      this._permissions.hasPermission(Permissions.AuditLogs.View),
+      this._permissions.hasPermission(Permissions.AuditLogs.View) ||
+      this._permissions.hasPermission(Permissions.Settings.View),
   );
 
-  protected readonly languageCount = computed(() => this._translate.getLangs().length);
+  protected readonly languageCount = computed(() => this._languages().length);
   protected readonly languageList = computed(() =>
-    this._translate
-      .getLangs()
-      .map((lang) => LANGUAGE_NAMES[lang as keyof typeof LANGUAGE_NAMES])
-      .join(', '),
+    this._languages().map(language => language.name).join(', '),
   );
 
   protected readonly isLoggedIn = computed(

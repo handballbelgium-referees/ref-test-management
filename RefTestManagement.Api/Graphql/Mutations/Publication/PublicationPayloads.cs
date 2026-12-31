@@ -49,7 +49,8 @@ internal static class PublicationPayloads
         var handler = new PublishResultsHandler(() => context.Service<IPublicationUnitOfWork>(),
             context.Services.GetService<EmailConfiguration>() ?? new(), context.Service<TimeProvider>(), actor,
             AuthorizeAsync, protector.Protect, protector.Unprotect,
-            (target, ids, ct) => RefreshAsync(context.Service<ITopicEventSender>(), target, ids, ct));
+            (target, ids, ct) => RefreshAsync(context.Service<ITopicEventSender>(), target, ids, ct),
+            context.Services.GetService<ISettingsReader>());
         try
         {
             return await resolve(handler, scope);

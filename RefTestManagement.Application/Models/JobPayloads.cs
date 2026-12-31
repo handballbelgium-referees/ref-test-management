@@ -56,7 +56,18 @@ public sealed record RefTestWindow(DateTime OpensAtUtc, DateTime StartBeforeUtc,
 public sealed record ResultEmailPayload(
     Guid RefTestId, int Version, Guid? CompletionId, DateTime CompletedAt,
     int QuestionScore, int AnswerScore, int TotalQuestions, int AnswerTotal, double Percentage,
-    Guid? IntentId = null, PublicationContent? Content = null) : IJobPayload;
+    Guid? IntentId = null, PublicationContent? Content = null) : IJobPayload
+{
+    /// <summary>A pending scheduling decision. Only a separate, intent-bound v2 job may dispatch.</summary>
+    public static ResultEmailPayload Plan(Guid attemptId, Guid completionKey, PublicationContent content)
+    {
+        ArgumentOutOfRangeException.ThrowIfEqual(attemptId, Guid.Empty);
+        ArgumentOutOfRangeException.ThrowIfEqual(completionKey, Guid.Empty);
+        if (content is not (PublicationContent.Score or PublicationContent.FullReview))
+            throw new ArgumentOutOfRangeException(nameof(content));
+        return new(attemptId, 3, completionKey, default, 0, 0, 0, 0, 0, Content: content);
+    }
+}
 
 /// <summary>
 /// Payload for report email jobs

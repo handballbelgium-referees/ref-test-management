@@ -5,11 +5,13 @@ using System.Text.Json.Nodes;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Extensions;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Privacy;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
@@ -415,7 +417,15 @@ internal sealed class ExamSessionMutationHost : IAsyncDisposable, ILivePermissio
     internal bool FailApproval { get; set; }
     internal bool FailPublication { get; set; }
     internal bool FailDraw { get; set; }
-    internal ScoreConfiguration Defaults { get; set; } = new();
+    internal SettingsValues Values { get; set; } = SettingsBaseline.Default.Values;
+    internal ScoreConfiguration Defaults
+    {
+        get => Values.ToScoreConfiguration();
+        set => Values = Values with { Scoring = Rules(value) };
+    }
+
+    internal static ScoringRules Rules(ScoreConfiguration score) => new(score.PassingPercentage, score.Correct,
+        score.InCorrect, score.NotAnswered, score.NegativeScore, score.PenalizeGuessingStrategy);
 
     internal static async Task<ExamSessionMutationHost> StartAsync()
     {
@@ -440,6 +450,9 @@ internal sealed class ExamSessionMutationHost : IAsyncDisposable, ILivePermissio
         services.AddSingleton(new RefTestExpirationConfiguration());
         // A fresh resolution simulates a different API replica after a settings change.
         services.AddTransient(_ => Defaults);
+        services.AddScoped(_ => SettingsBaseline.Default with { Values = this.Values });
+        services.AddScoped<ISettingsStore, EfSettingsStore>();
+        services.AddScoped<ISettingsReader, EffectiveSettingsReader>();
         services.AddSingleton<IRefTestSessionTokenService>(new RefTestSessionTokenService(protection, Fixture));
         services.AddScoped(_ => Fixture.CreateDbContext());
         services.AddScoped<IJobEnqueueService>(sp =>

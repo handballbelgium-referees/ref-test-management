@@ -20,6 +20,7 @@ public sealed class EfRefTestUnitOfWork(RefTestManagementContext context, IJobEn
     : IRefTestUnitOfWork, IResultDeliveryTiming
 {
     public int DelayMinutes => jobEnqueueService.ResultDelayMinutes;
+    public Task<int> GetDelayMinutesAsync(CancellationToken ct) => jobEnqueueService.GetResultDelayMinutesAsync(ct);
 
     public async Task<bool> IsScheduledAsync(ResultDeliveryIntent intent, CancellationToken ct)
     {

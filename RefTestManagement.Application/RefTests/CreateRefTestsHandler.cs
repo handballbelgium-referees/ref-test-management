@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
@@ -25,7 +26,7 @@ public sealed record CreateRefTestsCommand(
     string CreatorEmail,
     RefTestScheduleRequest? Schedule = null,
     ScoringReview? Scoring = null,
-    PublicationReview? Publication = null);
+    PublicationReview? Publication = null, string? ExpectedCreationMarker = null);
 
 /// <summary>The step at which a participant's RefTest could not be created.</summary>
 public enum CreateRefTestsFailureStage
@@ -62,7 +63,8 @@ public sealed class CreateRefTestsHandler(
     IRefTestSubscriptionService subscriptionService,
     TimeProvider timeProvider,
     RefTestExpirationConfiguration? expiration = null,
-    ScoreConfiguration? defaults = null, bool canOverrideScoring = false, bool canOverridePublication = false)
+    ScoreConfiguration? defaults = null, bool canOverrideScoring = false, bool canOverridePublication = false,
+    ISettingsReader? settingsReader = null)
 {
     public async Task<CreateRefTestsOutcome> HandleAsync(
         CreateRefTestsCommand command,
@@ -71,11 +73,19 @@ public sealed class CreateRefTestsHandler(
         Func<CancellationToken, Task<(Guid Id, string? Value)>>? resolveTitle = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var effective = settingsReader is null ? null :
+            ExamCreationDefaults.From((await settingsReader.ReadAsync(cancellationToken)).Values, false);
+        if (effective == null && command.ExpectedCreationMarker != null)
+            throw new SettingsValidationException("SETTINGS_UNAVAILABLE");
+        effective?.EnsureReviewed(command.ExpectedCreationMarker);
         var now = timeProvider.GetUtcNow().UtcDateTime;
-        var policy = RefTestScoringPolicy.Confirm(defaults ?? new(), now, command.Scoring, canOverrideScoring);
-        var publication = RefTestPublicationDefaults.Confirm(false, now, command.Publication, canOverridePublication);
+        var policy = RefTestScoringPolicy.Confirm(effective?.Scoring ?? defaults ?? new(), now, command.Scoring, canOverrideScoring);
+        var publication = RefTestPublicationDefaults.Confirm(false, now, command.Publication, canOverridePublication,
+            effective?.Publication);
         var schedule = RefTestSchedulePolicy.ResolveCreation(command.Schedule, command.ScheduledAt,
-            command.SendAutomatedInvitations, now, (expiration ?? new RefTestExpirationConfiguration()).ExpirationIfNotStarted);
+            command.SendAutomatedInvitations, now, effective == null
+                ? (expiration ?? new RefTestExpirationConfiguration()).ExpirationIfNotStarted
+                : TimeSpan.FromSeconds(effective.ValiditySeconds));
 
         // Resolving a title by name can persist it. Validate the entire schedule first.
         if (resolveTitle is not null)

@@ -1,0 +1,34 @@
+query GetApplicationSettings {
+  applicationSettings {
+    revision
+    requiredLanguage
+    entries {
+      key
+      group
+      access
+      consumer
+      id
+      kind
+      minimum
+      maximum
+      unit
+      impact
+      source
+      inheritedSource
+      hasOverride
+      effective { number flag mode languages }
+      inherited { number flag mode languages }
+    }
+    hosts {
+      canEdit
+      drift
+      expected
+      reporting
+      workers
+      appliedWorkers
+      activeBatchSize
+      activePollingIntervalSeconds
+      pendingRestart
+    }
+  }
+}

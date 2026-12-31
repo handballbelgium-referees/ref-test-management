@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
@@ -32,6 +32,7 @@ namespace Handball.Belgium.RefTestManagement.Infrastructure.Services;
 public interface IJobEnqueueService
 {
     int ResultDelayMinutes => 0;
+    Task<int> GetResultDelayMinutesAsync(CancellationToken ct) => Task.FromResult(ResultDelayMinutes);
 
     Task EnqueueInvitationEmailAsync(RefTest refTest, DateTime? executeAfter = null,
         bool saveChanges = true,
@@ -97,10 +98,23 @@ public class JobEnqueueService(
     RefTestManagementContext context,
     IRefTestInvitationTokenProtection tokenProtection,
     ILogger<JobEnqueueService> logger,
-    TimeProvider? timeProvider = null, Application.Configurations.EmailConfiguration? email = null)
+    TimeProvider? timeProvider = null, Application.Configurations.EmailConfiguration? email = null,
+    ISettingsReader? settingsReader = null)
     : IJobEnqueueService
 {
     public int ResultDelayMinutes => email?.ScheduledDelayMinutes ?? 0;
+
+    public async Task<int> GetResultDelayMinutesAsync(CancellationToken ct)
+    {
+        try
+        {
+            return settingsReader == null ? ResultDelayMinutes : (await settingsReader.ReadAsync(ct)).Values.DelayMinutes;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            throw new Application.Settings.SettingsValidationException("SETTINGS_UNAVAILABLE");
+        }
+    }
 
     private DateTime Now() => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
@@ -153,11 +167,19 @@ public class JobEnqueueService(
         CancellationToken cancellationToken = default)
     {
         var dbContext = ResolveContext(unitOfWorkContext);
-        // The v2 wire contract carries bindings only. Even zero-valued grades have no place in this queue.
-        var payloadJson = payload.Version == 2 ? JsonSerializer.Serialize(new
+        // Even zero-valued grades have no place in either wire contract. A plan has no dispatch intent.
+        var payloadJson = payload.Version switch
         {
-            payload.RefTestId, payload.Version, payload.CompletionId, payload.IntentId, payload.Content
-        }, _jsonOptions) : JsonSerializer.Serialize(payload, _jsonOptions);
+            3 => JsonSerializer.Serialize(new
+            {
+                payload.RefTestId, payload.Version, payload.CompletionId, payload.Content
+            }, _jsonOptions),
+            2 => JsonSerializer.Serialize(new
+            {
+                payload.RefTestId, payload.Version, payload.CompletionId, payload.IntentId, payload.Content
+            }, _jsonOptions),
+            _ => JsonSerializer.Serialize(payload, _jsonOptions)
+        };
         var job = Job.Create(JobType.ResultEmail, payloadJson, executeAfter, now: Now(), refTestId: payload.RefTestId);
 
         dbContext.Jobs.Add(job);

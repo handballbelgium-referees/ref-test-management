@@ -24,26 +24,30 @@ public static class RefTestPublicationDefaults
 
     /// <summary>Validate the reviewed defaults before resolving a title or drawing questions.</summary>
     public static PublicationPolicy Confirm(bool inSession, DateTime nowUtc, PublicationReview? review = null,
-        bool canOverride = false)
+        bool canOverride = false, PublicationRules? effective = null)
     {
+        var defaults = effective ?? Rules(inSession);
+        if (!defaults.IsValid(inSession))
+            throw new PublicationException(PublicationError.Invalid);
+        PublicationPolicy FromDefaults() => new(defaults, inSession, PublicationOrigin.Default, nowUtc, Revision);
         if (review?.Override is not null && !canOverride)
             throw new PublicationException(PublicationError.Forbidden);
         if (review?.ExpectedDefaults is not { } expected)
         {
             if (review?.Override is not null || review?.ExpectedRevision is not null)
                 throw new PublicationException(PublicationError.Invalid);
-            return Freeze(inSession, nowUtc);
+            return FromDefaults();
         }
 
         if (!expected.IsValid(inSession) || review.ExpectedRevision is null ||
             review.Override?.IsValid(inSession) == false)
             throw new PublicationException(PublicationError.Invalid);
-        if (review.ExpectedRevision != Revision || expected != Rules(inSession))
+        if (review.ExpectedRevision != Revision || expected != defaults)
             throw new PublicationException(PublicationError.Stale);
 
         return review.Override is { } custom
             ? new PublicationPolicy(custom, inSession, PublicationOrigin.Override, nowUtc, Revision)
-            : Freeze(inSession, nowUtc);
+            : FromDefaults();
     }
 
     public static PublicationPolicy Adopt(bool inSession, bool completed, DateTime nowUtc) =>

@@ -1,5 +1,7 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
+using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
@@ -9,6 +11,7 @@ using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
+using HotChocolate.Resolvers;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Creation;
 
@@ -37,6 +40,7 @@ public static partial class RefTestCreationMutations
     /// <param name="timeProvider">Clock for a single confirmation instant across the batch.</param>
     /// <param name="expiration">Default elapsed validity when the organizer omits the deadline.</param>
     /// <param name="defaults">Deployment scoring rules for new drafts.</param>
+    /// <param name="resolver">Resolves settings and host status for this operation.</param>
     /// <param name="authorization">Checks both cached and live override grants.</param>
     /// <param name="verifier">Confirms that bypassing the approval queue is still authorized.</param>
     /// <returns>The result of the RefTest creation operation.</returns>
@@ -54,7 +58,8 @@ public static partial class RefTestCreationMutations
         [Service] RefTestExpirationConfiguration? expiration = null,
         [Service] ILivePermissionVerifier? verifier = null,
         [Service] ScoreConfiguration? defaults = null,
-        [Service] Microsoft.AspNetCore.Authorization.IAuthorizationService? authorization = null)
+        [Service] Microsoft.AspNetCore.Authorization.IAuthorizationService? authorization = null,
+        IResolverContext? resolver = null)
     {
         if (input.Users.Count > MaxBatchSize || input.NumberOfQuestions > MaxBatchSize)
             throw new GraphQLException(ErrorBuilder.New()
@@ -77,19 +82,26 @@ public static partial class RefTestCreationMutations
             await RefTestCreationPolicy.CanOverridePublicationAsync(user, authorization);
         var handler = new CreateRefTestsHandler(
             ihfRulesQuestionsService, subscriptionService, timeProvider ?? TimeProvider.System, expiration, defaults,
-            canOverrideScoring, canOverridePublication);
+            canOverrideScoring, canOverridePublication, ConfigurationQueries.ForCreation(
+                resolver?.Services.GetService<ISettingsReader>(), resolver?.Services.GetService<SettingsHostStore>()));
         var command = new CreateRefTestsCommand(
             [.. input.Users.Select(user => new RefTestParticipant(user.FirstName, user.LastName, user.Email))],
             input.Title.Id ?? Guid.Empty, input.Title.Name, input.NumberOfQuestions, input.MaxTimeInMinutes,
             input.RandomQuestionsForEachUser, input.SpecificQuestionNumbers, input.SendAutomatedInvitations,
             input.SendAutomatedResults, input.ScheduledAt, creator.RequiresApproval, creator.Name, creator.Email,
             input.Schedule?.ToRequest(), new ScoringReview(input.ExpectedScoringDefaults?.ToRules(), input.ScoringOverride?.ToRules()),
-            RefTestPublicationInput.ToReview(input.ExpectedPublicationDefaults, input.PublicationOverride));
+            RefTestPublicationInput.ToReview(input.ExpectedPublicationDefaults, input.PublicationOverride),
+            input.ExpectedCreationMarker);
         CreateRefTestsOutcome outcome;
         try
         {
             outcome = await handler.HandleAsync(command, new EfRefTestUnitOfWork(context, jobEnqueueService),
                 cancellationToken, ct => ResolveTitleAsync(input.Title, context, ct));
+        }
+        catch (SettingsValidationException ex)
+        {
+            throw new GraphQLException(ErrorBuilder.New().SetCode(MutationErrorHandling.GetErrorCode(ex))
+                .SetMessage(MutationErrorHandling.GetUserSafeMessage(ex)).Build());
         }
         catch (ScoringException ex)
         {

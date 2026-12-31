@@ -38,7 +38,7 @@ public static class ResultDeliveryPolicy
             cycle, closed, nowUtc);
 
     public static async Task StageAsync(RefTest attempt, IRefTestUnitOfWork work, DateTime now,
-        Guid? requestId, CancellationToken ct)
+        Guid? requestId, CancellationToken ct, int? delayMinutes = null)
     {
         var session = await work.GetPublicationSessionAsync(attempt, ct);
         var content = Visible(attempt, session?.PublicationCycle, session?.PublicationClosedAtUtc <= now, now);
@@ -83,7 +83,8 @@ public static class ResultDeliveryPolicy
         }
 
         var released = content == PublicationContent.Score ? attempt.ScorePublishedAtUtc : attempt.ReviewPublishedAtUtc;
-        var due = released!.Value.AddMinutes((work as IResultDeliveryTiming)?.DelayMinutes ?? 0);
+        var delay = delayMinutes ?? (work is IResultDeliveryTiming timing ? await timing.GetDelayMinutesAsync(ct) : 0);
+        var due = released!.Value.AddMinutes(delay);
         if (content == PublicationContent.FullReview)
             due = Combine(deliveries, due, released.Value, now);
         await work.StageResultDeliveryAsync(new(attempt.Id, key, content, now, due), ct);

@@ -1,0 +1,82 @@
+<dialog
+  #dialog
+  aria-labelledby="settings-preview-title"
+  class="m-auto w-[calc(100%-2rem)] max-w-[42rem] rounded-xl bg-white text-neutral-900 shadow-xl backdrop:bg-black/50"
+  (cancel)="dismiss($event)"
+>
+  <div class="flex max-h-[90dvh] flex-col wrap-anywhere">
+    <header class="border-b border-neutral-200 px-4 py-4 sm:px-6">
+      <h2 id="settings-preview-title" class="text-xl font-bold">
+        {{ 'settingsPreview.title' | translate }}
+      </h2>
+    </header>
+    @if (groups(); as sections) {
+      <div
+        role="region"
+        aria-labelledby="settings-preview-title"
+        tabindex="0"
+        class="space-y-5 overflow-y-auto px-4 py-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-700 sm:px-6"
+      >
+        @for (section of sections; track section.impact) {
+          <section class="text-sm">
+            <h3 class="font-semibold">{{ 'settingsCatalog.impact.' + section.impact | translate }}</h3>
+            @if (section.impact === 'RESTART') {
+              <p class="mt-1 text-amber-900">{{ 'settings.restart' | translate }}</p>
+            }
+            @for (row of section.rows; track row.change.id) {
+              @let change = row.change;
+              <article class="mt-2 rounded-lg border border-neutral-200 p-3">
+                <h4 class="font-semibold">{{ label(row.entry) | translate }}</h4>
+                <p class="text-xs text-neutral-600">
+                  {{ 'settingsCatalog.consumer.' + change.consumer | translate }}
+                </p>
+                <dl class="mt-2 grid gap-2 sm:grid-cols-2">
+                  <div>
+                    <dt class="text-xs text-neutral-600">{{ 'settingsPreview.current' | translate }}</dt>
+                    <dd>{{ format(row.entry, change.current) }}</dd>
+                    @if (row.entry.source; as source) {
+                      <dd class="text-xs text-neutral-600">{{ 'settingsCatalog.source.' + source | translate }}</dd>
+                    }
+                  </div>
+                  <div>
+                    <dt class="text-xs text-neutral-600">{{ 'settingsPreview.proposed' | translate }}</dt>
+                    <dd class="font-semibold">{{ format(row.entry, change.projected) }}</dd>
+                    <dd class="text-xs text-neutral-600">{{ 'settingsCatalog.source.' + change.source | translate }}</dd>
+                  </div>
+                </dl>
+                @if (change.operation === 'RESET') {
+                  <p class="mt-2 font-medium text-primary-800">{{ 'settingsPreview.restored' | translate }}</p>
+                }
+                @if (change.pinsInheritedValue) {
+                  <p class="mt-2 text-amber-900">{{ 'settingsPreview.pinned' | translate }}</p>
+                }
+              </article>
+            }
+          </section>
+        }
+      </div>
+    }
+    @let applying = busy() || submitted();
+    <footer class="space-y-3 border-t border-neutral-200 px-4 py-4 text-sm sm:px-6">
+      @if (applying) {
+        <p role="status">{{ 'settingsPreview.applying' | translate }}</p>
+      } @else if (!groups()) {
+        <p role="alert" class="text-red-800">{{ 'settings.failed' | translate }}</p>
+      } @else if (expired()) {
+        <p role="alert" class="text-red-800">{{ 'settingsPreview.expired' | translate }}</p>
+      } @else {
+        <p class="text-neutral-700">{{ 'settingsPreview.expires' | translate: { time: time() } }}</p>
+      }
+      <div class="flex flex-wrap justify-end gap-2">
+        <button type="button" data-action="cancel" [disabled]="applying" (click)="dismiss()"
+          class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+          {{ 'settingsPreview.cancel' | translate }}
+        </button>
+        <button type="button" data-action="confirm" [disabled]="applying || expired() || !groups()" (click)="confirm()"
+          class="rounded-lg bg-primary-700 px-4 py-2 font-semibold text-white hover:bg-primary-800 focus-visible:ring-2 focus-visible:ring-primary-700 focus-visible:ring-offset-2 disabled:opacity-60">
+          {{ 'settingsPreview.confirm' | translate }}
+        </button>
+      </div>
+    </footer>
+  </div>
+</dialog>

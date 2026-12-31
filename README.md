@@ -19,6 +19,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 - [Scheduling an exam](#scheduling-an-exam)
 - [Scoring and results](#scoring-and-results)
 - [Publishing results](#publishing-results)
+- [Application settings](#application-settings)
 - [Tech Stack](#tech-stack)
 - [Architecture](#architecture)
 - [Getting Started](#getting-started)
@@ -93,7 +94,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 ### Internationalization
 
 - Full UI, email, and PDF translations in English, Dutch, French, and German
-- Enabled languages are configurable per deployment; language preference is stored in browser `localStorage`, not on the user's account
+- [Enabled languages](#application-settings) apply on the next app load. Language preference stays in browser `localStorage`.
 
 ### User Experience
 
@@ -175,7 +176,8 @@ own schedule, even when two sittings use the same title.
 2. Set **Exam opens**. **Open immediately** uses server time when you confirm. Until then,
    the review shows an estimate. Alternatively, choose a date and time.
 3. Set **Start before** to a fixed deadline or choose **Time from opening**. The editor
-   starts with seven days. Each day is 24 elapsed hours, even across a clock change.
+   starts with the current [application default](#application-settings), initially seven days.
+   Each day is 24 elapsed hours, even across a clock change.
    The exam duration controls how long each participant can work once started.
 4. Choose when to invite. **As soon as eligible** can send before opening. **At opening**
    waits until the exam opens. **At a scheduled time** accepts a time up to and including
@@ -223,14 +225,14 @@ and the [release checklist](docs/DEPLOYMENT.md#exam-scheduling-rollout).
 ## Scoring and results
 
 Review the pass mark and marking rules before confirming a batch or exam session.
-Creators can use the [deployment defaults](docs/CONFIGURATION.md#scoreconfiguration).
+Creators can use the [current scoring defaults](docs/CONFIGURATION.md#scoreconfiguration).
 Staff with [scoring permission](docs/SECURITY.md#assigning-scoring-permissions) can
 change the pass mark, wrong and missed answer penalties, negative marking and the
 penalty for selecting every answer. A correct selection always earns one point.
 
 Confirmation fixes the rules for the exam, including later roster additions and
-failed-entry retries. A change to deployment defaults affects fresh drafts. If the
-defaults changed during review, reload and confirm the revised rules. If a response
+failed-entry retries. A change to the defaults affects fresh drafts. If the
+defaults changed during review, check and confirm the revised rules. If a response
 was lost, replay the identical session request with its original request ID. For a
 standalone batch, check the RefTest list before creating more tests.
 
@@ -244,7 +246,7 @@ verdict. An ungraded attempt has no score. Publishing uses the saved outcome wit
 ## Publishing results
 
 In **Create RefTests** or **Create session**, check when the score and correct answers
-will be available. The **bold** choices are the defaults. An em dash marks a combination
+will be available. The **bold** choices are the built-in defaults. An em dash marks a combination
 the server rejects. Standalone tests finish independently even when they share questions.
 
 | Scope and score timing | Answers on completion | Answers by staff | Answers at session close |
@@ -258,7 +260,7 @@ the server rejects. Standalone tests finish independently even when they share q
 
 Confirmation fixes both choices through approval, additions and retries. Only
 [authorized creators](docs/SECURITY.md#assigning-publication-permissions) can override
-defaults. If defaults change during review, reload and confirm the revised choices.
+defaults. If defaults change during review, check and confirm the revised choices.
 A manual score can be released before a sitting closes. New session reviews always
 wait for closure. A manual step stays manual.
 
@@ -309,6 +311,25 @@ An email failure leaves the online result available.
 
 For existing installations, follow the [scoring cutover](docs/DEPLOYMENT.md#scoring-cutover)
 and [publication cutover](docs/DEPLOYMENT.md#result-publication-cutover) before reopening exams.
+
+## Application settings
+
+Open **Application settings** from the home page to search the catalog, compare saved
+and inherited values and check worker status. A viewer needs `settings:view`. Editors
+also need `settings:edit`. Choose **Review changes** and **Apply changes** to save
+several settings together. Use **Restore inherited value** to follow deployment
+configuration again.
+
+New exams use the current start window, scoring and publication defaults. Confirmed
+exams keep their policies. Language menus update on the next app load. Automatic
+result delays apply when planning new deliveries. Changes to polling and batch
+size need a Worker or combined host restart.
+
+On a clean installation, Azure environment settings and other deployment defaults
+remain in effect until an editor saves an override. An operator can enforce an
+inherited value with an explicit lock. Credentials such as the Brevo API key stay
+under deployment control. See the [settings guide](docs/APPLICATION-SETTINGS.md)
+for the complete matrix, access requirements and recovery steps.
 
 ## Tech Stack
 
@@ -548,13 +569,14 @@ cd RefTestManagement.Ui && npm test             # frontend
 
 ## Background Services
 
-Background services run in the API process in `All` mode, or in the separate Worker process in
+Job processing runs in the API process in `All` mode, or in the separate Worker process in
 split mode. The SQL job queue remains durable in either topology; split mode additionally requires
 shared Redis for subscriptions, participant session locks, and privacy challenge rate limits.
 
 | Service                    | Runs          | Purpose                                                                  |
 | -------------------------- | ------------- | ------------------------------------------------------------------------ |
-| `BackgroundJobService`     | poll every 5s | Processes the async job queue: invitation/result/report/approval emails  |
+| `SettingsObservationService` | startup and every 30s | Reports settings coverage from every API, Worker and combined host |
+| `BackgroundJobService`     | every 5s by default | Processes queued invitation, result, report and approval mail |
 | `RefTestExpirationService` | every 5 min   | Auto-expires pending tests, auto-completes overdue in-progress tests     |
 | `SessionPublicationService` | every 15s | Checks due sittings, records closure and publishes eligible results |
 | `PrivacyRetentionService`  | daily         | Anonymizes completed/expired RefTests past the retention period          |
@@ -598,6 +620,7 @@ support development and do not provision cloud resources. See
 | [docs/KEYCLOAK.md](docs/KEYCLOAK.md)                                           | Keycloak identity provider setup and configuration         |
 | [docs/PRIVACY.md](docs/PRIVACY.md)                                             | GDPR data flows, retention, erasure, data-subject requests |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md)                                 | Full `appsettings.json` reference                          |
+| [docs/APPLICATION-SETTINGS.md](docs/APPLICATION-SETTINGS.md)                   | Editable defaults, deployment locks and worker activation |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)                                       | App Service and local deployment procedures               |
 | [docs/PROJECT-STRUCTURE.md](docs/PROJECT-STRUCTURE.md)                         | Annotated directory tree                                   |
 | [docs/ARCHITECTURE-DIAGRAM.md](docs/ARCHITECTURE-DIAGRAM.md)                   | Background job-queue flow in detail                        |

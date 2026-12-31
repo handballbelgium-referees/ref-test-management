@@ -64,6 +64,15 @@ public static class Permissions
         public const string All = "audit-logs:*";
     }
 
+    public static class Settings
+    {
+        public const string View = "settings:view";
+        public const string Edit = "settings:edit";
+
+        /// <summary>Wildcard — grants all settings:* permissions.</summary>
+        public const string All = "settings:*";
+    }
+
     /// <summary>
     /// All individual (non-wildcard) permissions. Used to register authorization policies.
     /// </summary>
@@ -99,5 +108,7 @@ public static class Permissions
         Questions.Search,
         Questions.View,
         AuditLogs.View,
+        Settings.View,
+        Settings.Edit,
     ];
 }

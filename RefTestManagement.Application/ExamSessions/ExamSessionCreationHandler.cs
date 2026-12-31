@@ -3,6 +3,7 @@ using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
@@ -22,7 +23,8 @@ public sealed class ExamSessionCreationHandler(
     AuthorizeExamSessionAsync authorize,
     Func<IExamSessionUnitOfWork> openUnitOfWork,
     RefTestExpirationConfiguration? expiration = null,
-    ScoreConfiguration? defaults = null)
+    ScoreConfiguration? defaults = null,
+    ISettingsReader? settingsReader = null)
 {
     private readonly RefTestBatchBuilder _builder = new(questions);
     private readonly TimeSpan _defaultValidity = (expiration ?? new RefTestExpirationConfiguration()).ExpirationIfNotStarted;
@@ -90,9 +92,19 @@ public sealed class ExamSessionCreationHandler(
         if (operation == ExamSessionOperation.Create)
         {
             ValidateSetup(setup!);
-            var policy = RefTestScoringPolicy.Confirm(defaults ?? new(), now, setup!.Scoring, organizer.CanOverrideScoring);
-            var publication = RefTestPublicationDefaults.Confirm(true, now, setup.Publication, organizer.CanOverridePublication);
-            schedule = ResolveSchedule(setup!, now);
+            // Only a genuinely new sitting depends on today's defaults. A committed request
+            // can still be reconciled if the settings store is unavailable or has changed.
+            var current = settingsReader is null ? null :
+                ExamCreationDefaults.From((await settingsReader.ReadAsync(cancellationToken)).Values, inSession: true);
+            if (current is null && setup!.ExpectedCreationMarker is not null)
+                throw new SettingsValidationException("SETTINGS_UNAVAILABLE");
+            current?.EnsureReviewed(setup!.ExpectedCreationMarker);
+            var policy = RefTestScoringPolicy.Confirm(current?.Scoring ?? defaults ?? new(), now,
+                setup!.Scoring, organizer.CanOverrideScoring);
+            var publication = RefTestPublicationDefaults.Confirm(true, now, setup.Publication,
+                organizer.CanOverridePublication, current?.Publication);
+            schedule = ResolveSchedule(setup, now,
+                current is null ? _defaultValidity : TimeSpan.FromSeconds(current.ValiditySeconds));
             var title = await work.ResolveTitleAsync(setup!.TitleId, setup.TitleName?.Trim(), cancellationToken);
             batchCommand = new CreateRefTestsCommand(
                 participants, title.Id, title.Value, setup.NumberOfQuestions, setup.MaxTimeInMinutes,
@@ -215,12 +227,12 @@ public sealed class ExamSessionCreationHandler(
 
     private DateTime UtcNow => clock.GetUtcNow().UtcDateTime;
 
-    private RefTestSchedule ResolveSchedule(ExamSessionSetup setup, DateTime now)
+    private static RefTestSchedule ResolveSchedule(ExamSessionSetup setup, DateTime now, TimeSpan validity)
     {
         try
         {
             return RefTestSchedulePolicy.ResolveCreation(setup.Schedule, setup.ScheduledAt,
-                setup.SendAutomatedInvitations, now, _defaultValidity);
+                setup.SendAutomatedInvitations, now, validity);
         }
         catch (RefTestValidationException)
         {

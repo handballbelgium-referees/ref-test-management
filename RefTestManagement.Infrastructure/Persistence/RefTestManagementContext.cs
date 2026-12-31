@@ -1,10 +1,12 @@
-﻿using Handball.Belgium.RefTestManagement.AuditLog;
+using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure.Configurations;
+using Handball.Belgium.RefTestManagement.Domain.Settings;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 
@@ -21,6 +23,8 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
     public DbSet<SessionPublicationCycle> SessionPublicationCycles { get; set; } = null!;
     public DbSet<PublicationReceipt> PublicationReceipts { get; set; } = null!;
     public DbSet<ResultDeliveryIntent> ResultDeliveryIntents { get; set; } = null!;
+    public DbSet<ApplicationSettings> ApplicationSettings { get; set; } = null!;
+    public DbSet<SettingsHostObservation> SettingsHostObservations { get; set; } = null!;
     public DbSet<Job> Jobs { get; set; } = null!;
     public DbSet<PersonalDataExportRequest> PersonalDataExportRequests { get; set; } = null!;
     public DbSet<PrivacyWithdrawalChallenge> PrivacyWithdrawalChallenges { get; set; } = null!;
@@ -39,6 +43,8 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
         modelBuilder.ApplyConfiguration(new SessionPublicationCycleConfiguration());
         modelBuilder.ApplyConfiguration(new PublicationReceiptConfiguration());
         modelBuilder.ApplyConfiguration(new ResultDeliveryIntentConfiguration());
+        modelBuilder.ApplyConfiguration(new ApplicationSettingsConfiguration());
+        modelBuilder.ApplyConfiguration(new SettingsHostObservationConfiguration());
         modelBuilder.ApplyConfiguration(new JobConfiguration());
         modelBuilder.ApplyConfiguration(new PersonalDataExportRequestConfiguration());
         modelBuilder.ApplyConfiguration(new PrivacyWithdrawalChallengeConfiguration());

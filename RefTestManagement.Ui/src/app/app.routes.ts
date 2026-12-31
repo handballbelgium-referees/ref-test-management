@@ -120,6 +120,11 @@ export const routes: Routes = [
     canActivate: [authGuard, permissionGuard(Permissions.AuditLogs.View)],
   },
   {
+    path: 'settings',
+    loadComponent: () => import('./settings/settings').then((m) => m.Settings),
+    canActivate: [authGuard, permissionGuard(Permissions.Settings.View)],
+  },
+  {
     path: 'ref-test',
     pathMatch: 'full',
     canActivate: [refTestInvitationFragmentGuard],

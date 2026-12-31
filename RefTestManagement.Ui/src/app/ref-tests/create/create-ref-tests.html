@@ -92,6 +92,22 @@
         (confirm)="confirmSession()"
       />
     } @else {
+    @if (defaultsNotice()) {
+      <div role="alert" #defaultsAlert tabindex="-1" class="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
+        <p class="font-medium">{{ defaultsNotice() | translate }}</p>
+        @if (differences().length) {
+          <ul class="mt-2 list-disc space-y-1 pl-5 text-sm wrap-anywhere">
+            @for (change of differences(); track change.key) {
+              <li>{{ change.key | translate }} ·
+                {{ change.translated ? (change.previous | translate) : change.previous }}
+                →
+                {{ change.translated ? (change.next | translate) : change.next }}
+              </li>
+            }
+          </ul>
+        }
+      </div>
+    }
     <form
       (submit)="onSubmit(); $event.preventDefault()"
       [attr.autocomplete]="sessionMode ? 'off' : null"
@@ -530,7 +546,7 @@
               {{ scoringError() | translate }}
             </p>
           }
-          @if (loadingScoring()) {
+          @if (loadingDefaults()) {
             <p role="status" class="text-sm text-neutral-700">{{ 'scoring.loading' | translate }}</p>
           } @else if (scoringDraft(); as scoring) {
             <app-scoring-settings class="block" [draft]="scoring" (draftChange)="changeScoring($event)"
@@ -539,7 +555,7 @@
             <p role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
               {{ 'scoring.unavailable' | translate }}
             </p>
-            <button type="button" (click)="loadScoring()"
+            <button type="button" (click)="loadDefaults()"
               class="rounded-lg border border-neutral-300 bg-white px-4 py-2.5 font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2">
               {{ 'scoring.retry' | translate }}
             </button>
@@ -566,7 +582,7 @@
               {{ publicationError() | translate }}
             </p>
           }
-          @if (loadingPublication()) {
+          @if (loadingDefaults()) {
             <p role="status" class="text-sm text-neutral-700">{{ 'publicationCreation.loading' | translate }}</p>
           } @else if (publicationDraft(); as publication) {
             <app-publication-settings [draft]="publication" (draftChange)="changePublication($event)"
@@ -575,7 +591,7 @@
             <p role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
               {{ 'publicationCreation.unavailable' | translate }}
             </p>
-            <button type="button" (click)="loadPublication()"
+            <button type="button" (click)="loadDefaults()"
               class="rounded-lg border border-neutral-300 bg-white px-4 py-2.5 font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2">
               {{ 'publicationCreation.retry' | translate }}
             </button>
@@ -596,7 +612,7 @@
           </h2>
         </div>
         <app-exam-schedule class="block p-4 sm:p-6"
-          [(draft)]="schedule" [durationMinutes]="refTestModel().maxTimeInMinutes" [disabled]="loading()" />
+          [(draft)]="schedule" [durationMinutes]="refTestModel().maxTimeInMinutes" [disabled]="loading() || loadingDefaults() || !scoringDraft()" />
       </section>
 
       <!-- Action Buttons -->

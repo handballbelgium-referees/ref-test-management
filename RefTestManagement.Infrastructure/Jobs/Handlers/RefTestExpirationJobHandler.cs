@@ -32,7 +32,7 @@ public sealed class RefTestExpirationJobHandler(
     ILogger<RefTestExpirationJobHandler> logger,
     ILogger<JobEnqueueService> jobEnqueueLogger,
     TimeProvider? timeProvider = null,
-    RefTestExpirationConfiguration? configuration = null) : IJobHandler
+    RefTestExpirationConfiguration? configuration = null, ISettingsReader? settings = null) : IJobHandler
 {
     private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
     private readonly TimeSpan _expirationIfNotStarted =
@@ -83,7 +83,7 @@ public sealed class RefTestExpirationJobHandler(
         {
             case RefTestExpirationAction.AutoComplete when refTest.Status == RefTestStatus.InProgress:
             {
-                await new CompleteRefTestHandler(ihfRulesQuestionsService, subscriptionService, emailConfiguration, _clock)
+                await new CompleteRefTestHandler(ihfRulesQuestionsService, subscriptionService, emailConfiguration, _clock, settings)
                     .HandleAsync(
                         refTest,
                         refTest.SelectedAnswerIds,
