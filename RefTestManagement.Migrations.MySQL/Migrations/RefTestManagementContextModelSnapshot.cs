@@ -15,7 +15,7 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261231052849_AddResultPublication";
+    public override string LastMigrationId => "20261231094214_AddApplicationSettings";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -892,6 +892,68 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("UX_ResultDeliveryIntents_Completion_Stage_Request");
 
                 b.ToTable("ResultDeliveryIntents");
+            });
+
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.Settings.ApplicationSettings", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("char(36)");
+
+                b.Property<int>("FormatVersion")
+                    .HasColumnType("int");
+
+                b.Property<string>("Payload")
+                    .IsRequired()
+                    .HasMaxLength(4000)
+                    .HasColumnType("varchar(4000)");
+
+                b.Property<long>("Revision")
+                    .IsConcurrencyToken()
+                    .HasColumnType("bigint");
+
+                b.HasKey("Id");
+
+                b.ToTable("ApplicationSettings");
+            });
+
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Infrastructure.Persistence.SettingsHostObservation", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("char(36)");
+
+                b.Property<string>("BaselineMarker")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("varchar(64)");
+
+                b.Property<int>("BatchSize")
+                    .HasColumnType("int");
+
+                b.Property<int>("CatalogVersion")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("LastSeenUtc")
+                    .HasColumnType("datetime(6)");
+
+                b.Property<DateTime?>("MatchedSinceUtc")
+                    .HasColumnType("datetime(6)");
+
+                b.Property<long>("ObservedRevision")
+                    .HasColumnType("bigint");
+
+                b.Property<int>("PollingIntervalSeconds")
+                    .HasColumnType("int");
+
+                b.Property<string>("Role")
+                    .IsRequired()
+                    .HasMaxLength(8)
+                    .HasColumnType("varchar(8)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("LastSeenUtc");
+
+                b.ToTable("SettingsHostObservations");
             });
 
         modelBuilder.Entity("Microsoft.AspNetCore.DataProtection.EntityFrameworkCore.DataProtectionKey", b =>

@@ -15,6 +15,7 @@ public class BackgroundJobService : PollingBackgroundService
     private readonly IServiceProvider _serviceProvider;
     private readonly ILogger<BackgroundJobService> _logger;
     private readonly TimeProvider _timeProvider;
+    private readonly SettingsStartup? _startup;
     private readonly TimeSpan _pollingInterval;
     private readonly TimeSpan _lockDuration;
     private readonly TimeSpan _startupDelay;
@@ -36,6 +37,7 @@ public class BackgroundJobService : PollingBackgroundService
         _serviceProvider = serviceProvider;
         _logger = logger;
         _timeProvider = serviceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
+        _startup = serviceProvider.GetService<SettingsStartup>();
 
         configuration ??= new BackgroundJobConfiguration();
         _pollingInterval = TimeSpan.FromSeconds(configuration.PollingIntervalSeconds);
@@ -52,7 +54,13 @@ public class BackgroundJobService : PollingBackgroundService
 
     protected override TimeSpan StartupDelay => _startupDelay;
 
-    protected override TimeSpan Interval => _pollingInterval;
+    // A hosted service may be constructed before startup readiness. Both values use the same
+    // immutable snapshot as the heartbeat, even if a later settings revision is already available.
+    internal int ActiveBatchSize => _startup?.Snapshot.Values.BatchSize ?? _batchSize;
+    internal TimeSpan ActivePollingInterval => _startup is null ? _pollingInterval :
+        TimeSpan.FromSeconds(_startup.Snapshot.Values.PollingIntervalSeconds);
+
+    protected override TimeSpan Interval => ActivePollingInterval;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -77,7 +85,7 @@ public class BackgroundJobService : PollingBackgroundService
     protected override void LogFailure(Exception exception) =>
         ServiceLoggerMessages.LogServiceError(_logger, LogRedaction.MaskEmails(exception), nameof(BackgroundJobService));
 
-    private async Task ProcessJobsAsync(CancellationToken cancellationToken)
+    internal async Task ProcessJobsAsync(CancellationToken cancellationToken)
     {
         using var scope = _serviceProvider.CreateScope();
         var jobQueueStore = scope.ServiceProvider.GetRequiredService<IJobQueueStore>();
@@ -89,7 +97,7 @@ public class BackgroundJobService : PollingBackgroundService
             exportRequestCleanup,
             _logger,
             _maxAttempts,
-            _batchSize,
+            ActiveBatchSize,
             cancellationToken,
             _timeProvider,
             scope.ServiceProvider.GetService<IDbContextFactory<RefTestManagementContext>>());
@@ -107,7 +115,7 @@ public class BackgroundJobService : PollingBackgroundService
         var candidateIds = await jobQueueStore.GetReadyJobIdsAsync(
             now,
             _maxAttempts,
-            _batchSize,
+            ActiveBatchSize,
             cancellationToken);
 
         if (candidateIds.Count == 0)
@@ -120,7 +128,10 @@ public class BackgroundJobService : PollingBackgroundService
 
         foreach (var candidateId in candidateIds.TakeWhile(_ => !cancellationToken.IsCancellationRequested))
         {
-            var job = await jobQueueStore.ClaimJobAsync(
+            // Keep each tracked claim, its handlers and the final status in one operation scope.
+            await using var operation = _serviceProvider.CreateAsyncScope();
+            var queue = operation.ServiceProvider.GetRequiredService<IJobQueueStore>();
+            var job = await queue.ClaimJobAsync(
                 candidateId,
                 _maxAttempts,
                 _lockDuration,
@@ -132,8 +143,8 @@ public class BackgroundJobService : PollingBackgroundService
 
             await ProcessJobAsync(
                 job,
-                scope.ServiceProvider,
-                jobQueueStore,
+                operation.ServiceProvider,
+                queue,
                 _logger,
                 _maxAttempts,
                 cancellationToken);

@@ -1,5 +1,5 @@
 import { registerLocaleData } from '@angular/common';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { HttpHeaders, provideHttpClient, withXhr } from '@angular/common/http';
 import {
   ApplicationConfig,
   ErrorHandler,
@@ -25,9 +25,17 @@ import { provideApollo } from 'apollo-angular';
 import { HttpLink } from 'apollo-angular/http';
 import { Kind, OperationTypeNode } from 'graphql';
 import { createClient } from 'graphql-sse';
-import { forkJoin, from, Observable, of, switchMap, tap } from 'rxjs';
+import { forkJoin, from, Observable, of, switchMap, tap, timeout } from 'rxjs';
 import { routes } from './app.routes';
 import { LanguageConfig } from './services/language-config';
+
+const settingsOperations = new Set([
+  'GetEnabledLanguages',
+  'GetExamCreationDefaults',
+  'GetApplicationSettings',
+  'PreviewApplicationSettings',
+  'ApplyApplicationSettings',
+]);
 
 // Dynamic locale registration helper
 function registerDynamicLocales() {
@@ -139,6 +147,7 @@ export const appConfig: ApplicationConfig = {
     provideAppInitializer(() => {
       const languageConfigService = inject(LanguageConfig);
       return registerDynamicLocales().pipe(
+        timeout(15_000),
         switchMap(() => languageConfigService.initializeLanguages()),
       );
     }),
@@ -189,7 +198,7 @@ export const appConfig: ApplicationConfig = {
 
         const sseLink = createSseLink(sseClient);
 
-        // Retries automatically on network errors for everything. Queries also retry on
+        // The standard transport retries automatically on network errors. Queries also retry on
         // GraphQL execution errors since re-running a read is always safe, and so does
         // StartRefTest specifically (it just returns the already-started session). Other
         // mutations are left alone on GraphQL errors since they may not be idempotent.
@@ -206,7 +215,7 @@ export const appConfig: ApplicationConfig = {
           },
         });
 
-        // Every GraphQL and network failure passes through here on its way back up the chain, so
+        // Standard GraphQL and network failures pass through here on the way back up the chain, so
         // this is the one place that knows an operation failed. It only observes — returning a
         // value would retry the operation, which is RetryLink's job. Components still handle their
         // own errors; this exists so a failure nobody handled is not completely invisible.
@@ -236,7 +245,7 @@ export const appConfig: ApplicationConfig = {
           reporter.report(`graphql:${operation.operationName ?? 'anonymous'}`, reportedError);
         });
 
-        // Split link: use SSE for subscriptions, http (with retry) for everything else
+        // Standard transport uses SSE for subscriptions and HTTP with retry otherwise.
         const transport = ApolloLink.split(
           ({ query }) => {
             const definition = getMainDefinition(query);
@@ -252,7 +261,17 @@ export const appConfig: ApplicationConfig = {
         // errorLink sits above the split so subscription failures are reported too, and above
         // retryLink so an operation is reported once after its retries are exhausted rather than
         // once per failed attempt.
-        const link = ApolloLink.from([errorLink, transport]);
+        // Settings requests must never replay a write or expose responses via the error reporter.
+        // Apollo cache and query deduplication are disabled at the call site, before links run.
+        const link = ApolloLink.split(
+          ({ operationName }) => settingsOperations.has(operationName ?? ''),
+          httpLink.create({
+            uri: '/graphql',
+            withCredentials: true,
+            headers: new HttpHeaders({ 'Cache-Control': 'no-store', 'ngsw-bypass': 'true' }),
+          }),
+          ApolloLink.from([errorLink, transport]),
+        );
 
         return {
           link,

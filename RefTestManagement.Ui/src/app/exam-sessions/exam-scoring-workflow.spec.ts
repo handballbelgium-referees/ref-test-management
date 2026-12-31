@@ -8,14 +8,14 @@ import { provideApollo } from 'apollo-angular';
 import { GraphQLError } from 'graphql';
 import { firstValueFrom, NEVER, of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
-import type { CreateExamSessionInput, GetScoreConfigurationQuery } from '../../../graphql/generated';
+import type { CreateExamSessionInput, GetExamCreationDefaultsQuery } from '../../../graphql/generated';
 import { createAppApolloCache } from '../app.config';
 import { routes } from '../app.routes';
 import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
 
-const original: GetScoreConfigurationQuery['scoreConfiguration'] = {
+const original: GetExamCreationDefaultsQuery['examCreationDefaults']['scoring'] = {
   passingPercentage: 70, correct: 1, inCorrect: -1, notAnswered: 0,
   negativeScore: false, penalizeGuessingStrategy: true,
 };
@@ -28,7 +28,7 @@ function completedSession(input: CreateExamSessionInput, scoringOutcome: 'PASSED
   const createdAtUtc = '2026-01-03T08:30:00Z';
   const schedule = {
     mode: 'AS_SOON_AS_ELIGIBLE', invitationAtUtc: null, timeZoneId: 'UTC',
-    opensAtUtc: createdAtUtc, startBeforeUtc: '2026-01-10T08:30:00Z', validitySeconds: 604800,
+    opensAtUtc: createdAtUtc, startBeforeUtc: '2026-01-04T09:31:07Z', validitySeconds: 90067,
   };
   const scoringPolicy = {
     ...input.expectedScoringDefaults, ...input.scoringOverride, frozenAtUtc: createdAtUtc,
@@ -67,19 +67,20 @@ async function open(partial = false, outcome?: 'PASSED' | 'FAILED') {
   if (outcome) permissions.update(list => [...list, Permissions.RefTests.ViewDetail]);
   const refresh = vi.fn();
   const requests: CreateExamSessionInput[] = [];
-  const server = { reads: 0, defaults: original, rejection: '' };
+  const server = { reads: 0, defaults: original, rejection: '', marker: 'first', validitySeconds: 90067 };
   const link = new ApolloLink(({ operationName, variables }) => {
     if (operationName === 'ExamSessionsInvalidated') return NEVER;
-    if (operationName === 'GetPublicationDefaults') {
-      return of({ data: { publicationDefaults: {
-        score: 'IMMEDIATE', review: 'SESSION_CLOSE', revision: 1,
-        scoreModes: ['IMMEDIATE', 'MANUAL', 'SESSION_CLOSE'], reviewModes: ['MANUAL', 'SESSION_CLOSE'],
-      } } });
-    }
-    if (operationName === 'GetScoreConfiguration') {
+    if (operationName === 'GetExamCreationDefaults') {
+      expect(variables['inSession']).toBe(true);
       server.reads++;
-      const scoreConfiguration = partial && server.reads === 1 ? { passingPercentage: 70 } : server.defaults;
-      return of({ data: { scoreConfiguration } });
+      return of({ data: { examCreationDefaults: {
+        marker: server.marker, validitySeconds: server.validitySeconds,
+        scoring: partial && server.reads === 1 ? { passingPercentage: 70 } : server.defaults,
+        publication: {
+          score: 'IMMEDIATE', review: 'SESSION_CLOSE', revision: 1,
+          scoreModes: ['IMMEDIATE', 'MANUAL', 'SESSION_CLOSE'], reviewModes: ['MANUAL', 'SESSION_CLOSE'],
+        },
+      } } });
     }
     if (outcome && operationName === 'GetExamSessionResults' && variables['id'] === sessionId) {
       return of({ data: { examSession: completedSession(requests[0], outcome) } });
@@ -197,18 +198,27 @@ describe('Exam session scoring through the creation route', () => {
     expect(requests).toHaveLength(0);
   });
 
-  it.each([false, true])('requires fresh review after a changed default, custom = %s', async custom => {
+  it.each([
+    ['REFTEST_SCORING_STALE', false, 'scoring.stale'],
+    ['REFTEST_SCORING_STALE', true, 'scoring.stale'],
+    ['CREATION_DEFAULTS_STALE', true, 'creationDefaults.changed'],
+    ['SETTINGS_UNAVAILABLE', false, 'creationDefaults.unavailable'],
+  ] as const)('requires fresh review after %s, custom = %s', async (rejection, custom, notice) => {
     const { root, click, review, requests, server } = await open();
     await review(custom);
     server.defaults = { ...original, passingPercentage: 90 };
-    server.rejection = 'REFTEST_SCORING_STALE';
+    server.marker = 'second';
+    server.validitySeconds = 172809;
+    server.rejection = rejection;
     await click('examReview.confirm');
     expect(requests).toHaveLength(1);
     expect(requests[0].expectedScoringDefaults).toEqual(original);
+    expect(requests[0].expectedCreationMarker).toBe('first');
+    expect(requests[0].schedule?.validity).toBe('PT90067S');
     expect(server.reads).toBe(2);
     expect(root.querySelector('app-exam-session-review')).toBeNull();
     expect(root.textContent).not.toContain('Untrusted response');
-    expect(document.activeElement?.textContent).toContain('scoring.stale');
+    expect(document.activeElement?.textContent).toContain(notice);
     expect(root.querySelector<HTMLInputElement>('#firstName-0')?.value).toBe('First');
     server.rejection = 'REFTEST_SCORING_INVALID';
     await click('examReview.heading');
@@ -216,6 +226,8 @@ describe('Exam session scoring through the creation route', () => {
     await click('examReview.confirm');
     expect(requests[1].requestId).not.toBe(requests[0].requestId);
     expect(requests[1].expectedScoringDefaults).toEqual(server.defaults);
+    expect(requests[1].expectedCreationMarker).toBe('second');
+    expect(requests[1].schedule?.validity).toBe('PT172809S');
     for (const request of requests) {
       if (custom) {
         expect(request.scoringOverride).toEqual({
@@ -254,11 +266,15 @@ describe('Exam session scoring through the creation route', () => {
     expect(root.textContent).toContain('examReview.uncertain');
     expect(button('examReview.back')?.disabled).toBe(true);
     server.defaults = { ...original, passingPercentage: 90 };
+    server.marker = 'changed-after-submission';
+    server.validitySeconds = 172809;
     await click('common.retry');
     expect(server.reads).toBe(1);
     expect(requests).toHaveLength(2);
     expect(requests[1]).toEqual(requests[0]);
     expect(requests[1].scoringOverride?.passingPercentage).toBe(0);
     expect(requests[1].expectedScoringDefaults).toEqual(original);
+    expect(requests[1].expectedCreationMarker).toBe('first');
+    expect(requests[1].schedule?.validity).toBe('PT90067S');
   });
 });

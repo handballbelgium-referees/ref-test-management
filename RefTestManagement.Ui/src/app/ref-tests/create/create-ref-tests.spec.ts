@@ -8,11 +8,10 @@ import { of, Subject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CreateRefTestsGQL,
-  GetPublicationDefaultsGQL,
-  GetPublicationDefaultsQuery,
+  GetExamCreationDefaultsGQL,
+  GetExamCreationDefaultsQuery,
   GetQuestionsByNumberGQL,
   GetRefTestTitlesGQL,
-  GetScoreConfigurationGQL,
   SearchQuestionsByNumberGQL,
 } from '../../../../graphql/generated';
 import { ExamSessionAccess, Permissions } from '../../auth/models/permissions';
@@ -34,17 +33,21 @@ const override = {
   passingPercentage: 0, inCorrect: 0, notAnswered: -1,
   negativeScore: false, penalizeGuessingStrategy: true,
 };
-const scoreResponse = (passingPercentage = defaults.passingPercentage) =>
-  of({ data: { scoreConfiguration: { ...defaults, passingPercentage } } });
+type CreationDefaults = GetExamCreationDefaultsQuery['examCreationDefaults'];
 
-function publicationResponse(inSession: boolean, revision = 1) {
-  const publicationDefaults: GetPublicationDefaultsQuery['publicationDefaults'] = {
+function snapshot(inSession: boolean, revision = 1): CreationDefaults {
+  const publication: CreationDefaults['publication'] = {
     score: 'IMMEDIATE', review: inSession ? 'SESSION_CLOSE' : 'MANUAL', revision,
     scoreModes: inSession ? ['IMMEDIATE', 'MANUAL', 'SESSION_CLOSE'] : ['IMMEDIATE', 'MANUAL'],
     reviewModes: inSession ? ['MANUAL', 'SESSION_CLOSE'] : ['IMMEDIATE', 'MANUAL'],
   };
-  return of({ data: { publicationDefaults } });
+  return {
+    marker: (inSession ? 'session-' : 'standalone-') + revision,
+    validitySeconds: 90067, scoring: defaults, publication,
+  };
 }
+
+const response = (examCreationDefaults: CreationDefaults) => of({ data: { examCreationDefaults } });
 
 interface ICreateModel {
   users: Array<{ firstName: string; lastName: string; email: string }>;
@@ -73,12 +76,12 @@ interface ICreateRefTestsHarness {
   publicationDraft: () => PublicationDraft | null;
   publicationError: () => string;
   changePublication(draft: PublicationDraft): void;
-  loadPublication(): void;
+  loadDefaults(): void;
   scoringError: () => string;
+  defaultsNotice: () => string;
   submissionError: () => string;
   standaloneReview: () => { scoring: ScoringDraft } | null;
   canOverride: () => boolean;
-  loadScoring(): void;
   changeScoring(draft: ScoringDraft): void;
   confirmStandalone(): void;
   loading: () => boolean;
@@ -94,8 +97,7 @@ describe('CreateRefTests', () => {
   const canCreate = signal(true);
   const canConfigure = signal(true);
   const canPublishSettings = signal(true);
-  const fetchScoring = vi.fn();
-  const fetchPublication = vi.fn();
+  const fetchDefaults = vi.fn();
   const invalidateSchedules = vi.fn();
   const shared = { firstName: 'First', lastName: 'Row', email: 'shared@example.invalid' };
   const failed = { ...shared, firstName: 'Second' };
@@ -113,8 +115,7 @@ describe('CreateRefTests', () => {
     canCreate.set(true);
     canConfigure.set(true);
     canPublishSettings.set(true);
-    fetchPublication.mockReset().mockImplementation(() => publicationResponse(false));
-    fetchScoring.mockReset().mockImplementation(() => scoreResponse());
+    fetchDefaults.mockReset().mockImplementation(() => response(snapshot(false)));
     invalidateSchedules.mockClear();
     mutation = new Subject<unknown>();
     questionImportResults.length = 0;
@@ -133,8 +134,7 @@ describe('CreateRefTests', () => {
             : key === Permissions.RefTests.ConfigurePublication ? canPublishSettings() : canCreate(),
           refresh: vi.fn(),
         } },
-        { provide: GetScoreConfigurationGQL, useValue: { fetch: fetchScoring } },
-        { provide: GetPublicationDefaultsGQL, useValue: { fetch: fetchPublication } },
+        { provide: GetExamCreationDefaultsGQL, useValue: { fetch: fetchDefaults } },
         { provide: RefTestCacheUpdater, useValue: { invalidateSchedules } },
         { provide: CreateRefTestsGQL, useValue: { mutate } },
         { provide: GetQuestionsByNumberGQL, useValue: { fetch: fetchQuestions } },
@@ -193,18 +193,22 @@ describe('CreateRefTests', () => {
   }
 
   it('blocks both review and creation until the standalone publication defaults are complete', () => {
-    fetchPublication.mockReturnValueOnce(of({ data: { publicationDefaults: { revision: 1 } } }));
+    fetchDefaults.mockReturnValueOnce(of({ data: {
+      examCreationDefaults: { ...snapshot(false), publication: { revision: 1 } },
+    } }));
     const { component } = prepareStandalone();
-    expect(fetchPublication).toHaveBeenCalledWith({
+    expect(fetchDefaults).toHaveBeenCalledWith({
       variables: { inSession: false }, fetchPolicy: 'no-cache', context: { queryDeduplication: false },
     });
     component.onSubmit();
     expect(component.standaloneReview()).toBeNull();
-    component.loadPublication();
+    component.loadDefaults();
     component.onSubmit();
     component.confirmStandalone();
     expect(mutate).toHaveBeenCalledWith({ variables: { input: expect.objectContaining({
+      expectedCreationMarker: 'standalone-1',
       expectedPublicationDefaults: { score: 'IMMEDIATE', review: 'MANUAL', revision: 1 },
+      schedule: expect.objectContaining({ validity: 'PT90067S' }),
     }) } });
   });
 
@@ -222,6 +226,53 @@ describe('CreateRefTests', () => {
     expect(component.refTestModel().users).toEqual([shared]);
   });
 
+  it.each([
+    { marker: '' }, { validitySeconds: 0 }, { validitySeconds: 1.5 },
+  ])('does not partially seed a malformed creation snapshot %o', patch => {
+    fetchDefaults.mockReturnValueOnce(response({ ...snapshot(false), ...patch }));
+    const { component } = prepareStandalone();
+    expect(component.scoringDraft()).toBeNull();
+    expect(component.publicationDraft()).toBeNull();
+    component.onSubmit();
+    component.confirmStandalone();
+    expect(component.standaloneReview()).toBeNull();
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it.each(['CREATION_DEFAULTS_STALE', 'SETTINGS_UNAVAILABLE'])(
+    'reloads the standalone snapshot on %s and requires an explicit new review', code => {
+      const { component } = prepareStandalone();
+      expect(component.schedule()).toMatchObject({ days: 1, hours: 1, minutes: 1, seconds: 7 });
+      component.changeScoring({ defaults, override });
+      const publicationOverride = { score: 'MANUAL', review: 'MANUAL' } as const;
+      component.changePublication({ ...component.publicationDraft()!, override: publicationOverride });
+      component.onSubmit();
+      component.confirmStandalone();
+      const next = snapshot(false, 2);
+      next.validitySeconds = 172809;
+      next.scoring = { ...defaults, passingPercentage: 80 };
+      next.publication.review = 'IMMEDIATE';
+      fetchDefaults.mockReturnValueOnce(response(next));
+      mutation.error(new CombinedGraphQLErrors({ errors: [{ message: 'Rejected', extensions: { code } }] }));
+      expect(fetchDefaults).toHaveBeenCalledTimes(2);
+      expect(component.defaultsNotice()).toBe(code === 'SETTINGS_UNAVAILABLE'
+        ? 'creationDefaults.unavailable' : 'creationDefaults.changed');
+      expect(component.standaloneReview()).toBeNull();
+      expect(component.refTestModel().users).toEqual([shared]);
+      expect(component.schedule()).toMatchObject({ days: 2, hours: 0, minutes: 0, seconds: 9 });
+      component.confirmStandalone();
+      expect(mutate).toHaveBeenCalledOnce();
+      mutation = new Subject<unknown>();
+      component.onSubmit();
+      component.confirmStandalone();
+      expect(mutate).toHaveBeenLastCalledWith({ variables: { input: expect.objectContaining({
+        expectedCreationMarker: next.marker, expectedScoringDefaults: next.scoring, scoringOverride: override,
+        expectedPublicationDefaults: { score: 'IMMEDIATE', review: 'IMMEDIATE', revision: 2 }, publicationOverride,
+        schedule: expect.objectContaining({ validity: 'PT172809S' }),
+      }) } });
+    },
+  );
+
   it('requires a new standalone confirmation after a stale publication revision', () => {
     const { component } = prepareStandalone();
     component.changePublication({ ...component.publicationDraft()!, override: { score: 'IMMEDIATE', review: 'IMMEDIATE' } });
@@ -230,12 +281,13 @@ describe('CreateRefTests', () => {
     expect(mutate).toHaveBeenCalledWith({ variables: { input: expect.objectContaining({
       publicationOverride: { score: 'IMMEDIATE', review: 'IMMEDIATE' },
     }) } });
-    fetchPublication.mockReturnValueOnce(publicationResponse(false, 2));
+    fetchDefaults.mockReturnValueOnce(response(snapshot(false, 2)));
     mutation.error(new CombinedGraphQLErrors({
       errors: [{ message: 'Rejected', extensions: { code: 'REFTEST_PUBLICATION_STALE' } }],
     }));
     expect(component.publicationError()).toBe('publicationCreation.stale');
     expect(component.publicationDraft()?.defaults.revision).toBe(2);
+    expect(component.publicationDraft()?.override).toEqual({ score: 'IMMEDIATE', review: 'IMMEDIATE' });
     expect(component.standaloneReview()).toBeNull();
     component.confirmStandalone();
     expect(mutate).toHaveBeenCalledOnce();
@@ -244,20 +296,20 @@ describe('CreateRefTests', () => {
   it('waits for complete, uncached defaults and lets an ordinary creator retry a failed lookup', () => {
     canConfigure.set(false);
     const pending = new Subject<unknown>();
-    fetchScoring.mockReturnValueOnce(pending).mockReturnValueOnce(of({
-      data: { scoreConfiguration: { ...defaults, correct: 2 } },
+    fetchDefaults.mockReturnValueOnce(pending).mockReturnValueOnce(of({
+      data: { examCreationDefaults: { ...snapshot(false), scoring: { ...defaults, correct: 2 } } },
     }));
     const { component } = prepareStandalone();
-    expect(fetchScoring).toHaveBeenCalledWith({
-      fetchPolicy: 'no-cache', context: { queryDeduplication: false },
+    expect(fetchDefaults).toHaveBeenCalledWith({
+      variables: { inSession: false }, fetchPolicy: 'no-cache', context: { queryDeduplication: false },
     });
     component.onSubmit();
     expect(component.standaloneReview()).toBeNull();
     pending.error(new Error('offline'));
-    component.loadScoring();
+    component.loadDefaults();
     component.onSubmit();
     expect(component.standaloneReview()).toBeNull();
-    component.loadScoring();
+    component.loadDefaults();
     component.changeScoring({ defaults, override });
     expect(component.canOverride()).toBe(false);
     component.onSubmit();
@@ -276,11 +328,13 @@ describe('CreateRefTests', () => {
     if (custom) component.changeScoring({ defaults, override });
     component.onSubmit();
     component.confirmStandalone();
-    fetchScoring.mockReturnValueOnce(scoreResponse(80));
+    fetchDefaults.mockReturnValueOnce(response({
+      ...snapshot(false), marker: 'standalone-2', scoring: { ...defaults, passingPercentage: 80 },
+    }));
     mutation.error(new CombinedGraphQLErrors({
       errors: [{ message: 'Rejected', extensions: { code: 'REFTEST_SCORING_STALE' } }],
     }));
-    expect(fetchScoring).toHaveBeenCalledTimes(2);
+    expect(fetchDefaults).toHaveBeenCalledTimes(2);
     expect(component.scoringError()).toBe('scoring.stale');
     expect(component.standaloneReview()).toBeNull();
     expect(component.refTestModel().users).toEqual([shared]);
@@ -293,7 +347,7 @@ describe('CreateRefTests', () => {
     });
     component.confirmStandalone();
     expect(mutate).toHaveBeenLastCalledWith({ variables: { input: expect.objectContaining({
-      expectedScoringDefaults: { ...defaults, passingPercentage: 80 },
+      expectedCreationMarker: 'standalone-2', expectedScoringDefaults: { ...defaults, passingPercentage: 80 },
       ...(custom ? { scoringOverride: override } : {}),
     }) } });
   });
@@ -348,7 +402,7 @@ describe('CreateRefTests', () => {
     expect(mutate).toHaveBeenCalledWith({ variables: { input: expect.objectContaining({
       sendAutomatedInvitations: false,
       schedule: { mode: 'DISABLED', opensAt: '2027-10-31T02:30:00+01:00',
-        validity: 'PT604800S', timeZoneId: 'Europe/Brussels' },
+        validity: 'PT90067S', timeZoneId: 'Europe/Brussels' },
     }) } });
     mutation.error(new CombinedGraphQLErrors({
       errors: [{ message: 'Rejected', extensions: { code: 'REFTEST_SCHEDULE_INVALID' } }],
@@ -364,7 +418,7 @@ describe('CreateRefTests', () => {
       ...model, title: { name: 'Training' }, users: [shared, failed],
       numberOfQuestions: 2, specificQuestionNumbers: '2.1, 1.4', maxTimeInMinutes: 45,
     }));
-    component.schedule.update(draft => ({ ...draft, days: 5, mode: 'AS_SOON_AS_ELIGIBLE' }));
+    component.schedule.update(draft => ({ ...draft, days: 5, hours: 0, minutes: 0, seconds: 9, mode: 'AS_SOON_AS_ELIGIBLE' }));
     component.onSubmit();
     component.confirmStandalone();
     const partialSuccess = () => {
@@ -389,7 +443,7 @@ describe('CreateRefTests', () => {
     expect(mutate).toHaveBeenLastCalledWith({ variables: { input: expect.objectContaining({
       users: [expect.objectContaining({ firstName: 'Second', lastName: 'Row', email: 'shared@example.invalid' })],
       specificQuestionNumbers: ['2.1', '1.4'], maxTimeInMinutes: 45,
-      schedule: expect.objectContaining({ mode: 'AS_SOON_AS_ELIGIBLE', validity: 'PT432000S' }),
+      schedule: expect.objectContaining({ mode: 'AS_SOON_AS_ELIGIBLE', validity: 'PT432009S' }),
     }) } });
   });
 
@@ -435,8 +489,7 @@ describe('CreateRefTests review screens', () => {
 
   function render(withTitles = false, examSession = true) {
     const create = vi.fn().mockResolvedValue({ sessionId: 'session' });
-    const fetchScoring = vi.fn(() => scoreResponse());
-    const fetchPublication = vi.fn(() => publicationResponse(examSession));
+    const fetchDefaults = vi.fn(() => response(snapshot(examSession)));
     const canConfigure = signal(false);
     const canPublishSettings = signal(false);
     const accessKey = signal('staff');
@@ -452,8 +505,7 @@ describe('CreateRefTests review screens', () => {
         { provide: RefTestCacheUpdater, useValue: { invalidateSchedules: vi.fn() } },
         { provide: SearchQuestionsByNumberGQL, useValue: {} },
         { provide: ExamSessionData, useValue: { create, accessKey, creationAccessKey: accessKey, online } },
-        { provide: GetScoreConfigurationGQL, useValue: { fetch: fetchScoring } },
-        { provide: GetPublicationDefaultsGQL, useValue: { fetch: fetchPublication } },
+        { provide: GetExamCreationDefaultsGQL, useValue: { fetch: fetchDefaults } },
         { provide: PermissionsService, useValue: {
           refresh: vi.fn(),
           hasPermission: (key: string) => ExamSessionAccess.create.some((p) => p === key) ||
@@ -486,17 +538,19 @@ describe('CreateRefTests review screens', () => {
     }));
     fixture.detectChanges();
     return { fixture, element, component, create, navigate, mutate, result, accessKey, online,
-      canConfigure, fetchScoring, canPublishSettings, fetchPublication };
+      canConfigure, canPublishSettings, fetchDefaults };
   }
 
   it('resets the session publication review and issues fresh keys when defaults change', async () => {
-    const { component, fixture, create, element, fetchPublication } = render();
-    expect(fetchPublication).toHaveBeenCalledWith(expect.objectContaining({ variables: { inSession: true } }));
+    const { component, fixture, create, element, fetchDefaults } = render();
+    expect(fetchDefaults).toHaveBeenCalledWith({
+      variables: { inSession: true }, fetchPolicy: 'no-cache', context: { queryDeduplication: false },
+    });
     expect(element.querySelector('app-publication-settings select')).toBeNull();
     component.onSubmit();
     const original = component.review()!.input;
     expect(original.publicationOverride).toBeUndefined();
-    fetchPublication.mockReturnValueOnce(publicationResponse(true, 2));
+    fetchDefaults.mockReturnValueOnce(response(snapshot(true, 2)));
     create.mockRejectedValueOnce(new Error('REFTEST_PUBLICATION_STALE'));
     await component.confirmSession();
     await fixture.whenStable();
@@ -507,6 +561,7 @@ describe('CreateRefTests review screens', () => {
     component.onSubmit();
     const next = component.review()!.input;
     expect(next.requestId).not.toBe(original.requestId);
+    expect(next.expectedCreationMarker).toBe('session-2');
     expect(next.expectedPublicationDefaults).toEqual({ score: 'IMMEDIATE', review: 'SESSION_CLOSE', revision: 2 });
   });
 
@@ -532,6 +587,68 @@ describe('CreateRefTests review screens', () => {
     await component.confirmSession();
     expect(create).toHaveBeenCalledTimes(2);
     expect(create).toHaveBeenLastCalledWith(original);
+  });
+
+  it.each(['CREATION_DEFAULTS_STALE', 'SETTINGS_UNAVAILABLE'])(
+    'preserves an edited session window through %s, showing differences before fresh confirmation', async code => {
+      const { component, fixture, create, fetchDefaults, canConfigure, canPublishSettings } = render();
+      canConfigure.set(true);
+      canPublishSettings.set(true);
+      await fixture.whenStable();
+      component.changeScoring({ defaults, override });
+      const publicationOverride = { score: 'MANUAL', review: 'MANUAL' } as const;
+      component.changePublication({ ...component.publicationDraft()!, override: publicationOverride });
+      component.schedule.update(draft => ({ ...draft, seconds: 17, defaultValiditySeconds: null }));
+      component.onSubmit();
+      const original = component.review()!.input;
+      expect(original.expectedCreationMarker).toBe('session-1');
+      expect(original.schedule?.validity).toBe('PT90077S');
+      create.mockRejectedValueOnce(new Error(code));
+      const next = snapshot(true, 2);
+      next.validitySeconds = 172809;
+      next.scoring = { ...defaults, passingPercentage: 80 };
+      next.publication.review = 'MANUAL';
+      fetchDefaults.mockReturnValueOnce(response(next));
+      await component.confirmSession();
+      await fixture.whenStable();
+      expect(component.review()).toBeNull();
+      expect(document.activeElement?.textContent).toContain(code === 'SETTINGS_UNAVAILABLE'
+        ? 'creationDefaults.unavailable' : 'creationDefaults.changed');
+      expect(document.activeElement?.textContent).toContain('creationDefaults.validity');
+      expect(document.activeElement?.textContent).toContain('scoring.threshold');
+      expect(document.activeElement?.textContent).toContain('publicationPanel.review');
+      expect(component.refTestModel().users).toEqual([first, second]);
+      await component.confirmSession();
+      expect(create).toHaveBeenCalledOnce();
+      component.onSubmit();
+      const reviewed = component.review()!.input;
+      expect(reviewed.requestId).not.toBe(original.requestId);
+      expect(reviewed).toMatchObject({
+        expectedCreationMarker: 'session-2', expectedScoringDefaults: next.scoring, scoringOverride: override,
+        expectedPublicationDefaults: { score: 'IMMEDIATE', review: 'MANUAL', revision: 2 }, publicationOverride,
+        schedule: { validity: 'PT90077S' },
+      });
+      await component.confirmSession();
+      expect(create).toHaveBeenLastCalledWith(reviewed);
+    },
+  );
+
+  it('keeps an absolute Brussels deadline after creation defaults change', async () => {
+    const { component, create, fetchDefaults } = render();
+    component.schedule.update(draft => ({
+      ...draft, fixed: true, immediate: false, opensAt: '2030-03-29T11:25', startBefore: '2030-04-05T11:25',
+    }));
+    component.onSubmit();
+    create.mockRejectedValueOnce(new Error('CREATION_DEFAULTS_STALE'));
+    fetchDefaults.mockReturnValueOnce(response({ ...snapshot(true, 2), validitySeconds: 172809 }));
+    await component.confirmSession();
+    component.onSubmit();
+    const next = component.review()!.input;
+    expect(next.expectedCreationMarker).toBe('session-2');
+    expect(next.schedule).toMatchObject({
+      opensAt: '2030-03-29T11:25:00+01:00', startBefore: '2030-04-05T11:25:00+02:00',
+    });
+    expect(next.schedule).not.toHaveProperty('validity');
   });
 
   it('reviews standalone scoring, restores title and focus on edit and offers no blind retry', async () => {
@@ -629,7 +746,7 @@ describe('CreateRefTests review screens', () => {
   });
 
   it.each([false, true])('refreshes session rules without resubmitting after a stale review (custom %s)', async custom => {
-    const { component, create, fetchScoring, canConfigure, fixture, element } = render();
+    const { component, create, fetchDefaults, canConfigure, fixture, element } = render();
     if (custom) {
       canConfigure.set(true);
       component.changeScoring({ defaults, override });
@@ -640,7 +757,9 @@ describe('CreateRefTests review screens', () => {
     if (custom) expect(original.scoringOverride).toEqual(override);
     else expect(original).not.toHaveProperty('scoringOverride');
     create.mockRejectedValueOnce(new Error('REFTEST_SCORING_STALE'));
-    fetchScoring.mockReturnValueOnce(scoreResponse(80));
+    fetchDefaults.mockReturnValueOnce(response({
+      ...snapshot(true), marker: 'session-2', scoring: { ...defaults, passingPercentage: 80 },
+    }));
     await component.confirmSession();
     fixture.detectChanges();
     expect(component.review()).toBeNull();
@@ -696,7 +815,7 @@ describe('CreateRefTests review screens', () => {
   });
 
   it('ignores repeated confirmation and reconciles a lost response using the identical submission', async () => {
-    const { component, create, navigate, mutate, fixture, element } = render();
+    const { component, create, navigate, mutate, fixture, element, fetchDefaults } = render();
     create.mockRejectedValueOnce(new Error('EXAM_SESSION_RETRYABLE'));
     component.refTestModel.update((model) => ({
       ...model, title: { name: 'Training', id: 'existing' }, randomQuestionsForEachUser: true,
@@ -704,6 +823,8 @@ describe('CreateRefTests review screens', () => {
     component.onSubmit();
     const input = component.review()!.input;
     expect(input.selection).toBe('RANDOM_PER_PARTICIPANT');
+    expect(input.expectedCreationMarker).toBe('session-1');
+    expect(input.schedule?.validity).toBe('PT90067S');
     expect(input.title).toEqual({ id: 'existing' });
     const pending = component.confirmSession();
     await component.confirmSession();
@@ -716,6 +837,7 @@ describe('CreateRefTests review screens', () => {
     expect(create).toHaveBeenCalledTimes(2);
     expect(create.mock.calls[0][0]).toBe(input);
     expect(create.mock.calls[1][0]).toBe(input);
+    expect(fetchDefaults).toHaveBeenCalledOnce();
     expect(navigate).toHaveBeenCalledWith(['/exam-sessions', 'session']);
     expect(mutate).not.toHaveBeenCalled();
   });

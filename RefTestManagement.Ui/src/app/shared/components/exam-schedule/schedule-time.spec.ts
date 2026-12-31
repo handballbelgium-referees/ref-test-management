@@ -5,6 +5,7 @@ import {
   scheduleDraft,
   ScheduleDraft,
   schedulePreview,
+  seedValidity,
   StaffSchedule,
 } from './schedule-time';
 
@@ -22,6 +23,38 @@ describe('Exam schedule times', () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-02-01T08:00:00Z'));
   });
   afterEach(() => { vi.restoreAllMocks(); });
+
+  it('waits for the creator default, then refreshes only the untouched window down to the second', () => {
+    const pending: ScheduleDraft = {
+      ...scheduleDraft(undefined, 0), mode: 'SCHEDULED', immediate: false,
+      invitationAt: '2027-10-31T02:05', invitationAtOffset: '+02:00',
+      opensAt: '2027-10-31T02:15', opensAtOffset: '+01:00',
+    };
+    expect(resolveSchedule(pending)).toBeNull();
+    const seeded = seedValidity(pending, 93_784);
+    expect(seeded).toEqual({ ...pending, days: 1, hours: 2, minutes: 3, seconds: 4, defaultValiditySeconds: 93_784 });
+    expect(resolveSchedule(seeded)).toEqual({
+      mode: 'SCHEDULED', timeZoneId: 'Europe/Brussels', validity: 'PT93784S',
+      opensAt: '2027-10-31T02:15:00+01:00', invitationAt: '2027-10-31T02:05:00+02:00',
+    });
+    expect(seedValidity(seeded, 93_784)).toBe(seeded);
+    expect(resolveSchedule(seedValidity(seeded, 1))?.validity).toBe('PT1S');
+  });
+
+  it('leaves explicit deadlines, changed durations and stored sessions untouched on refresh', () => {
+    const fixed = { ...brussels, fixed: true, startBefore: '2027-02-13T10:00:15' };
+    const edited = { ...brussels, seconds: 42 };
+    const saved = scheduleDraft({ ...existing, validitySeconds: 432_000 });
+    for (const draft of [edited, saved, scheduleDraft(existing)]) {
+      expect(seedValidity(draft, 60)).toBe(draft);
+    }
+    const refreshed = seedValidity(fixed, 60);
+    expect(resolveSchedule(refreshed)?.startBefore).toBe('2027-02-13T10:00:15+01:00');
+    expect(resolveSchedule({ ...refreshed, fixed: false })?.validity).toBe('PT60S');
+    const manual = { ...fixed, seconds: 42, defaultValiditySeconds: null };
+    expect(seedValidity(manual, 60)).toBe(manual);
+    expect(resolveSchedule(saved, existing.opensAtUtc)?.validity).toBe('PT432000S');
+  });
 
   it('lets the server anchor immediate opening and omits dispatch when mail is disabled', () => {
     const draft = scheduleDraft();

@@ -63,14 +63,10 @@ export class App {
   );
 
   constructor() {
-    // Subscribe to query params for language changes
+    // Older invitations remain usable when their language has since been disabled.
     this._route.queryParams.pipe(takeUntilDestroyed(this._destroyRef)).subscribe((params) => {
-      const queryLang = params['lang'] as Language | undefined;
-      const langCodes = this._translate.getLangs();
-      if (queryLang && langCodes.includes(queryLang)) {
-        this._translate.use(queryLang);
-        localStorage.setItem('app-language', queryLang);
-      }
+      const requested = this.availableLanguages().find(language => language.code === params['lang']);
+      if (requested) this.useLanguage(requested.code);
     });
 
     // Update page title when language changes
@@ -103,16 +99,20 @@ export class App {
 
   protected get currentLocale(): Language {
     const currentLanguage = this._translate.getCurrentLang();
-    return currentLanguage && this._translate.getLangs().includes(currentLanguage)
-      ? (currentLanguage as Language)
-      : this._languageConfigService.initialLanguage;
+    return this.availableLanguages().find(language => language.code === currentLanguage)?.code
+      ?? this._languageConfigService.initialLanguage;
   }
 
   protected setLanguage(lang: Language): void {
-    this._translate.use(lang);
-    localStorage.setItem('app-language', lang);
+    if (!this.availableLanguages().some(language => language.code === lang)) return;
+    this.useLanguage(lang);
     this.showLanguageMenu.set(false);
     this._languageToggle()?.nativeElement.focus();
+  }
+
+  private useLanguage(lang: Language): void {
+    if (lang !== this._translate.getCurrentLang()) this._translate.use(lang);
+    localStorage.setItem('app-language', lang);
   }
 
   protected toggleLanguageMenu(event: Event): void {

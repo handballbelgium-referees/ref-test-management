@@ -54,6 +54,10 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<IRefTestPrivacyErasureService, RefTestPrivacyErasureService>();
         services.AddScoped<IRefTestSubscriptionService, RefTestSubscriptionService>();
         services.AddScoped<IIhfRulesQuestionsService, IhfRulesQuestionsService>();
+        services.AddScoped<ISettingsStore, EfSettingsStore>();
+        services.AddScoped<IReviewedSettingsStore>(sp => (EfSettingsStore)sp.GetRequiredService<ISettingsStore>());
+        services.AddScoped<ISettingsReader, Application.Settings.EffectiveSettingsReader>();
+        services.AddSingleton<SettingsHostStore>();
         services.AddScoped<IRefTestUnitOfWork, EfRefTestUnitOfWork>();
         services.AddScoped<IResultDeliveryTiming>(sp => (EfRefTestUnitOfWork)sp.GetRequiredService<IRefTestUnitOfWork>());
         services.AddExamSessionServices();

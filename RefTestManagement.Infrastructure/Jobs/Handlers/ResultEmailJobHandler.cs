@@ -5,6 +5,7 @@ using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -39,7 +40,7 @@ public sealed class ResultEmailJobHandler(
         try { payload = JobPayload.Deserialize<ResultEmailPayload>(job, logger); }
         catch (JobPayloadException) { throw new UnboundResultPayloadException(); }
         if (job.JobType != JobType.ResultEmail || payload.RefTestId == Guid.Empty || job.RefTestId != payload.RefTestId ||
-            payload.CompletionId == Guid.Empty || payload.Version is not (1 or 2))
+            payload.CompletionId == Guid.Empty || payload.Version is not (1 or 2 or 3))
             throw new UnboundResultPayloadException();
 
         // Isolate the worker's writes so a failed dispatch save cannot hitch a ride on a queue retry.
@@ -49,6 +50,16 @@ public sealed class ResultEmailJobHandler(
         if (payload.Version == 1)
         {
             await ReplaceLegacyAsync(db, job, payload, cancellationToken);
+            return;
+        }
+
+        if (payload.Version == 3)
+        {
+            if (payload.CompletionId is not { } key || payload.Content is not { } content ||
+                content is not (PublicationContent.Score or PublicationContent.FullReview) ||
+                payload != ResultEmailPayload.Plan(payload.RefTestId, key, content))
+                throw new UnboundResultPayloadException();
+            await RecoverPlanAsync(db, job, payload.RefTestId, key, content, cancellationToken);
             return;
         }
 
@@ -184,6 +195,59 @@ public sealed class ResultEmailJobHandler(
         intent.Accept(Now);
         await db.SaveChangesWithRetryAsync(CancellationToken.None);
         await RecordReceiptAsync(db, intent, cancellationToken);
+    }
+
+    /// <summary>Recover scheduling only. The ordinary intent-bound job owns every provider handoff.</summary>
+    private async Task RecoverPlanAsync(RefTestManagementContext db, Job job, Guid attemptId, Guid completionKey,
+        PublicationContent released, CancellationToken ct)
+    {
+        async Task<RefTest?> OutstandingAsync(RefTestManagementContext current, CancellationToken token)
+        {
+            var (attempt, visible) = await ReadAsync(current, attemptId, token);
+            if (attempt == null || attempt.PublicationKey != completionKey || visible < released ||
+                !attempt.SendResultsAutomatically || attempt.PublicationNeedsReview)
+                return null;
+
+            // Replaying a plan must never reactivate a canceled intent or move an existing due date.
+            // Content is persisted as text, so a database ordering comparison would invert these stages.
+            if (await current.ResultDeliveryIntents.AsNoTracking().AnyAsync(d => d.CompletionKey == completionKey &&
+                d.RequestId == Guid.Empty && (d.Content == visible || d.Content == PublicationContent.FullReview), token))
+                return null;
+            return attempt;
+        }
+
+        if (await OutstandingAsync(db, ct) == null)
+            return;
+        var jobs = queue ?? throw new InvalidOperationException("Result queue is unavailable.");
+        int delay;
+        try
+        {
+            delay = await jobs.GetResultDelayMinutesAsync(ct);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            // An outage is not a failed delivery attempt. Leave the scheduling obligation pending.
+            job.DeferUntil(Now.AddMinutes(1));
+            return;
+        }
+
+        // A release, withdrawal or competing recovery can commit while the settings read is pending.
+        // Re-read under the same transaction that inserts both the intent and its dispatch job.
+        await db.Database.CreateExecutionStrategy().ExecuteAsync(async token =>
+        {
+            await using var owned = factory == null ? null : await factory.CreateDbContextAsync(token);
+            var current = owned ?? db;
+            await using var transaction = await current.Database.BeginTransactionAsync(IsolationLevel.Serializable, token);
+            await RequireCurrentClaimAsync(current, job, Now, token);
+            var attempt = await OutstandingAsync(current, token);
+            if (attempt == null)
+                return;
+            var work = new EfRefTestUnitOfWork(current, jobs, clock);
+            await ResultDeliveryPolicy.StageAsync(attempt, work, Now, null, token, delay);
+            await RequireCurrentClaimAsync(current, job, Now, token);
+            await current.SaveChangesAsync(token);
+            await transaction.CommitAsync(token);
+        }, ct);
     }
 
     private async Task<RefTest?> EligibleAsync(RefTestManagementContext db, Job job,

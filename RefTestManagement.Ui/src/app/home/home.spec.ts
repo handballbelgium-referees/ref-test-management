@@ -2,11 +2,13 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { signal } from '@angular/core';
+import { of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
 import { Banner as BannerService } from '../services/banner';
+import { LanguageConfig } from '../services/language-config';
 import { Home } from './home';
 
 type AuthenticationState =
@@ -32,6 +34,15 @@ describe('Home', () => {
       providers: [
         provideRouter([]),
         provideTranslateService({ fallbackLang: 'en' }),
+        {
+          provide: LanguageConfig,
+          useValue: {
+            getAvailableLanguages: () => of([
+              { code: 'fr', name: 'Français' },
+              { code: 'nl', name: 'Nederlands' },
+            ]),
+          },
+        },
         {
           provide: Auth,
           useValue: { authenticationState, retryAuthenticationCheck, login },
@@ -61,8 +72,10 @@ describe('Home', () => {
       {
         common: { retry: 'Retry' },
         examDirectory: { create: 'Create session', browse: 'Browse sessions' },
+        settings: { title: 'Application settings', shortcut: 'Check the current defaults' },
         home: {
           hero: { login: 'Login' },
+          about: { description: '{{count}} languages · {{languages}}' },
           authenticationCheckFailed: {
             title: 'Sign-in status unavailable',
             description: 'Retry the check to continue.',
@@ -91,6 +104,12 @@ describe('Home', () => {
     );
   }
 
+  it('describes only the enabled languages in their configured order', async () => {
+    authenticationState.set({ status: 'unauthenticated' });
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain('2 languages · Français, Nederlands');
+  });
+
   it('renders each permitted shortcut as a single focusable card', async () => {
     authenticationState.set({ status: 'authenticated' });
     await fixture.whenStable();
@@ -103,6 +122,7 @@ describe('Home', () => {
       '/exam-sessions/create',
       '/exam-sessions',
       '/audit-logs',
+      '/settings',
     ]);
 
     const cards = links.filter((link) => link.pathname.startsWith('/exam-sessions'));
@@ -120,6 +140,23 @@ describe('Home', () => {
     }
     expect(button('Login')).toBeUndefined();
     expect(root.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('shows the shortcut to a settings-only viewer and removes it on view loss', async () => {
+    const root = fixture.nativeElement as HTMLElement;
+    authenticationState.set({ status: 'authenticated' });
+    grants.set([Permissions.Settings.View]);
+    await fixture.whenStable();
+    const shortcut = root.querySelector('a[href="/settings"]');
+    expect(root.querySelectorAll('a')).toHaveLength(1);
+    expect(shortcut?.querySelector('h3')?.textContent?.trim()).toBe('Application settings');
+    expect(shortcut?.querySelector('p')?.textContent?.trim()).toBe('Check the current defaults');
+    expect(shortcut?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+
+    grants.set([Permissions.Settings.Edit]);
+    await fixture.whenStable();
+    expect(root.querySelector('a[href="/settings"]')).toBeNull();
+    expect(root.textContent).not.toContain('Quick Actions');
   });
 
   it('distinguishes browsing, creation and standalone access as grants change', async () => {

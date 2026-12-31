@@ -1,5 +1,10 @@
 using System.Text.Json;
+using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.Configurations;
+using Handball.Belgium.RefTestManagement.Application.Settings;
+using Handball.Belgium.RefTestManagement.Hosting;
 using Handball.Belgium.RefTestManagement.Hosting.BackgroundServices;
+using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
@@ -25,6 +30,78 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public class BackgroundJobProcessingTests
 {
     private const int MaxAttempts = 3;
+
+    [Fact]
+    public async Task WorkerPinsBothStartupValuesEvenWhenConstructedBeforeReadiness()
+    {
+        var reads = 0;
+        var services = new ServiceCollection();
+        services.AddSingleton(sp => new SettingsStartup(sp.GetRequiredService<IServiceScopeFactory>(), HostingMode.Worker));
+        services.AddScoped<ISettingsReader>(_ => new StartupReader(++reads));
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        var deployment = new BackgroundJobConfiguration { PollingIntervalSeconds = 13, BatchSize = 14 };
+        using var worker = new BackgroundJobService(provider, NullLogger<BackgroundJobService>.Instance, deployment);
+        var startup = provider.GetRequiredService<SettingsStartup>();
+        Assert.Equal(0, reads);
+        Assert.Throws<InvalidOperationException>(() => worker.ActiveBatchSize);
+
+        await startup.InitializeAsync(TestContext.Current.CancellationToken);
+        await startup.InitializeAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(1, reads);
+        Assert.Equal(21, worker.ActiveBatchSize);
+        Assert.Equal(TimeSpan.FromSeconds(4), worker.ActivePollingInterval);
+        Assert.Equal(14, deployment.BatchSize);
+        Assert.Equal(13, deployment.PollingIntervalSeconds);
+
+        await using var scope = provider.CreateAsyncScope();
+        var newer = await scope.ServiceProvider.GetRequiredService<ISettingsReader>()
+            .ReadAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(22, newer.Values.BatchSize);
+        Assert.Equal(21, worker.ActiveBatchSize);
+        Assert.Equal(TimeSpan.FromSeconds(4), worker.ActivePollingInterval);
+    }
+
+    [Fact]
+    public async Task EditBetweenTwoJobsInOnePollOnlyChangesTheNextJob()
+    {
+        using var database = SqliteTestDatabase.Create();
+        var ct = TestContext.Current.CancellationToken;
+        await using var db = database.CreateContext();
+        db.Jobs.AddRange(Job.Create(JobType.InvitationEmail, "{}"), Job.Create(JobType.InvitationEmail, "{}"));
+        await db.SaveChangesAsync(ct);
+
+        var revision = 1;
+        var seen = new List<long>();
+        var services = new ServiceCollection();
+        services.AddScoped(_ => database.CreateContext());
+        services.AddScoped<IJobQueueStore>(sp => new EfJobQueueStore(
+            sp.GetRequiredService<RefTestManagementContext>(), NullLogger<EfJobQueueStore>.Instance));
+        services.AddScoped<IPersonalDataExportRequestCleanup, EfPersonalDataExportRequestCleanup>();
+        services.AddScoped<ISettingsReader>(_ => new StartupReader(revision));
+        services.AddKeyedScoped<IJobHandler>(JobType.InvitationEmail, (sp, _) => new StubHandler(async job =>
+        {
+            var reader = sp.GetRequiredService<ISettingsReader>();
+            seen.Add((await reader.ReadAsync(ct)).Revision);
+            revision++;
+            Assert.Same(reader, sp.GetRequiredService<ISettingsReader>());
+            Assert.Same(job, await sp.GetRequiredService<RefTestManagementContext>().Jobs.FindAsync([job.Id], ct));
+        }));
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var worker = new BackgroundJobService(provider, NullLogger<BackgroundJobService>.Instance);
+        await worker.ProcessJobsAsync(ct);
+
+        Assert.Equal([1L, 2L], seen);
+        Assert.Equal(2, await db.Jobs.AsNoTracking().CountAsync(j => j.Status == JobStatus.Completed, ct));
+    }
+
+    private sealed class StartupReader(int revision) : ISettingsReader
+    {
+        public Task<SettingsSnapshot> ReadAsync(CancellationToken ct) => Task.FromResult(
+            SettingsResolver.Resolve(SettingsBaseline.Default, revision,
+                System.Collections.Immutable.ImmutableDictionary<SettingId, SettingValue>.Empty
+                    .Add(SettingId.BatchSize, new SettingValue(20 + revision))
+                    .Add(SettingId.PollingIntervalSeconds, new SettingValue(3 + revision))));
+    }
 
     /// <summary>A handler that does whatever the test tells it to.</summary>
     private sealed class StubHandler(Func<Job, Task> behaviour) : IJobHandler

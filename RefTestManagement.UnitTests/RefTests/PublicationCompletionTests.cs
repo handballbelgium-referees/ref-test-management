@@ -119,16 +119,53 @@ public sealed class PublicationCompletionTests
         Assert.False(db.ChangeTracker.HasChanges());
     }
 
-    [Fact]
-    public async Task Failed_save_discards_grade_intent_and_audit_before_context_reuse()
+    [Theory]
+    [InlineData(PublicationMode.Immediate, PublicationMode.Manual, PublicationContent.Score)]
+    [InlineData(PublicationMode.Immediate, PublicationMode.Immediate, PublicationContent.FullReview)]
+    [InlineData(PublicationMode.Manual, PublicationMode.Manual, PublicationContent.None)]
+    public async Task Settings_outage_preserves_submission_and_stages_only_owed_planning(
+        PublicationMode score, PublicationMode review, PublicationContent content)
+    {
+        using var fixture = new ExamSessionFixture { Now = Now };
+        await using var db = fixture.CreateDbContext();
+        var attempt = await StartAsync(db, new(score, review));
+        var unavailable = new CreationSettings(null);
+        await Handler(fixture, settings: unavailable).HandleAsync(attempt, ["selected"], "en",
+            RefTestCompletionSource.Participant, Work(db, fixture), Cancellation);
+
+        await using var read = fixture.CreateDbContext();
+        var saved = await read.RefTests.SingleAsync(Cancellation);
+        Assert.Equal(RefTestStatus.Completed, saved.Status);
+        Assert.Equal("selected", Assert.Single(saved.SelectedAnswerIds));
+        Assert.True(saved.Passed);
+        Assert.Equal(Now, saved.CompletedAt);
+        Assert.Equal(content, saved.PublicationState?.Content);
+        Assert.False(await read.ResultDeliveryIntents.AnyAsync(Cancellation));
+        Assert.Equal(1, await read.AuditEvents.CountAsync(e => e.Type == "RefTestCompleted", Cancellation));
+        if (content == PublicationContent.None)
+            Assert.False(await read.Jobs.AnyAsync(Cancellation));
+        else
+        {
+            Assert.Equal(1, unavailable.Reads);
+            Assert.Equal(Now, saved.ScorePublishedAtUtc);
+            SettingsDeliveryTests.AssertPlanningJob(await read.Jobs.SingleAsync(Cancellation), saved, content);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Failed_save_discards_grade_intent_and_audit_before_context_reuse(bool unavailable)
     {
         using var fixture = new ExamSessionFixture { Now = Now };
         await using var db = fixture.CreateDbContext();
         var attempt = await StartAsync(db, RefTestPublicationDefaults.Rules(false));
         var work = Work(db, fixture);
         fixture.BeforeSave = () => throw new InvalidOperationException("Injected failure.");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Handler(fixture)
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Handler(fixture,
+                settings: unavailable ? new CreationSettings(null) : null)
             .HandleAsync(attempt, [], "en", RefTestCompletionSource.Participant, work, Cancellation));
+        Assert.Null(fixture.BeforeSave);
         Assert.False(db.ChangeTracker.HasChanges());
         db.RefTestTitles.Add(RefTestTitle.Create("Next operation"));
         await db.SaveChangesAsync(Cancellation);
@@ -137,6 +174,8 @@ public sealed class PublicationCompletionTests
         var stored = await read.RefTests.SingleAsync(Cancellation);
         Assert.Equal(RefTestStatus.InProgress, stored.Status);
         Assert.Null(stored.PublicationKey);
+        Assert.Null(stored.CompletionId);
+        Assert.False(await read.Jobs.AnyAsync(Cancellation));
         Assert.False(await read.ResultDeliveryIntents.AnyAsync(Cancellation));
         Assert.False(await read.AuditEvents.AnyAsync(e => e.Type == "RefTestPublished" ||
             e.Type == "RefTestCompleted" || e.Type == "ResultDeliveryChanged", Cancellation));
@@ -240,9 +279,10 @@ public sealed class PublicationCompletionTests
         Assert.Equal(expected, await read.AuditEvents.CountAsync(e => e.Type == "RefTestCompleted", Cancellation));
     }
 
-    private static async Task<RefTest> StartAsync(RefTestManagementContext db, PublicationRules? rules)
+    internal static async Task<RefTest> StartAsync(RefTestManagementContext db, PublicationRules? rules,
+        string titleName = "Publication")
     {
-        var title = RefTestTitle.Create("Publication");
+        var title = RefTestTitle.Create(titleName);
         var attempt = RefTest.Create(title.Id, Participant.FirstName, Participant.LastName, Participant.Email,
             1, 30, ["q"], false, true, now: Now, scoringPolicy: RefTestScoringPolicy.Confirm(new(), Now));
         if (rules is not null)
@@ -254,14 +294,15 @@ public sealed class PublicationCompletionTests
         return attempt;
     }
 
-    private static EfRefTestUnitOfWork Work(RefTestManagementContext db, TimeProvider clock) =>
+    internal static EfRefTestUnitOfWork Work(RefTestManagementContext db, TimeProvider clock) =>
         new(db, Jobs(db, clock), clock);
 
     private static JobEnqueueService Jobs(RefTestManagementContext db, TimeProvider clock) =>
         new(db, new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
             NullLogger<JobEnqueueService>.Instance, clock);
 
-    private static CompleteRefTestHandler Handler(TimeProvider clock, bool allowGrade = true)
+    internal static CompleteRefTestHandler Handler(TimeProvider clock, bool allowGrade = true,
+        ISettingsReader? settings = null)
     {
         var questions = DispatchProxy.Create<IIhfRulesQuestionsService, ServiceProxy>();
         ((ServiceProxy)(object)questions).Call = (method, _) =>
@@ -271,6 +312,6 @@ public sealed class PublicationCompletionTests
             return Task.FromResult(new ScoreCalculation(1, 1, 1, 1, 100, [], []));
         };
         var (subscriptions, _) = CompleteRefTestHandlerTests.Recorder.Create();
-        return new CompleteRefTestHandler(questions, subscriptions, Email, clock);
+        return new CompleteRefTestHandler(questions, subscriptions, Email, clock, settings: settings);
     }
 }

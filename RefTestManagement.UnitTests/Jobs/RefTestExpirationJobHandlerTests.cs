@@ -171,6 +171,51 @@ public sealed class RefTestExpirationJobHandlerTests
         Assert.Equal((nameof(IRefTestSubscriptionService.PublishRefTestCompletedAsync), extended), Assert.Single(_events));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Outage_at_expiry_commits_the_grade_and_planning_job_together_or_retries(bool failWrite)
+    {
+        var due = Opening.AddMinutes(30).Add(RefTestExpirationRules.DeadlineGrace);
+        using var fixture = new ExamSessionFixture { Now = due };
+        await using var db = fixture.CreateDbContext();
+        var attempt = await SeedAsync(db);
+        attempt.AcceptPrivacyNotice("v1", Opening);
+        attempt.Start("v1", Opening);
+        attempt.SaveProgress(0, ["selected"], "en", Opening);
+        await db.SaveChangesAsync(Cancellation);
+        var job = ExpirationJob(attempt, RefTestExpirationAction.AutoComplete);
+        var unavailable = new CreationSettings(null);
+        var handler = Handler(fixture, settings: unavailable);
+        if (failWrite)
+        {
+            fixture.BeforeSave = () => throw new InvalidOperationException("Injected write failure.");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => handler.HandleAsync(job, Cancellation));
+            Assert.Null(fixture.BeforeSave);
+            Assert.Empty(_events);
+            var unchanged = await db.RefTests.AsNoTracking().SingleAsync(Cancellation);
+            Assert.Equal(RefTestStatus.InProgress, unchanged.Status);
+            Assert.Null(unchanged.CompletionId);
+            Assert.Null(unchanged.ScorePublishedAtUtc);
+            Assert.False(await db.Jobs.AnyAsync(Cancellation));
+            Assert.False(await db.ResultDeliveryIntents.AnyAsync(Cancellation));
+        }
+
+        await handler.HandleAsync(job, Cancellation);
+        await handler.HandleAsync(job, Cancellation);
+        var saved = await db.RefTests.AsNoTracking().SingleAsync(Cancellation);
+        Assert.Equal(RefTestStatus.Completed, saved.Status);
+        Assert.Equal("selected", Assert.Single(saved.SelectedAnswerIds));
+        Assert.True(saved.Passed);
+        Assert.Equal(due, saved.CompletedAt);
+        Assert.Equal(due, saved.ScorePublishedAtUtc);
+        Assert.Null(saved.ReviewPublishedAtUtc);
+        Assert.False(await db.ResultDeliveryIntents.AnyAsync(Cancellation));
+        SettingsDeliveryTests.AssertPlanningJob(await db.Jobs.SingleAsync(Cancellation), saved, PublicationContent.Score);
+        Assert.Equal(1, await db.AuditEvents.CountAsync(e => e.Type == "RefTestCompleted", Cancellation));
+        Assert.Equal((nameof(IRefTestSubscriptionService.PublishRefTestCompletedAsync), due), Assert.Single(_events));
+    }
+
     private static async Task<RefTest> SeedAsync(RefTestManagementContext db, bool legacy = false)
     {
         var title = RefTestTitle.Create("Fixture");
@@ -188,7 +233,8 @@ public sealed class RefTestExpirationJobHandlerTests
         Job.Create(JobType.RefTestExpiration, JsonSerializer.Serialize(new RefTestExpirationPayload(attempt.Id, action)),
             now: Opening, refTestId: attempt.Id);
 
-    private RefTestExpirationJobHandler Handler(ExamSessionFixture fixture, RefTestExpirationConfiguration? config = null)
+    private RefTestExpirationJobHandler Handler(ExamSessionFixture fixture, RefTestExpirationConfiguration? config = null,
+        ISettingsReader? settings = null)
     {
         var subscriptions = DispatchProxy.Create<IRefTestSubscriptionService, ServiceProxy>();
         ((ServiceProxy)(object)subscriptions).Call = (method, args) =>
@@ -203,7 +249,8 @@ public sealed class RefTestExpirationJobHandlerTests
             return Task.FromResult(new ScoreCalculation(1, 1, 1, 1, 100, [], []));
         };
         return new RefTestExpirationJobHandler(fixture, subscriptions, questions, new EmailConfiguration(), _protection,
-            NullLogger<RefTestExpirationJobHandler>.Instance, NullLogger<JobEnqueueService>.Instance, fixture, config);
+            NullLogger<RefTestExpirationJobHandler>.Instance, NullLogger<JobEnqueueService>.Instance, fixture, config,
+            settings: settings);
     }
 
     private sealed class Sweep(IServiceProvider provider, RefTestExpirationConfiguration config, TimeProvider clock)

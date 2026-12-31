@@ -7,7 +7,7 @@ import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { provideApollo } from 'apollo-angular';
 import { firstValueFrom, NEVER, of } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CreateExamSessionInput, GetScoreConfigurationQuery, RetryExamSessionEntriesInput } from '../../../graphql/generated';
+import { CreateExamSessionInput, GetExamCreationDefaultsQuery, RetryExamSessionEntriesInput } from '../../../graphql/generated';
 import { createAppApolloCache } from '../app.config';
 import { routes } from '../app.routes';
 import { Permissions } from '../auth/models/permissions';
@@ -18,20 +18,24 @@ const ref = Permissions.RefTests;
 const morning = '10000000-0000-0000-0000-000000000001';
 const evening = '20000000-0000-0000-0000-000000000002';
 const entry = '30000000-0000-0000-0000-000000000003';
-const defaults: GetScoreConfigurationQuery['scoreConfiguration'] = {
+type CreationDefaults = GetExamCreationDefaultsQuery['examCreationDefaults'];
+const defaults: CreationDefaults['scoring'] = {
   passingPercentage: 70, correct: 1, inCorrect: -1, notAnswered: 0,
   negativeScore: false, penalizeGuessingStrategy: true,
 };
-const publicationDefaults = {
+const publicationDefaults: CreationDefaults['publication'] = {
   score: 'IMMEDIATE', review: 'SESSION_CLOSE', revision: 1,
   scoreModes: ['IMMEDIATE', 'MANUAL', 'SESSION_CLOSE'], reviewModes: ['MANUAL', 'SESSION_CLOSE'],
+};
+const examCreationDefaults: CreationDefaults = {
+  marker: 'reviewed-session', validitySeconds: 604807, scoring: defaults, publication: publicationDefaults,
 };
 const publication = {
   policy: {
     score: 'IMMEDIATE', review: 'SESSION_CLOSE', revision: 1,
     origin: 'DEFAULT', frozenAtUtc: '2026-01-03T08:30:00Z',
   },
-  cycle: 1, closedAtUtc: null, nextCheckUtc: '2026-01-10T08:30:00Z', latestStartBeforeUtc: '2026-01-10T08:30:00Z',
+  cycle: 1, closedAtUtc: null, nextCheckUtc: '2026-01-10T08:30:07Z', latestStartBeforeUtc: '2026-01-10T08:30:07Z',
   answerKeyExposed: false, runningCount: 1, completedCount: 0, scoresPublished: 0, reviewsPublished: 0,
   needsReviewCount: 0, closeBlock: 'AWAITING_START_DEADLINES',
 };
@@ -53,7 +57,7 @@ const session = {
     scheduledAt: null,
     schedule: {
       mode: 'AS_SOON_AS_ELIGIBLE', invitationAtUtc: null, timeZoneId: 'UTC',
-      opensAtUtc: '2026-01-03T08:30:00Z', startBeforeUtc: '2026-01-10T08:30:00Z', validitySeconds: 604800,
+      opensAtUtc: '2026-01-03T08:30:00Z', startBeforeUtc: '2026-01-10T08:30:07Z', validitySeconds: 604807,
     },
   },
 };
@@ -169,13 +173,15 @@ describe('Exam session workflow', () => {
     const operations: string[] = [];
     const browser = await open('/exam-sessions/create', (op) => {
       operations.push(op.operationName ?? '');
-      if (op.operationName === 'GetPublicationDefaults') return { publicationDefaults };
-      return { scoreConfiguration: defaults };
+      if (op.operationName === 'GetEnabledLanguages') return { enabledLanguages: ['en'] };
+      return { examCreationDefaults };
     });
     await review(browser);
     await browser.click('common.cancel');
     expect(browser.router.url).toBe('/');
-    expect(operations).toEqual(['GetScoreConfiguration', 'GetPublicationDefaults']);
+    // Returning home initializes its language summary when no root component has done so yet.
+    expect(operations).toEqual(['GetExamCreationDefaults', 'GetEnabledLanguages']);
+    expect(JSON.stringify(browser.cache.extract())).not.toContain(examCreationDefaults.marker);
     expect(JSON.stringify(browser.cache.extract()).includes(failedEmail)).toBe(false);
   });
 
@@ -185,16 +191,11 @@ describe('Exam session workflow', () => {
     const creates: CreateExamSessionInput[] = [];
     const retries: RetryExamSessionEntriesInput[] = [];
     let defaultsReads = 0;
-    let publicationReads = 0;
     const respond: Transport = ({ operationName, variables }) => {
-      if (operationName === 'GetPublicationDefaults') {
+      if (operationName === 'GetExamCreationDefaults') {
         expect(variables['inSession']).toBe(true);
-        publicationReads++;
-        return { publicationDefaults };
-      }
-      if (operationName === 'GetScoreConfiguration') {
         defaultsReads++;
-        return { scoreConfiguration: defaults };
+        return { examCreationDefaults };
       }
       if (operationName === 'CreateExamSession') {
         const input = variables['input'] as CreateExamSessionInput;
@@ -255,11 +256,12 @@ describe('Exam session workflow', () => {
     await creator.click('examReview.confirm');
     expect(creates.length).toBe(1);
     expect(creates[0].sendAutomatedInvitations).toBe(true);
+    expect(creates[0].expectedCreationMarker).toBe(examCreationDefaults.marker);
     expect(creates[0].expectedScoringDefaults).toEqual(defaults);
     expect(creates[0]).not.toHaveProperty('scoringOverride');
     expect(creates[0].expectedPublicationDefaults).toEqual({ score: 'IMMEDIATE', review: 'SESSION_CLOSE', revision: 1 });
     expect(creates[0]).not.toHaveProperty('publicationOverride');
-    expect(creates[0].schedule).toMatchObject({ mode: 'AS_SOON_AS_ELIGIBLE', validity: 'PT604800S' });
+    expect(creates[0].schedule).toMatchObject({ mode: 'AS_SOON_AS_ELIGIBLE', validity: 'PT604807S' });
     expect(creates[0]).not.toHaveProperty('scheduledAt');
     expect(creator.router.url).toBe('/exam-sessions/' + morning);
     expect(creator.root.textContent).toContain('Saved 1, failed 1');
@@ -322,7 +324,7 @@ describe('Exam session workflow', () => {
     expect(retries[0]).not.toHaveProperty('expectedScoringDefaults');
     expect(retries[0]).not.toHaveProperty('publicationOverride');
     expect(retries[0]).not.toHaveProperty('expectedPublicationDefaults');
-    expect(publicationReads).toBe(1);
+    expect(retries[0]).not.toHaveProperty('expectedCreationMarker');
     expect(defaultsReads).toBe(1);
     expect(retries[0].requestId).not.toBe(creates[0].requestId);
     expect(retries[0].rows.length).toBe(1);

@@ -146,6 +146,31 @@ public sealed class ResultEmailJobHandlerTests
     }
 
     [Fact]
+    public async Task PlanningPayloadCannotImpersonateAnIntentBoundDelivery()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var db = database.CreateContext();
+        var (attempt, dispatch) = await CreateResultJobAsync(db, ct);
+        var binding = JobPayload.Deserialize<ResultEmailPayload>(dispatch, NullLogger.Instance);
+        var plan = ResultEmailPayload.Plan(attempt.Id, attempt.CompletionId!.Value, PublicationContent.FullReview);
+        foreach (var malformed in new[]
+        {
+            plan with { IntentId = binding.IntentId }, plan with { CompletionId = null },
+            plan with { Content = PublicationContent.None }, plan with { Percentage = 75 }
+        })
+        {
+            var job = Job.Create(JobType.ResultEmail, JsonSerializer.Serialize(malformed), refTestId: attempt.Id);
+            job.MarkAsProcessing(TimeSpan.FromMinutes(1));
+            db.Jobs.Add(job);
+            await db.SaveChangesAsync(ct);
+            await Assert.ThrowsAsync<UnboundResultPayloadException>(() => CreateHandler(db, true).HandleAsync(job, ct));
+        }
+        Assert.Null(attempt.ResultsSentAt);
+        Assert.Equal(ResultDeliveryStatus.Queued, (await db.ResultDeliveryIntents.SingleAsync(ct)).Status);
+    }
+
+    [Fact]
     public async Task MarksResultsSentOnlyAfterProviderAcceptance()
     {
         var cancellationToken = TestContext.Current.CancellationToken;

@@ -1,10 +1,13 @@
 using System.Security.Claims;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
+using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.ExamSessions;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
+using Handball.Belgium.RefTestManagement.Application.Settings;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
 using HotChocolate.Resolvers;
@@ -20,7 +23,9 @@ public static partial class ExamSessionMutations
     public static Task<ExamSessionReceipt> CreateExamSessionAsync(
         CreateExamSessionInput input, ClaimsPrincipal user, IResolverContext context, CancellationToken cancellationToken) =>
         SubmitAsync(context, user, handler => handler.HandleAsync(input.ToCommand(), cancellationToken), cancellationToken,
-            customScoring: input.ScoringOverride is not null, customPublication: input.PublicationOverride is not null);
+            customScoring: input.ScoringOverride is not null, customPublication: input.PublicationOverride is not null,
+            settingsReader: ConfigurationQueries.ForCreation(context.Services.GetService<ISettingsReader>(),
+                context.Services.GetService<SettingsHostStore>()));
 
     /// <summary>Add reviewed rows to the expected version of an open roster.</summary>
     [Authorize(Policy = "live:" + Permissions.RefTests.AddExamSessionEntries)]
@@ -42,7 +47,8 @@ public static partial class ExamSessionMutations
 
     private static async Task<ExamSessionReceipt> SubmitAsync(
         IResolverContext context, ClaimsPrincipal user, Func<ExamSessionCreationHandler, Task<ExamSessionCreationOutcome>> submit,
-        CancellationToken cancellationToken, bool customScoring = false, bool customPublication = false)
+        CancellationToken cancellationToken, bool customScoring = false, bool customPublication = false,
+        ISettingsReader? settingsReader = null)
     {
         // The operation policies run on every request. The use case obtains the current
         // organizer decision before looking for a saved receipt, even on transport replay.
@@ -63,7 +69,8 @@ public static partial class ExamSessionMutations
                 };
             },
             () => context.Service<IExamSessionUnitOfWork>(),
-            context.Service<RefTestExpirationConfiguration>(), context.Services.GetService<ScoreConfiguration>());
+            context.Service<RefTestExpirationConfiguration>(), context.Services.GetService<ScoreConfiguration>(),
+            settingsReader);
 
         try
         {
@@ -74,7 +81,7 @@ public static partial class ExamSessionMutations
         {
             throw Error(MutationErrorHandling.GetErrorCode(ex), "Review the scoring rules and permissions.");
         }
-        catch (PublicationException ex)
+        catch (Exception ex) when (ex is PublicationException or SettingsValidationException)
         {
             throw Error(MutationErrorHandling.GetErrorCode(ex), MutationErrorHandling.GetUserSafeMessage(ex));
         }

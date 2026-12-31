@@ -10,6 +10,8 @@ public class LanguageConfiguration
         "de"
     };
 
+    public static bool IsSupported(string language) => SupportedLanguages.Contains(language);
+
     public required string DefaultPhraseLanguage { get; set; }
     
     public required string[] EnabledLanguages { get; init; }
@@ -26,7 +28,7 @@ public class LanguageConfiguration
     public void Validate()
     {
         var unsupportedLanguages = EnabledLanguages
-            .Where(language => !SupportedLanguages.Contains(language))
+            .Where(language => !IsSupported(language))
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         if (unsupportedLanguages.Length > 0)

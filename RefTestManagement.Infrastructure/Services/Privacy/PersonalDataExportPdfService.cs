@@ -21,7 +21,8 @@ public sealed class PersonalDataExportPdfService(
     ITranslationService translationService,
     LanguageConfiguration languageConfiguration,
     ILogoService logoService,
-    int maxPartBytes = 8 * 1024 * 1024) : IPersonalDataExportPdfService
+    int maxPartBytes = 8 * 1024 * 1024,
+    ISettingsReader? settingsReader = null) : IPersonalDataExportPdfService
 {
     /// <summary>
     /// Brevo's transactional email request limit is 20 MiB. Keep an individual PDF part below
@@ -40,6 +41,8 @@ public sealed class PersonalDataExportPdfService(
         if (maxPartBytes <= 0)
             throw new ArgumentOutOfRangeException(nameof(maxPartBytes));
 
+        // Measure and render every part using the same ordered set, including split documents.
+        var languages = await languageConfiguration.ForRenderingAsync(settingsReader, CancellationToken.None);
         var logo = await logoService.GetLogoBytesAsync();
         var eventsByStream = document.AuditEvents
             .GroupBy(auditEvent => auditEvent.StreamId, StringComparer.Ordinal)
@@ -71,6 +74,7 @@ public sealed class PersonalDataExportPdfService(
                 currentSections,
                 int.MaxValue,
                 int.MaxValue,
+                languages,
                 logo);
 
             if (candidate.Length <= maxPartBytes)
@@ -95,6 +99,7 @@ public sealed class PersonalDataExportPdfService(
                 generatedSections[index],
                 partNumber,
                 generatedSections.Count,
+                languages,
                 logo);
 
             if (content.Length > maxPartBytes)
@@ -152,11 +157,12 @@ public sealed class PersonalDataExportPdfService(
         IReadOnlyList<PdfSection> sections,
         int partNumber,
         int partCount,
+        IReadOnlyList<string> languages,
         byte[]? logo)
     {
         var pdf = Document.Create(container =>
         {
-            foreach (var language in languageConfiguration.EnabledLanguages)
+            foreach (var language in languages)
             {
                 var translations = translationService.GetPdfPersonalDataExportTranslations(language);
                 var culture = GetCulture(language);

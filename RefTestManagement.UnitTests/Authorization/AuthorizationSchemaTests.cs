@@ -45,6 +45,35 @@ public class AuthorizationSchemaTests
     }
 
     [Fact]
+    public async Task SettingsOperationsStayProtectedAndWritesAreOnlyAvailableOnMutation()
+    {
+        await using var provider = BuildApiSchemaProvider();
+        var executors = provider.GetRequiredService<IRequestExecutorProvider>();
+        var executor = await executors.GetExecutorAsync(Assert.Single(executors.SchemaNames),
+            TestContext.Current.CancellationToken);
+        var queries = executor.Schema.QueryType;
+        var mutations = Assert.IsAssignableFrom<IComplexTypeDefinition>(executor.Schema.MutationType);
+        var read = Assert.Single(queries.Fields, field => field.Name == "applicationSettings");
+        Assert.Contains(read.Directives, directive => directive.Definition.Name == "authorize");
+        Assert.DoesNotContain(mutations.Fields, field => field.Name == "applicationSettings");
+        foreach (var name in new[] { "previewApplicationSettings", "applyApplicationSettings" })
+        {
+            var write = Assert.Single(mutations.Fields, field => field.Name == name);
+            Assert.Contains(write.Directives, directive => directive.Definition.Name == "authorize");
+            Assert.DoesNotContain(queries.Fields, field => field.Name == name);
+        }
+
+        var publicFields = AnonymousFields(queries);
+        Assert.Contains("enabledLanguages", publicFields);
+        Assert.Contains("scoreConfiguration", publicFields);
+        Assert.Contains("resultsEmailDelayMinutes", publicFields);
+        Assert.Contains("identityProvider", publicFields);
+        Assert.DoesNotContain("publicationDefaults", publicFields);
+        Assert.DoesNotContain("examCreationDefaults", publicFields);
+        Assert.DoesNotContain("applicationSettings", publicFields);
+    }
+
+    [Fact]
     public async Task PublicWithdrawalSchemaUsesAnonymousMutationConventionFields()
     {
         await using var provider = BuildApiSchemaProvider();
@@ -232,9 +261,13 @@ public class AuthorizationSchemaTests
         app.Use(async (context, next) =>
         {
             if (context.Request.Headers.TryGetValue("X-Permissions", out var permissions))
-                context.User = new ClaimsPrincipal(new ClaimsIdentity(
-                    permissions.Select(permission => new Claim("permissions", permission!))
-                        .Append(new Claim("sub", "synthetic-staff-subject")), "test"));
+            {
+                var claims = permissions.Select(permission => new Claim("permissions", permission!));
+                claims = context.Request.Headers.TryGetValue("X-Test-Subject", out var actor)
+                    ? claims.Append(new Claim("sub", actor.ToString())).Append(new Claim("name", actor.ToString()))
+                    : claims.Append(new Claim("sub", "synthetic-staff-subject"));
+                context.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "test"));
+            }
             await next();
         });
         app.MapGraphQL();

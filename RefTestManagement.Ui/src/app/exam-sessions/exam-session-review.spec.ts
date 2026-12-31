@@ -26,7 +26,7 @@ describe('ExamSessionReview', () => {
       { rowKey: 'a', firstName: 'Second', lastName: 'Row', email: 'SHARED@example.test' },
     ];
     const schedule: ScheduleDraft = {
-      ...scheduleDraft(), mode: 'AT_OPENING', immediate: false,
+      ...scheduleDraft(undefined, 604_823), mode: 'AT_OPENING', immediate: false,
       opensAt: '2030-03-29T11:25',
     };
     const scoring = newScoringDraft({
@@ -88,9 +88,13 @@ describe('ExamSessionReview', () => {
     expect(opening.querySelector('time')?.dateTime).toBe('2030-03-29T10:25:00.000Z');
     expect(opening.textContent).toContain('11:25');
     expect(opening.textContent).toContain('Europe/Brussels (UTC+01:00)');
-    expect(deadline.querySelector('time')?.dateTime).toBe('2030-04-05T10:25:00.000Z');
-    expect(deadline.textContent).toContain('12:25');
+    expect(draft.input.schedule?.validity).toBe('PT604823S');
+    expect(deadline.querySelector('time')?.dateTime).toBe('2030-04-05T10:25:23.000Z');
+    expect(deadline.textContent).toContain('12:25:23');
     expect(deadline.textContent).toContain('Europe/Brussels (UTC+02:00)');
+    expect(summary.textContent).toContain('examSchedule.validity');
+    const seconds = Array.from(summary.querySelectorAll('dt')).find(term => term.textContent?.trim() === 'examSchedule.seconds');
+    expect(seconds?.nextElementSibling?.textContent?.trim()).toBe('23');
     for (const text of ['Training', '45', '2.1, 1.4', 'examReview.direct', 'examReview.lock']) {
       expect(element.textContent).toContain(text);
     }

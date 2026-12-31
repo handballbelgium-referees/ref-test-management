@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { defer, of, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Permissions } from '../models/permissions';
 import { Auth } from './auth';
 import { PermissionsService } from './permissions';
 
@@ -43,6 +44,20 @@ describe('PermissionsService', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(permissionRequests).toBe(2);
     expect(service.permissions()).toEqual([]);
+  });
+
+  it.each([
+    { grant: 'settings:view', view: true, edit: false },
+    { grant: 'settings:edit', view: false, edit: true },
+    { grant: 'settings:*', view: true, edit: true },
+    { grant: 'superadmin', view: true, edit: true },
+    { grant: 'audit-logs:*', view: false, edit: false },
+  ])('resolves settings access for $grant', async ({ grant, view, edit }) => {
+    getPermissions.mockReturnValue(of([grant]));
+    const service = TestBed.inject(PermissionsService);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(service.hasPermission(Permissions.Settings.View)).toBe(view);
+    expect(service.hasPermission(Permissions.Settings.Edit)).toBe(edit);
   });
 
   it('clears permissions when a refresh request fails', async () => {

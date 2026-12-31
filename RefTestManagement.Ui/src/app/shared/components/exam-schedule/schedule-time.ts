@@ -17,6 +17,8 @@ export interface ScheduleDraft {
   hours: number;
   minutes: number;
   seconds: number;
+  /** Last creator default. Saved and manually edited windows have no default to refresh. */
+  defaultValiditySeconds: number | null;
 }
 
 export type ScheduleTimeField = 'opensAt' | 'startBefore' | 'invitationAt';
@@ -44,8 +46,33 @@ function civil(instant: string | null | undefined) {
   return { time: new Date(utc + shift).toISOString().slice(0, 19), offset };
 }
 
-/** Convert saved instants to Brussels local dates, retaining the correct occurrence of a repeated hour. */
-export function scheduleDraft(current?: StaffSchedule | null): ScheduleDraft {
+function validityUnits(validity: number) {
+  return {
+    days: Math.floor(validity / day),
+    hours: Math.floor(validity / 3600) % 24,
+    minutes: Math.floor(validity / 60) % 60,
+    seconds: validity % 60,
+  };
+}
+
+function validitySeconds({ days, hours, minutes, seconds }: ScheduleDraft): number {
+  return days * day + hours * 3600 + minutes * 60 + seconds;
+}
+
+/** Refresh only an untouched relative window, preserving all other scheduling choices. */
+export function seedValidity(draft: ScheduleDraft, seconds: number): ScheduleDraft {
+  // A fixed deadline stays authoritative. Keep the hidden relative option current
+  // too, in case the organizer switches back after reviewing a settings change.
+  if (draft.defaultValiditySeconds === null ||
+    draft.defaultValiditySeconds !== validitySeconds(draft) || draft.defaultValiditySeconds === seconds) {
+    return draft;
+  }
+  return { ...draft, ...validityUnits(seconds), defaultValiditySeconds: seconds };
+}
+
+/** Convert saved instants to Brussels local dates, retaining the correct occurrence of a repeated hour.
+ * Creation supplies zero until the defaults arrive. Keep the existing fallback for other callers. */
+export function scheduleDraft(current?: StaffSchedule | null, defaultValiditySeconds = 7 * day): ScheduleDraft {
   const opening = civil(current?.opensAtUtc);
   // A legacy deadline must not get shorter when first edited at whole-second precision.
   const cutoff = current?.startBeforeUtc;
@@ -53,7 +80,6 @@ export function scheduleDraft(current?: StaffSchedule | null): ScheduleDraft {
     ? new Date((Math.floor(parseTimestamp(cutoff) / second) + 1) * second).toISOString()
     : cutoff);
   const invitation = civil(current?.invitationAtUtc);
-  const validity = current?.validitySeconds ?? 7 * day;
   return {
     mode: current?.mode ?? 'DISABLED',
     immediate: !current,
@@ -64,10 +90,8 @@ export function scheduleDraft(current?: StaffSchedule | null): ScheduleDraft {
     startBeforeOffset: deadline.offset,
     invitationAt: invitation.time,
     invitationAtOffset: invitation.offset,
-    days: Math.floor(validity / day),
-    hours: Math.floor(validity / 3600) % 24,
-    minutes: Math.floor(validity / 60) % 60,
-    seconds: validity % 60,
+    ...validityUnits(current?.validitySeconds ?? defaultValiditySeconds),
+    defaultValiditySeconds: current ? null : defaultValiditySeconds,
   };
 }
 
@@ -134,7 +158,7 @@ export function schedulePreview(draft: ScheduleDraft, currentOpening?: string | 
 
   const startBefore = draft.fixed ? resolve('startBefore') : undefined;
   const { days, hours, minutes, seconds } = draft;
-  const validity = days * day + hours * 3600 + minutes * 60 + seconds;
+  const validity = validitySeconds(draft);
   const deadline = draft.fixed ? Date.parse(startBefore ?? '') : opening + validity * second;
   if (!draft.fixed && (![days, hours, minutes, seconds].every(Number.isInteger) ||
     days < 0 || hours < 0 || hours > 23 || minutes < 0 || minutes > 59 || seconds < 0 || seconds > 59 ||

@@ -17,6 +17,21 @@ export type AddExamSessionEntriesInput = {
   sessionId: string;
 };
 
+export type ApplicationSettingChangeInput = {
+  flag?: boolean | null | undefined;
+  id: SettingId;
+  languages?: Array<string> | null | undefined;
+  mode?: PublicationMode | null | undefined;
+  number?: number | null | undefined;
+  operation: SettingOperation;
+};
+
+export type ApplyApplicationSettingsInput = {
+  changes: Array<ApplicationSettingChangeInput>;
+  confirmation: string;
+  revision: string;
+};
+
 export type ApproveRefTestsInput = {
   ids: Array<string | number>;
 };
@@ -71,6 +86,7 @@ export type ConfirmPrivacyWithdrawalInput = {
 };
 
 export type CreateExamSessionInput = {
+  expectedCreationMarker?: string | null | undefined;
   expectedPublicationDefaults?: ExpectedPublicationDefaultsInput | null | undefined;
   expectedScoringDefaults?: ExpectedScoringDefaultsInput | null | undefined;
   maxTimeInMinutes: number;
@@ -94,6 +110,7 @@ export type CreateRefTestSessionInput = {
 };
 
 export type CreateRefTestsInput = {
+  expectedCreationMarker?: string | null | undefined;
   expectedPublicationDefaults?: ExpectedPublicationDefaultsInput | null | undefined;
   expectedScoringDefaults?: ExpectedScoringDefaultsInput | null | undefined;
   maxTimeInMinutes: number;
@@ -239,6 +256,11 @@ export type ParticipantResultAvailability =
 
 export type PersonalDataExportRequestInput = {
   email: string;
+};
+
+export type PreviewApplicationSettingsInput = {
+  changes: Array<ApplicationSettingChangeInput>;
+  revision: string;
 };
 
 export type PrivacyWithdrawalRequestInput = {
@@ -540,6 +562,64 @@ export type SendResultsInput = {
   ids: Array<string | number>;
   requestId?: string | null | undefined;
 };
+
+export type SettingAccess =
+  | 'DEPLOY'
+  | 'FIXED'
+  | 'IMPACT'
+  | 'LIVE'
+  | 'RESTART'
+  | 'SECRET'
+  | 'STATUS';
+
+export type SettingConsumer =
+  | 'API'
+  | 'BOTH'
+  | 'WORKER';
+
+export type SettingId =
+  | 'BATCH_SIZE'
+  | 'ENABLED_LANGUAGES'
+  | 'EXPIRATION_IF_NOT_STARTED'
+  | 'IN_CORRECT'
+  | 'NEGATIVE_SCORE'
+  | 'NOT_ANSWERED'
+  | 'PASSING_PERCENTAGE'
+  | 'PENALIZE_GUESSING_STRATEGY'
+  | 'POLLING_INTERVAL_SECONDS'
+  | 'SCHEDULED_DELAY_MINUTES'
+  | 'SESSION_REVIEW'
+  | 'SESSION_SCORE'
+  | 'STANDALONE_REVIEW'
+  | 'STANDALONE_SCORE';
+
+export type SettingImpact =
+  | 'EXTERNAL'
+  | 'NEW_DELIVERIES'
+  | 'NEW_EXAMS'
+  | 'NEXT_LOAD'
+  | 'RESTART';
+
+export type SettingKind =
+  | 'BOOLEAN'
+  | 'LANGUAGES'
+  | 'NUMBER'
+  | 'PUBLICATION'
+  | 'READ_ONLY';
+
+export type SettingOperation =
+  | 'RESET'
+  | 'SET';
+
+export type SettingSource =
+  | 'CODE'
+  | 'COMMAND_LINE'
+  | 'DEPLOYMENT'
+  | 'ENVIRONMENT'
+  | 'FILE'
+  | 'LOCKED'
+  | 'MIXED'
+  | 'SAVED';
 
 export type SortEnumType =
   | 'ASC'
@@ -1002,6 +1082,13 @@ export type GetEnabledLanguagesQueryVariables = Exact<{ [key: string]: never; }>
 
 export type GetEnabledLanguagesQuery = { enabledLanguages: Array<string> };
 
+export type GetExamCreationDefaultsQueryVariables = Exact<{
+  inSession: boolean;
+}>;
+
+
+export type GetExamCreationDefaultsQuery = { examCreationDefaults: { marker: string, validitySeconds: number, scoring: { passingPercentage: number, correct: number, inCorrect: number, notAnswered: number, negativeScore: boolean, penalizeGuessingStrategy: boolean }, publication: { revision: number, score: PublicationMode, review: PublicationMode, scoreModes: Array<PublicationMode>, reviewModes: Array<PublicationMode> } } };
+
 export type GetIdentityProviderQueryVariables = Exact<{ [key: string]: never; }>;
 
 
@@ -1144,6 +1231,25 @@ export type RefTestsUpdatedSubscription = { refTestsUpdated:
     | { __typename: 'RefTestRevived', id: string, status: RefTestStatus, createdAt: string, invitationSent: boolean }
     | { __typename: 'RefTestStarted', id: string, status: RefTestStatus, startedAt: string }
    };
+
+export type ApplyApplicationSettingsMutationVariables = Exact<{
+  input: ApplyApplicationSettingsInput;
+}>;
+
+
+export type ApplyApplicationSettingsMutation = { applyApplicationSettings: { revision: string | null, errorCode: string | null, errorId: SettingId | null } };
+
+export type GetApplicationSettingsQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type GetApplicationSettingsQuery = { applicationSettings: { revision: string, requiredLanguage: string, entries: Array<{ key: string, group: string, access: SettingAccess, consumer: SettingConsumer, id: SettingId | null, kind: SettingKind, minimum: number | null, maximum: number | null, unit: string | null, impact: SettingImpact, source: SettingSource | null, inheritedSource: SettingSource | null, hasOverride: boolean, effective: { number: number | null, flag: boolean | null, mode: PublicationMode | null, languages: Array<string> | null } | null, inherited: { number: number | null, flag: boolean | null, mode: PublicationMode | null, languages: Array<string> | null } | null }>, hosts: { canEdit: boolean, drift: boolean, expected: number, reporting: number, workers: number, appliedWorkers: number, activeBatchSize: number | null, activePollingIntervalSeconds: number | null, pendingRestart: boolean } } };
+
+export type PreviewApplicationSettingsMutationVariables = Exact<{
+  input: PreviewApplicationSettingsInput;
+}>;
+
+
+export type PreviewApplicationSettingsMutation = { previewApplicationSettings: { confirmation: string | null, expiresAtUtc: string | null, errorCode: string | null, errorId: SettingId | null, changes: Array<{ id: SettingId, operation: SettingOperation, source: SettingSource, impact: SettingImpact, consumer: SettingConsumer, pinsInheritedValue: boolean, current: { number: number | null, flag: boolean | null, mode: PublicationMode | null, languages: Array<string> | null }, requested: { number: number | null, flag: boolean | null, mode: PublicationMode | null, languages: Array<string> | null } | null, projected: { number: number | null, flag: boolean | null, mode: PublicationMode | null, languages: Array<string> | null } }> } };
 
 export const SubmissionReceiptFragmentDoc = gql`
     fragment SubmissionReceipt on ExamSessionReceipt {
@@ -2534,6 +2640,40 @@ export const GetEnabledLanguagesDocument = gql`
       super(apollo);
     }
   }
+export const GetExamCreationDefaultsDocument = gql`
+    query GetExamCreationDefaults($inSession: Boolean!) {
+  examCreationDefaults(inSession: $inSession) {
+    marker
+    validitySeconds
+    scoring {
+      passingPercentage
+      correct
+      inCorrect
+      notAnswered
+      negativeScore
+      penalizeGuessingStrategy
+    }
+    publication {
+      revision
+      score
+      review
+      scoreModes
+      reviewModes
+    }
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class GetExamCreationDefaultsGQL extends Apollo.Query<GetExamCreationDefaultsQuery, GetExamCreationDefaultsQueryVariables> {
+    override document = GetExamCreationDefaultsDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
 export const GetIdentityProviderDocument = gql`
     query GetIdentityProvider {
   identityProvider
@@ -3090,6 +3230,130 @@ export const RefTestsUpdatedDocument = gql`
   })
   export class RefTestsUpdatedGQL extends Apollo.Subscription<RefTestsUpdatedSubscription, RefTestsUpdatedSubscriptionVariables> {
     override document = RefTestsUpdatedDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const ApplyApplicationSettingsDocument = gql`
+    mutation ApplyApplicationSettings($input: ApplyApplicationSettingsInput!) {
+  applyApplicationSettings(input: $input) {
+    revision
+    errorCode
+    errorId
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class ApplyApplicationSettingsGQL extends Apollo.Mutation<ApplyApplicationSettingsMutation, ApplyApplicationSettingsMutationVariables> {
+    override document = ApplyApplicationSettingsDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const GetApplicationSettingsDocument = gql`
+    query GetApplicationSettings {
+  applicationSettings {
+    revision
+    requiredLanguage
+    entries {
+      key
+      group
+      access
+      consumer
+      id
+      kind
+      minimum
+      maximum
+      unit
+      impact
+      source
+      inheritedSource
+      hasOverride
+      effective {
+        number
+        flag
+        mode
+        languages
+      }
+      inherited {
+        number
+        flag
+        mode
+        languages
+      }
+    }
+    hosts {
+      canEdit
+      drift
+      expected
+      reporting
+      workers
+      appliedWorkers
+      activeBatchSize
+      activePollingIntervalSeconds
+      pendingRestart
+    }
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class GetApplicationSettingsGQL extends Apollo.Query<GetApplicationSettingsQuery, GetApplicationSettingsQueryVariables> {
+    override document = GetApplicationSettingsDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const PreviewApplicationSettingsDocument = gql`
+    mutation PreviewApplicationSettings($input: PreviewApplicationSettingsInput!) {
+  previewApplicationSettings(input: $input) {
+    confirmation
+    expiresAtUtc
+    errorCode
+    errorId
+    changes {
+      id
+      operation
+      current {
+        number
+        flag
+        mode
+        languages
+      }
+      requested {
+        number
+        flag
+        mode
+        languages
+      }
+      projected {
+        number
+        flag
+        mode
+        languages
+      }
+      source
+      impact
+      consumer
+      pinsInheritedValue
+    }
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class PreviewApplicationSettingsGQL extends Apollo.Mutation<PreviewApplicationSettingsMutation, PreviewApplicationSettingsMutationVariables> {
+    override document = PreviewApplicationSettingsDocument;
     
     constructor(apollo: Apollo.Apollo) {
       super(apollo);

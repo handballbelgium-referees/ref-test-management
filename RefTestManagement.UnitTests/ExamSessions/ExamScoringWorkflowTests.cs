@@ -7,6 +7,7 @@ using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Services;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
@@ -201,7 +202,9 @@ public sealed class ExamScoringWorkflowTests : ILivePermissionVerifier
     {
         QuestPDF.Settings.License = LicenseType.Community;
         using var mail = new CapturedMail();
-        var factory = new Factory(ExamSessionPersistenceTests.MigrationOptions());
+        // The real renderer reads enabled languages from the settings store in its request scope.
+        using var database = SqliteTestDatabase.Create();
+        var factory = SettingsTestFactory.Audited(database);
         await using var app = await StartApiTestServerAsync(factory, services => Configure(services, factory, mail));
         await using var scope = app.Services.CreateAsyncScope();
         var renderer = scope.ServiceProvider.GetRequiredService<IEmailService>();
@@ -270,7 +273,7 @@ public sealed class ExamScoringWorkflowTests : ILivePermissionVerifier
     public Task<bool> HasPermissionAsync(ClaimsPrincipal user, string requiredPermission,
         CancellationToken cancellationToken = default) => Task.FromResult(true);
 
-    private void Configure(IServiceCollection services, Factory factory, CapturedMail mail)
+    private void Configure(IServiceCollection services, IDbContextFactory<RefTestManagementContext> factory, CapturedMail mail)
     {
         var questions = DispatchProxy.Create<IIhfRulesQuestionsService, ServiceProxy>();
         ((ServiceProxy)(object)questions).Call = (method, args) =>
@@ -301,6 +304,10 @@ public sealed class ExamScoringWorkflowTests : ILivePermissionVerifier
         services.AddSingleton(TimeProvider.System);
         services.AddScoped(_ => factory.CreateDbContext());
         services.AddTransient(_ => _defaults);
+        services.AddTransient(_ => SettingsBaseline.Default with
+        {
+            Values = SettingsBaseline.Default.Values with { Scoring = ExamSessionMutationHost.Rules(_defaults) }
+        });
         services.AddSingleton(new RefTestExpirationConfiguration());
         services.AddSingleton(new PrivacyConfiguration { NoticeVersion = "v1" });
         services.AddSingleton(new PrivacyChallengeConfiguration());

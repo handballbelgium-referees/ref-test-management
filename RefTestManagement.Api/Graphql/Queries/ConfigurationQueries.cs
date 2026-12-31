@@ -1,11 +1,13 @@
 using Handball.Belgium.RefTestManagement.Api.Identity;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
-using Handball.Belgium.RefTestManagement.Application.Services;
+using Handball.Belgium.RefTestManagement.Application.Settings;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
+using HotChocolate.Resolvers;
 using HotChocolate.Caching;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
@@ -13,16 +15,70 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 public sealed record PublicationDefaults(int Revision, PublicationMode Score, PublicationMode Review,
     PublicationMode[] ScoreModes, PublicationMode[] ReviewModes);
 
+public sealed record ExamCreationDefaultsDto(int ValiditySeconds, string Marker, ScoreConfiguration Scoring,
+    PublicationDefaults Publication);
+
 /// <summary>Configuration queries used to initialize the application and staff creation UI.</summary>
 [QueryType]
 public static partial class ConfigurationQueries
 {
+    /// <summary>Only the fields a creator can review. No administrator state is projected.</summary>
+    [Authorize(Policy = "live:" + Permissions.RefTests.Create)]
+    [CacheControl(MaxAge = 0)]
+    public static async Task<ExamCreationDefaultsDto> GetExamCreationDefaultsAsync(bool inSession,
+        [Service] ISettingsReader reader, CancellationToken ct, IResolverContext resolver)
+    {
+        var current = await ReadSettingsAsync(ForCreation(reader, resolver.Services.GetService<SettingsHostStore>())!, ct);
+        var draft = ExamCreationDefaults.From(current.Values, inSession);
+        return new(draft.ValiditySeconds, draft.Marker, draft.Scoring, Modes(inSession, draft.Publication));
+    }
+
+    private static async Task<SettingsSnapshot> ReadSettingsAsync(ISettingsReader reader, CancellationToken ct)
+    {
+        try
+        {
+            return await reader.ReadAsync(ct);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            throw new GraphQLException(ErrorBuilder.New().SetCode("SETTINGS_UNAVAILABLE")
+                .SetMessage("The settings are temporarily unavailable. Try again.").Build());
+        }
+    }
+
+    internal static ISettingsReader? ForCreation(ISettingsReader? reader, SettingsHostStore? hosts) =>
+        reader == null ? null : new CreationReader(reader, hosts);
+
+    private sealed class CreationReader(ISettingsReader reader, SettingsHostStore? hosts) : ISettingsReader
+    {
+        public async Task<SettingsSnapshot> ReadAsync(CancellationToken ct)
+        {
+            try
+            {
+                var snapshot = await reader.ReadAsync(ct);
+                if (hosts != null && (await hosts.StatusAsync(snapshot, ct)).Drift)
+                    throw new SettingsValidationException("SETTINGS_UNAVAILABLE");
+                return snapshot;
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                throw new SettingsValidationException("SETTINGS_UNAVAILABLE");
+            }
+        }
+    }
+
     /// <summary>Current choices for a single creation scope. Rechecked at confirmation.</summary>
     [Authorize(Policy = "live:" + Permissions.RefTests.Create)]
     [CacheControl(MaxAge = 0)]
-    public static PublicationDefaults GetPublicationDefaults(bool inSession)
+    public static async Task<PublicationDefaults> GetPublicationDefaultsAsync(bool inSession,
+        [Service] ISettingsReader reader, CancellationToken ct)
     {
-        var defaults = RefTestPublicationDefaults.Rules(inSession);
+        var values = (await ReadSettingsAsync(reader, ct)).Values;
+        return Modes(inSession, inSession ? values.Session : values.Standalone);
+    }
+
+    private static PublicationDefaults Modes(bool inSession, PublicationRules defaults)
+    {
         var modes = Enum.GetValues<PublicationMode>();
         return new(RefTestPublicationDefaults.Revision, defaults.Score, defaults.Review,
             [.. modes.Where(score => modes.Any(review => new PublicationRules(score, review).IsValid(inSession)))],
@@ -32,29 +88,28 @@ public static partial class ConfigurationQueries
     /// <summary>
     /// Gets the enabled languages from configuration.
     /// </summary>
-    /// <param name="languageConfiguration">The language configuration containing enabled languages.</param>
     /// <returns>An array of enabled languages.</returns>
-    [CacheControl(MaxAge = 3600)]
-    public static string[] GetEnabledLanguages([Service] LanguageConfiguration languageConfiguration)
-        => languageConfiguration.EnabledLanguages;
+    [CacheControl(MaxAge = 0)]
+    public static async Task<string[]> GetEnabledLanguagesAsync([Service] ISettingsReader reader, CancellationToken ct)
+        => [.. (await ReadSettingsAsync(reader, ct)).Values.EnabledLanguages];
 
     /// <summary>
     /// Gets the score configuration.
     /// </summary>
-    /// <param name="scoreConfiguration">The score configuration containing score settings.</param>
+    /// <param name="reader">Effective settings for this operation.</param>
+    /// <param name="ct">Request cancellation.</param>
     /// <returns>The score configuration.</returns>
     [CacheControl(MaxAge = 0)]
-    public static ScoreConfiguration GetScoreConfiguration([Service] ScoreConfiguration scoreConfiguration)
-        => scoreConfiguration;
+    public static async Task<ScoreConfiguration> GetScoreConfigurationAsync([Service] ISettingsReader reader,
+        CancellationToken ct) => (await ReadSettingsAsync(reader, ct)).Values.ToScoreConfiguration();
 
     /// <summary>
     /// Gets the results mail scheduled delay in minutes.
     /// </summary>
-    /// <param name="emailConfiguration">The email configuration containing scheduled delay settings.</param>
     /// <returns>The scheduled delay minutes for results email.</returns>
-    [CacheControl(MaxAge = 3600)]
-    public static int GetResultsEmailDelayMinutes([Service] EmailConfiguration emailConfiguration)
-        => emailConfiguration.ScheduledDelayMinutes;
+    [CacheControl(MaxAge = 0)]
+    public static async Task<int> GetResultsEmailDelayMinutesAsync([Service] ISettingsReader reader, CancellationToken ct)
+        => (await ReadSettingsAsync(reader, ct)).Values.DelayMinutes;
 
     /// <summary>
     /// Gets the configured identity provider for public sign-in information.

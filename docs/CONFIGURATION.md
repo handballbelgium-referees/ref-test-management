@@ -2,6 +2,11 @@
 
 Full reference for `RefTestManagement.Api/appsettings.json`. For local development, prefer [.NET User Secrets](https://learn.microsoft.com/aspnet/core/security/app-secrets) over editing `appsettings.json` directly — see [Using User Secrets](#using-user-secrets) below. Deployment-specific setup is in [docs/DEPLOYMENT.md](DEPLOYMENT.md).
 
+See the [application settings guide](APPLICATION-SETTINGS.md) for the complete
+configuration matrix, editable defaults, lock examples and rollout procedure.
+This API example supplies inherited values for the API process. Provision the
+separate Worker independently. Keep editable defaults and locks aligned across hosts.
+
 ## Full Example
 
 ```json
@@ -185,6 +190,22 @@ apply:
 | `RefTestExpirationConfiguration` | `ExpirationCheckIntervalMinutes` ≥ 1, `StartupDelaySeconds` ≥ 0, `ExpirationIfNotStarted` in whole seconds from 1 second to 3650 days |
 | `ForwardedHeadersConfiguration`  | `ForwardLimit` ≥ 1                                                                                                                         |
 
+### ApplicationSettings
+
+These deployment-only arrays are optional. Supply contiguous zero-based indexes
+in environment variables. Use the same values on every host.
+
+| Key | Meaning | If omitted |
+| --- | --- | --- |
+| `LockedKeys` | Distinct editable key names, for example `ApplicationSettings__LockedKeys__0=ScoreConfiguration:PassingPercentage` | No locks |
+| `ExpectedHosts` | One role per instance, for example `ApplicationSettings__ExpectedHosts__0=All` | One combined All, or one Api and one Worker in split mode |
+
+Each process binds its inherited inputs on startup. For an editable key, a lock
+enforces that value. Otherwise a saved override takes precedence over deployment
+configuration, including Azure environment variables. Restoring inheritance removes
+the override. A lock masks it until the lock is removed. See the [combined and
+split examples](APPLICATION-SETTINGS.md#deployment-examples) before scaling.
+
 ### Hosting
 
 | Key | Description | Default |
@@ -337,7 +358,7 @@ expiry (60 seconds before) and must sign in again.
 | `BrevoApiUrl`           | Brevo API endpoint                           | Yes      | –       |
 | `FromEmail`             | Sender email address                         | Yes      | –       |
 | `FromName`              | Sender display name                          | Yes      | –       |
-| `ScheduledDelayMinutes` | Delay in minutes applied to scheduled emails | No       | `0`     |
+| `ScheduledDelayMinutes` | Delay in minutes for newly planned automatic result mail | No | `0` |
 
 Emails sent by background jobs carry a Brevo `idempotencyKey` derived from the job, recipient and
 subject. If a send's response is lost and the job retries, Brevo recognises the key (it remembers
@@ -360,6 +381,9 @@ Emails sent directly by a request, outside a job, carry no key.
 | `EnabledLanguages`      | Array of enabled UI languages (`en`/`nl`/`fr`/`de`) | No       | all four |
 
 Unsupported non-empty `EnabledLanguages` values cause the API to fail startup with a configuration error.
+The settings editor requires an ordered, nonempty selection with the effective
+IHF phrase language. New app loads and newly rendered material use the new list.
+An open exam keeps its selected language.
 
 ### ScoreConfiguration
 
@@ -408,9 +432,13 @@ bands are independent of the pass mark. A later report cannot regrade the attemp
 ### Result publication
 
 [`RefTestPublicationDefaults`](../RefTestManagement.Application/RefTests/RefTestPublicationDefaults.cs)
-supplies revision 1. Both scopes publish scores on completion. Standalone answers
-require manual release and session answers wait for closure. There is no appsettings
-switch. The staff query `publicationDefaults` supplies the pair and revision for
+supplies the built-in revision 1 policy. Both scopes default to scores on completion.
+Standalone answers default to manual release and session answers to session close.
+Set optional `PublicationDefaults:Standalone:Score`, `PublicationDefaults:Standalone:Review`,
+`PublicationDefaults:Session:Score` and `PublicationDefaults:Session:Review` using
+[valid mode names and combinations](APPLICATION-SETTINGS.md#when-changes-take-effect).
+Editors can override unlocked defaults. The staff query `publicationDefaults`
+supplies the effective pair and policy revision for
 the requested scope. See the [complete matrix](../README.md#publishing-results)
 and [override grant](SECURITY.md#assigning-publication-permissions).
 
@@ -502,10 +530,11 @@ Seven days means 168 elapsed hours, even across a daylight-saving transition. A 
 deadline instead uses the supplied zone and offset. Skipped local times are invalid. For a
 repeated hour, supply the offset for the intended occurrence.
 
-**New attempts.** The [schedule editor](../README.md#scheduling-an-exam) sends an explicit
-interval (initially seven days) or a fixed cutoff. Changing `ExpirationIfNotStarted` changes
-the fallback for callers that omit both on creation. It leaves the editor preset and stored
-deadlines unchanged. A batch resolves an immediate opening once at server confirmation,
+**New attempts.** The [schedule editor](../README.md#scheduling-an-exam) seeds the relative
+interval from the effective `ExpirationIfNotStarted` value, initially seven days. It sends
+an explicit interval or a fixed cutoff. The same default applies when a new creation
+omits both. A change to this default preserves manual edits and stored deadlines.
+A batch resolves an immediate opening once at server confirmation,
 even when approval is outstanding. Later additions and retries inherit the session's current
 absolute dates. They do not restart validity. A schedule edit requires an explicit interval
 or fixed cutoff. See [rescheduling permissions](SECURITY.md#reftests).
@@ -530,6 +559,10 @@ its own valid offset. For example, in `Europe/Brussels`, seven days from 25 Marc
 interval is 169 hours. The zone's clock change never alters a running exam's duration.
 
 ### BackgroundJobConfiguration
+
+Editors can request a polling interval of 1–60 seconds and a batch size of 1–100 jobs.
+Restart the Worker or combined All process for these changes to take effect. Check
+[worker activation](APPLICATION-SETTINGS.md#worker-activation) before declaring success.
 
 | Key                       | Description                               | Default |
 | ------------------------- | ----------------------------------------- | ------- |
@@ -562,6 +595,10 @@ eligibility and content again before dispatch. Score-only mail uses the saved
 result without fetching the key or attaching a PDF. Full review mail requires
 complete official questions and includes localized PDFs. A replaced completion
 cannot inherit queued work even when its grade is identical.
+
+If a settings read fails while a result can still commit, a version 3 planning
+job preserves the obligation to plan automatic delivery. It cannot dispatch email.
+Drain these jobs before [rolling back](APPLICATION-SETTINGS.md#recovery).
 
 At processing time the worker can convert a verifiable legacy job for an adopted,
 unsent completion with automation enabled into a delivery for the released scope.

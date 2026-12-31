@@ -4,6 +4,7 @@ using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.ExamSessions;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
@@ -24,6 +25,78 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public sealed class ExamSessionCreationTests
 {
+    [Fact]
+    public async Task Stale_defaults_leave_no_work_and_the_reviewed_resubmission_freezes_one_snapshot()
+    {
+        using var fixture = new ExamSessionFixture();
+        var original = SettingsBaseline.Default.Values;
+        var revised = original with
+        {
+            ValiditySeconds = 172801,
+            Scoring = original.Scoring with { PassingPercentage = 63 },
+            Session = new PublicationRules(PublicationMode.Manual, PublicationMode.Manual)
+        };
+        var reader = new CreationSettings(revised);
+        var command = Create(2);
+        var stale = command with { Setup = command.Setup with
+        {
+            ExpectedCreationMarker = ExamCreationDefaults.From(original, true).Marker
+        } };
+        var error = await Assert.ThrowsAsync<SettingsValidationException>(() =>
+            fixture.Handler(settingsReader: reader).HandleAsync(stale, Cancellation));
+        Assert.Equal("CREATION_DEFAULTS_STALE", error.Code);
+        Assert.Equal(0, fixture.Draws);
+        await fixture.AssertEmptyAsync();
+
+        var reviewed = command with { Setup = command.Setup with
+        {
+            ExpectedCreationMarker = ExamCreationDefaults.From(revised, true).Marker
+        } };
+        var accepted = await fixture.Handler(settingsReader: reader).HandleAsync(reviewed, Cancellation);
+        Assert.Equal(2, accepted.Accepted);
+        Assert.Equal(2, reader.Reads);
+        reader.Values = null;
+        var replay = await fixture.Handler(settingsReader: reader).HandleAsync(stale, Cancellation);
+        Assert.True(replay.Replayed);
+        Assert.Equal(accepted.SessionId, replay.SessionId);
+        Assert.Equal(accepted.Rows.ToArray(), replay.Rows.ToArray());
+        var add = new AddExamSessionEntriesCommand(accepted.SessionId, Guid.NewGuid(), accepted.CommittedVersion, [Row()]);
+        var added = await fixture.Handler(settingsReader: reader).HandleAsync(add, Cancellation);
+        Assert.Equal(1, added.Accepted);
+        Assert.Equal(2, reader.Reads);
+        await using var read = fixture.CreateDbContext();
+        var session = await read.ExamSessions.SingleAsync(Cancellation);
+        Assert.Equal(172801L, session.Settings.Schedule!.ValiditySeconds);
+        Assert.Equal(revised.Scoring, session.Settings.ScoringPolicy!.Rules);
+        Assert.Equal(revised.Session, session.Settings.PublicationPolicy!.Rules);
+        var attempts = await read.RefTests.ToListAsync(Cancellation);
+        Assert.Equal(3, attempts.Count);
+        Assert.All(attempts, attempt =>
+        {
+            Assert.Equal(session.Settings.Schedule, attempt.Schedule);
+            Assert.Equal(session.Settings.ScoringPolicy, attempt.ScoringPolicy);
+            Assert.Equal(session.Settings.PublicationPolicy, attempt.PublicationPolicy);
+        });
+    }
+
+    [Fact]
+    public async Task A_new_sitting_without_a_marker_still_needs_available_settings_after_authorization()
+    {
+        using var fixture = new ExamSessionFixture { Authorized = false };
+        var unavailable = new CreationSettings(null);
+        var command = Create(1);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            fixture.Handler(settingsReader: unavailable).HandleAsync(command, Cancellation));
+        Assert.Equal(0, unavailable.Reads);
+        fixture.Authorized = true;
+        var error = await Assert.ThrowsAsync<SettingsValidationException>(() =>
+            fixture.Handler(settingsReader: unavailable).HandleAsync(command, Cancellation));
+        Assert.Equal("SETTINGS_UNAVAILABLE", error.Code);
+        Assert.Equal(1, unavailable.Reads);
+        Assert.Equal(0, fixture.Draws);
+        await fixture.AssertEmptyAsync();
+    }
+
     [Fact]
     public async Task Disabled_invitations_keep_the_opening_and_snapshot_the_configured_validity_for_late_additions()
     {
@@ -416,7 +489,22 @@ internal sealed class ExamSessionFixture : TimeProvider, IDbContextFactory<RefTe
     public RefTestManagementContext CreateDbContext() => _database.CreateContext(
         new AuditSaveChangesInterceptor(new HttpContextAccessor(), new AuditLogOptions()), new SaveHook(this));
 
-    public ExamSessionCreationHandler Handler(IDataProtectionProvider? keys = null, TimeSpan? validity = null)
+    public sealed class CreationSettings(SettingsValues? initial) : ISettingsReader
+    {
+        public SettingsValues? Values { get; set; } = initial;
+        public int Reads { get; private set; }
+
+        public Task<SettingsSnapshot> ReadAsync(CancellationToken ct)
+        {
+            Reads++;
+            var values = Values ?? throw new SettingsValidationException("SETTINGS_UNAVAILABLE");
+            return Task.FromResult(SettingsResolver.Resolve(SettingsBaseline.Default with { Values = values },
+                Reads, global::System.Collections.Immutable.ImmutableDictionary<SettingId, SettingValue>.Empty));
+        }
+    }
+
+    public ExamSessionCreationHandler Handler(IDataProtectionProvider? keys = null, TimeSpan? validity = null,
+        ISettingsReader? settingsReader = null)
     {
         var questions = DispatchProxy.Create<IIhfRulesQuestionsService, ServiceProxy>();
         ((ServiceProxy)(object)questions).Call = (method, args) =>
@@ -454,7 +542,8 @@ internal sealed class ExamSessionFixture : TimeProvider, IDbContextFactory<RefTe
                 ? Task.FromResult(new ExamSessionOrganizer("Fixture", "organizer@example.invalid", RequiresApproval))
                 : throw new UnauthorizedAccessException(),
             () => new EfExamSessionUnitOfWork(this, proxy),
-            validity.HasValue ? new RefTestExpirationConfiguration { ExpirationIfNotStarted = validity.Value } : null);
+            validity.HasValue ? new RefTestExpirationConfiguration { ExpirationIfNotStarted = validity.Value } : null,
+            settingsReader: settingsReader);
     }
 
     public async Task AssertEmptyAsync()

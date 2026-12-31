@@ -39,6 +39,11 @@ export const Permissions = {
     View: 'audit-logs:view',
     All: 'audit-logs:*',
   },
+  Settings: {
+    View: 'settings:view',
+    Edit: 'settings:edit',
+    All: 'settings:*',
+  },
 } as const;
 
 const refTests = Permissions.RefTests;

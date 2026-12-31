@@ -18,7 +18,8 @@ public sealed record ExamSessionSetup(
     string Name, Guid? TitleId, string? TitleName, int NumberOfQuestions, int MaxTimeInMinutes,
     ExamQuestionSelection Selection, IReadOnlyList<string> SpecificQuestionNumbers,
     bool SendAutomatedInvitations, bool SendAutomatedResults, DateTime? ScheduledAt,
-    RefTestScheduleRequest? Schedule = null, ScoringReview? Scoring = null, PublicationReview? Publication = null);
+    RefTestScheduleRequest? Schedule = null, ScoringReview? Scoring = null, PublicationReview? Publication = null,
+    string? ExpectedCreationMarker = null);
 
 public sealed record CreateExamSessionCommand(Guid RequestId, ExamSessionSetup Setup, IReadOnlyList<ExamSessionRow> Rows);
 

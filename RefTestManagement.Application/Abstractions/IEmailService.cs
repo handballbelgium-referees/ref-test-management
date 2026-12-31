@@ -7,6 +7,7 @@ namespace Handball.Belgium.RefTestManagement.Application.Abstractions;
 public interface IResultDeliveryTiming
 {
     int DelayMinutes { get; }
+    Task<int> GetDelayMinutesAsync(CancellationToken ct) => Task.FromResult(DelayMinutes);
     Task<bool> IsScheduledAsync(ResultDeliveryIntent intent, CancellationToken ct);
 }
 

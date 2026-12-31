@@ -1,0 +1,131 @@
+<header class="bg-linear-to-r from-primary-600 to-primary-700 text-white py-12 px-4 sm:px-6 lg:px-8">
+  <div class="max-w-7xl mx-auto">
+    <h1 class="text-3xl md:text-4xl font-bold mb-2 wrap-anywhere">{{ 'settings.title' | translate }}</h1>
+    <p class="text-primary-100 text-lg">{{ 'settings.subtitle' | translate }}</p>
+  </div>
+</header>
+
+<app-banner containerClass="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4" />
+
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+  <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
+    <a routerLink="/" class="group inline-flex items-center gap-2 -ml-3 px-3 py-2 rounded-lg font-medium text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 focus-visible:ring-2 focus-visible:ring-primary-500">
+      <svg class="size-5 shrink-0 transition-transform group-hover:-translate-x-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+      </svg>
+      {{ 'ref_tests.create.back' | translate }}
+    </a>
+    @if (store.accessKey()) {
+    <button type="button" class="inline-flex items-center gap-2 rounded-lg bg-white border border-neutral-300 px-4 py-2 text-sm font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-60"
+      [disabled]="store.loading() || busy()" (click)="reload()">
+      <svg class="size-5" [class.animate-spin]="store.loading()" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 5v5h-5M4 19v-5h5m11-4a8 8 0 0 0-15-2m-1 6a8 8 0 0 0 15 2" />
+      </svg>
+      {{ 'settings.refresh' | translate }}
+    </button>
+    }
+  </div>
+
+  @if (!store.accessKey()) {
+    <p role="alert" class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{{ 'settings.failed' | translate }}</p>
+  } @else if (store.failed()) {
+    <p role="alert" class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{{ 'settings.failed' | translate }}</p>
+  } @else if (store.data(); as config) {
+    @let hosts = config.hosts;
+    <app-banner [bannerManager]="notices()" containerClass="mb-4" />
+    @if (reconcile()) {
+      <section class="mb-4 rounded-xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-900 space-y-3">
+        <p>{{ (outstanding().length ? 'settingsEdit.reconcile' : 'settingsEdit.matched') | translate }}</p>
+        <div class="flex flex-wrap gap-3">
+          @if (outstanding().length && store.canEdit()) {
+            <button type="button" class="rounded-lg bg-primary-600 text-white font-medium px-4 py-2 hover:bg-primary-700 focus-visible:ring-2 focus-visible:ring-primary-500" (click)="compareAgain()">
+              {{ 'settingsEdit.resume' | translate }}
+            </button>
+          }
+          <button type="button" class="underline underline-offset-2 font-medium" (click)="discard()">{{ (outstanding().length ? 'settingsEdit.discard' : 'settingsEdit.close') | translate }}</button>
+        </div>
+      </section>
+    }
+    @if (!hosts.canEdit || hosts.pendingRestart) {
+      <div role="status" class="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 space-y-1">
+        @if (hosts.drift) {
+          <p>{{ 'settings.drift' | translate }}</p>
+        } @else if (!hosts.canEdit) {
+          <p>{{ 'settings.unverified' | translate: hosts }}</p>
+        }
+        @if (hosts.pendingRestart) {
+          <p class="font-semibold">{{ 'settings.pending' | translate }}</p>
+          <p>{{ 'settings.workers' | translate: { active: hosts.appliedWorkers, total: hosts.workers } }} {{ 'settings.restart' | translate }}</p>
+        }
+      </div>
+    }
+    <div class="grid gap-6 md:grid-cols-[minmax(12rem,1fr)_minmax(0,3fr)] items-start">
+      <div class="min-w-0 space-y-4">
+        <label class="relative block">
+          <span class="sr-only">{{ 'settings.search' | translate }}</span>
+          <svg class="absolute left-3 top-3 size-5 text-neutral-500" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m21 21-5-5m2-6a8 8 0 1 1-16 0 8 8 0 0 1 16 0" />
+          </svg>
+          <input #query type="search" autocomplete="off" [placeholder]="'settings.placeholder' | translate"
+            class="w-full bg-white border border-neutral-300 rounded-lg pl-10 pr-3 py-3 text-sm focus:ring-2 focus:ring-primary-500"
+            [value]="search()" (input)="search.set(query.value)" />
+        </label>
+        @if (search().trim()) {
+          <p role="status" class="text-sm text-neutral-600">{{ 'settings.matches' | translate: { count: count() } }}</p>
+        } @else {
+          <nav class="hidden md:block space-y-1" [attr.aria-label]="'settings.group' | translate">
+            @for (group of groups(); track group.id) {
+              <button type="button" [attr.aria-current]="active()?.id === group.id ? 'true' : null"
+                class="w-full rounded-lg text-left text-sm font-medium px-3 py-3 text-neutral-700 hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-primary-500 aria-current:bg-primary-50 aria-current:text-primary-800"
+                (click)="selected.set(group.id)">{{ group.label }}</button>
+            }
+          </nav>
+          <label class="block md:hidden">
+            <span class="sr-only">{{ 'settings.group' | translate }}</span>
+            <select #category class="w-full rounded-lg border border-neutral-300 bg-white px-3 py-3 text-sm focus:ring-2 focus:ring-primary-500"
+              (change)="selected.set(category.value)">
+              @for (group of groups(); track group.id) {
+                <option [value]="group.id" [selected]="active()?.id === group.id">{{ group.label }}</option>
+              }
+            </select>
+          </label>
+        }
+      </div>
+      <div class="min-w-0 space-y-6">
+        @for (group of visible(); track group.id) {
+          <section class="rounded-xl border border-neutral-200 bg-white shadow-sm" [attr.aria-labelledby]="'group-' + group.id">
+            <h2 class="px-4 sm:px-6 py-4 text-lg font-semibold text-neutral-900" [id]="'group-' + group.id">{{ group.label }}</h2>
+            @for (entry of group.entries; track entry.key) {
+              <app-setting-field [entry]="entry" [hosts]="hosts" [editable]="editable()" [requiredLanguage]="config.requiredLanguage"
+                [change]="entry.id ? draft().get(entry.id) : undefined" [issue]="entry.id ? issues().get(entry.id) ?? null : null"
+                (edited)="edit(entry, $event)" />
+            }
+          </section>
+        } @empty {
+          <p class="py-8 text-center text-neutral-600">{{ 'settings.empty' | translate }}</p>
+        }
+      </div>
+    </div>
+    @if (draft().size && !reconcile()) {
+      <div class="lg:sticky lg:bottom-4 mt-6 rounded-xl border border-neutral-200 bg-white shadow-lg p-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="text-sm space-y-1">
+          <p aria-live="polite" class="font-semibold">{{ 'settingsEdit.count' | translate: { count: draft().size } }}</p>
+          @for (warning of warnings(); track warning) {
+            <p class="text-red-800">{{ warning | translate }}</p>
+          }
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <button type="button" class="rounded-lg px-3 py-2 text-sm font-medium hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-primary-500"
+            [disabled]="busy()" (click)="discard()">{{ 'settingsEdit.discard' | translate }}</button>
+          <button type="button" #reviewButton data-action="review" class="rounded-lg bg-primary-600 px-4 py-3 text-white font-medium hover:bg-primary-700 focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-60"
+            [disabled]="!editable() || issues().size > 0" (click)="review()">{{ 'settingsPreview.title' | translate }}</button>
+        </div>
+      </div>
+    }
+    @if (preview(); as proposal) {
+      <app-settings-preview [review]="proposal" [entries]="config.entries" [busy]="busy()" (dismissed)="cancel()" (confirmed)="apply()" />
+    }
+  } @else if (store.loading()) {
+    <p role="status" class="py-12 text-center text-neutral-600">{{ 'settings.loading' | translate }}</p>
+  }
+</div>

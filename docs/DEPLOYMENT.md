@@ -352,6 +352,26 @@ the upgrade. Once results have been published, preserve releases, cycles, receip
 audit and delivery intents. Reconcile outstanding work and roll forward. A stale
 restore can re-expose withheld content or resend accepted mail.
 
+## Application settings rollout
+
+Follow the [settings runbook](APPLICATION-SETTINGS.md#rollout-and-verification)
+before enabling edits. For a clean installation, run the existing
+[migration-only command](CONFIGURATION.md#applying-migrations) once to apply
+`AddApplicationSettings`. Start matching versions with the same inherited
+editable defaults, locks and expected role list. The API's checked-in example
+does not provision the separate Worker. Verify the Worker environment independently.
+
+Withhold settings edit grants during rollout. Confirm zero overrides on first
+installation, correct role counts and two matching host observations. Compare
+against the external deployment inventory. Restart Workers or combined hosts
+after polling or batch changes and verify that every worker reports both values.
+Restarting only the API in a split deployment cannot activate these settings.
+
+If the page is unavailable, see [recovery and binary rollback](APPLICATION-SETTINGS.md#recovery).
+An explicit deployment lock can enforce a verified default on every host when
+the store is readable. Drain version 3 planning jobs before moving to an older
+binary. Keep the additive tables and audit history.
+
 ## Deployment gates
 
 - Azure App Service: configured Web App names, runtime settings, database connectivity, and

@@ -23,13 +23,16 @@ public sealed class SessionPublicationService(IServiceScopeFactory scopes, TimeP
         var factory = services.GetRequiredService<IDbContextFactory<RefTestManagementContext>>();
         await using var scan = await factory.CreateDbContextAsync(cancellationToken);
         var due = await scan.DuePublicationsAsync(clock.GetUtcNow().UtcDateTime, cancellationToken);
-        var handler = new CloseExamSessionHandler(services.GetRequiredService<IPublicationUnitOfWork>,
-            services.GetRequiredService<EmailConfiguration>(), clock, services.GetRequiredService<RefTestExpirationConfiguration>());
         foreach (var item in due)
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
+                await using var sitting = scopes.CreateAsyncScope();
+                var current = sitting.ServiceProvider;
+                var handler = new CloseExamSessionHandler(current.GetRequiredService<IPublicationUnitOfWork>,
+                    current.GetRequiredService<EmailConfiguration>(), clock, current.GetRequiredService<RefTestExpirationConfiguration>(),
+                    current.GetRequiredService<ISettingsReader>());
                 await handler.HandleAsync(item.Id, item.Cycle, cancellationToken);
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)

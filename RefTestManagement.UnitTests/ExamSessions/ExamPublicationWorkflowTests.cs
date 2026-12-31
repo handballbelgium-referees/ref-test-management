@@ -8,6 +8,7 @@ using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Services;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
@@ -440,7 +441,15 @@ public sealed class ExamPublicationWorkflowTests : IAsyncLifetime, ILivePermissi
         services.AddSingleton<ILivePermissionVerifier>(this);
         services.AddSingleton<TimeProvider>(_clock);
         services.AddScoped(_ => _clock.CreateDbContext());
-        services.AddSingleton(new ScoreConfiguration { NegativeScore = true });
+        var defaults = new ScoreConfiguration { NegativeScore = true };
+        services.AddSingleton(defaults);
+        services.AddSingleton(SettingsBaseline.Default with
+        {
+            Values = SettingsBaseline.Default.Values with
+            {
+                Scoring = ExamSessionMutationHost.Rules(defaults), DelayMinutes = 5
+            }
+        });
         services.AddSingleton(new RefTestExpirationConfiguration());
         services.AddSingleton(new PrivacyConfiguration { NoticeVersion = "v1" });
         services.AddSingleton(new PrivacyChallengeConfiguration());

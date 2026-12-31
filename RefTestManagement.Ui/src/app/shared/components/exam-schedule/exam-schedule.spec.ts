@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExamSchedule } from './exam-schedule';
-import { resolveSchedule, scheduleDraft, ScheduleDraft } from './schedule-time';
+import { resolveSchedule, scheduleDraft, ScheduleDraft, seedValidity } from './schedule-time';
 
 describe('ExamSchedule', () => {
   beforeEach(() => {
@@ -107,6 +107,18 @@ describe('ExamSchedule', () => {
     set('hours', '2');
     expect(resolveSchedule(draft())?.validity).toBe('PT7200S');
     expect(onDraft).toHaveBeenLastCalledWith(draft());
+  });
+
+  it('keeps an edited window across refreshes even after re-entering the default seconds', () => {
+    const { field, set, draft } = render(scheduleDraft(undefined, 3_615));
+    expect(field('seconds').value).toBe('15');
+    set('invitationMode', 'AT_OPENING');
+    expect(resolveSchedule(seedValidity(draft(), 31))?.validity).toBe('PT31S');
+    set('seconds', '42');
+    expect(resolveSchedule(draft())?.validity).toBe('PT3642S');
+    set('seconds', '15');
+    expect(seedValidity(draft(), 31)).toBe(draft());
+    expect(resolveSchedule(draft())?.validity).toBe('PT3615S');
   });
 
   it('supports a retained opening on edit, freezes controls during saving and shows a read-only review', () => {

@@ -24,8 +24,10 @@ async function open() {
   const submits: unknown[] = [];
   const previews: unknown[] = [];
   let reads = 0;
+  let creationReads = 0;
   const cache = createAppApolloCache();
   const link = new ApolloLink(({ operationName, variables }) => {
+    if (operationName === 'GetExamCreationDefaults') creationReads++;
     if (operationName === 'ExamSessionsInvalidated') return NEVER;
     if (operationName === 'GetExamSessionResults') {
       reads++;
@@ -103,7 +105,7 @@ async function open() {
     control!.click();
     await settle();
   }
-  return { root, click, button, grants, previews, submits, cache, reads: () => reads, settle };
+  return { root, click, button, grants, previews, submits, cache, reads: () => reads, creationReads: () => creationReads, settle };
 }
 
 describe('Publication through the session route', () => {
@@ -120,6 +122,8 @@ describe('Publication through the session route', () => {
     expect(h.submits).toHaveLength(2);
     expect(h.submits[0]).toMatchObject({ id, fingerprint: 'reviewed', action: 'SCORE', requestId: expect.any(String) });
     expect(h.submits[1]).toEqual(h.submits[0]);
+    expect(h.submits[1]).not.toHaveProperty('expectedCreationMarker');
+    expect(h.creationReads()).toBe(0);
     expect(h.reads()).toBeGreaterThan(1);
     expect(h.button('publicationPanel.preview.SCORE')).toBeUndefined();
     expect(JSON.stringify(h.cache.extract())).not.toMatch(/Affected row|reviewed/);

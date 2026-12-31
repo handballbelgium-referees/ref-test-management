@@ -1,6 +1,7 @@
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
@@ -33,7 +34,8 @@ public sealed class PublicationCommandTests : IDisposable
         _fixture.Dispose();
     }
 
-    private PublishResultsHandler Handler(string actor = "first", Func<Task>? beforeLoad = null)
+    private PublishResultsHandler Handler(string actor = "first", Func<Task>? beforeLoad = null,
+        ISettingsReader? settings = null)
     {
         var jobs = new JobEnqueueService(_db, new RefTestInvitationTokenProtection(_keys),
             NullLogger<JobEnqueueService>.Instance, _fixture);
@@ -50,7 +52,7 @@ public sealed class PublicationCommandTests : IDisposable
             {
                 _refreshed.AddRange(ids);
                 return _failRefresh ? Task.FromException(new InvalidOperationException()) : Task.CompletedTask;
-            });
+            }, settings: settings);
     }
 
     private async Task<PublicationScope> Seed(int count = 1, bool closed = false, bool leaveLastPending = false)
@@ -94,6 +96,39 @@ public sealed class PublicationCommandTests : IDisposable
     {
         var error = await Assert.ThrowsAsync<PublicationCommandException>(command);
         Assert.Equal("REFTEST_PUBLICATION_" + expected, error.Code);
+    }
+
+    [Theory]
+    [InlineData(0, 25)]
+    [InlineData(25, 0)]
+    public async Task Changed_delivery_delay_invalidates_preview_before_any_release(int priorMinutes, int nextMinutes)
+    {
+        var scope = await Seed();
+        var request = Guid.NewGuid();
+        var prior = new CreationSettings(SettingsBaseline.Default.Values with { DelayMinutes = priorMinutes });
+        var reviewed = await Handler(settings: prior).PreviewAsync(scope, 20, 0, Cancellation);
+        var next = new CreationSettings(SettingsBaseline.Default.Values with { DelayMinutes = nextMinutes });
+        await ErrorCode("STALE", () => Handler(settings: next)
+            .PublishAsync(scope, request, reviewed.Fingerprint, Cancellation));
+        Assert.False(await _db.PublicationReceipts.AnyAsync(Cancellation));
+        Assert.False(await _db.ResultDeliveryIntents.AnyAsync(Cancellation));
+        Assert.False(await _db.Jobs.AnyAsync(Cancellation));
+        Assert.False(await _db.RefTests.AnyAsync(t => t.ScorePublishedAtUtc != null, Cancellation));
+        Assert.Empty(_refreshed);
+
+        var fresh = await Handler(settings: next).PreviewAsync(scope, 20, 0, Cancellation);
+        var confirmed = await Handler(settings: next).PublishAsync(scope, request, fresh.Fingerprint, Cancellation);
+        Assert.Equal(1, confirmed.ScoresReleased);
+        Assert.Equal(Now.AddMinutes(nextMinutes), (await _db.ResultDeliveryIntents.SingleAsync(Cancellation)).DueAtUtc);
+        Assert.Equal(Now.AddMinutes(nextMinutes), (await _db.Jobs.SingleAsync(Cancellation)).ExecuteAfter);
+
+        // A committed receipt is safe to replay even if a later settings read would fail.
+        var unavailable = new CreationSettings(null);
+        var replay = await Handler(settings: unavailable).PublishAsync(scope, request, fresh.Fingerprint, Cancellation);
+        Assert.True(replay.Replayed);
+        Assert.Equal(0, unavailable.Reads);
+        Assert.Single(_refreshed);
+        Assert.Equal(1, await _db.Jobs.CountAsync(Cancellation));
     }
 
     [Fact]
