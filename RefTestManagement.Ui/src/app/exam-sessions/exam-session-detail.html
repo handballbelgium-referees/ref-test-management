@@ -192,12 +192,11 @@
             <dd class="mt-1 font-semibold">{{ (sitting.settings.sendAutomatedResults ? 'common.yes' : 'common.no') | translate }}</dd>
           </div>
         </dl>
+        @if (!editing()) {
+          <app-scoring-settings [policy]="policy()" [readOnly]="true" [sectionHeading]="true"
+            class="block border-t border-neutral-200 p-4 sm:p-6" />
+        }
       </details>
-
-      @if (!editing()) {
-        <app-scoring-settings [policy]="policy()" [readOnly]="true" [sectionHeading]="true"
-          class="block rounded-xl border border-neutral-200 bg-white p-4 sm:p-6 shadow-sm" />
-      }
 
       @if (sitting.settings.schedule; as schedule) {
         <section aria-labelledby="schedule" class="space-y-4 rounded-xl border border-neutral-200 bg-white p-4 sm:p-6 shadow-sm">

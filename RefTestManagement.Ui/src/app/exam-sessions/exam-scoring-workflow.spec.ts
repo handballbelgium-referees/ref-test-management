@@ -166,7 +166,10 @@ describe('Exam session scoring through the creation route', () => {
     expect(summary.textContent).not.toContain('scoring.passMark');
     summary.click();
     expect(details.open).toBe(true);
-    expect(details.textContent).toContain('scoring.passMark ' + mark + '%');
+    expect(details.textContent).not.toContain('scoring.passMark');
+    const settings = root.querySelector('app-scoring-settings')!;
+    expect(settings.closest('details')?.open).toBe(false);
+    expect(settings.textContent).toContain(mark + '%');
     expect(details.textContent).toContain('3/4');
     expect(details.textContent).not.toContain('90%');
 

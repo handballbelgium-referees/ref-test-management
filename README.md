@@ -223,8 +223,9 @@ was lost, replay the identical session request with its original request ID. For
 standalone batch, check the RefTest list before creating more tests.
 
 A score of 3 out of 4 passes at 70% or 75% and fails at 80%. The verdict uses the
-exact points before rounding. Expand a score in the results table to see the points
-and pass mark. A historical score with unknown rules keeps its value and has no
+exact points before rounding. Expand a score in the results table to see the points.
+On a RefTest's detail page, use the information button next to Test Scores to see
+the saved pass mark and rules. A historical score with unknown rules keeps its value and has no
 verdict. An ungraded attempt has no score. Result publication controls are tracked
 separately in [#903](https://github.com/handballbelgium-referees/ref-test-management/issues/903).
 

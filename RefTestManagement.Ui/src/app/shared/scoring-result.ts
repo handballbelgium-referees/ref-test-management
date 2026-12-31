@@ -64,6 +64,7 @@ export class ScoringResult {
   readonly result = input.required<RecordedScore | null | undefined>();
   readonly allowed = input(true);
   readonly showScore = input(true);
+  readonly showThreshold = input(false);
   readonly compact = input(false);
   private readonly language = inject(TranslateService).currentLang;
   protected readonly view = computed(() => scoringResult(this.result(), this.allowed()));

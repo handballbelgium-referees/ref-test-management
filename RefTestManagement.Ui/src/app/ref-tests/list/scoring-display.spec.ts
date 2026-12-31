@@ -54,7 +54,9 @@ describe('Staff scoring display', () => {
       expect(summary.textContent).not.toContain('3/4');
       summary.click();
       expect(details.open).toBe(true);
-      for (const text of ['75%', '80%', 'scoring.points', '3/4', '1/2']) expect(root.textContent).toContain(text);
+      for (const text of ['75%', 'scoring.points', '3/4', '1/2']) expect(root.textContent).toContain(text);
+      expect(details.textContent).not.toMatch(/80%|scoring\.passMark/);
+      expect(root.querySelector('[popover]')).toBeNull();
       expect(render({ scoringOutcome: 'PASSED', scoringPolicy: { passingPercentage: 75 } })).toContain('scoring.passed');
       expect(render({ percentage: -25, answerScore: -1, questionScore: 0 })).toContain('-25%');
       expect(root.textContent).toContain('-1/4');

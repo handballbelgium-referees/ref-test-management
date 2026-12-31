@@ -132,6 +132,7 @@ describe('ExamSessionDetail', () => {
     permissions.update(list => [...list, ref.ConfigureScoring]);
     await fixture.whenStable();
     const rules = () => root.querySelector('app-scoring-settings')!;
+    expect(rules().closest('details')?.open).toBe(false);
     expect(rules().textContent).toContain('scoring.override');
     expect(rules().textContent).toContain('70%');
     await click(action);
@@ -261,7 +262,7 @@ describe('ExamSessionDetail', () => {
     expect(legacy.textContent).not.toContain('70%');
     expect(signed.textContent).toContain('-12.5%');
     expect(signed.textContent).toContain('scoring.failed');
-    expect(signed.textContent).toContain('0%');
+    expect(signed.textContent).not.toMatch(/0%|scoring\.passMark/);
     expect(signed.textContent).toContain('-3/24');
   });
 

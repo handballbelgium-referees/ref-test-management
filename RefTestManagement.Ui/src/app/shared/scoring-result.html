@@ -20,13 +20,6 @@
     }
   </span>
 </ng-template>
-<ng-template #mark>
-  @if (score.threshold !== null) {
-    <p class="text-xs font-medium text-neutral-600">
-      {{ 'scoring.passMark' | translate }} <span class="tabular-nums">{{ format(score.threshold) }}</span>
-    </p>
-  }
-</ng-template>
 @if (compact() && score.percentage !== null && row) {
   <details class="group/score" (click)="$event.stopPropagation()">
     <summary class="flex cursor-pointer list-none items-center gap-1 rounded py-1 focus-visible:ring-2 focus-visible:ring-primary-500">
@@ -41,7 +34,6 @@
       @if (score.state === 'POLICY_UNKNOWN') {
         <p>{{ score.key | translate }}</p>
       }
-      <ng-container [ngTemplateOutlet]="mark" />
       @if (row.answerScore != null && row.answerTotal != null) {
         <p>{{ 'scoring.points' | translate }} · {{ row.answerScore }}/{{ row.answerTotal }}</p>
       }
@@ -52,5 +44,9 @@
   </details>
 } @else {
   <ng-container [ngTemplateOutlet]="summary" />
-  <ng-container [ngTemplateOutlet]="mark" />
+  @if (showThreshold() && score.threshold !== null) {
+    <p class="text-xs font-medium text-neutral-600">
+      {{ 'scoring.passMark' | translate }} <span class="tabular-nums">{{ format(score.threshold) }}</span>
+    </p>
+  }
 }

@@ -1,21 +1,77 @@
 <div class="bg-neutral-50 rounded-lg p-6 border border-neutral-200">
-  <h2 class="text-lg font-semibold text-neutral-900 mb-4 flex items-center gap-2">
-    <svg
-      class="w-5 h-5 text-primary-600"
-      fill="none"
-      stroke="currentColor"
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-    >
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="2"
-        d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-      />
-    </svg>
-    {{ 'ref_tests.detail.scores' | translate }}
-  </h2>
+  <div class="mb-4 flex items-center justify-between gap-2">
+    <h2 class="text-lg font-semibold text-neutral-900 flex items-center gap-2">
+      <svg
+        class="w-5 h-5 text-primary-600"
+        fill="none"
+        stroke="currentColor"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
+        <path
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-width="2"
+          d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
+        />
+      </svg>
+      {{ 'ref_tests.detail.scores' | translate }}
+    </h2>
+    @if (policy(); as rules) {
+      <button type="button" popovertarget="ref-test-scoring-rules"
+        [attr.aria-label]="'scoring.title' | translate"
+        class="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-primary-700 hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2">
+        <svg class="size-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"
+          stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 11v5m0-9v.25" />
+        </svg>
+      </button>
+      <section id="ref-test-scoring-rules" popover="auto" aria-labelledby="ref-test-scoring-heading"
+        class="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-80 max-w-[calc(100vw-2.5rem)] overflow-auto rounded-xl border border-neutral-200 bg-white p-4 text-sm text-neutral-700 shadow-lg wrap-anywhere supports-[position-area:bottom]:inset-auto supports-[position-area:bottom]:m-2 [position-area:bottom_span-left] [position-try-fallbacks:flip-block]">
+        <div class="mb-2 flex items-center justify-between gap-2">
+          <h3 id="ref-test-scoring-heading" class="font-semibold text-neutral-900">{{ 'scoring.title' | translate }}</h3>
+          <button type="button" popovertarget="ref-test-scoring-rules" popovertargetaction="hide"
+            [attr.aria-label]="'common.close' | translate"
+            class="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-neutral-600 hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-primary-500">
+            <svg class="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"
+              stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+        <p class="mb-3 text-xs text-neutral-600">
+          {{ (rules.origin === 'UPGRADE' ? 'scoring.upgrade' : rules.origin === 'OVERRIDE' ? 'scoring.override' : 'scoring.defaults') | translate }}
+        </p>
+        <dl class="space-y-2 [&>div]:flex [&>div]:justify-between [&>div]:gap-3 [&_dd]:shrink-0 [&_dd]:font-semibold [&_dd]:tabular-nums">
+          <div class="border-b border-neutral-200 pb-2 text-neutral-900">
+            <dt>{{ 'scoring.passMark' | translate }}</dt>
+            <dd>{{ format(rules.passingPercentage) }}</dd>
+          </div>
+          <div>
+            <dt>{{ 'scoring.correct' | translate }}</dt>
+            <dd>+{{ rules.correct }}</dd>
+          </div>
+          <div>
+            <dt>{{ 'scoring.wrong' | translate }}</dt>
+            <dd>{{ rules.inCorrect }}</dd>
+          </div>
+          <div>
+            <dt>{{ 'scoring.missed' | translate }}</dt>
+            <dd>{{ rules.notAnswered }}</dd>
+          </div>
+          <div>
+            <dt>{{ 'scoring.negative' | translate }}</dt>
+            <dd>{{ (rules.negativeScore ? 'scoring.yes' : 'scoring.no') | translate }}</dd>
+          </div>
+          <div>
+            <dt>{{ 'scoring.selectAll' | translate }}</dt>
+            <dd>{{ (rules.penalizeGuessingStrategy ? 'scoring.yes' : 'scoring.no') | translate }}</dd>
+          </div>
+        </dl>
+      </section>
+    }
+  </div>
 
   @let result = score();
   @let test = refTest();
@@ -59,44 +115,5 @@
         </div>
       }
     </dl>
-  }
-
-  @if (policy(); as rules) {
-    <details class="mt-5 space-y-3 border-t border-neutral-200 pt-4 text-sm text-neutral-700 wrap-anywhere">
-      <summary class="cursor-pointer rounded font-semibold text-neutral-900 focus-visible:ring-2 focus-visible:ring-primary-500">
-        {{ 'scoring.title' | translate }}
-      </summary>
-      <p class="rounded-lg border border-primary-100 bg-primary-50 p-3 text-primary-900">
-        {{ (rules.origin === 'UPGRADE' ? 'scoring.upgrade' : rules.origin === 'OVERRIDE' ? 'scoring.override' : 'scoring.defaults') | translate }}
-      </p>
-      <dl class="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-        @if (result.threshold === null) {
-          <div>
-            <dt>{{ 'scoring.passMark' | translate }}</dt>
-            <dd class="font-semibold">{{ format(rules.passingPercentage) }}</dd>
-          </div>
-        }
-        <div>
-          <dt>{{ 'scoring.correct' | translate }}</dt>
-          <dd class="font-semibold">+{{ rules.correct }}</dd>
-        </div>
-        <div>
-          <dt>{{ 'scoring.wrong' | translate }}</dt>
-          <dd class="font-semibold">{{ rules.inCorrect }}</dd>
-        </div>
-        <div>
-          <dt>{{ 'scoring.missed' | translate }}</dt>
-          <dd class="font-semibold">{{ rules.notAnswered }}</dd>
-        </div>
-        <div>
-          <dt>{{ 'scoring.negative' | translate }}</dt>
-          <dd class="font-semibold">{{ (rules.negativeScore ? 'scoring.yes' : 'scoring.no') | translate }}</dd>
-        </div>
-        <div>
-          <dt>{{ 'scoring.selectAll' | translate }}</dt>
-          <dd class="font-semibold">{{ (rules.penalizeGuessingStrategy ? 'scoring.yes' : 'scoring.no') | translate }}</dd>
-        </div>
-      </dl>
-    </details>
   }
 </div>

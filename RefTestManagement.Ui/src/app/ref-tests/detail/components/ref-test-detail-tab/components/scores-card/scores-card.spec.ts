@@ -32,6 +32,15 @@ describe('ScoresCard', () => {
 
   it('shows the recorded outcome, points, fully correct count and saved rules without a default query', () => {
     const { fixture, root } = render();
+    const opener = root.querySelector<HTMLButtonElement>('button[popovertarget]:not([popovertargetaction])')!;
+    const rules = root.querySelector<HTMLElement>('section[popover="auto"]')!;
+    expect(opener.getAttribute('aria-label')).toBe('scoring.title');
+    expect(opener.querySelector('svg[aria-hidden="true"] circle')).not.toBeNull();
+    expect(opener.getAttribute('popovertarget')).toBe(rules.id);
+    expect(rules.querySelector('button[popovertargetaction="hide"]')?.getAttribute('popovertarget')).toBe(rules.id);
+    expect(rules.textContent).toContain('scoring.passMark');
+    expect(rules.textContent).toContain('80%');
+    expect(root.querySelector('app-scoring-result')?.textContent).not.toContain('80%');
     for (const text of ['75%', 'scoring.failed', '80%', 'scoring.points', '3/4', '1/2', 'scoring.override',
       'scoring.correct', '+1', 'scoring.wrong', '-1', 'scoring.missed', 'scoring.negative', 'scoring.selectAll',
       'scoring.yes', 'scoring.no']) {
@@ -41,7 +50,7 @@ describe('ScoresCard', () => {
     fixture.componentRef.setInput('allowed', false);
     fixture.detectChanges();
     expect(root.textContent).toContain('scoring.denied');
-    expect(root.querySelector('dl,section')).toBeNull();
+    expect(root.querySelector('dl,section,button[popovertarget]')).toBeNull();
     expect(root.textContent).not.toMatch(/75%|80%|3\/4|scoring.failed/);
   });
 
@@ -70,6 +79,7 @@ describe('ScoresCard', () => {
     expect(root.textContent).toContain('scoring.unknown');
     expect(root.textContent).toContain('0%');
     expect(root.textContent).toContain('0/4');
+    expect(root.querySelector('[popover],button[popovertarget]')).toBeNull();
     expect(root.textContent).not.toMatch(/scoring\.(failed|passed|passMark|title)/);
   });
 

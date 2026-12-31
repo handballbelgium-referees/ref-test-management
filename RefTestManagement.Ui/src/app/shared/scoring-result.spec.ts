@@ -40,6 +40,9 @@ describe('Recorded scoring result', () => {
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
     expect(root.textContent).toContain('Passed');
+    expect(root.textContent).not.toContain('70%');
+    fixture.componentRef.setInput('showThreshold', true);
+    fixture.detectChanges();
     expect(root.textContent).toContain('70%');
     expect(root.querySelector('svg[aria-hidden=true]')).not.toBeNull();
     fixture.componentRef.setInput('allowed', false);
