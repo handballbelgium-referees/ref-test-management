@@ -52,6 +52,18 @@ describe('TimePicker keyboard interaction', () => {
     TestBed.resetTestingModule();
   });
 
+  it('opens above a low trigger without covering the focused input', async () => {
+    const host = fixture.nativeElement as HTMLElement;
+    vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(100, window.innerHeight - 120, 110, 40),
+    );
+    host.querySelector('input')!.focus();
+    await fixture.whenStable();
+    const panel = host.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(parseFloat(panel.style.top) + parseFloat(panel.style.maxHeight))
+      .toBeLessThan(window.innerHeight - 120);
+  });
+
   it('labels keyboard-selectable times and returns focus when the picker closes', async () => {
     const input = fixture.nativeElement.querySelector('input') as HTMLInputElement;
     const emitted: string[] = [];
@@ -65,7 +77,7 @@ describe('TimePicker keyboard interaction', () => {
     const dialog = fixture.nativeElement.querySelector('[role="dialog"]') as HTMLElement;
     expect(input.getAttribute('aria-label')).toBe('Scheduled time');
     expect(input.getAttribute('aria-expanded')).toBe('true');
-    expect(input.getAttribute('aria-controls')).toBe('time-picker-dialog');
+    expect(input.getAttribute('aria-controls')).toBe(dialog.id);
     expect(dialog.getAttribute('aria-modal')).toBeNull();
 
     const tenHours = Array.from(

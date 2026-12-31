@@ -36,11 +36,37 @@ public sealed class RefTestReportRenderingTests
     }
 
     [Fact]
+    public void WorkbookKeepsRepeatedBrusselsTimesAsDatesWithDistinctOffsetsAndElapsedDuration()
+    {
+        var rows = Rows();
+        rows[0] = rows[0] with
+        {
+            StartedAt = new DateTime(2026, 10, 25, 0, 30, 12, DateTimeKind.Unspecified),
+            CompletedAt = new DateTime(2026, 10, 25, 1, 30, 12, DateTimeKind.Utc),
+            Duration = TimeSpan.FromHours(1)
+        };
+        var bytes = RefTestReportExcelRenderer.Render(rows, Languages, new TranslationService());
+        using var workbook = new XLWorkbook(new MemoryStream(bytes));
+        var sheet = workbook.Worksheet("RefTests");
+
+        Assert.Equal("Europe/Brussels", sheet.Cell("D2").GetString());
+        var repeated = new DateTime(2026, 10, 25, 2, 30, 12);
+        Assert.Equal(repeated, sheet.Cell("D5").GetDateTime());
+        Assert.Equal(repeated, sheet.Cell("E5").GetDateTime());
+        Assert.Contains("UTC+02:00", sheet.Cell("D5").Style.DateFormat.Format, StringComparison.Ordinal);
+        Assert.Contains("UTC+01:00", sheet.Cell("E5").Style.DateFormat.Format, StringComparison.Ordinal);
+        Assert.Equal("01:00:00", sheet.Cell("F5").GetString());
+        Assert.True(sheet.Cell("D6").IsEmpty());
+        Assert.True(sheet.Cell("E6").IsEmpty());
+    }
+
+    [Fact]
     public void ThePdfRendersASectionPerLanguage()
     {
         QuestPDF.Settings.License = LicenseType.Community;
 
-        var bytes = RefTestReportPdfRenderer.Render(Rows(), Languages, logo: null, new TranslationService());
+        var bytes = RefTestReportPdfRenderer.Render(Rows(), Languages, logo: null, new TranslationService(),
+            new DateTimeOffset(2026, 12, 31, 23, 30, 0, TimeSpan.Zero));
 
         Assert.Equal("%PDF"u8.ToArray(), bytes[..4]);
     }

@@ -101,6 +101,7 @@ public sealed class ExamSessionWorkflowTests
         var job = await db.Jobs.SingleAsync(j => j.JobType == JobType.ReportEmail, Cancellation);
         await new ReportEmailJobHandler(capture, NullLogger<ReportEmailJobHandler>.Instance)
             .HandleAsync(job, Cancellation);
+        Assert.Equal(job.CreatedAt, capture.ReportCreatedAtUtc);
         Assert.Equal(2, capture.Rows.Count);
         Assert.Equal(4, capture.Rows.Sum(row => row.QuestionTotal));
         Assert.Equal(50d, Assert.Single(capture.Rows, row => row.Percentage.HasValue).Percentage);
@@ -376,8 +377,12 @@ public sealed class ExamSessionWorkflowTests
     {
         public List<RefTestReportData> Rows { get; private set; } = [];
 
-        public Task SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails, CancellationToken cancellationToken)
+        public DateTime ReportCreatedAtUtc { get; private set; }
+
+        public Task SendReportAsync(List<RefTestReportData> refTests, string[] recipientEmails,
+            DateTime reportCreatedAtUtc, CancellationToken cancellationToken)
         {
+            ReportCreatedAtUtc = reportCreatedAtUtc;
             Rows = refTests;
             return Task.CompletedTask;
         }

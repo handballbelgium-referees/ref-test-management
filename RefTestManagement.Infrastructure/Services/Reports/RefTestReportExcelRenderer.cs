@@ -1,4 +1,5 @@
 using ClosedXML.Excel;
+using Handball.Belgium.RefTestManagement.Application.Models;
 
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Services.Reports;
 
@@ -128,7 +129,10 @@ internal static class RefTestReportExcelRenderer
         instructionCell.Style.Font.FontColor = XLColor.FromArgb(100, 100, 100);
         worksheet.Range(1, 3, 1, 13).Merge();
 
-        // Rows 2 and 3 are left empty for spacing
+        // A zone label above the data keeps the translated column names and table layout intact.
+        worksheet.Range("D2:E2").Merge();
+        worksheet.Cell("D2").Value = BrusselsTime.ZoneId;
+        worksheet.Cell("D2").Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
         // Add dynamic headers (row 4) that change based on language selection
         for (var col = 1; col <= 13; col++)
@@ -181,9 +185,6 @@ internal static class RefTestReportExcelRenderer
         headerRange.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
         headerRange.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
 
-        // Convert UTC times to Central European Time (Brussels timezone)
-        var cetTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Central European Standard Time");
-
         // Add data
         for (var i = 0; i < refTestReportDataList.Count; i++)
         {
@@ -195,20 +196,8 @@ internal static class RefTestReportExcelRenderer
             worksheet.Cell(row, 2).Value = refTestReportData.FirstName;
             worksheet.Cell(row, 3).Value = refTestReportData.LastName;
 
-            // DateTime fields - use the proper DateTime type
-            if (refTestReportData.StartedAt.HasValue)
-            {
-                var startedAtCet = TimeZoneInfo.ConvertTimeFromUtc(refTestReportData.StartedAt.Value, cetTimeZone);
-                worksheet.Cell(row, 4).Value = startedAtCet;
-                worksheet.Cell(row, 4).Style.DateFormat.Format = "dd-mm-yyyy hh:mm:ss";
-            }
-
-            if (refTestReportData.CompletedAt.HasValue)
-            {
-                var completedAtCet = TimeZoneInfo.ConvertTimeFromUtc(refTestReportData.CompletedAt.Value, cetTimeZone);
-                worksheet.Cell(row, 5).Value = completedAtCet;
-                worksheet.Cell(row, 5).Style.DateFormat.Format = "dd-mm-yyyy hh:mm:ss";
-            }
+            SetTimestamp(worksheet.Cell(row, 4), refTestReportData.StartedAt);
+            SetTimestamp(worksheet.Cell(row, 5), refTestReportData.CompletedAt);
 
             // Duration field - format as hh:mm:ss
             if (refTestReportData.Duration.HasValue)
@@ -252,6 +241,16 @@ internal static class RefTestReportExcelRenderer
         using var stream = new MemoryStream();
         workbook.SaveAs(stream);
         return stream.ToArray();
+    }
+
+    private static void SetTimestamp(IXLCell cell, DateTime? utc)
+    {
+        if (utc is not { } value) return;
+
+        // Excel stores local date serials. Keep them sortable and distinguish the repeated autumn hour.
+        var local = BrusselsTime.ToLocal(value);
+        cell.Value = local.DateTime;
+        cell.Style.DateFormat.Format = $"dd-mm-yyyy hh:mm:ss \"UTC{local:zzz}\"";
     }
 
     private static string GetExcelColumnName(int columnNumber)

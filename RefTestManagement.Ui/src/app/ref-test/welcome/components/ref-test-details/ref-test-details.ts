@@ -17,11 +17,11 @@ export class RefTestDetails {
   readonly refTest = input.required<RefTest>();
   private readonly translate = inject(TranslateService);
   protected readonly window = computed(() => {
-    const { opensAtUtc, startBeforeUtc, timeZoneId } = this.refTest();
+    const { opensAtUtc, startBeforeUtc } = this.refTest();
     const locale = this.translate.currentLang() || 'en';
     return {
-      opening: formatScheduleTime(opensAtUtc, timeZoneId, locale),
-      deadline: formatScheduleTime(startBeforeUtc, timeZoneId, locale),
+      opening: formatScheduleTime(opensAtUtc, locale),
+      deadline: formatScheduleTime(startBeforeUtc, locale),
     };
   });
 }

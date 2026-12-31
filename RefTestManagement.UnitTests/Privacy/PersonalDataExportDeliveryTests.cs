@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -1453,6 +1454,52 @@ public sealed class PersonalDataExportDeliveryTests
         Assert.True(failureData.RootElement.GetProperty("terminal").GetBoolean());
     }
 
+    [Theory]
+    [InlineData("en")]
+    [InlineData("nl")]
+    [InlineData("fr")]
+    [InlineData("de")]
+    public void PdfDatesUseTheBrusselsOffsetAtEachInstantAndKeepMissingValues(string language)
+    {
+        var culture = CultureInfo.GetCultureInfo(language);
+        var translations = new TranslationService().GetPdfPersonalDataExportTranslations(language);
+        var winter = new DateTime(2026, 12, 31, 23, 30, 0, DateTimeKind.Unspecified);
+        var summer = new DateTime(2026, 7, 1, 22, 30, 0, DateTimeKind.Utc);
+
+        Assert.Equal($"{winter.AddHours(1).ToString("g", culture)} Europe/Brussels (UTC+01:00)",
+            PersonalDataExportPdfService.FormatDate(winter, culture, translations));
+        Assert.Equal($"{summer.AddHours(2).ToString("g", culture)} Europe/Brussels (UTC+02:00)",
+            PersonalDataExportPdfService.FormatDate(summer, culture, translations));
+        Assert.Equal(translations["notRecorded"],
+            PersonalDataExportPdfService.FormatDate(null, culture, translations));
+    }
+
+    [Fact]
+    public void PdfAuditDatesDistinguishRepeatedHoursAndPreserveOriginalMetadata()
+    {
+        const string data = """
+            {
+              "old":{"opensAtUtc":"2026-10-25T00:30:00.1234567Z","timeZoneId":"UTC"},
+              "new":{"opensAtUtc":"2026-10-25T03:30:00+02:00","invitationAtUtc":null},
+              "scheduledAt":{"old":"2026-07-01T22:30:00","new":"[REDACTED]"},
+              "startBeforeUtc":"2026-10-25",
+              "unmapped":"2026-10-25T01:30:00Z"
+            }
+            """;
+        var details = PersonalDataExportPdfService.FormatAuditDetails(data,
+            new TranslationService().GetPdfPersonalDataExportTranslations("en"));
+        var values = details.Select(detail => detail.Value).ToArray();
+
+        Assert.Contains("2026-10-25T02:30:00.1234567 Europe/Brussels (UTC+02:00)", values);
+        Assert.Contains("2026-10-25T02:30:00 Europe/Brussels (UTC+01:00)", values);
+        Assert.Contains("2026-07-02T00:30:00 Europe/Brussels (UTC+02:00)", values);
+        Assert.Contains("UTC", values);
+        Assert.Contains("null", values);
+        Assert.Contains("[REDACTED]", values);
+        Assert.Contains("2026-10-25", values);
+        Assert.Contains("2026-10-25T01:30:00Z", values);
+    }
+
     [Fact]
     public void PdfAuditDetailsAreLocalizedAndPreserveEveryValue()
     {
@@ -2105,7 +2152,7 @@ public sealed class PersonalDataExportDeliveryTests
             string recipientEmail,
             byte[] excelReport,
             byte[] pdfReport,
-            string timestamp,
+            DateTimeOffset reportDate,
             int refTestCount,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 

@@ -40,6 +40,7 @@ public sealed class ReportEmailJobHandler(
             r.Language,
             r.Duration)).ToList();
 
-        await reportService.SendReportAsync(refTests, payload.RecipientEmails, cancellationToken);
+        // Keep the report date and the subject used for delivery deduplication stable across retries.
+        await reportService.SendReportAsync(refTests, payload.RecipientEmails, job.CreatedAt, cancellationToken);
     }
 }

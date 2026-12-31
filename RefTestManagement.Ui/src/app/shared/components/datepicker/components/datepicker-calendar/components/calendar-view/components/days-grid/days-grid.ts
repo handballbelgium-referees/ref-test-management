@@ -9,6 +9,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { brusselsToday } from '../../../../../../../../utils/brussels-time';
 import { CalendarDay } from '../../../../../../models/datepicker.types';
 import { Datepicker } from '../../../../../../services/datepicker';
 
@@ -28,7 +29,7 @@ export class DaysGrid {
   protected readonly dateSelect = output<Date>();
   protected readonly currentDateChange = output<Date>();
 
-  protected readonly today = new Date();
+  protected readonly today = brusselsToday();
   protected readonly activeDate = signal<Date | null>(null);
   private readonly _grid = viewChild<ElementRef<HTMLElement>>('grid');
 

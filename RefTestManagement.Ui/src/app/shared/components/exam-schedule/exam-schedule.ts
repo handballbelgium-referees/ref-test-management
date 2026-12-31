@@ -1,5 +1,6 @@
 import { Component, computed, inject, input, model } from '@angular/core';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
+import { DatetimePicker } from '../datetime-picker/datetime-picker';
 import {
   formatScheduleTime,
   ScheduleDraft,
@@ -9,7 +10,7 @@ import {
 
 @Component({
   selector: 'app-exam-schedule',
-  imports: [TranslatePipe],
+  imports: [TranslatePipe, DatetimePicker],
   templateUrl: './exam-schedule.html',
 })
 export class ExamSchedule {
@@ -24,11 +25,10 @@ export class ExamSchedule {
   protected readonly summary = computed(() => {
     const { opening, deadline, invitation } = this.preview();
     const locale = this.translate.currentLang() || 'en';
-    const zone = this.draft().timeZoneId;
     return {
-      opening: formatScheduleTime(opening, zone, locale),
-      deadline: formatScheduleTime(deadline, zone, locale),
-      invitation: formatScheduleTime(invitation, zone, locale),
+      opening: formatScheduleTime(opening, locale),
+      deadline: formatScheduleTime(deadline, locale),
+      invitation: formatScheduleTime(invitation, locale),
     };
   });
 
@@ -36,26 +36,13 @@ export class ExamSchedule {
     'DISABLED', 'AS_SOON_AS_ELIGIBLE', 'AT_OPENING', 'SCHEDULED',
   ];
   protected readonly units = ['days', 'hours', 'minutes', 'seconds'] as const;
-  private readonly timeZone = computed(() => this.draft().timeZoneId);
-  protected readonly zones = computed(() => {
-    const zones = Intl.supportedValuesOf('timeZone');
-    return [...new Set(['UTC', ...zones, this.timeZone()])];
-  });
-  protected readonly fields = computed(() => {
-    const { immediate, fixed, mode } = this.draft();
-    const fields: ScheduleTimeField[] = [];
-    if (!immediate) fields.push('opensAt');
-    if (fixed) fields.push('startBefore');
-    if (mode === 'SCHEDULED') fields.push('invitationAt');
-    return fields;
-  });
+  protected readonly fields: readonly ScheduleTimeField[] = ['invitationAt', 'opensAt', 'startBefore'];
+  protected readonly errors = computed(() => new Map(
+    this.preview().errors.map(error => [error.field, error.reason]),
+  ));
 
   protected change(patch: Partial<ScheduleDraft>): void {
     this.draft.update(draft => ({ ...draft, ...patch }));
-  }
-
-  protected setZone(timeZoneId: string): void {
-    this.change({ timeZoneId, opensAtOffset: '', startBeforeOffset: '', invitationAtOffset: '' });
   }
 
   protected setMode(mode: string): void {

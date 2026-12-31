@@ -12,6 +12,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { TranslatePipe } from '@ngx-translate/core';
+import { brusselsToday } from '../../../../utils/brussels-time';
 import { ViewMode } from '../../models/datepicker.types';
 import { Datepicker } from '../../services/datepicker';
 import { CalendarFooter } from './components/calendar-footer/calendar-footer';
@@ -168,9 +169,7 @@ export class DatepickerCalendar {
   }
 
   protected onToday(): void {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    this.dateSelect.emit(today);
+    this.dateSelect.emit(brusselsToday());
   }
 
   protected onClear(): void {

@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideTranslateService } from '@ngx-translate/core';
-import { of } from 'rxjs';
+import { NEVER, of } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   RescheduleExamSessionGQL, RescheduleRefTestGQL, ScheduleChangeFragment, StaffScheduleFragment,
@@ -57,9 +57,12 @@ describe('RescheduleDialog', () => {
     fixture.componentInstance.saved.subscribe(saved);
     fixture.componentInstance.refresh.subscribe(refresh);
     fixture.detectChanges();
-    const deadline = fixture.nativeElement.querySelector('[name="startBefore"]') as HTMLInputElement;
-    deadline.value = '2099-01-06T11:00';
+    const deadline = fixture.nativeElement.querySelector(
+      'app-datetime-picker[data-field=startBefore] app-datepicker input',
+    ) as HTMLInputElement;
+    deadline.value = '06/01/2099';
     deadline.dispatchEvent(new Event('input'));
+    deadline.dispatchEvent(new Event('blur'));
     fixture.detectChanges();
   });
 
@@ -68,6 +71,48 @@ describe('RescheduleDialog', () => {
     buttons.at(index)!.click();
     fixture.detectChanges();
   }
+
+  it('dismisses the calendar before the dialog and restores the previous scroll lock', () => {
+    const ref = fixture.componentRef;
+    const root: HTMLElement = fixture.nativeElement;
+    ref.setInput('show', false);
+    fixture.detectChanges();
+    const previous = document.body.style.overflow;
+    try {
+      document.body.style.overflow = 'auto';
+      ref.setInput('show', true);
+      fixture.detectChanges();
+      expect(document.body.style.overflow).toBe('hidden');
+      const date = root.querySelector<HTMLInputElement>('app-datepicker input')!;
+      date.focus();
+      fixture.detectChanges();
+      expect(root.querySelector('app-datepicker-calendar')).toBeTruthy();
+      const escape = () => date.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      escape();
+      fixture.detectChanges();
+      expect(root.querySelector('app-datepicker-calendar')).toBeNull();
+      expect(cancel).not.toHaveBeenCalled();
+      escape();
+      expect(cancel).toHaveBeenCalledOnce();
+      ref.setInput('show', false);
+      fixture.detectChanges();
+      expect(document.body.style.overflow).toBe('auto');
+    } finally {
+      document.body.style.overflow = previous;
+    }
+  });
+
+  it('keeps the dialog open and the actions disabled while review is pending', () => {
+    individual.mockReturnValueOnce(NEVER);
+    click();
+    const root: HTMLElement = fixture.nativeElement;
+    const dialog = root.querySelector('[role=dialog]')!;
+    expect(dialog.getAttribute('aria-busy')).toBe('true');
+    expect(dialog.textContent).toContain('common.processing');
+    expect(dialog.querySelector('button:enabled')).toBeNull();
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(cancel).not.toHaveBeenCalled();
+  });
 
   it('cancels without sending a command', () => {
     click(0);
@@ -105,6 +150,22 @@ describe('RescheduleDialog', () => {
     fixture.componentRef.setInput('schedule', { ...schedule });
     fixture.detectChanges();
   }
+
+  it('wraps reverse tab from the preview warning and editor heading to the final action', () => {
+    const root: HTMLElement = fixture.nativeElement;
+    const reverse = () => {
+      const key = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+      document.activeElement?.dispatchEvent(key);
+      expect(key.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(Array.from(root.querySelectorAll('button')).at(-1));
+    };
+    click();
+    expect(document.activeElement).toBe(root.querySelector('[role=status]'));
+    reverse();
+    click(-2);
+    expect(document.activeElement).toBe(root.querySelector('h2'));
+    reverse();
+  });
 
   it('uses the session operation and allows Escape after review with no write', () => {
     session.mockReturnValue(of({ data: { rescheduleExamSession: { scheduleChangePayload: change } } }));

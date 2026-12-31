@@ -1,15 +1,15 @@
 @if (show()) {
   <div
     class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4"
-    (click)="cancel.emit()"
+    (click)="!loading() && cancel.emit()"
   >
     <div
       appDialog
-      class="bg-white rounded-xl shadow-xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col"
+      class="bg-white rounded-xl shadow-xl max-w-4xl w-full max-h-[90dvh] overflow-hidden flex flex-col"
       (click)="$event.stopPropagation()"
     >
       <!-- Header -->
-      <div class="px-6 py-4 border-b border-neutral-200">
+      <div class="shrink-0 px-4 sm:px-6 py-4 border-b border-neutral-200">
         <h2 class="text-xl font-bold text-neutral-900">
           {{ 'ref_tests.list.dialogs.approve.title' | translate }}
         </h2>
@@ -22,7 +22,7 @@
       <app-banner [bannerManager]="bannerManager()" containerClass="px-6 pt-4" />
 
       <!-- Content -->
-      <div class="px-6 py-4 overflow-y-auto flex-1 scrollbar-hide">
+      <div class="min-h-0 px-4 sm:px-6 py-4 overflow-y-auto overscroll-contain flex-1 scrollbar-hide">
         <!-- Info -->
         <div class="bg-success-50 border border-success-200 rounded-lg p-4 mb-4">
           <div class="flex gap-3">
@@ -48,34 +48,42 @@
           <h3 class="text-sm font-semibold text-neutral-900 mb-2">
             {{ 'ref_tests.list.dialogs.approve.ref_tests' | translate }}
           </h3>
-          <ul class="space-y-1 max-h-64 overflow-y-auto scrollbar-hide">
+          <ul class="divide-y divide-neutral-200 max-h-64 overflow-y-auto scrollbar-hide">
             @for (refTest of rows(); track refTest.id) {
-              <li class="text-sm text-neutral-700 flex flex-wrap items-center gap-2 py-1">
+              <li class="flex items-start gap-2 py-2 text-sm text-neutral-700">
                 @if (!refTest.closed) {
-                <svg
-                  class="w-4 h-4 text-success-600 shrink-0"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M5 13l4 4L19 7"
-                  />
-                </svg>
+                  <svg
+                    aria-hidden="true"
+                    class="mt-0.5 size-4 shrink-0 text-success-600"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2"
+                      d="M5 13l4 4L19 7"
+                    />
+                  </svg>
                 }
-                <span class="font-medium">{{ refTest.name }}</span>
-                <span class="text-neutral-500">({{ refTest.email }})</span>
-                @if (refTest.deadline) {
-                  <span>{{ 'scheduleApproval.deadline' | translate: { time: refTest.deadline } }}</span>
-                }
-                @if (refTest.closed) {
-                  <span role="alert" class="w-full font-medium text-red-800">
-                    {{ 'scheduleApproval.closed' | translate }}
-                  </span>
-                }
+                <div class="min-w-0 flex-1 space-y-1 wrap-anywhere">
+                  <p>
+                    <span class="font-medium">{{ refTest.name }}</span>
+                    <span class="text-neutral-600">({{ refTest.email }})</span>
+                  </p>
+                  @if (refTest.deadline) {
+                    <p class="text-neutral-600">{{ 'scheduleApproval.deadline' | translate: { time: refTest.deadline } }}</p>
+                  }
+                  @if (refTest.closed) {
+                    <p role="alert" class="flex items-start gap-2 rounded-lg border border-yellow-200 bg-yellow-50 px-3 py-2 font-medium text-yellow-900">
+                      <svg class="size-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3z" />
+                      </svg>
+                      {{ 'scheduleApproval.closed' | translate }}
+                    </p>
+                  }
+                </div>
               </li>
             }
           </ul>
@@ -83,11 +91,12 @@
       </div>
 
       <!-- Footer -->
-      <div class="px-6 py-4 border-t border-neutral-200 flex gap-3 justify-end">
+      <div class="shrink-0 px-4 sm:px-6 py-4 border-t border-neutral-200 flex flex-wrap gap-3 justify-end">
         <button
           type="button"
+          [disabled]="loading()"
           (click)="cancel.emit()"
-          class="px-4 py-2 text-sm font-medium text-neutral-700 bg-white border border-neutral-300 rounded-lg hover:bg-neutral-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-neutral-500"
+          class="px-4 py-2 text-sm font-medium text-neutral-700 bg-white border border-neutral-300 rounded-lg hover:bg-neutral-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-neutral-500 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {{ 'ref_tests.list.dialogs.approve.cancel' | translate }}
         </button>
