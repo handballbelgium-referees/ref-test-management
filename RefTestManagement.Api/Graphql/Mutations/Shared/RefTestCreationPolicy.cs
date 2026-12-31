@@ -9,10 +9,18 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 /// <summary>Derive attribution and the approval workflow from the staff principal alone.</summary>
 internal static class RefTestCreationPolicy
 {
-    internal static async Task<bool> CanOverrideScoringAsync(ClaimsPrincipal? user,
+    internal static Task<bool> CanOverrideScoringAsync(ClaimsPrincipal? user,
         IAuthorizationService? authorization) =>
+        CanOverrideAsync(user, authorization, Permissions.RefTests.ConfigureScoring);
+
+    internal static Task<bool> CanOverridePublicationAsync(ClaimsPrincipal? user,
+        IAuthorizationService? authorization) =>
+        CanOverrideAsync(user, authorization, Permissions.RefTests.ConfigurePublication);
+
+    private static async Task<bool> CanOverrideAsync(ClaimsPrincipal? user,
+        IAuthorizationService? authorization, string permission) =>
         user?.Identity?.IsAuthenticated == true && authorization is not null &&
-        (await authorization.AuthorizeAsync(user, "live:" + Permissions.RefTests.ConfigureScoring)).Succeeded;
+        (await authorization.AuthorizeAsync(user, "live:" + permission)).Succeeded;
 
     internal static ExamSessionOrganizer Resolve(ClaimsPrincipal? user)
     {

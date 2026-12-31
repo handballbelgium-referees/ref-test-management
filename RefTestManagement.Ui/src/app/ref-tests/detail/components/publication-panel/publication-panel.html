@@ -1,0 +1,162 @@
+@if (publication(); as state) {
+  @let group = session();
+  @let test = attempt();
+  <section class="space-y-3 rounded-lg border border-neutral-200 bg-neutral-50 p-4 text-sm text-neutral-700 wrap-anywhere">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="flex items-center gap-2 text-lg font-semibold text-neutral-900">
+        <svg class="size-5 shrink-0 text-primary-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+        {{ 'publicationPanel.title' | translate }}
+      </h2>
+      @if (actions().length) {
+        <div class="flex flex-wrap gap-2">
+          @for (action of actions(); track action) {
+            <button type="button" (click)="preview(action)"
+              class="rounded-lg border border-primary-600 px-3 py-2 font-medium text-primary-800 hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-2">
+              {{ 'publicationPanel.preview.' + action | translate }}
+            </button>
+          }
+        </div>
+      }
+    </div>
+
+    <dl class="grid gap-3 md:grid-cols-2">
+      @for (score of [true, false]; track score) {
+        <div>
+          <dt class="font-semibold text-neutral-900">
+            {{ (score ? 'publicationPanel.score' : 'publicationPanel.review') | translate }}
+            <span class="font-normal text-neutral-600">· {{ 'publicationPanel.mode.' + (score ? state.policy.score : state.policy.review) | translate }}</span>
+          </dt>
+          <dd>
+            @if (group) {
+              {{ 'publicationPanel.count' | translate: { count: score ? group.scoresPublished : group.reviewsPublished, total: group.completedCount } }}
+              @if (pending(group, score); as reason) {
+                <span class="block text-neutral-600">{{ 'publicationPanel.reason.' + reason | translate }}</span>
+              }
+            } @else if (test) {
+              @let stamp = score ? test.scorePublishedAtUtc : test.reviewPublishedAtUtc;
+              @if (stamp) {
+                {{ 'publicationPanel.released' | translate: { date: time(stamp) } }}
+              } @else {
+                {{ 'publicationPanel.reason.' + ((score ? test.scoreBlock : test.reviewBlock) ?? 'INVALID_STATE') | translate }}
+              }
+            }
+          </dd>
+        </div>
+      }
+    </dl>
+    @if (state.closedAtUtc) {
+      <p>{{ 'publicationPanel.closed' | translate: { date: time(state.closedAtUtc) } }}</p>
+    } @else if (group) {
+      <p>
+        {{ 'publicationPanel.earliest' | translate: { date: time(group.latestStartBeforeUtc) } }}
+        {{ 'publicationPanel.reason.' + (group.closeBlock ?? 'AWAITING_PROCESSING') | translate }}
+      </p>
+    }
+    @if (test?.examSessionId) {
+      <p>{{ 'publicationPanel.inSession' | translate }}</p>
+    }
+    @if (test?.needsReview || group?.needsReviewCount) {
+      <p class="font-medium text-amber-900">{{ 'publicationPanel.verify' | translate }}</p>
+    }
+  </section>
+}
+
+@if (review(); as current) {
+  @let page = current.page;
+  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3" (click)="cancel()">
+    <div appDialog class="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-y-auto rounded-xl bg-white text-sm text-neutral-800 shadow-xl wrap-anywhere"
+      (click)="$event.stopPropagation()" [attr.aria-busy]="busy()">
+      <div class="flex items-center justify-between gap-2 border-b border-neutral-200 p-4">
+        <h2 class="text-lg font-bold">{{ 'publicationPanel.preview.' + current.scope.action | translate }}</h2>
+        <button type="button" (click)="cancel()" [disabled]="busy() && !!current.requestId"
+          [attr.aria-label]="'common.close' | translate"
+          class="rounded p-2 text-neutral-600 hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-primary-600">
+          <svg class="size-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" d="m6 6 12 12M6 18 18 6" />
+          </svg>
+        </button>
+      </div>
+      <div class="min-h-24 space-y-3 overflow-y-auto overscroll-contain p-4">
+        @if (busy()) {
+          <p #notice tabindex="-1" role="status">{{ 'common.processing' | translate }}</p>
+        } @else if (retry()) {
+          <p #notice tabindex="-1" role="alert" class="font-semibold text-red-800">{{ 'publicationPanel.uncertain' | translate }}</p>
+        } @else if (page) {
+          <div #notice tabindex="-1" role="status" aria-atomic="true"
+            class="space-y-1 rounded-lg border border-blue-200 bg-blue-50 p-3 text-blue-900">
+            <p class="font-semibold">{{ 'publicationPanel.effects' | translate: { scores: page.scores, reviews: page.reviews } }}</p>
+            @if (current.scope.session) {
+              <p>{{ 'publicationPanel.cohort' | translate: {
+                eligible: page.eligible, alreadyReleased: page.alreadyReleased, blocked: page.blocked, excluded: page.excluded
+              } }}</p>
+            }
+            <p>{{ 'publicationPanel.emails' | translate: { scoreEmails: page.scoreEmails, reviewEmails: page.reviewEmails } }}</p>
+          </div>
+          @if (page.implicitReview) {
+            <p role="alert" class="rounded-lg bg-amber-50 p-3 font-semibold text-amber-900">
+              {{ 'publicationPanel.implicit' | translate }}
+            </p>
+          }
+          @if (page.totalCount > pageSize) {
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <p role="status" aria-atomic="true">
+                {{ 'publicationPanel.range' | translate: { start: current.offset + 1, end: current.offset + page.rows.length, total: page.totalCount } }}
+              </p>
+              <div class="flex gap-2">
+                <button type="button" [disabled]="busy() || retry() || current.offset === 0" (click)="move(current.offset - pageSize)"
+                  class="rounded border border-neutral-300 px-3 py-2 focus-visible:ring-2 focus-visible:ring-primary-600 disabled:opacity-50">
+                  {{ 'common.previous' | translate }}
+                </button>
+                <button type="button" [disabled]="busy() || retry() || current.offset + page.rows.length >= page.totalCount" (click)="move(current.offset + pageSize)"
+                  class="rounded border border-neutral-300 px-3 py-2 focus-visible:ring-2 focus-visible:ring-primary-600 disabled:opacity-50">
+                  {{ 'common.next' | translate }}
+                </button>
+              </div>
+            </div>
+          }
+          <ul class="divide-y divide-neutral-200">
+            @for (row of page.rows; track $index) {
+              <li class="grid gap-x-3 py-2 sm:grid-cols-2">
+                <span class="font-medium">{{ row.fullName }}</span>
+                <div>
+                  @if (row.releasesScore || row.releasesReview) {
+                    {{ 'publicationPanel.release.' + (row.releasesReview ? (row.releasesScore ? 'BOTH' : 'REVIEW') : 'SCORE') | translate }}
+                    · {{ 'publicationPanel.mail.' + row.notification | translate }}
+                  } @else {
+                    {{ 'publicationPanel.reason.' + row.reason | translate }}
+                  }
+                  @if (row.previouslyReviewed || row.previouslyScored) {
+                    <p class="text-neutral-600">{{ (row.previouslyReviewed ? 'publicationPanel.priorBoth' : 'publicationPanel.priorScore') | translate }}</p>
+                  }
+                  @if (row.needsReview) {
+                    <p class="font-medium text-amber-900">{{ 'publicationPanel.verify' | translate }}</p>
+                  }
+                </div>
+              </li>
+            }
+          </ul>
+        }
+      </div>
+      <div class="space-y-2 border-t border-neutral-200 p-4">
+        @if (page && !busy() && !retry()) {
+          <p>{{ (!page.eligible ? 'publicationPanel.none' : current.scope.session ? 'publicationPanel.scope' : 'publicationPanel.single') | translate }}</p>
+        }
+        <div class="flex flex-wrap justify-end gap-2">
+          <button type="button" (click)="cancel()" [disabled]="busy() && !!current.requestId"
+            class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50">
+            {{ 'common.cancel' | translate }}
+          </button>
+          @if (page?.eligible) {
+            <button type="button" (click)="confirm()" [disabled]="busy()"
+              class="rounded-lg bg-primary-700 px-4 py-2 font-semibold text-white hover:bg-primary-800 focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-2 disabled:opacity-50">
+              {{ (retry() ? 'common.retry' : 'publicationPanel.confirm') | translate }}
+            </button>
+          }
+        </div>
+      </div>
+    </div>
+  </div>
+}

@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RefTestResult } from '../../state/ref-test.models';
 import { RefTestResults } from './ref-test-results';
 
@@ -34,14 +34,24 @@ describe('RefTestResults', () => {
           unknown: 'Verdict unavailable because the original rules are unknown.',
           ungraded: 'Ungraded',
         },
+        participantPublication: {
+          completed: 'Test completed',
+          scorePending: 'Score pending',
+          scoreUnavailable: 'Score unavailable',
+          scoreReleased: 'Score available',
+          reviewPending: 'Review pending',
+          reviewUnavailable: 'Review unavailable',
+          reviewReleased: 'Review available',
+          reviewIncomplete: 'Refresh to load answers',
+          revisit: 'Use your original invitation link',
+          refresh: 'Refresh results',
+          refreshing: 'Refreshing',
+          refreshFailed: 'Could not refresh results',
+        },
         ref_test: {
           results: {
-            title: 'Results',
-            subtitle: 'Subtitle',
             percentage: 'Percentage',
             question_score: 'Question score',
-            email_info_shortly: 'Mail will be sent shortly',
-            email_info: 'Mail will be sent in {{minutes}} minutes',
           },
         },
         ref_tests: {
@@ -63,38 +73,97 @@ describe('RefTestResults', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
-  function createComponent(result: RefTestResult = {}) {
+  async function createComponent(result: RefTestResult = {}) {
     const fixture = TestBed.createComponent(RefTestResults);
     fixture.componentRef.setInput('questions', questions);
     fixture.componentRef.setInput('result', {
       questionScore: 1, questionTotal: 1, answerScore: 2, answerTotal: 2,
       percentage: 100, scoringOutcome: 'PASSED', passingPercentage: 80,
-      sendResultsAutomatically: true, resultsSent: false, ...result,
+      scoreAvailability: 'RELEASED', reviewAvailability: 'PENDING', ...result,
     });
-    fixture.componentRef.setInput('emailDelayMinutes', 5);
     fixture.componentRef.setInput('currentLanguage', 'en');
     fixture.componentRef.setInput('selectedAnswerIds', ['a1']);
 
-    fixture.detectChanges();
+    await fixture.whenStable();
     return fixture;
   }
 
-  it('shows the pending email banner only while the results mail has not been sent yet', () => {
-    const pendingFixture = createComponent({ resultsSent: false });
-    expect(pendingFixture.nativeElement.textContent).toContain('Mail will be sent in 5 minutes');
-
-    const sentFixture = createComponent({ resultsSent: true });
-    expect(sentFixture.nativeElement.textContent).not.toContain('Mail will be sent in 5 minutes');
+  it('shows a receipt and both pending states even if stale scores, selections and sent mail remain', async () => {
+    const fixture = await createComponent({ scoreAvailability: 'PENDING', resultsSent: true });
+    const host: HTMLElement = fixture.nativeElement;
+    expect(host.querySelector('h1')?.textContent).toContain('Test completed');
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Score pending');
+    expect(host.textContent).toContain('Review pending');
+    expect(host.textContent).toContain('original invitation link');
+    expect(host.textContent).not.toMatch(/%|Points|Passed|Failed|Ungraded|Verdict|Pass mark|Question 1|Answers summary/);
+    expect(host.querySelector('app-scoring-result, app-question-card, app-answers-summary')).toBeNull();
   });
 
-  it('shows the answer review only after the results mail has been sent', () => {
-    const pendingFixture = createComponent({ resultsSent: false });
-    expect(pendingFixture.nativeElement.textContent).not.toContain('Question 1');
-    expect(pendingFixture.nativeElement.textContent).not.toContain('Answers summary');
+  it('does not imply a grade or a pending release when availability is missing or unavailable', async () => {
+    for (const availability of [undefined, null, 'UNAVAILABLE'] as const) {
+      const fixture = await createComponent({ scoreAvailability: availability, reviewAvailability: availability });
+      const text = fixture.nativeElement.textContent;
+      expect(text).toContain('Score unavailable');
+      expect(text).toContain('Review unavailable');
+      expect(text).not.toMatch(/pending|%|Passed|Failed|Ungraded|Verdict|Question 1/);
+    }
+  });
 
-    const sentFixture = createComponent({ resultsSent: true });
-    const text = sentFixture.nativeElement.textContent.replace(/\s+/g, ' ').trim();
+  it('requires a released score even if the review flag claims a release', async () => {
+    const fixture = await createComponent({ scoreAvailability: 'PENDING', reviewAvailability: 'RELEASED' });
+    expect(fixture.nativeElement.textContent).not.toMatch(/Question 1|Correct answer|Answers summary/);
+  });
 
+  it('keeps the released score and offers a retry without exposing answers after a refresh failure', async () => {
+    const fixture = await createComponent({ resultsSent: true });
+    const host: HTMLElement = fixture.nativeElement;
+    const refresh = vi.fn();
+    fixture.componentInstance.refreshRequested.subscribe(refresh);
+    const button = host.querySelector('button')!;
+    expect(button.textContent).toContain('Refresh results');
+    expect(button.type).toBe('button');
+    button.click();
+    expect(refresh).toHaveBeenCalledOnce();
+    fixture.componentRef.setInput('refreshing', true);
+    await fixture.whenStable();
+    expect(button.disabled).toBe(true);
+    button.click();
+    expect(refresh).toHaveBeenCalledOnce();
+
+    fixture.componentRef.setInput('refreshing', false);
+    fixture.componentRef.setInput('refreshFailed', true);
+    await fixture.whenStable();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not refresh results');
+    expect(host.textContent).toContain('100%');
+    expect(host.textContent).toContain('Review pending');
+    expect(host.textContent).not.toMatch(/Question 1|Answers summary/);
+    button.click();
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers refresh instead of rendering a partial review or treating missing keys as wrong', async () => {
+    const fixture = await createComponent({ reviewAvailability: 'RELEASED', questionTotal: 2 });
+    const host: HTMLElement = fixture.nativeElement;
+    expect(host.textContent).toContain('Refresh to load answers');
+    expect(host.textContent).not.toContain('Question 1');
+    fixture.componentRef.setInput('result', { ...fixture.componentInstance.result(), questionTotal: 1 });
+    for (const incomplete of [[], [{ ...questions[0], answers: [{ ...questions[0].answers[0], isCorrect: undefined }] }]]) {
+      fixture.componentRef.setInput('questions', incomplete);
+      await fixture.whenStable();
+      expect(host.querySelector('button')?.textContent).toContain('Refresh results');
+      expect(host.textContent).not.toMatch(/Question 1|Incorrect|Answers summary/);
+    }
+    fixture.componentRef.setInput('questions', questions);
+    await fixture.whenStable();
+    expect(host.textContent).toContain('Question 1');
+    expect(host.textContent).not.toContain('Refresh results');
+  });
+
+  it('shows the authorized review independently of mail delivery', async () => {
+    const fixture = await createComponent({ reviewAvailability: 'RELEASED', resultsSent: false, sendResultsAutomatically: true });
+    const text = fixture.nativeElement.textContent.replace(/\s+/g, ' ').trim();
+
+    expect(text).not.toMatch(/mail|minutes/i);
     expect(text).toContain('Question 1');
     expect(text).toContain('Correct answer');
     expect(text).toContain('Correct');
@@ -102,9 +171,9 @@ describe('RefTestResults', () => {
     expect(text).toContain('1 of 1 answered');
   });
 
-  it('retains the historical score without a threshold or a guessed verdict', () => {
+  it('retains the historical score without a threshold or a guessed verdict', async () => {
     for (const passingPercentage of [null, -1, 101, Number.NaN]) {
-      const fixture = createComponent({ percentage: 75, scoringOutcome: 'POLICY_UNKNOWN', passingPercentage });
+      const fixture = await createComponent({ percentage: 75, scoringOutcome: 'POLICY_UNKNOWN', passingPercentage });
       const text = fixture.nativeElement.textContent;
       expect(text).toContain('75%');
       expect(text).toContain('Verdict unavailable because the original rules are unknown.');
@@ -112,16 +181,16 @@ describe('RefTestResults', () => {
     }
   });
 
-  it('shows a real zero score, zero threshold and awarded pass', () => {
-    const fixture = createComponent({ percentage: 0, passingPercentage: 0, answerScore: 0, questionScore: 0 });
+  it('shows a real zero score, zero threshold and awarded pass', async () => {
+    const fixture = await createComponent({ percentage: 0, passingPercentage: 0, answerScore: 0, questionScore: 0 });
     const text = fixture.nativeElement.textContent.replace(/\s+/g, ' ');
     expect(text).toContain('Passed');
     expect(text).toContain('Pass mark 0%');
     expect(text).toContain('0/2');
   });
 
-  it('renders signed points separately from the question count', () => {
-    const fixture = createComponent({
+  it('renders signed points separately from the question count', async () => {
+    const fixture = await createComponent({
       percentage: -50, scoringOutcome: 'FAILED', passingPercentage: 0, answerScore: -1, questionScore: 0,
     });
     const text = fixture.nativeElement.textContent;
@@ -132,8 +201,8 @@ describe('RefTestResults', () => {
     expect(text).toContain('0/1');
   });
 
-  it('keeps the recorded failure even when the displayed percentage rounds up to the pass mark', () => {
-    const fixture = createComponent({
+  it('keeps the recorded failure even when the displayed percentage rounds up to the pass mark', async () => {
+    const fixture = await createComponent({
       percentage: 79.999, scoringOutcome: 'FAILED', passingPercentage: 80,
       answerScore: 79999, answerTotal: 100000,
     });
@@ -144,8 +213,8 @@ describe('RefTestResults', () => {
     expect(text).not.toContain('Passed');
   });
 
-  it('shows an ungraded record without fabricated zero points or a threshold', () => {
-    const fixture = createComponent({
+  it('shows an ungraded record without fabricated zero points or a threshold', async () => {
+    const fixture = await createComponent({
       percentage: null, scoringOutcome: 'UNGRADED', passingPercentage: null,
       answerScore: null, answerTotal: null, questionScore: null,
     });

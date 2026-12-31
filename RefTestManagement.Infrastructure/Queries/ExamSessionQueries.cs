@@ -7,6 +7,29 @@ namespace Handball.Belgium.RefTestManagement.Infrastructure.Queries;
 /// <summary>Read-only session projections. All classifications precede cursor paging.</summary>
 public static class ExamSessionQueries
 {
+    /// <summary>
+    /// Detail-only projection for a batch of attempts or complete sittings. Never fetch contact
+    /// information, grades, question IDs or credentials to determine publication status.
+    /// </summary>
+    public static IQueryable<AttemptPublicationRead> Publication(RefTestManagementContext context,
+        IReadOnlyList<Guid> ids, bool bySession) =>
+        from test in context.RefTests.AsNoTracking()
+        join member in context.ExamSessionEntries on test.ExamSessionEntryId equals member.Id into membership
+        from entry in membership.DefaultIfEmpty()
+        join sitting in context.ExamSessions on entry.SessionId equals sitting.Id into sittings
+        from session in sittings.DefaultIfEmpty()
+        where !test.IsAnonymized && (test.ExamSessionEntryId == null ||
+            entry != null && entry.Disposition == ExamEntryDisposition.Active && entry.Failure == null && session != null)
+        where bySession ? session != null && ids.Contains(session.Id) : ids.Contains(test.Id)
+        select new AttemptPublicationRead(
+            test.Id, test.Version, test.Status, test.CreatedAt, test.ScheduledAt, test.StartBeforeUtc,
+            test.CompletedAt, test.CompletionId, test.PublicationKey, test.PublicationPolicy,
+            test.ScorePublishedAtUtc, test.ScorePublicationTrigger, test.ScorePublicationCycle,
+            test.ReviewPublishedAtUtc, test.ReviewPublicationTrigger, test.ReviewPublicationCycle,
+            test.PublicationNeedsReview, session == null ? null : session.Id,
+            session == null ? null : session.PublicationCycle, session == null ? null : session.PublicationClosedAtUtc,
+            session == null ? null : session.NextPublicationCheckUtc, session != null && session.AnswerKeyExposed);
+
     // Keep the join in one place. A missing attempt on a removed or withdrawn entry is never
     // a creation failure. If a linked test is already anonymized, always fail closed.
     private static IQueryable<ClassifiedEntry> Classify(RefTestManagementContext context, Guid sessionId) =>
@@ -108,6 +131,14 @@ public static class ExamSessionQueries
         public RefTestStatus? Status { get; init; }
     }
 }
+
+/// <summary>Internal publication facts. Neither server key is part of the GraphQL contract.</summary>
+public sealed record AttemptPublicationRead(Guid Id, long Version, RefTestStatus Status,
+    DateTime CreatedAt, DateTime? ScheduledAt, DateTime? StartBeforeUtc, DateTime? CompletedAt,
+    Guid? CompletionId, Guid? PublicationKey, PublicationPolicy? Policy,
+    DateTime? ScoreAt, PublicationTrigger? ScoreTrigger, long? ScoreCycle,
+    DateTime? ReviewAt, PublicationTrigger? ReviewTrigger, long? ReviewCycle, bool NeedsReview,
+    Guid? SessionId, long? Cycle, DateTime? ClosedAtUtc, DateTime? NextCheckUtc, bool AnswerKeyExposed);
 
 public sealed class ExamSessionSummary
 {

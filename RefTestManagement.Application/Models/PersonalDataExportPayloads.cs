@@ -35,7 +35,13 @@ public sealed record PersonalDataExportRefTestData(
     DateTime? PrivacyNoticeAcceptedAt,
     RefTestWindow Window,
     ScoringOutcome Outcome = ScoringOutcome.Ungraded,
-    int? PassingPercentage = null);
+    int? PassingPercentage = null,
+    PublicationContent Published = PublicationContent.None,
+    bool PriorResultWithheld = false)
+{
+    public bool RequiresPrivacyFollowUp =>
+        PriorResultWithheld || CompletedAt.HasValue && Published != PublicationContent.FullReview;
+}
 
 /// <summary>Identifies a participant, system, or redacted actor in an exported audit event.</summary>
 public enum PersonalDataExportActorKind

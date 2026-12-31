@@ -11,7 +11,8 @@ public sealed record RefTestCreatedEvent(
     int MaxTimeInMinutes,
     bool SendInvitationsAutomatically,
     bool SendResultsAutomatically,
-    bool RequiresApproval, ScoringPolicy? ScoringPolicy = null) : DomainEventBase, IDomainEventWithResolution
+    bool RequiresApproval, ScoringPolicy? ScoringPolicy = null,
+    PublicationPolicy? PublicationPolicy = null) : DomainEventBase, IDomainEventWithResolution
 {
     public override string ActionName => "RefTestCreated";
 
@@ -28,6 +29,7 @@ public sealed record RefTestCreatedEvent(
         sendInvitationsAutomatically = SendInvitationsAutomatically,
         sendResultsAutomatically = SendResultsAutomatically,
         requiresApproval = RequiresApproval,
-        scoringPolicy = ScoringPolicy
+        scoringPolicy = ScoringPolicy,
+        publicationPolicy = PublicationPolicy
     };
 }

@@ -370,19 +370,49 @@ public sealed class PersonalDataExportEmailTests
         Assert.DoesNotContain(token, loggedData, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task ResultEmailReturnsWhetherTheProviderAcceptedSubmission()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResultEmailReturnsWhetherTheProviderAcceptedSubmission(bool scoreOnly)
     {
         using var acceptedClient = new HttpClient(new RecordingHttpMessageHandler(HttpStatusCode.Accepted));
         using var rejectedClient = new HttpClient(new RecordingHttpMessageHandler(HttpStatusCode.BadRequest));
         var acceptedService = CreateService(acceptedClient, NullLogger<EmailService>.Instance);
         var rejectedService = CreateService(rejectedClient, NullLogger<EmailService>.Instance);
 
-        var accepted = await SendResultEmailAsync(acceptedService);
-        var rejected = await SendResultEmailAsync(rejectedService);
+        var accepted = await SendResultEmailAsync(acceptedService, scoreOnly: scoreOnly);
+        var rejected = await SendResultEmailAsync(rejectedService, scoreOnly: scoreOnly);
 
         Assert.True(accepted);
         Assert.False(rejected);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AmbiguousResultDeliveryRequiresReconciliationAndKeepsTheSameProviderKey(bool scoreOnly)
+    {
+        var job = new JobExecutionContext { CurrentJobId = Guid.NewGuid() };
+        string? key = null;
+        var checks = 0;
+        foreach (var status in new[] { HttpStatusCode.RequestTimeout, HttpStatusCode.BadGateway, HttpStatusCode.Accepted })
+        {
+            var handler = new RecordingHttpMessageHandler(status,
+                exception: status == HttpStatusCode.Accepted ? new TaskCanceledException() : null);
+            using var client = new HttpClient(handler);
+            var service = CreateService(client, NullLogger<EmailService>.Instance, job);
+            await Assert.ThrowsAsync<EmailException>(() => SendResultEmailAsync(service, _ =>
+            {
+                checks++;
+                return Task.FromResult(true);
+            }, scoreOnly));
+            using var request = JsonDocument.Parse(handler.RequestBody!);
+            var actual = request.RootElement.GetProperty("headers").GetProperty("idempotencyKey").GetString();
+            Assert.True(Guid.TryParse(actual, out _));
+            key ??= actual;
+            Assert.Equal(key, actual);
+        }
+        Assert.Equal(3, checks);
     }
 
     [Theory]
@@ -797,15 +827,23 @@ public sealed class PersonalDataExportEmailTests
 
         Assert.False(await SendResultEmailAsync(service, Withdrawn));
         Assert.Equal(1, checks);
+        Assert.False(await SendResultEmailAsync(service, Withdrawn, scoreOnly: true));
+        Assert.Equal(2, checks);
         await service.SendReportEmailAsync(ParticipantEmail, [], [], new DateTimeOffset(2026, 10, 6, 23, 16, 0, TimeSpan.Zero), 1,
             TestContext.Current.CancellationToken, Withdrawn);
-        Assert.Equal(2, checks);
+        Assert.Equal(3, checks);
         Assert.Null(handler.RequestBody);
     }
 
     private static Task<bool> SendResultEmailAsync(IEmailService service,
-        Func<CancellationToken, Task<bool>>? finalCheck = null) =>
-        service.SendRefTestResultsAsync(
+        Func<CancellationToken, Task<bool>>? finalCheck = null, bool scoreOnly = false)
+    {
+        var policy = new ScoringPolicy(new(80, 1, -1, 0, false, false), ScoringOrigin.Deployment, DateTime.UnixEpoch, 1);
+        finalCheck ??= static _ => Task.FromResult(true);
+        if (scoreOnly)
+            return service.SendRefTestScoreAsync(Guid.NewGuid(), "Test", ParticipantEmail, 8, 12, 10, 15, 80,
+                TestContext.Current.CancellationToken, ScoringOutcome.Passed, policy, finalCheck);
+        return service.SendRefTestResultsAsync(
             Guid.NewGuid(),
             "Ada Lovelace",
             ParticipantEmail,
@@ -821,8 +859,9 @@ public sealed class PersonalDataExportEmailTests
             scheduleEmail: false,
             TestContext.Current.CancellationToken,
             ScoringOutcome.Passed,
-            new ScoringPolicy(new(80, 1, -1, 0, false, false), ScoringOrigin.Deployment, DateTime.UnixEpoch, 1),
-            finalCheck ?? (static _ => Task.FromResult(true)));
+            policy,
+            finalCheck);
+    }
 
     private static Task SendJobBackedEmailAsync(IEmailService service, string emailType)
     {

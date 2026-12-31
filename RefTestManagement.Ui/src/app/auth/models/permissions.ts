@@ -3,6 +3,8 @@ export const Permissions = {
   RefTests: {
     Create: 'ref-tests:create',
     ConfigureScoring: 'ref-tests:configure-scoring',
+    ConfigurePublication: 'ref-tests:configure-publication',
+    PublishResults: 'ref-tests:publish-results',
     CreateExamSession: 'ref-tests:create-exam-session',
     AddExamSessionEntries: 'ref-tests:add-exam-session-entries',
     RetryExamSessionEntries: 'ref-tests:retry-exam-session-entries',

@@ -26,11 +26,37 @@ public record ExamSessionRescheduled(
     Guid IRefTestEvent.Id => SessionId;
 }
 
+/// <summary>Reload the authorized attempt after a publication change.</summary>
+[ObjectType]
+public sealed record RefTestPublicationChanged(
+    [property: ID<RefTestDto>, Authorize(Policy = Permissions.RefTests.ViewDetail)] Guid Id) : IRefTestEvent;
+
+/// <summary>Keep the membership of a published sitting off the list topic.</summary>
+[ObjectType]
+public sealed record ExamSessionPublicationChanged(
+    [property: Authorize(Policy = Permissions.RefTests.ViewDetail)]
+    [property: Authorize(Policy = Permissions.RefTests.ViewExamSession)] Guid SessionId) : IRefTestEvent
+{
+    Guid IRefTestEvent.Id => SessionId;
+}
+
+internal sealed record SessionAttemptPublicationChanged(Guid Id);
+internal sealed record RefTestCompletionSummary(Guid Id, RefTestStatus Status, DateTime CompletedAt);
+
+internal static class ResultSubscriptionPolicies
+{
+    // Attribute equivalent of RefTestType.ViewDetailsPolicy.
+    internal const string ViewDetails = "anyof:" + Permissions.RefTests.ViewDetail + "|" +
+        Permissions.RefTests.ViewDetailQuestions;
+}
+
 [ObjectType]
 public record RefTestInvitationSent([property: ID<RefTestDto>] Guid Id, DateTime SentAt) : IRefTestEvent;
 
 [ObjectType]
-public record RefTestResultSent([property: ID<RefTestDto>] Guid Id, DateTime SentAt) : IRefTestEvent;
+public record RefTestResultSent(
+    [property: ID<RefTestDto>] Guid Id,
+    [property: Authorize(Policy = ResultSubscriptionPolicies.ViewDetails)] DateTime SentAt) : IRefTestEvent;
 
 [ObjectType]
 public record RefTestStarted([property: ID<RefTestDto>] Guid Id, RefTestStatus Status, DateTime StartedAt) : IRefTestEvent;
@@ -40,13 +66,13 @@ public record RefTestCompleted(
     [property: ID<RefTestDto>] Guid Id,
     RefTestStatus Status,
     DateTime CompletedAt,
-    int QuestionScore,
-    int QuestionTotal,
-    int AnswerScore,
-    int AnswerTotal,
-    double Percentage,
-    string Language,
-    IReadOnlyList<string>? SelectedAnswerIds) : IRefTestEvent;
+    [property: Authorize(Policy = ResultSubscriptionPolicies.ViewDetails)] int? QuestionScore,
+    [property: Authorize(Policy = ResultSubscriptionPolicies.ViewDetails)] int? QuestionTotal,
+    [property: Authorize(Policy = ResultSubscriptionPolicies.ViewDetails)] int? AnswerScore,
+    [property: Authorize(Policy = ResultSubscriptionPolicies.ViewDetails)] int? AnswerTotal,
+    [property: Authorize(Policy = ResultSubscriptionPolicies.ViewDetails)] double? Percentage,
+    [property: Authorize(Policy = ResultSubscriptionPolicies.ViewDetails)] string? Language,
+    [property: Authorize(Policy = ResultSubscriptionPolicies.ViewDetails)] IReadOnlyList<string>? SelectedAnswerIds) : IRefTestEvent;
 
 [ObjectType]
 public record RefTestExpired([property: ID<RefTestDto>] Guid Id, RefTestStatus Status, DateTime ExpiredAt) : IRefTestEvent;
@@ -85,7 +111,7 @@ public record RefTestCreated(
     [property: ID<RefTestTitleDto>] Guid? TitleId,
     string? TitleValue,
     bool InvitationSent,
-    bool ResultsSent,
+    [property: Authorize(Policy = ResultSubscriptionPolicies.ViewDetails)] bool ResultsSent,
     bool SendInvitationsAutomatically,
     bool SendResultsAutomatically,
     RefTestStatus Status,

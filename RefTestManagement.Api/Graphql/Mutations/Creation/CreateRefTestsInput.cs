@@ -16,5 +16,7 @@ public record CreateRefTestsInput(
     [GraphQLDescription("Exam window and delivery mode. Omit scheduledAt when using this input.")]
     RefTestScheduleInput? Schedule = null,
     ExpectedScoringDefaultsInput? ExpectedScoringDefaults = null,
-    RefTestScoringInput? ScoringOverride = null
+    RefTestScoringInput? ScoringOverride = null,
+    ExpectedPublicationDefaultsInput? ExpectedPublicationDefaults = null,
+    RefTestPublicationInput? PublicationOverride = null
 );

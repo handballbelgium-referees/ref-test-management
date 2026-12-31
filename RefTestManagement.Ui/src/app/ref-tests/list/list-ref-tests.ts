@@ -377,6 +377,9 @@ export class ListRefTests {
 
     effect(() => {
       if (!this.canSendResults()) untracked(() => this.operationManager.sendResultsDialog.cancel());
+      if (!this._permissions.hasPermission(Permissions.RefTests.SendReport)) this.operationManager.generateReportDialog.cancel();
+      if (!this._permissions.hasPermission(Permissions.RefTests.Reset)) this.operationManager.resetDialog.cancel();
+      if (!this._permissions.hasPermission(Permissions.RefTests.Revive)) this.operationManager.reviveDialog.cancel();
     });
 
     // Set callback for filter changes to reset pagination
@@ -616,6 +619,7 @@ export class ListRefTests {
   // ========================================================================
 
   protected confirmGenerateReport(): void {
+    if (!this._permissions.hasPermission(Permissions.RefTests.SendReport)) return;
     this.operationManager.generateReportDialog.confirm();
   }
 
@@ -624,7 +628,8 @@ export class ListRefTests {
   // ========================================================================
 
   protected confirmReset(options: IResetOptions): void {
-    this.operationManager.resetDialog.confirm(options);
+    if (!this._permissions.hasPermission(Permissions.RefTests.Reset)) return;
+    this.operationManager.resetDialog.confirm({ ...options, ids: this.refTestsToReset().map(row => row.id) });
   }
 
   // ========================================================================
@@ -632,7 +637,8 @@ export class ListRefTests {
   // ========================================================================
 
   protected confirmRevive(): void {
-    this.operationManager.reviveDialog.confirm();
+    if (!this._permissions.hasPermission(Permissions.RefTests.Revive)) return;
+    this.operationManager.reviveDialog.confirm(this.refTestsToRevive().map(row => row.id));
   }
 
   // ========================================================================

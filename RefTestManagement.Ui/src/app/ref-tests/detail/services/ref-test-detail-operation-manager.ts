@@ -11,12 +11,20 @@ import {
   UpdateRefTestDetailsInput,
   UpdateRefTestNotificationSettingsInput,
 } from '../../../../../graphql/generated';
-import { Banner } from '../../../services/banner';
+import { PermissionsService } from '../../../auth/services/permissions';
+import { Banner, IsolatedBannerManager } from '../../../services/banner';
 import { createDialogOperation } from '../../../shared/utils/dialog-utils';
-import { RefTestData } from '../../services/ref-test-data';
+import { ResultEmailRequest } from '../../list/services/types';
+import { refTestAccessDenied, RefTestData } from '../../services/ref-test-data';
 import { RefTestDetailData } from './ref-test-detail-data';
 
 type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
+
+export interface RetakeWarning {
+  request: Omit<ReviveRefTestsInput, 'ids'> | undefined;
+  fingerprint: string;
+  answerKeyExposed: boolean;
+}
 
 @Service({ autoProvided: false })
 export class RefTestDetailOperationManager {
@@ -28,7 +36,9 @@ export class RefTestDetailOperationManager {
   private readonly _router = inject(Router);
   private readonly _detailDataService = inject(RefTestDetailData);
   private readonly _bannerService = inject(Banner);
+  private readonly permissions = inject(PermissionsService);
   private readonly _destroyRef = inject(DestroyRef);
+  private readonly resultRequest = new ResultEmailRequest();
 
   // ========================================================================
   // DIALOG OPERATIONS
@@ -53,17 +63,30 @@ export class RefTestDetailOperationManager {
 
   readonly sendResultDialog = createDialogOperation(
     (ids, _, bannerManager) =>
-      this._dataService.sendResults(ids, this._destroyRef, {
-        onSuccess: () => {
+      this._detailDataService.sendResults(this._destroyRef, {
+        onSuccess: queued => {
+          this.resultRequest.clear();
           this._detailDataService.refreshDetail();
-          this._bannerService.success(
-            this._translateService.instant('ref_tests.detail.results_sent'),
-          );
+          if (queued.length) {
+            this._bannerService.success(this._translateService.instant('publicationWarnings.queued', { count: queued.length }));
+          } else {
+            this._bannerService.error(this._translateService.instant('ref_tests.detail.results_error'));
+          }
         },
-        onError: () => {
+        onError: error => {
+          const held = error instanceof Error && error.message === 'REFTEST_RESULT_HELD';
+          if (held || this.handleDenial(error)) {
+            this.resultRequest.clear();
+            this.sendResultDialog.cancel();
+            if (held) {
+              this._detailDataService.refreshDetail();
+              this._bannerService.error(this._translateService.instant('publicationWarnings.resultHeld'));
+            }
+            return;
+          }
           bannerManager?.error(this._translateService.instant('ref_tests.detail.results_error'));
         },
-      }),
+      }, this.resultRequest.idFor(ids)),
     () => [this._detailDataService.refTestId()],
   );
 
@@ -89,26 +112,59 @@ export class RefTestDetailOperationManager {
   );
 
   readonly replacementRequired = signal(false);
+  readonly reopening = signal<RetakeWarning | null>(null);
 
-  private retakeError(error: unknown, fallback: string): string {
+  private handleDenial(error: unknown): boolean {
+    const denied = refTestAccessDenied(error);
+    if (!denied) return false;
+    this.reopening.set(null);
+    this.permissions.refresh();
+    this._detailDataService.refreshSchedules();
+    this._bannerService.error(this._translateService.instant('examDetail.denied'));
+    return true;
+  }
+
+  private retakeError(
+    error: unknown, fallback: string, request: RetakeWarning['request'], manager?: IsolatedBannerManager,
+  ): void {
+    this.reopening.set(null);
+    if (this.handleDenial(error)) {
+      this.resetDialog.cancel();
+      this.reviveDialog.cancel();
+      return;
+    }
     let key = fallback;
     switch (error instanceof Error && error.message) {
+      case 'REFTEST_REOPEN_REQUIRED':
+        if (error instanceof Error && 'reopeningFingerprint' in error &&
+            typeof error.reopeningFingerprint === 'string' && error.reopeningFingerprint) {
+          this.reopening.set({
+            request, fingerprint: error.reopeningFingerprint,
+            answerKeyExposed: 'answerKeyExposed' in error && error.answerKeyExposed === true,
+          });
+          manager?.warning(this._translateService.instant('publicationWarnings.review'));
+          return;
+        }
+        break;
+      case 'REFTEST_ALREADY_PUBLISHED':
+        this.resetDialog.cancel();
+        this._detailDataService.refreshDetail();
+        this._bannerService.error(this._translateService.instant('publicationWarnings.published'));
+        return;
       case 'REFTEST_WINDOW_CLOSED':
         this.replacementRequired.set(true);
         key = 'scheduleEdit.replacement';
         break;
       case 'REFTEST_SCHEDULE_STALE':
       case 'REFTEST_INVALID_STATUS':
+        this.resetDialog.cancel();
+        this.reviveDialog.cancel();
         this._detailDataService.refreshSchedules();
-        key = 'scheduleEdit.stale';
-        break;
+        this._bannerService.error(this._translateService.instant('scheduleEdit.stale'));
+        return;
       case 'REFTEST_SCHEDULE_INVALID': key = 'examSchedule.invalid'; break;
-      case 'REFTEST_FORBIDDEN':
-        this._detailDataService.refreshSchedules();
-        key = 'scheduleEdit.forbidden';
-        break;
     }
-    return this._translateService.instant(key);
+    manager?.error(this._translateService.instant(key));
   }
 
   readonly resetDialog = createDialogOperation<Omit<ResetRefTestsInput, 'ids'>, RefTest>(
@@ -120,7 +176,7 @@ export class RefTestDetailOperationManager {
           onSuccess: () => this._bannerService.success(
             this._translateService.instant('ref_tests.detail.reset.success'),
           ),
-          onError: error => bannerManager?.error(this.retakeError(error, 'ref_tests.list.reset_error')),
+          onError: error => this.retakeError(error, 'ref_tests.list.reset_error', options, bannerManager),
         },
       ),
     () => [this._detailDataService.refTestId()],
@@ -132,7 +188,7 @@ export class RefTestDetailOperationManager {
         onSuccess: () => this._bannerService.success(
           this._translateService.instant('ref_tests.detail.revive.success'),
         ),
-        onError: error => bannerManager?.error(this.retakeError(error, 'ref_tests.list.revive_error')),
+        onError: error => this.retakeError(error, 'ref_tests.list.revive_error', options, bannerManager),
       }, options),
     () => [this._detailDataService.refTestId()],
   );
@@ -224,7 +280,11 @@ export class RefTestDetailOperationManager {
           this._translateService.instant('ref_tests.detail.edit_notification_settings.success'),
         );
       },
-      onError: () => {
+      onError: error => {
+        if (this.handleDenial(error)) {
+          this.updateRefTestNotificationSettingsDialog.cancel();
+          return;
+        }
         bannerManager?.error(
           this._translateService.instant('ref_tests.detail.edit_notification_settings.error'),
         );

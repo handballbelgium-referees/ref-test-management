@@ -16,7 +16,7 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261231025323_AddRefTestScoring";
+    public override string LastMigrationId => "20261231052844_AddResultPublication";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -100,6 +100,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("uuid");
 
+                b.Property<bool>("AnswerKeyExposed")
+                    .HasColumnType("boolean");
+
                 b.Property<DateTime>("CreatedAtUtc")
                     .HasColumnType("timestamp with time zone");
 
@@ -110,6 +113,23 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)");
+
+                b.Property<long?>("NextPublicationCheckUtc")
+                    .HasColumnType("bigint");
+
+                b.Property<long?>("PublicationClosedAtUtc")
+                    .HasColumnType("bigint");
+
+                b.Property<long>("PublicationCycle")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint")
+                    .HasDefaultValue(1L);
+
+                b.Property<long>("PublicationRevision")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint")
+                    .HasDefaultValue(1L);
 
                 b.Property<DateTime?>("RosterLockedAtUtc")
                     .HasColumnType("timestamp with time zone");
@@ -133,6 +153,8 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.HasIndex("TitleId");
 
                 b.HasIndex("CreatedAtUtc", "Id");
+
+                b.HasIndex("NextPublicationCheckUtc", "Id");
 
                 b.ToTable("ExamSessions");
             });
@@ -235,6 +257,26 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.ToTable("ExamSessionSubmissions");
+            });
+
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.ExamSessions.SessionPublicationCycle", b =>
+            {
+                b.Property<Guid>("SessionId")
+                    .HasColumnType("uuid");
+
+                b.Property<long>("Cycle")
+                    .HasColumnType("bigint");
+
+                b.Property<DateTime>("ClosedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTime?>("ReopenedAtUtc")
+                    .IsConcurrencyToken()
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("SessionId", "Cycle");
+
+                b.ToTable("SessionPublicationCycles");
             });
 
         modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.Jobs.Job", b =>
@@ -507,6 +549,45 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.ToTable("RefTestTitles");
             });
 
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.RefTests.PublicationReceipt", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<string>("ActorHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<DateTime>("CommittedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("IntentHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<int>("Notifications")
+                    .HasColumnType("integer");
+
+                b.Property<Guid>("RequestId")
+                    .HasColumnType("uuid");
+
+                b.Property<int>("ReviewsReleased")
+                    .HasColumnType("integer");
+
+                b.Property<int>("ScoresReleased")
+                    .HasColumnType("integer");
+
+                b.HasKey("Id");
+
+                b.HasIndex("RequestId")
+                    .IsUnique();
+
+                b.ToTable("PublicationReceipts");
+            });
+
         modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.RefTests.RefTest", b =>
             {
                 b.Property<Guid>("Id")
@@ -610,6 +691,17 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(2048)
                     .HasColumnType("character varying(2048)");
 
+                b.Property<Guid?>("PublicationKey")
+                    .HasColumnType("uuid");
+
+                b.Property<bool>("PublicationNeedsReview")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("boolean")
+                    .HasDefaultValue(false);
+
+                b.Property<string>("PublicationPolicy")
+                    .HasColumnType("text");
+
                 b.Property<string>("QuestionIds")
                     .IsRequired()
                     .HasMaxLength(4000)
@@ -624,6 +716,16 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateTime?>("ResultsSentAt")
                     .HasColumnType("timestamp with time zone");
+
+                b.Property<long?>("ReviewPublicationCycle")
+                    .HasColumnType("bigint");
+
+                b.Property<int?>("ReviewPublicationTrigger")
+                    .HasColumnType("integer");
+
+                b.Property<long?>("ReviewPublishedAtUtc")
+                    .HasColumnType("bigint")
+                    .HasColumnName("review_published_at_utc");
 
                 b.Property<long?>("ScheduleRevision")
                     .HasColumnType("bigint");
@@ -641,6 +743,16 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<string>("ScheduledInvitationMode")
                     .HasMaxLength(32)
                     .HasColumnType("character varying(32)");
+
+                b.Property<long?>("ScorePublicationCycle")
+                    .HasColumnType("bigint");
+
+                b.Property<int?>("ScorePublicationTrigger")
+                    .HasColumnType("integer");
+
+                b.Property<long?>("ScorePublishedAtUtc")
+                    .HasColumnType("bigint")
+                    .HasColumnName("score_published_at_utc");
 
                 b.Property<string>("ScoringPolicy")
                     .HasColumnType("text");
@@ -724,7 +836,67 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.HasIndex("Status", "IsAnonymized", "StartedAt")
                     .HasDatabaseName("IX_RefTests_Status_IsAnonymized_StartedAt");
 
-                b.ToTable("RefTests");
+                b.ToTable("RefTests", t =>
+                    {
+                        t.HasCheckConstraint("CK_RefTests_ReviewRequiresScore", "review_published_at_utc IS NULL OR (score_published_at_utc IS NOT NULL AND review_published_at_utc >= score_published_at_utc)");
+                    });
+            });
+
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.RefTests.ResultDeliveryIntent", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<DateTime?>("AcceptedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<Guid>("CompletionKey")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Content")
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .HasColumnType("character varying(16)");
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTime?>("DispatchStartedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTime>("DueAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<Guid>("RefTestId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("RequestId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(24)
+                    .HasColumnType("character varying(24)");
+
+                b.Property<DateTime>("UpdatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<long>("Version")
+                    .IsConcurrencyToken()
+                    .HasColumnType("bigint");
+
+                b.HasKey("Id");
+
+                b.HasIndex("RefTestId", "Status");
+
+                b.HasIndex("Status", "DueAtUtc");
+
+                b.HasIndex("CompletionKey", "Content", "RequestId")
+                    .IsUnique()
+                    .HasDatabaseName("UX_ResultDeliveryIntents_Completion_Stage_Request");
+
+                b.ToTable("ResultDeliveryIntents");
             });
 
         modelBuilder.Entity("Microsoft.AspNetCore.DataProtection.EntityFrameworkCore.DataProtectionKey", b =>
@@ -772,6 +944,15 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
             });
 
         modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.ExamSessions.ExamSessionSubmission", b =>
+            {
+                b.HasOne("Handball.Belgium.RefTestManagement.Domain.ExamSessions.ExamSession", null)
+                    .WithMany()
+                    .HasForeignKey("SessionId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.ExamSessions.SessionPublicationCycle", b =>
             {
                 b.HasOne("Handball.Belgium.RefTestManagement.Domain.ExamSessions.ExamSession", null)
                     .WithMany()

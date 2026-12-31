@@ -84,6 +84,10 @@
       </dl>
 
       <app-scoring-settings class="block" [draft]="review.scoring" [readOnly]="true" />
+      <app-publication-settings [draft]="review.publication" [readOnly]="true" />
+      @if (session.sendAutomatedResults) {
+        <p class="text-sm text-neutral-700">{{ 'publicationWarnings.automatic' | translate }}</p>
+      }
 
       <section aria-labelledby="review-schedule" class="border-t border-neutral-200 pt-5">
         <h3 id="review-schedule" class="mb-3 flex items-center gap-2 text-base font-semibold">
@@ -175,7 +179,7 @@
   <div class="bg-white rounded-xl shadow-sm border border-neutral-200 p-6 space-y-4">
     @if (error()) {
       <p role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-        {{ (replayDenied() ? 'scoring.replayDenied' : error()) | translate }}
+        {{ (replayDenied() || error()) | translate }}
       </p>
     }
     @if (offline()) {
@@ -206,7 +210,7 @@
       <button
         type="button"
         class="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-6 py-3 font-semibold text-white shadow-md hover:bg-primary-700 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed sm:ml-auto"
-        [disabled]="!review.canConfirm || loading() || offline() || replayDenied() || error() === 'examSchedule.invalid'"
+        [disabled]="!review.canConfirm || loading() || offline() || !!replayDenied() || error() === 'examSchedule.invalid'"
         (click)="confirm.emit()"
       >
         @if (loading()) {

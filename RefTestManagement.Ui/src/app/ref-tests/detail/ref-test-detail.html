@@ -181,8 +181,12 @@
                 />
               </svg>
             }
-            {{ 'ref_tests.detail.send_results' | translate }}
+            {{ 'publicationWarnings.sendResults' | translate }}
           </button>
+        } @else if (refTestData().status === 'COMPLETED' && !isAnonymized()) {
+          <p *hasPermission="Permissions.RefTests.SendResults" class="max-w-sm text-sm text-neutral-600">
+            {{ 'publicationWarnings.resultHeld' | translate }}
+          </p>
         }
 
         @if (canApprove()) {
@@ -289,6 +293,11 @@
       </div>
     }
 
+    @if (refTestData().publication && !isAnonymized()) {
+      <app-publication-panel [targetId]="refTestData().id" [publication]="refTestData().publication"
+        (refreshRequested)="refresh()" />
+    }
+
     <!-- Tabs Navigation -->
     <div class="bg-white rounded-t-xl shadow-sm border border-neutral-200 border-b-0">
       <div class="border-b border-neutral-200">
@@ -371,7 +380,7 @@
 
     <app-send-results-dialog
       [loading]="operationManager.sendResultDialog.loading()"
-      [show]="operationManager.sendResultDialog.show()"
+      [show]="canSendResults() && operationManager.sendResultDialog.show()"
       [summary]="resultsSummary()"
       [bannerManager]="operationManager.sendResultDialog.bannerManager()"
       (confirm)="confirmSendResults()"

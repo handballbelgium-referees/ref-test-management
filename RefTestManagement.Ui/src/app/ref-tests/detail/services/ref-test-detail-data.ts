@@ -1,6 +1,7 @@
 import { computed, DestroyRef, inject, Service, Signal, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
+import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { Apollo, QueryRef } from 'apollo-angular';
 import { catchError, EMPTY, finalize, Observable, of, switchMap, tap } from 'rxjs';
 import {
@@ -35,6 +36,22 @@ import { invalidatesResult } from '../../services/ref-test-cache-planner';
 
 type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
 
+// Only this extra session-level denial leaves the rest of the RefTest authorized.
+function missingSessionAccess(error: unknown): boolean {
+  if (!CombinedGraphQLErrors.is(error) || error.errors.length !== 1) return false;
+  const denial = error.errors[0];
+  return denial.path?.join('.') === 'refTest.publication' &&
+    denial.extensions?.['code'] === 'AUTH_NOT_AUTHORIZED' &&
+    denial.extensions?.['scope'] === 'SESSION_PUBLICATION';
+}
+
+function retakeError(reason?: { errorCode: string; reopeningFingerprint?: string | null; answerKeyExposed?: boolean | null }): Error {
+  return Object.assign(new Error(reason?.errorCode ?? 'REFTEST_FAILED'), {
+    reopeningFingerprint: reason?.reopeningFingerprint,
+    answerKeyExposed: reason?.answerKeyExposed,
+  });
+}
+
 @Service()
 export class RefTestDetailData {
   private readonly _getRefTestByIdGQL = inject(GetRefTestByIdGQL);
@@ -65,13 +82,17 @@ export class RefTestDetailData {
 
   private _queryRef?: QueryRef<GetRefTestByIdQuery, GetRefTestByIdQueryVariables>;
 
+  private readonly _canViewSession = computed(() =>
+    this._permissions.hasPermission(Permissions.RefTests.ViewExamSession) &&
+    this._permissions.hasPermission(Permissions.RefTests.ViewList));
   private readonly _variables = computed(() => ({
     id: this._permissions.hasPermission(Permissions.RefTests.ViewDetail) ? this._refTestId() : '',
     skipQuestions: !this._permissions.hasPermission(Permissions.RefTests.ViewDetailQuestions),
     includeScheduleAction: this._permissions.hasPermission(Permissions.RefTests.Reschedule),
+    sessionAccess: this._canViewSession(),
   }), {
     equal: (a, b) => a.id === b.id && a.skipQuestions === b.skipQuestions &&
-      a.includeScheduleAction === b.includeScheduleAction,
+      a.includeScheduleAction === b.includeScheduleAction && a.sessionAccess === b.sessionAccess,
   });
 
   private readonly _accepted = signal<{ variables: GetRefTestByIdQueryVariables; revision: number } | null>(null);
@@ -79,12 +100,13 @@ export class RefTestDetailData {
   private readonly _queryResult = toSignal(
     toObservable(this._variables).pipe(
       switchMap((variables) => {
-        const { id } = variables;
+        const { id, skipQuestions, includeScheduleAction } = variables;
         this._accepted.set(null);
         if (!id) return of(null);
 
         const ref = this._getRefTestByIdGQL.watch({
-          variables,
+          variables: { id, skipQuestions, includeScheduleAction },
+          errorPolicy: 'all',
           fetchPolicy: 'network-only',
           context: { queryDeduplication: false },
           // Keep the editor mounted during routine reads, but never trust a result from
@@ -96,11 +118,14 @@ export class RefTestDetailData {
         return ref.valueChanges.pipe(
           tap((result) => {
             this._cacheUpdater.setDetailQueryLoading(id, result.loading);
-            if (!result.loading && !result.error && variables === this._variables()) {
+            const row = result.data?.refTest;
+            const denied = result.error && !(row?.__typename === 'RefTest' &&
+              row.publication === null && missingSessionAccess(result.error));
+            if (!result.loading && !denied && variables === this._variables()) {
               this._accepted.set({ variables, revision: this._cacheUpdater.readRevision() });
             }
             this._cacheUpdater.replayPendingEvents();
-            if (result.error || (!result.loading && result.data?.refTest?.__typename !== 'RefTest')) {
+            if (denied || (!result.loading && row?.__typename !== 'RefTest')) {
               throw new Error('Ref Test not found');
             }
           }),
@@ -126,7 +151,8 @@ export class RefTestDetailData {
     return refTest?.__typename !== 'RefTest' || refTest.id !== this._refTestId();
   });
   readonly refTestData = computed(() => {
-    return (this.loading() ? undefined : this._queryResult()?.data?.refTest) as RefTest;
+    const row = (this.loading() ? undefined : this._queryResult()?.data?.refTest) as RefTest;
+    return row?.publication?.examSessionId && !this._canViewSession() ? { ...row, publication: null } : row;
   });
 
   /* ------------------------------------------------------------------------ */
@@ -177,12 +203,19 @@ export class RefTestDetailData {
   sendResults(
     destroyRef: DestroyRef,
     callbacks: MutationCallbacks<string[]> = {},
+    requestId: string = crypto.randomUUID(),
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     return runMutation(
-      this._sendResultsGQL.mutate({ variables: { input: { ids: [this._refTestId()] } } }),
+      this._sendResultsGQL.mutate({
+        variables: { input: { ids: [this._refTestId()], requestId } }, fetchPolicy: 'no-cache',
+      }),
       destroyRef,
       callbacks,
-      (r) => r.data?.sendResults?.sendResultsResult?.sentRefTests.map((s) => s.id) ?? [],
+      (r) => {
+        const result = r.data?.sendResults?.sendResultsResult;
+        if (!result?.successfullySent) throw new Error(result?.errors[0]?.errorCode ?? 'REFTEST_SEND_FAILED');
+        return result.sentRefTests.map((row) => row.id);
+      },
     );
   }
 
@@ -205,7 +238,7 @@ export class RefTestDetailData {
       (r) => {
         const res = r.data?.resetRefTests?.resetRefTestsResult;
         // A per-item refusal is a failed single command. Keep the dialog and its draft open.
-        if (!res?.successfullyReset) throw new Error(res?.errors[0]?.errorCode ?? 'REFTEST_FAILED');
+        if (!res?.successfullyReset) throw retakeError(res?.errors[0]);
         return {
           successCount: res?.successfullyReset ?? 0,
           failedCount: res?.failed ?? 0,
@@ -231,7 +264,7 @@ export class RefTestDetailData {
       transition.cancelOnError(callbacks),
       (r) => {
         const res = r.data?.reviveRefTests?.reviveRefTestsResult;
-        if (!res?.successfullyRevived) throw new Error(res?.errors[0]?.errorCode ?? 'REFTEST_FAILED');
+        if (!res?.successfullyRevived) throw retakeError(res?.errors[0]);
         if (input.replacementSchedule) this.refreshSchedules();
         else this.refreshDetail();
         return {
@@ -328,6 +361,10 @@ export class RefTestDetailData {
         !id ? EMPTY : this._refTestUpdatedGQL.subscribe({ variables: { id }, fetchPolicy: 'no-cache' }).pipe(
           tap((result) => {
             const event = result.data?.refTestUpdated;
+            if (event?.__typename === 'RefTestPublicationChanged' || event?.__typename === 'ExamSessionPublicationChanged') {
+              if (this._variables().id === id) this.refreshDetail();
+              return;
+            }
             if (!event || !('id' in event)) return;
 
             if (this._variables().id !== event.id) return;

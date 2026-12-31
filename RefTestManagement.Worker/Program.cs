@@ -4,16 +4,20 @@ using Handball.Belgium.RefTestManagement.Infrastructure.Extensions;
 
 var builder = Host.CreateApplicationBuilder(args);
 var initializeScoring = args.Contains("--initialize-scoring", StringComparer.Ordinal);
+var initializePublication = args.Contains("--initialize-publication", StringComparer.Ordinal);
 if (args.Contains("--migrate", StringComparer.Ordinal))
 {
     var policy = initializeScoring ? builder.Configuration.ReadScoringUpgradePolicy(DateTime.UtcNow) : null;
     builder.Services.AddRefTestManagementMigrationServices(builder.Configuration);
     using var migrationHost = builder.Build();
-    await migrationHost.Services.MigrateRefTestManagementDatabase(initializeScoring: policy);
+    await migrationHost.Services.MigrateRefTestManagementDatabase(
+        initializeScoring: policy, initializePublication: initializePublication);
     return;
 }
 if (initializeScoring)
     throw new InvalidOperationException("--initialize-scoring requires --migrate.");
+if (initializePublication)
+    throw new InvalidOperationException("--initialize-publication requires --migrate.");
 
 var hostingMode = HostingModeConfiguration.GetWorkerMode(builder.Configuration);
 var hostingProvider = HostingProviderConfiguration.Create(
@@ -32,4 +36,5 @@ await hostingProvider.ConfigureRedisConnectionAsync(builder.Services);
 
 using var worker = builder.Build();
 await worker.Services.EnsureScoringReadyAsync();
+await worker.Services.EnsurePublicationReadyAsync();
 await worker.RunAsync();

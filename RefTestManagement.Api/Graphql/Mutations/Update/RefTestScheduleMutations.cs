@@ -17,7 +17,7 @@ public static partial class RefTestScheduleMutations
     public static Task<ScheduleChangePayload> RescheduleRefTestAsync(
         RescheduleRefTestInput input, ClaimsPrincipal user, IResolverContext context, CancellationToken cancellationToken) =>
         SubmitAsync(new RescheduleRefTestsCommand(input.Id, input.ExpectedVersion, input.Schedule.ToRequest(),
-            input.PreviewFingerprint, IsExamSession: false), user, context, cancellationToken);
+            input.PreviewFingerprint, IsExamSession: false, input.AcknowledgeReopening), user, context, cancellationToken);
 
     /// <summary>Review or confirm a sitting's schedule before the first successful start.</summary>
     [Authorize(Policy = "live:" + Permissions.RefTests.RescheduleExamSession)]
@@ -26,7 +26,7 @@ public static partial class RefTestScheduleMutations
     public static Task<ScheduleChangePayload> RescheduleExamSessionAsync(
         RescheduleExamSessionInput input, ClaimsPrincipal user, IResolverContext context, CancellationToken cancellationToken) =>
         SubmitAsync(new RescheduleRefTestsCommand(input.Id, input.ExpectedVersion, input.Schedule.ToRequest(),
-            input.PreviewFingerprint, IsExamSession: true), user, context, cancellationToken);
+            input.PreviewFingerprint, IsExamSession: true, input.AcknowledgeReopening), user, context, cancellationToken);
 
     private static async Task<ScheduleChangePayload> SubmitAsync(RescheduleRefTestsCommand command,
         ClaimsPrincipal user, IResolverContext context, CancellationToken cancellationToken)

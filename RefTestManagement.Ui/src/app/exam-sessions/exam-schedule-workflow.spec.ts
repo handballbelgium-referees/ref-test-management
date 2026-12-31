@@ -101,6 +101,7 @@ function sitting() {
       if (applied) current = schedule;
       return of({ data: { rescheduleExamSession: { scheduleChangePayload: {
         previous, proposed: schedule, affectedCount: 21, excludedCount: 0, deliveredCount: 2,
+        reopeningRequired: false, answerKeyExposed: false,
         previewFingerprint: 'reviewed', errorCode: null, isOverride: false, applied, refreshFailed: false,
       } } } });
     }
@@ -179,6 +180,7 @@ function participant(profile: 'a' | 'b', effectiveSchedule = () => schedule) {
     return {
       __typename: 'ParticipantRefTest', id, name: id, email: '', numberOfQuestions: 1,
       maxTimeInMinutes: minutes, resultsSent: false, sendResultsAutomatically: false,
+      scoreAvailability: 'UNAVAILABLE', reviewAvailability: 'UNAVAILABLE',
       status: startedAt ? 'IN_PROGRESS' : 'PENDING',
       availability: startedAt ? 'RUNNING' : now < window.opensAtUtc ? 'WAITING'
         : now < window.startBeforeUtc ? 'READY' : 'CLOSED',
@@ -226,6 +228,7 @@ function participant(profile: 'a' | 'b', effectiveSchedule = () => schedule) {
         return of({ data: { completeRefTest: { participantRefTest: {
           id, questionScore: 0, questionTotal: 1, answerScore: 0, answerTotal: 1,
           percentage: 0, scoringOutcome: 'FAILED', passingPercentage: 70,
+          scoreAvailability: 'RELEASED', reviewAvailability: 'PENDING',
           sendResultsAutomatically: false, resultsSent: false,
         } } } });
       default:

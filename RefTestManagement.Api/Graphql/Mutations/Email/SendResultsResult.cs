@@ -14,6 +14,7 @@ public class SendResultsResult
 
 public class SendResultError
 {
+    public string ErrorCode { get; set; } = "REFTEST_SEND_FAILED";
     public Guid RefTestId { get; set; }
     public User? User { get; set; }
     public string ErrorMessage { get; set; } = string.Empty;

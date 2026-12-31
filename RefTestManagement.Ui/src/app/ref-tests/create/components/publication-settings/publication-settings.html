@@ -1,0 +1,56 @@
+@let value = rules();
+<div class="min-w-0 space-y-3 text-sm wrap-anywhere"
+  [class]="readOnly() && draft() ? 'rounded-lg bg-primary-50 p-4 text-primary-900' : ''">
+  @if (readOnly()) {
+    <h3 class="text-base font-bold">{{ 'publicationPanel.title' | translate }}</h3>
+  }
+  @if (value) {
+    @if (editable()) {
+      <fieldset [disabled]="disabled()" class="grid min-w-0 gap-4 sm:grid-cols-2">
+        <legend class="sr-only">{{ 'publicationPanel.title' | translate }}</legend>
+        @for (field of choices(); track field.key) {
+          <label class="min-w-0 font-medium">
+            {{ field.label | translate }}
+            <select #choice [name]="field.name" (change)="change(field.key, choice.value)"
+              aria-describedby="publication-scope publication-order"
+              class="mt-1 w-full min-w-0 rounded-lg border border-neutral-300 bg-white px-3 py-2.5 focus:ring-2 focus:ring-primary-500">
+              @for (option of field.options; track option.mode) {
+                <option [value]="option.mode" [selected]="option.mode === value[field.key]" [disabled]="!option.allowed">
+                  {{ 'publicationCreation.' + option.mode | translate }}
+                </option>
+              }
+            </select>
+          </label>
+        }
+      </fieldset>
+    } @else {
+      <dl class="grid min-w-0 gap-4 sm:grid-cols-2">
+        @for (field of fields; track field.key) {
+          <div>
+            <dt class="font-medium">{{ field.label | translate }}</dt>
+            <dd class="mt-1 font-semibold">{{ 'publicationCreation.' + value[field.key] | translate }}</dd>
+          </div>
+        }
+      </dl>
+    }
+    @if (policy()) {
+      <p>{{ 'publicationCreation.inherited' | translate }}</p>
+    } @else {
+      <div class="space-y-1">
+        <p id="publication-scope">
+          {{ (draft()?.inSession ? 'publicationCreation.session' : 'publicationCreation.standalone') | translate }}
+        </p>
+        <p id="publication-order" aria-live="polite">
+          @if (value.score === 'MANUAL' && value.review === 'SESSION_CLOSE') {
+            {{ 'publicationCreation.afterScore' | translate }}
+          } @else {
+            {{ 'publicationCreation.order' | translate }}
+          }
+        </p>
+      </div>
+      <p class="font-medium">{{ (draft()?.override ? 'publicationCreation.custom' : 'publicationCreation.defaults') | translate }}</p>
+    }
+  } @else {
+    <p role="status">{{ 'publicationCreation.unavailable' | translate }}</p>
+  }
+</div>

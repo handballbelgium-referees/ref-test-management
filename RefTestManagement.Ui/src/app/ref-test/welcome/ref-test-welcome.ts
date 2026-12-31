@@ -41,6 +41,7 @@ import { RefTestHero } from './components/ref-test-hero/ref-test-hero';
 import { RefTestInstructions } from './components/ref-test-instructions/ref-test-instructions';
 
 type Participant = Extract<GetRefTestByTokenQuery['refTestByToken'], { __typename: 'ParticipantRefTest' }>;
+type WelcomeState = Pick<Participant, 'status' | 'availability'> & { details?: Participant };
 type Action = 'pause' | 'refresh' | 'start' | 'withdraw';
 
 @Component({
@@ -83,7 +84,8 @@ export class RefTestWelcome {
   readonly withdrawing = signal(false);
   readonly withdrawError = signal(false);
   readonly withdrawalQueued = signal(false);
-  readonly refTest = signal<Participant | null>(null);
+  readonly refTest = signal<WelcomeState | null>(null);
+  readonly completed = computed(() => this.refTest()?.availability === 'COMPLETED');
   readonly error = signal<string | null>(null);
   readonly checking = signal(false);
   readonly resumingResults = signal(false);
@@ -128,6 +130,7 @@ export class RefTestWelcome {
       this.actions.next('pause');
       this.token = token;
       this.navigating = false;
+      this.suspended.set(false);
       this.refTest.set(null);
       this.scheduleChanged.set(false);
       this.error.set(token ? null : 'ref_test_not_found_error');
@@ -143,7 +146,7 @@ export class RefTestWelcome {
   }
 
   protected refresh(): void {
-    if (this.navigating || this.withdrawing() || this.withdrawalQueued()) return;
+    if (!this.token || this.navigating || this.withdrawing() || this.withdrawalQueued()) return;
     if (this.document.hidden || this.document.defaultView?.navigator.onLine === false) {
       this.pause();
       return;
@@ -153,7 +156,7 @@ export class RefTestWelcome {
   }
 
   protected pause(): void {
-    if (this.navigating || this.withdrawing()) return;
+    if (!this.token || this.navigating || this.withdrawing()) return;
     this.suspended.set(true);
     this.actions.next('pause');
   }
@@ -175,7 +178,7 @@ export class RefTestWelcome {
   }
 
   private check(token: string, action: 'refresh' | 'start') {
-    const previous = this.refTest();
+    const previous = this.refTest()?.details;
     this.checking.set(true);
     this.error.set(null);
     return this._getRefTestByTokenGQL.fetch({
@@ -188,6 +191,10 @@ export class RefTestWelcome {
       switchMap(result => {
         const test = result.data?.refTestByToken;
         if (result.error || !test) return this.unavailable('network');
+        if (test.__typename === 'RefTestNotFoundError' ||
+          (test.__typename === 'RefTestExpiredError' && isRefTestSessionToken(token))) {
+          return this.invitationRequired();
+        }
         if (test.__typename !== 'ParticipantRefTest') return this.unavailable(toSnakeCase(test.__typename));
 
         const resume = (test.status === 'IN_PROGRESS' && test.availability === 'RUNNING') ||
@@ -196,7 +203,11 @@ export class RefTestWelcome {
           (test.availability === 'WAITING' || test.availability === 'READY');
         if (!resume && !pending && test.availability !== 'CLOSED') return this.unavailable('general');
 
-        this.refTest.set(test);
+        if (test.status === 'COMPLETED' && !resume) return this.invitationRequired();
+        // The take route reads the attempt again with the exchanged credential. Never
+        // retain answers, a grade or participant details on the resume/retry screen.
+        const { status, availability } = test;
+        this.refTest.set(resume ? { status, availability } : { status, availability, details: test });
         if (resume) {
           this.scheduleChanged.set(false);
           this.privacyAccepted.set(false);
@@ -230,9 +241,15 @@ export class RefTestWelcome {
 
   private unavailable(error: string) {
     this.refTest.set(null);
+    this.showWithdrawDialog.set(false);
     this.privacyAccepted.set(false);
     this.error.set(error);
     return EMPTY;
+  }
+
+  private invitationRequired() {
+    this.token = '';
+    return this.unavailable('ref_test_not_found_error');
   }
 
   private scheduleBoundary(test: Participant): boolean {
@@ -296,6 +313,8 @@ export class RefTestWelcome {
       first(),
       switchMap(result => {
         const payload = result.data?.createRefTestSession;
+        if (result.error) return of(false);
+        if (this.completed() && payload?.errors?.length) return this.invitationRequired();
         const credential = payload?.participantSessionDto?.sessionToken;
         if (!credential || !isRefTestSessionToken(credential) || payload?.errors?.length) {
           return of(false);
@@ -345,6 +364,8 @@ export class RefTestWelcome {
         }
         this.showWithdrawDialog.set(false);
         this.withdrawalQueued.set(true);
+        this.token = '';
+        this.privacyAccepted.set(false);
         this.refTest.set(null);
       }),
       catchError(() => {

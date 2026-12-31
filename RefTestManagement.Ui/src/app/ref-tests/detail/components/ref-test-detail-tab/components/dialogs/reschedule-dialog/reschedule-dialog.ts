@@ -1,9 +1,9 @@
 import {
   afterRenderEffect, Component, DestroyRef, DOCUMENT, effect, ElementRef, inject, input, OnChanges, output,
-  signal, SimpleChanges, viewChild,
+  linkedSignal, signal, SimpleChanges, viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { CombinedGraphQLErrors } from '@apollo/client/errors';
+import { refTestAccessDenied } from '../../../../../../services/ref-test-data';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { filter, map, take } from 'rxjs';
 import {
@@ -45,6 +45,7 @@ export class RescheduleDialog implements OnChanges {
 
   protected readonly draft = signal(scheduleDraft());
   protected readonly review = signal<{ change: ScheduleChangeFragment; schedule: RefTestScheduleInput } | null>(null);
+  protected readonly acknowledged = linkedSignal({ source: this.review, computation: () => false });
   protected readonly error = signal('');
   protected readonly busy = signal(false);
   private revision = 0;
@@ -82,7 +83,8 @@ export class RescheduleDialog implements OnChanges {
   protected wrapFocus(event: Event, primary: HTMLButtonElement): void {
     event.preventDefault();
     event.stopPropagation();
-    primary.focus();
+    const last = primary.disabled ? primary.parentElement?.querySelectorAll<HTMLButtonElement>('button:enabled') : null;
+    (last?.item(last.length - 1) ?? primary).focus();
   }
 
   protected edit(): void {
@@ -93,6 +95,7 @@ export class RescheduleDialog implements OnChanges {
   protected submit(): void {
     if (!this.show() || this.busy()) return;
     const reviewed = this.review();
+    if (reviewed?.change.reopeningRequired && !this.acknowledged()) return;
     const schedule = reviewed?.schedule ?? resolveSchedule(this.draft(), this.schedule().opensAtUtc);
     if (!schedule) {
       this.error.set('examSchedule.invalid');
@@ -103,6 +106,7 @@ export class RescheduleDialog implements OnChanges {
     const input = {
       id: this.targetId(), expectedVersion: this.version(), schedule,
       ...(reviewed && { previewFingerprint: reviewed.change.previewFingerprint }),
+      ...(reviewed?.change.reopeningRequired && { acknowledgeReopening: true }),
     };
     const options = { variables: { input }, fetchPolicy: 'no-cache' as const };
     const revision = this.revision;
@@ -138,9 +142,7 @@ export class RescheduleDialog implements OnChanges {
       error: (error: unknown) => {
         this.busy.set(false);
         if (revision !== this.revision) return;
-        const denied = CombinedGraphQLErrors.is(error) && error.errors.some(e =>
-          String(e.extensions?.['code']).startsWith('AUTH_'));
-        this.fail(denied ? 'REFTEST_SCHEDULE_FORBIDDEN' : undefined);
+        this.fail(refTestAccessDenied(error) ? 'REFTEST_SCHEDULE_FORBIDDEN' : undefined);
       },
     });
   }
@@ -154,6 +156,8 @@ export class RescheduleDialog implements OnChanges {
         this.cancel.emit();
         this.refresh.emit();
         break;
+      case 'REFTEST_REOPEN_REQUIRED':
+      case 'REFTEST_SCHEDULE_STALE':
       case 'REFTEST_SCHEDULE_CONFLICT':
         this.error.set('scheduleEdit.stale');
         this.refresh.emit();

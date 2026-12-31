@@ -123,6 +123,9 @@ public sealed class ExamSessionScheduleTests
         var attempts = await db.RefTests.AsNoTracking().ToListAsync(Cancellation);
         Assert.Equal(3, attempts.Count);
         Assert.All(attempts, attempt => Assert.Equal(review.Proposed, attempt.Schedule));
+        var publication = RefTestPublicationDefaults.Freeze(true, Now.UtcDateTime);
+        Assert.Equal(publication, (await db.ExamSessions.AsNoTracking().SingleAsync(Cancellation)).Settings.PublicationPolicy);
+        Assert.All(attempts, attempt => Assert.Equal(publication, attempt.PublicationPolicy));
         Assert.Contains(attempts, attempt => attempt.ExamSessionEntryId == failedId);
         Assert.False(await db.Jobs.AnyAsync(Cancellation));
     }
@@ -159,7 +162,10 @@ public sealed class ExamSessionScheduleTests
         Assert.True(saved.Applied);
         Assert.True(saved.IsOverride);
         var after = await db.ExamSessions.AsNoTracking().SingleAsync(Cancellation);
-        Assert.Equal(locked.Version, after.Version);
+        // The individual window participates in the close guard without changing the frozen defaults.
+        Assert.Equal(locked.Version + 1, after.Version);
+        Assert.Equal(locked.PublicationRevision + 1, after.PublicationRevision);
+        Assert.Equal(locked.Settings.ScheduleRevision, after.Settings.ScheduleRevision);
         Assert.Equal(locked.Settings.Schedule, after.Settings.Schedule);
         Assert.Equal(Now.UtcDateTime, after.RosterLockedAtUtc);
         var rows = await db.RefTests.AsNoTracking().ToDictionaryAsync(t => t.Id, Cancellation);

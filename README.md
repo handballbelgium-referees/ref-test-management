@@ -18,6 +18,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 - [Running an exam session](#running-an-exam-session)
 - [Scheduling an exam](#scheduling-an-exam)
 - [Scoring and results](#scoring-and-results)
+- [Publishing results](#publishing-results)
 - [Tech Stack](#tech-stack)
 - [Architecture](#architecture)
 - [Getting Started](#getting-started)
@@ -36,6 +37,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 - Group individual RefTests into an [exam session](#running-an-exam-session) with a reviewed roster and consolidated results
 - Optional randomized answer order per test, configurable time limits with auto-submit
 - Scoring rules fixed at creation, with a recorded pass mark and verdict for each graded exam
+- Separate release settings for scores and correct answers
 - PDF result reports (QuestPDF) and Excel/PDF system reports (ClosedXML)
 
 ### Approval Workflow
@@ -47,14 +49,14 @@ A web application for creating, distributing, and taking IHF (International Hand
 ### Update, Reset & Revive
 
 - Status-aware update rules — Pending/InProgress/Completed/Expired each allow different edits
-- Soft reset (keeps the audit trail) or hard reset (fresh timer) for retakes
+- Soft or hard reset for eligible unpublished attempts. Create a fresh RefTest after publication.
 - Revive expired tests with automatic token regeneration and invitation resend
 
 ### Email Automation
 
-- All email/PDF work runs through an async background job queue — instant API responses, automatic retry (3 attempts)
+- Background jobs prepare email and attachments. Uncertain result deliveries require reconciliation before a retry.
 - Multilingual templates (English, Dutch, French, German) for invitations, results, reports, and approval notifications
-- Delivery is tracked precisely — `InvitationSentAt`/`ResultsSentAt` are only set once the email is actually sent
+- `ResultsSentAt` tracks provider acceptance. Participants can see published results even when email is off.
 
 ### Real-Time Updates
 
@@ -116,7 +118,7 @@ their original meaning, and a shared title never adds an older attempt to a sess
    approval. Approvers use the existing RefTest list to approve or reject attempts. Each participant
    uses an individual invitation link, accepts the privacy notice and starts a separate
    timer without signing in.
-4. To reopen a sitting, select **Browse sessions** and check the date and short ID. Bookmark
+4. To find a sitting again, select **Browse sessions** and check the date and short ID. Bookmark
    the staff detail page if needed. **Add participants** is available until the first
    participant successfully starts. That permanently locks additions. Approval, opening
    a link and consent alone leave the roster open. Reset, revival, withdrawal and deletion
@@ -237,11 +239,76 @@ exact points before rounding. Tables and mobile cards show the score and totals 
 The saved result determines the percentage color. Historical scores with unknown rules use a neutral color.
 On a RefTest's detail page, use the information button next to Test Scores to see
 the saved pass mark and rules. A historical score with unknown rules keeps its value and has no
-verdict. An ungraded attempt has no score. Result publication controls are tracked
-separately in [#903](https://github.com/handballbelgium-referees/ref-test-management/issues/903).
+verdict. An ungraded attempt has no score. Publishing uses the saved outcome without regrading.
 
-For an existing installation, follow the [scoring cutover](docs/DEPLOYMENT.md#scoring-cutover)
-and [policy migration](docs/CONFIGURATION.md#scoring-policy-migration) before reopening exams.
+## Publishing results
+
+In **Create RefTests** or **Create session**, check when the score and correct answers
+will be available. The **bold** choices are the defaults. An em dash marks a combination
+the server rejects. Standalone tests finish independently even when they share questions.
+
+| Scope and score timing | Answers on completion | Answers by staff | Answers at session close |
+| --- | --- | --- | --- |
+| Standalone, on completion | Both together | **Score first, staff release answers later** | — |
+| Standalone, manual | — | Score first or both together | — |
+| Standalone, at close | — | — | — |
+| Session, on completion | — | Staff release answers after close | **Score first, answers at close** |
+| Session, manual | — | Score first or both together after close | Answers once both score and close are recorded |
+| Session, at close | — | Score at close, staff release answers later | Both at close |
+
+Confirmation fixes both choices through approval, additions and retries. Only
+[authorized creators](docs/SECURITY.md#assigning-publication-permissions) can override
+defaults. If defaults change during review, reload and confirm the revised choices.
+A manual score can be released before a sitting closes. New session reviews always
+wait for closure. A manual step stays manual.
+
+### When a session closes
+
+The worker checks the latest of the session's default start deadline and all active
+individual deadlines, including overrides. It waits until that instant and until
+every running attempt finishes. No-shows do not keep a sitting open indefinitely.
+**Earliest possible close** is an estimate. Use the recorded close to verify release.
+
+For example, the default deadline is 14:00 Brussels time. A participant with a 14:15
+deadline starts at 14:12 and gets 30 minutes plus a 10-minute extension. If everyone
+else has finished, the sitting can close after a submission at 14:46. If the timer
+runs out at 14:52, the server waits through the 60-second submission grace and
+must finish grading before closing. A failed completion keeps the review pending.
+
+### Releasing a manual result
+
+1. Open **Result publication** on the standalone RefTest or the session detail page.
+   For a grouped attempt, use its session. Preview the score, answers or both.
+2. Check all pages, including blocked, excluded and previously published counts and
+   expected emails. With manual scores and automatic answers at close, publishing a
+   score after close also reveals the answers. Review this warning before proceeding.
+3. Choose **Confirm publication**. This permanently releases the eligible attempts
+   across all pages. Later completions need a new preview. If the preview expires or
+   changes, refresh and review again. If the response is lost, retry the same request.
+
+An eligible reschedule, revival or reset can reopen a closed sitting. Check the new
+deadline and whether anyone has already seen the key, then acknowledge the warning.
+Handle flagged bulk entries individually. Previously published results stay available
+while access remains valid. Outstanding reviews wait for the next close. The roster
+lock stays in force. Both reset types are blocked once a score is published. Create
+a new RefTest to preserve that attempt.
+
+### Returning as a participant
+
+After **Test completed**, check the score and answer review separately. A pending
+score carries no verdict. Use **Refresh results** to check again or reopen your
+original valid invitation and choose **Open results**, even after the start deadline.
+No sign-in is needed. If the browser session expires, use the invitation again. If
+the link has been replaced, contact the organizer. Refreshing never restarts the exam.
+
+With automatic email enabled, a released score can arrive first without attachments.
+A later review includes the correct answers in localized PDFs. If both become
+available before dispatch, one message covers both. Staff can
+[email published material](docs/CONFIGURATION.md#result-publication) separately.
+An email failure leaves the online result available.
+
+For existing installations, follow the [scoring cutover](docs/DEPLOYMENT.md#scoring-cutover)
+and [publication cutover](docs/DEPLOYMENT.md#result-publication-cutover) before reopening exams.
 
 ## Tech Stack
 
@@ -489,6 +556,7 @@ shared Redis for subscriptions, participant session locks, and privacy challenge
 | -------------------------- | ------------- | ------------------------------------------------------------------------ |
 | `BackgroundJobService`     | poll every 5s | Processes the async job queue: invitation/result/report/approval emails  |
 | `RefTestExpirationService` | every 5 min   | Auto-expires pending tests, auto-completes overdue in-progress tests     |
+| `SessionPublicationService` | every 15s | Checks due sittings, records closure and publishes eligible results |
 | `PrivacyRetentionService`  | daily         | Anonymizes completed/expired RefTests past the retention period          |
 | `PrivacyWithdrawalCleanupService` | every 15 min by default | Reconciles withdrawals and clears expired verification and roster retry data |
 | `AuditLogCleanupService`   | every 24h     | Redacts personal data from audit events past the retention period        |

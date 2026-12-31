@@ -1,4 +1,4 @@
-query GetRefTestByToken($token: String!) {
+query GetRefTestByToken($token: String!, $includePublication: Boolean! = true) {
   refTestByToken(token: $token) {
     __typename
     ... on ParticipantRefTest {
@@ -10,6 +10,8 @@ query GetRefTestByToken($token: String!) {
       resultsSent
       status
       availability
+      scoreAvailability @include(if: $includePublication)
+      reviewAvailability @include(if: $includePublication)
       serverTimeUtc
       opensAtUtc
       startBeforeUtc

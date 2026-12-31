@@ -26,6 +26,8 @@ import {
 } from './exam-session-data';
 import { SessionPaging, sessionPaging } from './exam-session-paging';
 import { duplicateMailboxes, validParticipant, validSessionText } from './exam-session-review';
+import { PublicationSettings } from '../ref-tests/create/components/publication-settings/publication-settings';
+import { PublicationPanel } from '../ref-tests/detail/components/publication-panel/publication-panel';
 
 type Action = { kind: 'add'; input: AddExamSessionEntriesInput }
   | { kind: 'retry'; version: number; input: RetryExamSessionEntriesInput };
@@ -36,6 +38,7 @@ const grants = Permissions.RefTests;
   imports: [
     SessionPaging, Banner, FormField, LocalizedDate, RescheduleDialog, RouterLink,
     ScheduleSummary, RefTestTable, RefTestMobileList, ScoringSettings, TranslatePipe,
+    PublicationSettings, PublicationPanel,
   ],
   selector: 'app-exam-session-detail',
   templateUrl: './exam-session-detail.html',
@@ -66,6 +69,11 @@ export class ExamSessionDetail {
   protected readonly denied = computed(() =>
     !this.access() || this.page.error()?.message === 'EXAM_SESSION_DENIED');
   protected readonly session = computed(() => this.page.hasValue() ? this.page.value().page : null);
+  protected readonly publication = computed(() => {
+    const current = this.session();
+    return this.has(grants.ViewDetail) && current && 'publication' in current
+      ? (current as SessionResults).publication : null;
+  });
   protected readonly policy = computed(() => {
     const policy = this.session()?.settings.scoringPolicy;
     return validScoringDefaults(policy) && policy.origin && policy.frozenAtUtc && policy.version === 1

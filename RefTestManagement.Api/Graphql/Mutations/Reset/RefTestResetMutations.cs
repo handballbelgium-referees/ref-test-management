@@ -1,6 +1,7 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
+using Handball.Belgium.RefTestManagement.Application.ExamSessions;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
@@ -62,17 +63,25 @@ public static partial class RefTestResetMutations
         var outcome = await new ResetRefTestsHandler(subscriptionService, timeProvider ?? TimeProvider.System, expiration, defaults)
             .HandleAsync(input.Ids, input.ResetType, input.RegenerateToken, unitOfWork, cancellationToken,
                 input.ReplacementSchedule?.ToRequest(), input.ExpectedVersion, canReschedule,
-                unitOfWork.GetPendingInvitationIntentAsync, unitOfWork.GetSessionScoringPolicyAsync);
+                unitOfWork.GetPendingInvitationIntentAsync, unitOfWork.GetSessionScoringPolicyAsync,
+                input.ReopeningFingerprint, input.AcknowledgeReopening);
 
         var errors = new List<ResetRefTestsError>();
         foreach (var failure in outcome.Failures)
         {
+            var warning = failure.Exception as SessionReopeningRequiredException;
             errors.Add(new ResetRefTestsError
             {
                 RefTestId = failure.RefTestId,
-                ErrorCode = MutationErrorHandling.GetErrorCode(failure.Exception),
-                ErrorMessage = MutationErrorHandling.GetUserSafeMessage(failure.Exception)
+                ErrorCode = failure.AlreadyPublished ? "REFTEST_ALREADY_PUBLISHED" :
+                    warning?.ErrorCode ?? MutationErrorHandling.GetErrorCode(failure.Exception),
+                ErrorMessage = failure.AlreadyPublished ? "The result was published. Create a new RefTest instead." :
+                    warning?.Message ?? MutationErrorHandling.GetUserSafeMessage(failure.Exception),
+                ReopeningFingerprint = warning?.Fingerprint,
+                AnswerKeyExposed = warning?.AnswerKeyExposed ?? false
             });
+            if (warning != null || failure.AlreadyPublished)
+                continue;
             MutationErrorHandling.LogMutationFailure(
                 logger, failure.Exception, nameof(ResetRefTestsAsync), correlationId, failure.RefTestId);
         }
@@ -100,6 +109,8 @@ public static partial class RefTestResetMutations
     /// <param name="authorization">Additional live permission check when replacing a closed window.</param>
     /// <param name="replacementSchedule">The proposed replacement for a closed schedule.</param>
     /// <param name="expectedVersion">The version of the single attempt whose schedule is changing.</param>
+    /// <param name="reopeningFingerprint">Server review of the proposed reopening, scoped to this attempt.</param>
+    /// <param name="acknowledgeReopening">Confirm the disclosure warning for the reviewed sitting.</param>
     /// <returns></returns>
     [Authorize(Policy = "live:" + Permissions.RefTests.Revive)]
     public static async Task<ReviveRefTestsResult> ReviveRefTestsAsync(
@@ -114,7 +125,9 @@ public static partial class RefTestResetMutations
         [Service] RefTestExpirationConfiguration? expiration = null,
         [Service] IAuthorizationService? authorization = null,
         RefTestScheduleInput? replacementSchedule = null,
-        long? expectedVersion = null)
+        long? expectedVersion = null,
+        string? reopeningFingerprint = null,
+        bool acknowledgeReopening = false)
     {
         var logger = loggerFactory.CreateLogger(nameof(RefTestResetMutations));
         var correlationId = MutationErrorHandling.GetCorrelationId(httpContextAccessor);
@@ -130,17 +143,22 @@ public static partial class RefTestResetMutations
         var unitOfWork = new EfRefTestUnitOfWork(context, jobEnqueueService);
         var outcome = await new ReviveRefTestsHandler(subscriptionService, timeProvider ?? TimeProvider.System, expiration)
             .HandleAsync(ids, unitOfWork, cancellationToken, replacementSchedule?.ToRequest(), expectedVersion,
-                canReschedule, unitOfWork.GetPendingInvitationIntentAsync);
+                canReschedule, unitOfWork.GetPendingInvitationIntentAsync, reopeningFingerprint, acknowledgeReopening);
 
         var errors = new List<ReviveRefTestsError>();
         foreach (var failure in outcome.Failures)
         {
+            var warning = failure.Exception as SessionReopeningRequiredException;
             errors.Add(new ReviveRefTestsError
             {
                 RefTestId = failure.RefTestId,
-                ErrorCode = MutationErrorHandling.GetErrorCode(failure.Exception),
-                ErrorMessage = MutationErrorHandling.GetUserSafeMessage(failure.Exception)
+                ErrorCode = warning?.ErrorCode ?? MutationErrorHandling.GetErrorCode(failure.Exception),
+                ErrorMessage = warning?.Message ?? MutationErrorHandling.GetUserSafeMessage(failure.Exception),
+                ReopeningFingerprint = warning?.Fingerprint,
+                AnswerKeyExposed = warning?.AnswerKeyExposed ?? false
             });
+            if (warning != null)
+                continue;
             MutationErrorHandling.LogMutationFailure(
                 logger, failure.Exception, nameof(ReviveRefTestsAsync), correlationId, failure.RefTestId);
         }

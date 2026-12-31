@@ -5,6 +5,7 @@ using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Services;
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
@@ -1852,7 +1853,7 @@ public sealed class PersonalDataExportDeliveryTests
             Convert.ToBase64String(frenchPdf));
     }
 
-    private static PersonalDataExportRequest CreateVerifiedRequest(string email)
+    internal static PersonalDataExportRequest CreateVerifiedRequest(string email)
     {
         var request = PersonalDataExportRequest.Create(
             email,
@@ -2011,6 +2012,11 @@ public sealed class PersonalDataExportDeliveryTests
                 refTest.Start("v2");
                 refTest.Complete(8, 9, 10, 80, ["answer-1"], ["question-2"], ["answer-2"], "fr");
                 refTest.SendResults();
+                // This legacy fixture models a previously delivered review. Delivery alone grants no access.
+                var cutover = DateTime.UtcNow;
+                var adopted = new PublicationStamp(cutover, PublicationTrigger.Adoption, null);
+                refTest.AdoptPublication(RefTestPublicationDefaults.Adopt(false, true, cutover),
+                    new PublicationState(Guid.NewGuid(), adopted, adopted), false);
                 break;
             case RefTestStatus.Expired:
                 refTest.Expire();
@@ -2037,7 +2043,7 @@ public sealed class PersonalDataExportDeliveryTests
             sendInvitationAutomatically: false,
             sendResultsAutomatically: false);
 
-    private static Job DeliveryJob(Guid requestId)
+    internal static Job DeliveryJob(Guid requestId)
     {
         var payload = JsonSerializer.Serialize(
             new PersonalDataExportDeliveryEmailPayload(requestId),
@@ -2045,7 +2051,7 @@ public sealed class PersonalDataExportDeliveryTests
         return Job.Create(JobType.PersonalDataExportDeliveryEmail, payload);
     }
 
-    private static PersonalDataExportDeliveryEmailJobHandler CreateHandler(
+    internal static PersonalDataExportDeliveryEmailJobHandler CreateHandler(
         RefTestManagementContext context,
         RecordingPdfService pdfService,
         RecordingEmailService emailService,
@@ -2071,7 +2077,7 @@ public sealed class PersonalDataExportDeliveryTests
         }
     };
 
-    private sealed class RecordingPdfService : IPersonalDataExportPdfService
+    internal sealed class RecordingPdfService : IPersonalDataExportPdfService
     {
         public PersonalDataExportDocumentData? Document { get; private set; }
         public Exception? Failure { get; init; }
@@ -2087,13 +2093,13 @@ public sealed class PersonalDataExportDeliveryTests
         }
     }
 
-    private sealed class NullLogoService : ILogoService
+    internal sealed class NullLogoService : ILogoService
     {
         public Task<byte[]?> GetLogoBytesAsync(CancellationToken cancellationToken = default) => Task.FromResult<byte[]?>(null);
         public Task<string> GetLogoAsBase64Async(CancellationToken cancellationToken = default) => Task.FromResult(string.Empty);
     }
 
-    private sealed class RecordingEmailService : IEmailService
+    internal sealed class RecordingEmailService : IEmailService
     {
         public Exception? Failure { get; set; }
         public List<string> Recipients { get; } = [];

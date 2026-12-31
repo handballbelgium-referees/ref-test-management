@@ -120,7 +120,6 @@ public static class RefTestUpdateHandler
         var invitationsWereAutomatic = refTest.SendInvitationsAutomatically;
         var resultsWereAutomatic = refTest.SendResultsAutomatically;
         var invitationWasSent = refTest.InvitationSentAt.HasValue;
-        var resultWasSent = refTest.ResultsSentAt.HasValue;
 
         var changingInvitations = sendInvitationsAutomatically.HasValue
             && sendInvitationsAutomatically != invitationsWereAutomatic && !invitationWasSent;
@@ -155,10 +154,11 @@ public static class RefTestUpdateHandler
                 await unitOfWork.StageInvitationEmailAsync(refTest, RefTestWindow.PlannedInvitationAt(refTest), cancellationToken);
             }
 
-            if (sendResultsAutomatically == true && !resultsWereAutomatic
-                && refTest.Status == RefTestStatus.Completed && !resultWasSent)
+            if (refTest.SendResultsAutomatically && !resultsWereAutomatic
+                && refTest.Status == RefTestStatus.Completed)
             {
-                await unitOfWork.StageResultEmailAsync(ResultEmailPayloadFactory.For(refTest), executeAfter: null, cancellationToken);
+                await ResultDeliveryPolicy.StageAsync(refTest, unitOfWork,
+                    (invitation?.Clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, null, cancellationToken);
             }
         });
     }

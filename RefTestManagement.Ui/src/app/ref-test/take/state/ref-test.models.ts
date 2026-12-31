@@ -1,4 +1,4 @@
-import type { ScoringOutcome } from '../../../../../graphql/generated';
+import type { ParticipantResultAvailability, ScoringOutcome } from '../../../../../graphql/generated';
 
 export interface Answer {
   id: string;
@@ -15,6 +15,8 @@ export interface Question {
 }
 
 export interface RefTestResult {
+  scoreAvailability?: ParticipantResultAvailability | null;
+  reviewAvailability?: ParticipantResultAvailability | null;
   questionScore?: number | null;
   questionTotal?: number | null;
   answerScore?: number | null;

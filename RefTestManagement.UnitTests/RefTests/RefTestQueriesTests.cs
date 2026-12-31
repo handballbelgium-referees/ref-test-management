@@ -2,6 +2,7 @@ using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Lifecycle;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure;
@@ -25,7 +26,7 @@ public sealed class RefTestQueriesTests
     private static RefTestSessionTokenService NewSessionTokenService() =>
         new(new EphemeralDataProtectionProvider(), TimeProvider.System);
 
-    private static RefTest NewRefTest(Guid titleId) =>
+    private static RefTest NewRefTest(Guid titleId, ScoringPolicy? scoringPolicy = null) =>
         RefTest.Create(
             titleId,
             "Ada",
@@ -35,7 +36,8 @@ public sealed class RefTestQueriesTests
             maxTimeInMinutes: 30,
             questionIds: ["q1", "q2"],
             sendInvitationAutomatically: false,
-            sendResultsAutomatically: true);
+            sendResultsAutomatically: true,
+            scoringPolicy: scoringPolicy);
 
     private static async Task<Guid> SeedTitleAsync(SqliteTestDatabase database)
     {
@@ -90,13 +92,14 @@ public sealed class RefTestQueriesTests
     }
 
     [Fact]
-    public async Task GetRefTestByToken_ReturnsCompletedRefTestScores()
+    public async Task GetRefTestByToken_ReturnsPublishedScoresWithoutPendingReview()
     {
         var ct = TestContext.Current.CancellationToken;
         using var database = SqliteTestDatabase.Create();
         var titleId = await SeedTitleAsync(database);
 
-        var refTest = NewRefTest(titleId);
+        var refTest = NewRefTest(titleId, RefTestScoringPolicy.Confirm(new(), DateTime.UtcNow));
+        refTest.FreezePublication(RefTestPublicationDefaults.Freeze(false, refTest.CreatedAt));
         var token = refTest.GetIssuedToken();
         refTest.AcceptPrivacyNotice("v1");
         refTest.Start("v1");
@@ -110,6 +113,8 @@ public sealed class RefTestQueriesTests
             wrongAnswerIds: ["a3"],
             language: "en",
             source: RefTestCompletionSource.Participant);
+        refTest.ApplyPublication(new(refTest.CompletionId!.Value,
+            new PublicationStamp(refTest.CompletedAt!.Value, PublicationTrigger.Completion, null)));
 
         await using (var seedContext = database.CreateContext())
         {
@@ -141,11 +146,18 @@ public sealed class RefTestQueriesTests
 
         Assert.NotNull(queryResult);
         Assert.Equal(RefTestStatus.Completed, queryResult.Status);
+        Assert.Equal(ParticipantResultAvailability.Released, queryResult.ScoreAvailability);
+        Assert.Equal(ParticipantResultAvailability.Pending, queryResult.ReviewAvailability);
+        Assert.Empty(queryResult.QuestionIds);
+        Assert.Empty(queryResult.SelectedAnswerIds);
+        Assert.Null(queryResult.CurrentQuestionIndex);
         Assert.Equal(8, queryResult.QuestionScore);
         Assert.Equal(2, queryResult.QuestionTotal);
         Assert.Equal(15, queryResult.AnswerScore);
         Assert.Equal(20, queryResult.AnswerTotal);
         Assert.Equal(75, queryResult.Percentage);
+        Assert.Equal(ScoringOutcome.Failed, queryResult.ScoringOutcome);
+        Assert.Equal(80, queryResult.PassingPercentage);
         Assert.True(queryResult.SendResultsAutomatically);
 
         await Assert.ThrowsAsync<RefTestNotFoundException>(() =>
@@ -181,6 +193,8 @@ public sealed class RefTestQueriesTests
                 NewSessionTokenService(), NewJobEnqueueService(before), ct, clock);
             Assert.NotNull(ready);
             Assert.Equal(ParticipantAvailability.Ready, ready.Availability);
+            Assert.Equal(ParticipantResultAvailability.Unavailable, ready.ScoreAvailability);
+            Assert.Equal(ParticipantResultAvailability.Unavailable, ready.ReviewAvailability);
             Assert.Equal(refTest.CreatedAt, ready.OpensAtUtc);
             Assert.Equal(cutoff, ready.StartBeforeUtc);
             Assert.Equal("UTC", ready.TimeZoneId);

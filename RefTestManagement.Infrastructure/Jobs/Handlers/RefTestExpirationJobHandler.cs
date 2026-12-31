@@ -1,6 +1,7 @@
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
@@ -44,12 +45,25 @@ public sealed class RefTestExpirationJobHandler(
             return;
 
         var payload = JobPayload.Deserialize<RefTestExpirationPayload>(job, logger);
+        try
+        {
+            await ExpireIfDueAsync(payload, cancellationToken);
+        }
+        catch (DbUpdateException ex) when (!cancellationToken.IsCancellationRequested &&
+            (ex is DbUpdateConcurrencyException || ex.Entries.Any(e => e.Entity is AuditEvent)))
+        {
+            // A concurrent extension or submission can collide on the unique audit version
+            // before the guarded update. Discard the context and decide once from fresh data.
+            await ExpireIfDueAsync(payload, cancellationToken);
+        }
+    }
 
+    private async Task ExpireIfDueAsync(RefTestExpirationPayload payload, CancellationToken cancellationToken)
+    {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-
-        // Load the specific RefTest
-        var refTest = await context.RefTests
-            .FirstOrDefaultAsync(rt => rt.Id == payload.RefTestId, cancellationToken);
+        var jobs = new JobEnqueueService(context, tokenProtection, jobEnqueueLogger, _clock);
+        var work = new EfRefTestUnitOfWork(context, jobs, _clock);
+        var refTest = (await work.GetRefTestsAsync([payload.RefTestId], cancellationToken)).SingleOrDefault();
 
         if (refTest == null)
         {
@@ -69,14 +83,13 @@ public sealed class RefTestExpirationJobHandler(
         {
             case RefTestExpirationAction.AutoComplete when refTest.Status == RefTestStatus.InProgress:
             {
-                var jobs = new JobEnqueueService(context, tokenProtection, jobEnqueueLogger, _clock);
                 await new CompleteRefTestHandler(ihfRulesQuestionsService, subscriptionService, emailConfiguration, _clock)
                     .HandleAsync(
                         refTest,
                         refTest.SelectedAnswerIds,
                         refTest.Language,
                         RefTestCompletionSource.ExpirationService,
-                        new EfRefTestUnitOfWork(context, jobs),
+                        work,
                         cancellationToken);
 
                 ServiceLoggerMessages.LogAutoCompleted(logger, refTest.Id);
@@ -84,7 +97,7 @@ public sealed class RefTestExpirationJobHandler(
             }
             case RefTestExpirationAction.MarkAsExpired when refTest.Status == RefTestStatus.Pending:
                 refTest.Expire(now);
-                await context.SaveChangesWithRetryAsync(cancellationToken);
+                await work.SaveChangesAsync(cancellationToken);
                 await subscriptionService.PublishRefTestExpiredAsync(refTest.Id, refTest.Status, now, cancellationToken);
                 ServiceLoggerMessages.LogExpired(logger, refTest.Id, refTest.Status);
                 break;

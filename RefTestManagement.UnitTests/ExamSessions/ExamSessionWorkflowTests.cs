@@ -65,7 +65,10 @@ public sealed class ExamSessionWorkflowTests
         db.AddRange(title, completed, pending);
         await jobs.EnqueueInvitationEmailAsync(pending, cancellationToken: Cancellation);
         var oldLink = pending.GetIssuedToken();
-        var report = new SendRefTestReportHandler(new RefTestReportDataSource(db), new ReportEmailJobQueue(jobs),
+        var defaults = new ScoringPolicy(new(80, 1, -1, 0, false, false), ScoringOrigin.Upgrade, clock.Now.UtcDateTime, 1);
+        await ScoringPolicyUpgrade.InitializeAsync(db, defaults, Cancellation);
+        await PublicationUpgrade.InitializeAsync(db, clock.Now.UtcDateTime, Cancellation);
+        var report = new SendRefTestReportHandler(new RefTestReportDataSource(db, clock), new ReportEmailJobQueue(jobs),
             new ReportConfiguration { RecipientEmails = ["reports@example.invalid"] }, clock);
         var queued = await report.HandleAsync([pending.Id, completed.Id], Cancellation);
         Assert.Equal(SendRefTestReportFailure.None, queued.Failure);
@@ -77,6 +80,8 @@ public sealed class ExamSessionWorkflowTests
         await migrations.MigrateAsync("AddDataProtectionKeys", Cancellation);
         Assert.Equal(2, await db.Jobs.CountAsync(Cancellation));
         await migrations.MigrateAsync(cancellationToken: Cancellation);
+        await ScoringPolicyUpgrade.InitializeAsync(db, defaults, Cancellation);
+        await PublicationUpgrade.InitializeAsync(db, clock.Now.UtcDateTime, Cancellation);
         var sessionTokens = new RefTestSessionTokenService(keys, clock);
         var opened = await RefTestQueries.GetRefTestByTokenAsync(oldLink, db, new RefTestExpirationConfiguration(),
             sessionTokens, jobs, Cancellation);
@@ -99,7 +104,7 @@ public sealed class ExamSessionWorkflowTests
         // A report queued before upgrade still renders exactly its two original rows.
         var capture = new ReportCapture();
         var job = await db.Jobs.SingleAsync(j => j.JobType == JobType.ReportEmail, Cancellation);
-        await new ReportEmailJobHandler(capture, new RefTestReportDataSource(db), NullLogger<ReportEmailJobHandler>.Instance, db)
+        await new ReportEmailJobHandler(capture, new RefTestReportDataSource(db, clock), NullLogger<ReportEmailJobHandler>.Instance, db)
             .HandleAsync(job, Cancellation);
         Assert.Equal(job.CreatedAt, capture.ReportCreatedAtUtc);
         Assert.Equal(2, capture.Rows.Count);

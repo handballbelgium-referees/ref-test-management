@@ -53,6 +53,10 @@ public sealed class ApproveRefTestsHandler(
                     throw new InvalidOperationException("A RefTest can only be approved once per request.");
 
                 var oldStatus = refTest.Status;
+                // Legacy approval can refresh the start window, but cannot reopen a closed sitting.
+                if (refTest.ExamSessionEntryId.HasValue &&
+                    await unitOfWork.GetPublicationSessionAsync(refTest, cancellationToken) is not { PublicationClosedAtUtc: null })
+                    throw new RefTestExpiredException();
                 var now = timeProvider.GetUtcNow().UtcDateTime;
                 // Approve changes CreatedAt. Resolve legacy scheduled deadlines against the
                 // original anchor and reject a closed window before issuing a new credential.

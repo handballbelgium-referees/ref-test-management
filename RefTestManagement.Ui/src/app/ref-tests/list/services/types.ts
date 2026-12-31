@@ -78,6 +78,22 @@ export function authorizedListFilter(filter: IRefTestFilter, canViewResults: boo
 export interface IReportResult {
   success: boolean;
   refTestCount: number;
+  errorCode?: string | null;
+}
+
+/** Reuse the identifier after a transport failure only for the same set of recipients. */
+export class ResultEmailRequest {
+  private pending?: { targets: string; id: string };
+
+  idFor(ids: readonly string[]): string {
+    const targets = JSON.stringify([...ids].sort());
+    if (this.pending?.targets !== targets) this.pending = { targets, id: crypto.randomUUID() };
+    return this.pending.id;
+  }
+
+  clear(): void {
+    this.pending = undefined;
+  }
 }
 
 export interface IParticipantInfo {

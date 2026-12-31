@@ -1,11 +1,12 @@
 import { DestroyRef, inject, Service, signal, WritableSignal } from '@angular/core';
 import { TranslateService } from '@ngx-translate/core';
-import { Banner } from '../../../services/banner';
+import { PermissionsService } from '../../../auth/services/permissions';
+import { Banner, IsolatedBannerManager } from '../../../services/banner';
 import { createDialogOperation } from '../../../shared/utils/dialog-utils';
-import { RefTestData } from '../../services/ref-test-data';
+import { refTestAccessDenied, RefTestData } from '../../services/ref-test-data';
 import { RefTestLocalStateManager } from './ref-test-local-state-manager';
 import { RefTestSelectionManager } from './ref-test-selection-manager';
-import { IResetOptions, RefTestNode } from './types';
+import { IResetOptions, RefTestNode, ResultEmailRequest } from './types';
 
 /**
  * Service responsible for managing operations on ref tests
@@ -19,6 +20,8 @@ export class RefTestOperationManager {
   private readonly _selectionManager = inject(RefTestSelectionManager);
   private readonly _localStateManager = inject(RefTestLocalStateManager);
   private readonly _destroyRef = inject(DestroyRef);
+  private readonly permissions = inject(PermissionsService);
+  private readonly resultRequest = new ResultEmailRequest();
 
   // ========================================================================
   // OPERATION STATE
@@ -73,14 +76,38 @@ export class RefTestOperationManager {
 
   private showBatchFailure(message: string, count: number, errorCode?: string): void {
     // The mutation can partially succeed and close the modal. Keep recovery advice visible.
-    const advice = errorCode === 'REFTEST_WINDOW_CLOSED'
-      ? (message === 'ref_tests.list.approve_partial_error' ? 'scheduleApproval.closed' : 'scheduleApproval.retake')
-      : 'scheduleApproval.retry';
+    let advice = 'scheduleApproval.retry';
+    switch (errorCode) {
+      case 'REFTEST_WINDOW_CLOSED':
+        advice = message === 'ref_tests.list.approve_partial_error' ? 'scheduleApproval.closed' : 'scheduleApproval.retake';
+        break;
+      case 'REFTEST_ALREADY_PUBLISHED': advice = 'publicationWarnings.published'; break;
+      case 'REFTEST_REOPEN_SINGLE':
+      case 'REFTEST_REOPEN_REQUIRED': advice = 'publicationWarnings.single'; break;
+      case 'REFTEST_RESULT_HELD': advice = 'publicationWarnings.resultHeld'; break;
+      case 'REFTEST_SCHEDULE_STALE': advice = 'scheduleEdit.stale'; break;
+      case 'REFTEST_FORBIDDEN':
+        this.permissions.refresh();
+        advice = 'examDetail.denied';
+        break;
+    }
     this._bannerService.error(
       this._translateService.instant(message, { count }),
       this._translateService.instant(advice),
     );
     this._dataService.refreshSchedules();
+  }
+
+  private commandFailed(error: unknown, manager: IsolatedBannerManager | undefined, fallback: string): void {
+    if (refTestAccessDenied(error)) {
+      this.resultRequest.clear();
+      this.cancelDialogs();
+      this.permissions.refresh();
+      this._dataService.refreshSchedules();
+      this._bannerService.error(this._translateService.instant('examDetail.denied'));
+      return;
+    }
+    manager?.error(this._translateService.instant(fallback));
   }
 
   // ========================================================================
@@ -137,16 +164,19 @@ export class RefTestOperationManager {
       );
       this.addIds(this._sendingResultsIds, filtered);
       return this._dataService.sendResults(filtered, this._destroyRef, {
-        onSuccess: () => {
-          this._selectionManager.clearSelection();
-          this._bannerService.success(
-            this._translateService.instant('ref_tests.list.results_sent'),
-          );
+        onSuccess: ({ successCount, failedCount, failedIds, errorCode }) => {
+          this.resultRequest.clear();
+          if (successCount) {
+            this._selectionManager.selectedIds.set(new Set(failedIds));
+            this._bannerService.success(
+              this._translateService.instant('publicationWarnings.queued', { count: successCount }),
+            );
+          }
+          if (failedCount) this.showBatchFailure('publicationWarnings.notQueued', failedCount, errorCode);
         },
-        onError: () =>
-          bannerManager?.error(this._translateService.instant('ref_tests.list.results_error')),
+        onError: error => this.commandFailed(error, bannerManager, 'ref_tests.list.results_error'),
         onComplete: () => this.removeIds(this._sendingResultsIds, filtered),
-      });
+      }, this.resultRequest.idFor(filtered));
     },
     this.getSelectedIds,
   );
@@ -157,30 +187,34 @@ export class RefTestOperationManager {
         if (result.success) {
           this._selectionManager.clearSelection();
           this._bannerService.success(
-            this._translateService.instant('ref_tests.list.report_success'),
+            this._translateService.instant('publicationWarnings.reportQueued'),
             this._translateService.instant('ref_tests.list.report.ref_test_count', {
               count: result.refTestCount,
             }),
           );
         } else {
-          bannerManager?.error(this._translateService.instant('ref_tests.list.report_error'));
+          const held = result.errorCode === 'REFTEST_REPORT_HELD';
+          this._bannerService.error(this._translateService.instant(
+            held ? 'publicationWarnings.reportHeld' : 'ref_tests.list.report_error',
+          ));
+          if (held) this._dataService.refreshSchedules();
         }
       },
-      onError: () => {
-        bannerManager?.error(this._translateService.instant('ref_tests.list.report_error'));
-      },
+      onError: error => this.commandFailed(error, bannerManager, 'ref_tests.list.report_error'),
     });
   }, this.getSelectedIds);
 
-  readonly resetDialog = createDialogOperation<IResetOptions>((ids, options, bannerManager) => {
+  readonly resetDialog = createDialogOperation<IResetOptions & { ids: string[] }>((_, options, bannerManager) => {
+    const ids = options.ids;
+    if (!ids.length) return;
     this.addIds(this._resettingRefTestIds, ids);
     return this._dataService.resetRefTests(
       { ids, resetType: options.resetType, regenerateToken: options.regenerateToken },
       this._destroyRef,
       {
-        onSuccess: ({ successCount, failedCount, errorCode }) => {
+        onSuccess: ({ successCount, failedCount, failedIds, errorCode }) => {
           if (successCount > 0) {
-            this._selectionManager.clearSelection();
+            this._selectionManager.selectedIds.set(new Set(failedIds));
             this._bannerService.success(
               this._translateService.instant('ref_tests.list.reset_success', {
                 count: successCount,
@@ -191,19 +225,19 @@ export class RefTestOperationManager {
             this.showBatchFailure('ref_tests.list.reset_partial_error', failedCount, errorCode);
           }
         },
-        onError: () =>
-          bannerManager?.error(this._translateService.instant('ref_tests.list.reset_error')),
+        onError: error => this.commandFailed(error, bannerManager, 'ref_tests.list.reset_error'),
         onComplete: () => this.removeIds(this._resettingRefTestIds, ids),
       },
     );
   }, this.getSelectedIds);
 
-  readonly reviveDialog = createDialogOperation((ids, _, bannerManager) => {
+  readonly reviveDialog = createDialogOperation<string[]>((_, ids, bannerManager) => {
+    if (!ids.length) return;
     this.addIds(this._revivingRefTestIds, ids);
     return this._dataService.reviveRefTests(ids, this._destroyRef, {
-      onSuccess: ({ successCount, failedCount, errorCode }) => {
+      onSuccess: ({ successCount, failedCount, failedIds, errorCode }) => {
         if (successCount > 0) {
-          this._selectionManager.clearSelection();
+          this._selectionManager.selectedIds.set(new Set(failedIds));
           this._bannerService.success(
             this._translateService.instant('ref_tests.list.revive_success', {
               count: successCount,
@@ -214,8 +248,7 @@ export class RefTestOperationManager {
           this.showBatchFailure('ref_tests.list.revive_partial_error', failedCount, errorCode);
         }
       },
-      onError: () =>
-        bannerManager?.error(this._translateService.instant('ref_tests.list.revive_error')),
+      onError: error => this.commandFailed(error, bannerManager, 'ref_tests.list.revive_error'),
       onComplete: () => this.removeIds(this._revivingRefTestIds, ids),
     });
   }, this.getSelectedIds);

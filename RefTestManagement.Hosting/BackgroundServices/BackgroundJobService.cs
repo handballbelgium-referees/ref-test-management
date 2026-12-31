@@ -1,7 +1,9 @@
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
+using Microsoft.EntityFrameworkCore;
 
 namespace Handball.Belgium.RefTestManagement.Hosting.BackgroundServices;
 
@@ -89,7 +91,8 @@ public class BackgroundJobService : PollingBackgroundService
             _maxAttempts,
             _batchSize,
             cancellationToken,
-            _timeProvider);
+            _timeProvider,
+            scope.ServiceProvider.GetService<IDbContextFactory<RefTestManagementContext>>());
 
         // Find jobs that are ready to be processed
         // Note: This query mirrors the logic in Job.IsReadyToProcess() for database-level filtering
@@ -144,7 +147,8 @@ public class BackgroundJobService : PollingBackgroundService
         int maxAttempts,
         int batchSize,
         CancellationToken cancellationToken,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        IDbContextFactory<RefTestManagementContext>? factory = null)
     {
         var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         var failedJobs = await jobQueueStore.FailExpiredFinalAttemptJobsAsync(
@@ -159,6 +163,10 @@ public class BackgroundJobService : PollingBackgroundService
                 failedJob.JobId,
                 failedJob.JobType,
                 failedJob.Attempts);
+
+            if (failedJob.JobType == JobType.ResultEmail && factory != null)
+                await ResultEmailJobHandler.ReconcileFailedJobAsync(
+                    factory, failedJob.JobId, now, logger, cancellationToken);
 
             if (failedJob.JobType != JobType.PersonalDataExportDeliveryEmail)
                 continue;
@@ -258,7 +266,10 @@ public class BackgroundJobService : PollingBackgroundService
             string errorMessage;
             try
             {
-                errorMessage = LogRedaction.MaskEmailsInText(ex.Message) ?? string.Empty;
+                // Data from a renderer or provider can include much more than an address.
+                errorMessage = job.JobType == JobType.ResultEmail && ex is not JobPayloadException
+                    ? "Result delivery failed. Check the publication and delivery history."
+                    : LogRedaction.MaskEmailsInText(ex.Message) ?? string.Empty;
             }
             catch (Exception maskEx)
             {
@@ -266,9 +277,9 @@ public class BackgroundJobService : PollingBackgroundService
                 errorMessage = MaskingFailedMessage;
             }
 
-            if (ex is LegacyReportPayloadException)
+            if (ex is LegacyReportPayloadException or UnboundResultPayloadException)
             {
-                // Legacy report payloads cannot be safely associated with a participant.
+                // Unbound payloads cannot be safely associated with a participant and completion.
                 // Quarantine them before they can send data, and clear the payload.
                 job.Cancel(errorMessage, clock?.GetUtcNow().UtcDateTime);
             }
@@ -288,6 +299,10 @@ public class BackgroundJobService : PollingBackgroundService
             if (job.Status == JobStatus.Failed)
             {
                 ServiceLoggerMessages.LogJobFailedPermanently(logger, job.Id, job.JobType, job.Attempts);
+                if (job.JobType == JobType.ResultEmail &&
+                    serviceProvider.GetService<IDbContextFactory<RefTestManagementContext>>() is { } factory)
+                    await ResultEmailJobHandler.ReconcileFailedJobAsync(factory, job.Id,
+                        (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, logger, cancellationToken);
             }
             else if (job.Status == JobStatus.Pending)
             {

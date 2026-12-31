@@ -1,8 +1,10 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Lifecycle;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
+using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Subscriptions;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure;
@@ -299,6 +301,57 @@ public sealed class RefTestSessionTokenTests
                 ct));
 
         Assert.Equal("RefTest not found", notFound.Message);
+    }
+
+    [Fact]
+    public async Task ReleasingReviewDoesNotReviveAnExpiredSessionButTheOriginalInvitationStillWorks()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        var now = new DateTime(2031, 2, 1, 12, 0, 0, DateTimeKind.Utc);
+        var clock = new ManualTimeProvider(now);
+        var tokens = NewSessionTokenService(clock);
+        var refTest = RefTest.Create(await SeedTitleAsync(database), "Test", "Fixture", "test@example.invalid",
+            2, 30, ["q1", "q2"], false, false, now: now, scoringPolicy: RefTestScoringPolicy.Confirm(new(), now));
+        refTest.FreezePublication(RefTestPublicationDefaults.Freeze(false, now));
+        var link = refTest.GetIssuedToken();
+        refTest.AcceptPrivacyNotice("v1", now);
+        refTest.Start("v1", now);
+        refTest.Complete(1, 1, 2, 50, ["a1"], ["q2"], [], now: now);
+        var score = new PublicationStamp(now, PublicationTrigger.Completion, null);
+        var state = new PublicationState(refTest.CompletionId!.Value, score);
+        refTest.ApplyPublication(state);
+        await using var db = database.CreateContext();
+        db.RefTests.Add(refTest);
+        await db.SaveChangesAsync(ct);
+
+        Task<ParticipantRefTestDto?> VisitAsync(string token) => RefTestQueries.GetRefTestByTokenAsync(
+            token, db, new RefTestExpirationConfiguration(), tokens, NewJobEnqueueService(db), ct, clock);
+        var session = await RefTestLifecycleMutations.CreateRefTestSessionAsync(link, db, tokens, ct);
+        var pending = Assert.IsType<ParticipantRefTestDto>(await VisitAsync(session.SessionToken));
+        Assert.Equal(ParticipantResultAvailability.Pending, pending.ReviewAvailability);
+        Assert.Empty(pending.SelectedAnswerIds);
+
+        clock.Advance(TimeSpan.FromMinutes(719));
+        var repeat = await RefTestLifecycleMutations.CreateRefTestSessionAsync(session.SessionToken, db, tokens, ct);
+        Assert.Equal(session.SessionToken, repeat.SessionToken);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        refTest.ApplyPublication(state with
+        {
+            Review = new PublicationStamp(clock.GetUtcNow().UtcDateTime, PublicationTrigger.Manual, null)
+        });
+        await db.SaveChangesAsync(ct);
+        await Assert.ThrowsAsync<RefTestNotFoundException>(() => VisitAsync(session.SessionToken));
+        await Assert.ThrowsAsync<RefTestNotFoundException>(() =>
+            RefTestLifecycleMutations.CreateRefTestSessionAsync(session.SessionToken, db, tokens, ct));
+        var refreshed = await RefTestLifecycleMutations.CreateRefTestSessionAsync(link, db, tokens, ct);
+        foreach (var credential in new[] { link, refreshed.SessionToken })
+        {
+            var released = Assert.IsType<ParticipantRefTestDto>(await VisitAsync(credential));
+            Assert.Equal(ParticipantResultAvailability.Released, released.ScoreAvailability);
+            Assert.Equal(ParticipantResultAvailability.Released, released.ReviewAvailability);
+            Assert.Equal("a1", Assert.Single(released.SelectedAnswerIds));
+        }
     }
 
     [Fact]

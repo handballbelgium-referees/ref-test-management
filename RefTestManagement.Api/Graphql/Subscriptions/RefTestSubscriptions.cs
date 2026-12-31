@@ -1,5 +1,6 @@
 ﻿using System.Runtime.CompilerServices;
 using System.Security.Claims;
+using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Api.Services;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
@@ -79,6 +80,9 @@ public static partial class RefTestSubscriptions
     public static IRefTestEvent RefTestUpdated(
         [EventMessage] RefTestSubscriptionMessage message)
     {
+        if (message.EventType is nameof(RefTestPublicationChanged) or nameof(SessionAttemptPublicationChanged))
+            return message.Payload.Deserialize<RefTestPublicationChanged>()!;
+
         return message.DeserializeEvent() switch
         {
             RefTestRescheduledEvent e => new RefTestRescheduled(e.Id),
@@ -109,8 +113,8 @@ public static partial class RefTestSubscriptions
     /// Subscribe to ALL RefTest events for ALL RefTests (optimized for list views).
     /// Use this when displaying lists to avoid N subscriptions for N items.
     /// Returns a union type that can be RefTestStarted, RefTestCompleted, RefTestExpired,
-    /// RefTestInvitationSent, RefTestResultSent or a schedule invalidation. Session invalidations
-    /// additionally require live access to session detail.
+    /// RefTestInvitationSent, RefTestResultSent or a schedule or publication invalidation.
+    /// Session invalidations additionally require live access to session detail.
     /// </summary>
     /// <param name="message">The event message containing the RefTest ID and event data</param>
     /// <returns>The RefTest event</returns>
@@ -119,6 +123,17 @@ public static partial class RefTestSubscriptions
     public static IRefTestEvent RefTestsUpdated(
         [EventMessage] RefTestSubscriptionMessage message)
     {
+        if (message.EventType == nameof(RefTestPublicationChanged))
+            return message.Payload.Deserialize<RefTestPublicationChanged>()!;
+        if (message.EventType == nameof(ExamSessionPublicationChanged))
+            return message.Payload.Deserialize<ExamSessionPublicationChanged>()!;
+        if (message.EventType == nameof(RefTestCompletionSummary))
+        {
+            var summary = message.Payload.Deserialize<RefTestCompletionSummary>()!;
+            return new RefTestCompleted(summary.Id, summary.Status, summary.CompletedAt,
+                null, null, null, null, null, null, null);
+        }
+
         return message.DeserializeEvent() switch
         {
             RefTestRescheduledEvent e => new RefTestRescheduled(e.Id),
@@ -244,14 +259,19 @@ public static partial class RefTestSubscriptions
                 var message = events.Current;
                 nextEvent = events.MoveNextAsync().AsTask();
 
-                // Session IDs are restricted to session-detail readers. Always recheck both
-                // grants for these infrequent invalidations, even during the list throttle.
-                var sessionChange = message.EventType == nameof(ExamSessionRescheduledEvent);
-                if (sessionChange && topic != RefTestSubscriptionService.GlobalTopic)
+                // Session IDs and result events cannot rely on a throttled grant from an earlier event.
+                var global = topic == RefTestSubscriptionService.GlobalTopic;
+                var sessionChange = message.EventType is nameof(ExamSessionRescheduledEvent)
+                    or nameof(ExamSessionPublicationChanged);
+                var sessionAttempt = message.EventType == nameof(SessionAttemptPublicationChanged);
+                var publication = message.EventType is nameof(RefTestPublicationChanged)
+                    or nameof(ExamSessionPublicationChanged) or nameof(SessionAttemptPublicationChanged);
+                var result = message.EventType is nameof(RefTestCompletedEvent) or nameof(RefTestResultSentEvent);
+                if (sessionChange && !global || sessionAttempt && global)
                     continue;
 
                 var now = timeProvider.GetUtcNow();
-                if (sessionChange || now - lastCheckedAt >= eventRecheckThrottle)
+                if (sessionChange || publication || result || now - lastCheckedAt >= eventRecheckThrottle)
                 {
                     if (!await permissionVerifier.HasPermissionAsync(user, permission, token))
                         yield break;
@@ -259,9 +279,29 @@ public static partial class RefTestSubscriptions
                     lastCheckedAt = now;
                 }
 
-                if (sessionChange &&
+                if ((sessionChange || sessionAttempt) &&
                     !await permissionVerifier.HasPermissionAsync(user, Permissions.RefTests.ViewExamSession, token))
                     continue;
+                if (sessionAttempt &&
+                    !await permissionVerifier.HasPermissionAsync(user, Permissions.RefTests.ViewList, token))
+                    continue;
+
+                if (global && (publication || result) &&
+                    !await permissionVerifier.HasPermissionAsync(user, Permissions.RefTests.ViewDetail, token))
+                {
+                    if (publication)
+                        continue;
+
+                    if (!await permissionVerifier.HasPermissionAsync(user, Permissions.RefTests.ViewDetailQuestions, token))
+                    {
+                        if (message.DeserializeEvent() is not RefTestCompletedEvent completion)
+                            continue;
+
+                        // Preserve list status updates without forwarding a score or selection to the resolver.
+                        message = RefTestSubscriptionMessage.Create(
+                            new RefTestCompletionSummary(completion.Id, completion.Status, completion.CompletedAt));
+                    }
+                }
 
                 yield return message;
             }

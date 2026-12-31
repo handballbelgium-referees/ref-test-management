@@ -4,7 +4,8 @@ using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 namespace Handball.Belgium.RefTestManagement.Application.ExamSessions;
 
 /// <summary>Trusted server decision, resolved again on every submission, including a transport replay.</summary>
-public sealed record ExamSessionOrganizer(string Name, string Email, bool RequiresApproval, bool CanOverrideScoring = false);
+public sealed record ExamSessionOrganizer(string Name, string Email, bool RequiresApproval,
+    bool CanOverrideScoring = false, bool CanOverridePublication = false);
 
 public delegate Task<ExamSessionOrganizer> AuthorizeExamSessionAsync(
     ExamSessionOperation operation, CancellationToken cancellationToken);
@@ -17,7 +18,7 @@ public sealed record ExamSessionSetup(
     string Name, Guid? TitleId, string? TitleName, int NumberOfQuestions, int MaxTimeInMinutes,
     ExamQuestionSelection Selection, IReadOnlyList<string> SpecificQuestionNumbers,
     bool SendAutomatedInvitations, bool SendAutomatedResults, DateTime? ScheduledAt,
-    RefTestScheduleRequest? Schedule = null, ScoringReview? Scoring = null);
+    RefTestScheduleRequest? Schedule = null, ScoringReview? Scoring = null, PublicationReview? Publication = null);
 
 public sealed record CreateExamSessionCommand(Guid RequestId, ExamSessionSetup Setup, IReadOnlyList<ExamSessionRow> Rows);
 

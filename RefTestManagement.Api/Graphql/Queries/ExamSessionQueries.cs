@@ -74,12 +74,12 @@ public static partial class ExamSessionQueries
                 settings.ScheduledAt, defaults, StaffScoringPolicyDto.From(settings.ScoringPolicy),
                 questions.Succeeded ? settings.SpecificQuestionNumbers : null,
                 questions.Succeeded ? settings.SharedQuestionIds : null),
-            results.Succeeded);
+            results.Succeeded) { PublicationRevision = session.PublicationRevision };
     }
 }
 
 public sealed record ExamSessionHeader(Guid Id, string Name, Guid TitleId, string Title,
-    DateTime CreatedAtUtc, DateTime? RosterLockedAtUtc, long Version, ExamSessionSettings Settings);
+    DateTime CreatedAtUtc, DateTime? RosterLockedAtUtc, long Version, ExamSessionSettings Settings, long PublicationRevision);
 
 public readonly record struct RosterPageKey(Guid SessionId, bool IncludeResults, PagingArguments Paging,
     StaffScheduleDto Defaults, TimeSpan LegacyValidity);
@@ -106,7 +106,7 @@ public static class ExamSessionReads
             join title in context.RefTestTitles on session.TitleId equals title.Id
             where ids.Contains(session.Id)
             select new ExamSessionHeader(session.Id, session.Name, session.TitleId, title.Value,
-                session.CreatedAtUtc, session.RosterLockedAtUtc, session.Version, session.Settings);
+                session.CreatedAtUtc, session.RosterLockedAtUtc, session.Version, session.Settings, session.PublicationRevision);
         return await headers.ToDictionaryAsync(header => header.Id, cancellationToken);
     }
 

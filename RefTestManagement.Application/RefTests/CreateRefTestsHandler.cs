@@ -24,7 +24,8 @@ public sealed record CreateRefTestsCommand(
     string CreatorName,
     string CreatorEmail,
     RefTestScheduleRequest? Schedule = null,
-    ScoringReview? Scoring = null);
+    ScoringReview? Scoring = null,
+    PublicationReview? Publication = null);
 
 /// <summary>The step at which a participant's RefTest could not be created.</summary>
 public enum CreateRefTestsFailureStage
@@ -61,7 +62,7 @@ public sealed class CreateRefTestsHandler(
     IRefTestSubscriptionService subscriptionService,
     TimeProvider timeProvider,
     RefTestExpirationConfiguration? expiration = null,
-    ScoreConfiguration? defaults = null, bool canOverrideScoring = false)
+    ScoreConfiguration? defaults = null, bool canOverrideScoring = false, bool canOverridePublication = false)
 {
     public async Task<CreateRefTestsOutcome> HandleAsync(
         CreateRefTestsCommand command,
@@ -72,6 +73,7 @@ public sealed class CreateRefTestsHandler(
         cancellationToken.ThrowIfCancellationRequested();
         var now = timeProvider.GetUtcNow().UtcDateTime;
         var policy = RefTestScoringPolicy.Confirm(defaults ?? new(), now, command.Scoring, canOverrideScoring);
+        var publication = RefTestPublicationDefaults.Confirm(false, now, command.Publication, canOverridePublication);
         var schedule = RefTestSchedulePolicy.ResolveCreation(command.Schedule, command.ScheduledAt,
             command.SendAutomatedInvitations, now, (expiration ?? new RefTestExpirationConfiguration()).ExpirationIfNotStarted);
 
@@ -84,7 +86,7 @@ public sealed class CreateRefTestsHandler(
 
         var builder = new RefTestBatchBuilder(questionsService);
         var shared = await builder.ResolveSharedQuestionIdsAsync(command, cancellationToken);
-        var batch = await builder.PrepareAsync(command, shared, unitOfWork, cancellationToken, schedule, now, policy);
+        var batch = await builder.PrepareAsync(command, shared, unitOfWork, cancellationToken, schedule, now, policy, publication);
         var outcome = new CreateRefTestsOutcome(
             [.. batch.Created.Select(row => row.Attempt)],
             [.. batch.Failures.Select(row => row.Failure)]);

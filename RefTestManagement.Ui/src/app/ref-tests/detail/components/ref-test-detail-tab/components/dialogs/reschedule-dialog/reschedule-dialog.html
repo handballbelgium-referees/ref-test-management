@@ -69,6 +69,24 @@
             <p class="text-sm text-neutral-600">{{ 'examSchedule.estimate' | translate }}</p>
           }
           <p class="text-sm text-neutral-700">{{ 'examSchedule.duration' | translate: { minutes: durationMinutes() } }} {{ 'examSchedule.finish' | translate }}</p>
+          @if (change.reopeningRequired) {
+            <div class="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+              <p class="flex items-start gap-2 font-semibold" role="alert">
+                <svg aria-hidden="true" class="size-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3z" />
+                </svg>
+                {{ 'publicationWarnings.reopen' | translate }}
+              </p>
+              @if (change.answerKeyExposed) {
+                <p>{{ 'publicationWarnings.exposed' | translate }}</p>
+              }
+              <label class="flex items-start gap-2 font-medium">
+                <input #acknowledge type="checkbox" class="mt-0.5 size-4 shrink-0 focus-visible:ring-2 focus-visible:ring-primary-600"
+                  [disabled]="busy()" [checked]="acknowledged()" (change)="acknowledged.set(acknowledge.checked)" />
+                {{ 'publicationWarnings.acknowledge' | translate }}
+              </label>
+            </div>
+          }
         } @else {
           <app-exam-schedule
             [(draft)]="draft"
@@ -101,7 +119,7 @@
           #primary
           type="button"
           class="flex items-center gap-2 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-          [disabled]="busy()"
+          [disabled]="busy() || (!!review()?.change?.reopeningRequired && !acknowledged())"
           [attr.aria-describedby]="review()?.change?.deliveredCount ? 'delivered-warning' : null"
           (click)="submit()"
         >

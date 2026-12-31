@@ -8,6 +8,8 @@ import { of, Subject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CreateRefTestsGQL,
+  GetPublicationDefaultsGQL,
+  GetPublicationDefaultsQuery,
   GetQuestionsByNumberGQL,
   GetRefTestTitlesGQL,
   GetScoreConfigurationGQL,
@@ -21,6 +23,7 @@ import { SessionReview } from '../../exam-sessions/exam-session-review';
 import { Banner } from '../../services/banner';
 import { ScheduleDraft } from '../../shared/components/exam-schedule/schedule-time';
 import { CreateRefTests } from './create-ref-tests';
+import { PublicationDraft } from './publication-draft';
 import { ScoringDraft } from './scoring-draft';
 
 const defaults = {
@@ -33,6 +36,15 @@ const override = {
 };
 const scoreResponse = (passingPercentage = defaults.passingPercentage) =>
   of({ data: { scoreConfiguration: { ...defaults, passingPercentage } } });
+
+function publicationResponse(inSession: boolean, revision = 1) {
+  const publicationDefaults: GetPublicationDefaultsQuery['publicationDefaults'] = {
+    score: 'IMMEDIATE', review: inSession ? 'SESSION_CLOSE' : 'MANUAL', revision,
+    scoreModes: inSession ? ['IMMEDIATE', 'MANUAL', 'SESSION_CLOSE'] : ['IMMEDIATE', 'MANUAL'],
+    reviewModes: inSession ? ['MANUAL', 'SESSION_CLOSE'] : ['IMMEDIATE', 'MANUAL'],
+  };
+  return of({ data: { publicationDefaults } });
+}
 
 interface ICreateModel {
   users: Array<{ firstName: string; lastName: string; email: string }>;
@@ -58,6 +70,10 @@ interface ICreateRefTestsHarness {
   refTestModel: WritableSignal<ICreateModel>;
   schedule: WritableSignal<ScheduleDraft>;
   scoringDraft: () => ScoringDraft | null;
+  publicationDraft: () => PublicationDraft | null;
+  publicationError: () => string;
+  changePublication(draft: PublicationDraft): void;
+  loadPublication(): void;
   scoringError: () => string;
   submissionError: () => string;
   standaloneReview: () => { scoring: ScoringDraft } | null;
@@ -77,7 +93,9 @@ interface ICreateRefTestsHarness {
 describe('CreateRefTests', () => {
   const canCreate = signal(true);
   const canConfigure = signal(true);
+  const canPublishSettings = signal(true);
   const fetchScoring = vi.fn();
+  const fetchPublication = vi.fn();
   const invalidateSchedules = vi.fn();
   const shared = { firstName: 'First', lastName: 'Row', email: 'shared@example.invalid' };
   const failed = { ...shared, firstName: 'Second' };
@@ -94,6 +112,8 @@ describe('CreateRefTests', () => {
   beforeEach(() => {
     canCreate.set(true);
     canConfigure.set(true);
+    canPublishSettings.set(true);
+    fetchPublication.mockReset().mockImplementation(() => publicationResponse(false));
     fetchScoring.mockReset().mockImplementation(() => scoreResponse());
     invalidateSchedules.mockClear();
     mutation = new Subject<unknown>();
@@ -109,10 +129,12 @@ describe('CreateRefTests', () => {
         provideRouter([]),
         provideTranslateService({ fallbackLang: 'en' }),
         { provide: PermissionsService, useValue: {
-          hasPermission: (key: string) => key === Permissions.RefTests.ConfigureScoring ? canConfigure() : canCreate(),
+          hasPermission: (key: string) => key === Permissions.RefTests.ConfigureScoring ? canConfigure()
+            : key === Permissions.RefTests.ConfigurePublication ? canPublishSettings() : canCreate(),
           refresh: vi.fn(),
         } },
         { provide: GetScoreConfigurationGQL, useValue: { fetch: fetchScoring } },
+        { provide: GetPublicationDefaultsGQL, useValue: { fetch: fetchPublication } },
         { provide: RefTestCacheUpdater, useValue: { invalidateSchedules } },
         { provide: CreateRefTestsGQL, useValue: { mutate } },
         { provide: GetQuestionsByNumberGQL, useValue: { fetch: fetchQuestions } },
@@ -169,6 +191,55 @@ describe('CreateRefTests', () => {
     }));
     return result;
   }
+
+  it('blocks both review and creation until the standalone publication defaults are complete', () => {
+    fetchPublication.mockReturnValueOnce(of({ data: { publicationDefaults: { revision: 1 } } }));
+    const { component } = prepareStandalone();
+    expect(fetchPublication).toHaveBeenCalledWith({
+      variables: { inSession: false }, fetchPolicy: 'no-cache', context: { queryDeduplication: false },
+    });
+    component.onSubmit();
+    expect(component.standaloneReview()).toBeNull();
+    component.loadPublication();
+    component.onSubmit();
+    component.confirmStandalone();
+    expect(mutate).toHaveBeenCalledWith({ variables: { input: expect.objectContaining({
+      expectedPublicationDefaults: { score: 'IMMEDIATE', review: 'MANUAL', revision: 1 },
+    }) } });
+  });
+
+  it('invalidates standalone review on publication edits and checks the grant again before posting', () => {
+    const { component } = prepareStandalone();
+    component.onSubmit();
+    component.changePublication({ ...component.publicationDraft()!, override: { score: 'MANUAL', review: 'MANUAL' } });
+    expect(component.standaloneReview()).toBeNull();
+    component.onSubmit();
+    canPublishSettings.set(false);
+    component.confirmStandalone();
+    expect(mutate).not.toHaveBeenCalled();
+    expect(component.publicationError()).toBe('publicationCreation.forbidden');
+    expect(component.publicationDraft()?.override).toBeNull();
+    expect(component.refTestModel().users).toEqual([shared]);
+  });
+
+  it('requires a new standalone confirmation after a stale publication revision', () => {
+    const { component } = prepareStandalone();
+    component.changePublication({ ...component.publicationDraft()!, override: { score: 'IMMEDIATE', review: 'IMMEDIATE' } });
+    component.onSubmit();
+    component.confirmStandalone();
+    expect(mutate).toHaveBeenCalledWith({ variables: { input: expect.objectContaining({
+      publicationOverride: { score: 'IMMEDIATE', review: 'IMMEDIATE' },
+    }) } });
+    fetchPublication.mockReturnValueOnce(publicationResponse(false, 2));
+    mutation.error(new CombinedGraphQLErrors({
+      errors: [{ message: 'Rejected', extensions: { code: 'REFTEST_PUBLICATION_STALE' } }],
+    }));
+    expect(component.publicationError()).toBe('publicationCreation.stale');
+    expect(component.publicationDraft()?.defaults.revision).toBe(2);
+    expect(component.standaloneReview()).toBeNull();
+    component.confirmStandalone();
+    expect(mutate).toHaveBeenCalledOnce();
+  });
 
   it('waits for complete, uncached defaults and lets an ordinary creator retry a failed lookup', () => {
     canConfigure.set(false);
@@ -365,7 +436,9 @@ describe('CreateRefTests review screens', () => {
   function render(withTitles = false, examSession = true) {
     const create = vi.fn().mockResolvedValue({ sessionId: 'session' });
     const fetchScoring = vi.fn(() => scoreResponse());
+    const fetchPublication = vi.fn(() => publicationResponse(examSession));
     const canConfigure = signal(false);
+    const canPublishSettings = signal(false);
     const accessKey = signal('staff');
     const online = signal(true);
     const result = new Subject<unknown>();
@@ -380,10 +453,12 @@ describe('CreateRefTests review screens', () => {
         { provide: SearchQuestionsByNumberGQL, useValue: {} },
         { provide: ExamSessionData, useValue: { create, accessKey, creationAccessKey: accessKey, online } },
         { provide: GetScoreConfigurationGQL, useValue: { fetch: fetchScoring } },
+        { provide: GetPublicationDefaultsGQL, useValue: { fetch: fetchPublication } },
         { provide: PermissionsService, useValue: {
           refresh: vi.fn(),
           hasPermission: (key: string) => ExamSessionAccess.create.some((p) => p === key) ||
             (canConfigure() && key === Permissions.RefTests.ConfigureScoring) ||
+            (canPublishSettings() && key === Permissions.RefTests.ConfigurePublication) ||
             (withTitles && key === Permissions.RefTests.ViewTitles),
         } },
         { provide: CreateRefTestsGQL, useValue: { mutate } },
@@ -410,8 +485,54 @@ describe('CreateRefTests review screens', () => {
       ...model, title: { name: 'Training' }, users: [first, second],
     }));
     fixture.detectChanges();
-    return { fixture, element, component, create, navigate, mutate, result, accessKey, online, canConfigure, fetchScoring };
+    return { fixture, element, component, create, navigate, mutate, result, accessKey, online,
+      canConfigure, fetchScoring, canPublishSettings, fetchPublication };
   }
+
+  it('resets the session publication review and issues fresh keys when defaults change', async () => {
+    const { component, fixture, create, element, fetchPublication } = render();
+    expect(fetchPublication).toHaveBeenCalledWith(expect.objectContaining({ variables: { inSession: true } }));
+    expect(element.querySelector('app-publication-settings select')).toBeNull();
+    component.onSubmit();
+    const original = component.review()!.input;
+    expect(original.publicationOverride).toBeUndefined();
+    fetchPublication.mockReturnValueOnce(publicationResponse(true, 2));
+    create.mockRejectedValueOnce(new Error('REFTEST_PUBLICATION_STALE'));
+    await component.confirmSession();
+    await fixture.whenStable();
+    expect(document.activeElement?.textContent).toContain('publicationCreation.stale');
+    expect(component.review()).toBeNull();
+    await component.confirmSession();
+    expect(create).toHaveBeenCalledOnce();
+    component.onSubmit();
+    const next = component.review()!.input;
+    expect(next.requestId).not.toBe(original.requestId);
+    expect(next.expectedPublicationDefaults).toEqual({ score: 'IMMEDIATE', review: 'SESSION_CLOSE', revision: 2 });
+  });
+
+  it('preserves the reviewed session request while a lost override grant blocks an uncertain retry', async () => {
+    const { component, fixture, create, element, canPublishSettings } = render();
+    canPublishSettings.set(true);
+    await fixture.whenStable();
+    const score = element.querySelector<HTMLSelectElement>('select[name=scorePublication]')!;
+    score.value = 'MANUAL';
+    score.dispatchEvent(new Event('change'));
+    component.onSubmit();
+    const original = component.review()!.input;
+    expect(original.publicationOverride).toEqual({ score: 'MANUAL', review: 'SESSION_CLOSE' });
+    create.mockRejectedValueOnce(new Error('offline'));
+    await component.confirmSession();
+    canPublishSettings.set(false);
+    await fixture.whenStable();
+    expect(element.querySelector('[role=alert]')?.textContent).toContain('publicationCreation.replayDenied');
+    await component.confirmSession();
+    expect(create).toHaveBeenCalledOnce();
+    canPublishSettings.set(true);
+    await fixture.whenStable();
+    await component.confirmSession();
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create).toHaveBeenLastCalledWith(original);
+  });
 
   it('reviews standalone scoring, restores title and focus on edit and offers no blind retry', async () => {
     const { fixture, element, mutate, result, navigate } = render(true, false);

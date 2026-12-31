@@ -39,13 +39,14 @@ public sealed class SendRefTestReportHandlerTests
     public async Task CreatesTheExpectedPayloadAndQueuesIt()
     {
         var refTestId = Guid.NewGuid();
+        var secondId = Guid.NewGuid();
         var queue = new RecordingQueue();
         var handler = CreateHandler(
-            [Snapshot(refTestId, 80), Snapshot(Guid.NewGuid(), 79)],
+            [Snapshot(refTestId, 80), Snapshot(secondId, 79)],
             ["staff@example.org"],
             queue);
 
-        var outcome = await handler.HandleAsync([refTestId], CancellationToken.None);
+        var outcome = await handler.HandleAsync([refTestId, secondId], CancellationToken.None);
 
         Assert.Equal(SendRefTestReportFailure.None, outcome.Failure);
         Assert.Equal(2, outcome.RefTestCount);
@@ -71,9 +72,10 @@ public sealed class SendRefTestReportHandlerTests
     {
         var exception = new InvalidOperationException("queue unavailable");
         var queue = new RecordingQueue { Exception = exception };
-        var handler = CreateHandler([Snapshot(Guid.NewGuid(), 90)], ["staff@example.org"], queue);
+        var id = Guid.NewGuid();
+        var handler = CreateHandler([Snapshot(id, 90)], ["staff@example.org"], queue);
 
-        var outcome = await handler.HandleAsync([Guid.NewGuid()], CancellationToken.None);
+        var outcome = await handler.HandleAsync([id], CancellationToken.None);
 
         Assert.Equal(SendRefTestReportFailure.EnqueueFailed, outcome.Failure);
         Assert.Same(exception, outcome.Exception);
@@ -86,10 +88,25 @@ public sealed class SendRefTestReportHandlerTests
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         var queue = new RecordingQueue { Exception = new OperationCanceledException() };
-        var handler = CreateHandler([Snapshot(Guid.NewGuid(), 90)], ["staff@example.org"], queue);
+        var id = Guid.NewGuid();
+        var handler = CreateHandler([Snapshot(id, 90)], ["staff@example.org"], queue);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => handler.HandleAsync([Guid.NewGuid()], cancellation.Token));
+            () => handler.HandleAsync([id], cancellation.Token));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HeldOrMissingSelectionPreventsAllRecipientsAndAllRows(bool held)
+    {
+        var visible = Snapshot(Guid.NewGuid(), 75);
+        var blocked = Snapshot(Guid.NewGuid(), 80) with { ScoreReleased = false };
+        var queue = new RecordingQueue();
+        var handler = CreateHandler(held ? [visible, blocked] : [visible], ["one@example.invalid", "two@example.invalid"], queue);
+        var outcome = await handler.HandleAsync([visible.RefTestId, blocked.RefTestId], TestContext.Current.CancellationToken);
+        Assert.Equal(SendRefTestReportFailure.Withheld, outcome.Failure);
+        Assert.Empty(queue.Payloads);
     }
 
     private static SendRefTestReportHandler CreateHandler(
@@ -120,7 +137,7 @@ public sealed class SendRefTestReportHandlerTests
             RefTestStatus.Completed,
             new ScoringPolicy(new(80, 1, -1, 0, false, false), ScoringOrigin.Deployment, Now, 1),
             percentage >= 80,
-            Guid.NewGuid());
+            Guid.NewGuid(), ScoreReleased: true);
 
     private sealed class StaticDataSource(IReadOnlyList<RefTestReportSnapshot> snapshots)
         : IRefTestReportDataSource

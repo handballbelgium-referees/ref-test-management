@@ -45,6 +45,23 @@ public sealed class ExamSessionType : ObjectType<ExamSessionDto>
         descriptor.Field(x => x.RosterLockedAtUtc);
         descriptor.Field(x => x.Version);
         descriptor.Field(x => x.Settings);
+        descriptor.Field("publication")
+            .Description("Publication status for the complete sitting, independent of roster pagination.")
+            .Authorize(TaskAuthorizationPolicyProvider.Live(Permissions.RefTests.ViewDetail))
+            .Authorize(TaskAuthorizationPolicyProvider.Live(Permissions.RefTests.ViewExamSession))
+            .Authorize(TaskAuthorizationPolicyProvider.Live(Permissions.RefTests.ViewList))
+            .Resolve(async (ctx, ct) =>
+            {
+                var session = ctx.Parent<ExamSessionDto>();
+                var read = await ctx.DataLoader<StaffSessionPublicationByIdDataLoader>().LoadAsync(session.Id, ct);
+                if (read == null || read.Session.Version != session.Version ||
+                    read.Session.PublicationRevision != session.PublicationRevision)
+                    throw new GraphQLException(ErrorBuilder.New().SetCode("EXAM_SESSION_CHANGED")
+                        .SetMessage("The session changed while loading. Refresh the session.").Build());
+                var expiration = ctx.Services.GetService<RefTestExpirationConfiguration>() ?? new();
+                return StaffSessionPublicationDto.From(read.Session, read.Attempts, session.Settings.Schedule.StartBeforeUtc,
+                    expiration.ExpirationIfNotStarted, ctx.Service<TimeProvider>().GetUtcNow().UtcDateTime);
+            });
         descriptor.Field("canReschedule")
             .Description("Whether the session defaults are still editable before the first start.")
             .Authorize(Permissions.RefTests.RescheduleExamSession)

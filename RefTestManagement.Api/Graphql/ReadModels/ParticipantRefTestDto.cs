@@ -12,6 +12,9 @@ public enum ParticipantAvailability
     Completed
 }
 
+/// <summary>Publication of one part of a completed result, independent of email delivery.</summary>
+public enum ParticipantResultAvailability { Unavailable, Pending, Released }
+
 public sealed class ParticipantRefTestDto
 {
     public Guid Id { get; init; }
@@ -28,6 +31,8 @@ public sealed class ParticipantRefTestDto
     public required DateTime StartBeforeUtc { get; init; }
     public required string TimeZoneId { get; init; }
     public required ParticipantAvailability Availability { get; init; }
+    public ParticipantResultAvailability ScoreAvailability { get; init; }
+    public ParticipantResultAvailability ReviewAvailability { get; init; }
 
     public DateTime? StartedAt { get; init; }
     public RefTestStatus Status { get; init; }

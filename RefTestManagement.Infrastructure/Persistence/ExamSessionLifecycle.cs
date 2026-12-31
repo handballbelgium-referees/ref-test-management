@@ -19,9 +19,26 @@ public static class ExamSessionLifecycle
         {
             for (var pass = 0; ; pass++)
             {
+                // Use the credential only to locate the immutable membership. Read the guard
+                // before testing eligibility and validate the credential again after any wait.
+                IQueryable<RefTest> candidate;
+                if (RefTest.IsValidTokenFormat(token))
+                    candidate = context.RefTests.WithParticipantToken(token);
+                else if (credentials.TryUnprotect(token, out var claims) && claims is not null)
+                    candidate = context.RefTests.Where(t => t.Id == claims.RefTestId && t.Token == claims.InvitationTokenHash);
+                else
+                    throw new RefTestNotFoundException();
+
+                var session = await LoadGuardAsync(context, candidate, ct);
                 var attempt = await context.RefTests.FindByParticipantCredentialAsync(token, credentials, ct)
                     ?? throw new RefTestNotFoundException();
                 attempt.EnsureParticipantAccess();
+                if (attempt.ExamSessionEntryId is { } entryId && (session is null ||
+                    !await context.ExamSessionEntries.AnyAsync(e => e.Id == entryId && e.SessionId == session.Id &&
+                        e.Disposition == ExamEntryDisposition.Active && e.Failure == null, ct)))
+                    throw new RefTestNotFoundException();
+                if (session?.PublicationClosedAtUtc is not null)
+                    throw new RefTestExpiredException();
                 if (attempt.Status == RefTestStatus.InProgress)
                 {
                     var now = clock.GetUtcNow().UtcDateTime;
@@ -33,27 +50,42 @@ public static class ExamSessionLifecycle
                 if (attempt.Status == RefTestStatus.Expired)
                     throw new RefTestExpiredException();
 
-                var savedAt = await TryStartAsync(context, attempt, token, credentials, noticeVersion,
+                var savedAt = await TryStartAsync(context, session, attempt, token, credentials, noticeVersion,
                     validity, clock, pass == 0, ct);
                 if (savedAt.HasValue)
                     return (attempt, savedAt.Value, true);
             }
         }, cancellationToken);
 
+    /// <summary>Acquire the tracked session revision before reading the attempt's mutable state.</summary>
+    internal static async Task<ExamSession?> LoadGuardAsync(RefTestManagementContext context,
+        IQueryable<RefTest> candidate, CancellationToken cancellationToken)
+    {
+        var guard = from attempt in candidate
+                    join entry in context.ExamSessionEntries on attempt.ExamSessionEntryId equals entry.Id
+                    join session in context.ExamSessions on entry.SessionId equals session.Id
+                    select session;
+        var current = await guard.AsNoTracking().SingleOrDefaultAsync(cancellationToken);
+        if (current is null)
+            return null;
+
+        // A bulk operation can revisit the same sitting after a separately committed write.
+        var tracked = context.ExamSessions.Local.FirstOrDefault(s => s.Id == current.Id);
+        if (tracked is not null)
+        {
+            if (context.Entry(tracked).State != EntityState.Unchanged)
+                throw new InvalidOperationException("The session already has pending changes.");
+            context.Entry(tracked).State = EntityState.Detached;
+        }
+        context.Attach(current);
+        return current;
+    }
+
     // Null means another writer changed the session or attempt. Retry with a fresh read.
     private static async Task<DateTime?> TryStartAsync(
-        RefTestManagementContext context, RefTest attempt, string token, IRefTestSessionTokenService credentials,
+        RefTestManagementContext context, ExamSession? session, RefTest attempt, string token, IRefTestSessionTokenService credentials,
         string noticeVersion, TimeSpan validity, TimeProvider clock, bool allowRetry, CancellationToken cancellationToken)
     {
-        ExamSession? session = null;
-        if (attempt.ExamSessionEntryId is { } entryId)
-        {
-            session = await context.ExamSessions.SingleOrDefaultAsync(
-                s => context.ExamSessionEntries.Any(e => e.Id == entryId && e.SessionId == s.Id
-                    && e.Disposition == ExamEntryDisposition.Active && e.Failure == null), cancellationToken)
-                ?? throw new RefTestNotFoundException();
-        }
-
         // Reading the roster may have blocked. Check the browser credential and the window
         // after that wait. The versioned save also guards the invitation digest and consent.
         var now = clock.GetUtcNow().UtcDateTime;
@@ -68,6 +100,8 @@ public static class ExamSessionLifecycle
             attempt.Start(noticeVersion, now, validity);
             session?.LockRoster(now);
         }
+        // A second starter still races closure even though the roster is already locked.
+        session?.TouchPublication(now);
 
         try
         {
@@ -79,6 +113,7 @@ public static class ExamSessionLifecycle
             // A concurrent first start can also violate the audit stream's unique version before
             // the session UPDATE runs. Only retry that failure if a competing write is observable.
             var sessionVersion = session == null ? null : (long?)context.Entry(session).Property(s => s.Version).OriginalValue;
+            var revision = session == null ? null : (long?)context.Entry(session).Property(s => s.PublicationRevision).OriginalValue;
             var attemptVersion = context.Entry(attempt).Property(t => t.Version).OriginalValue;
             if (session != null)
                 context.Entry(session).State = EntityState.Detached;
@@ -95,7 +130,7 @@ public static class ExamSessionLifecycle
             if (allowRetry && ex is DbUpdateException && !cancellationToken.IsCancellationRequested &&
                 (ex is DbUpdateConcurrencyException ||
                 session != null && await context.ExamSessions.AsNoTracking().AnyAsync(
-                    s => s.Id == session.Id && s.Version != sessionVersion, cancellationToken) ||
+                    s => s.Id == session.Id && (s.Version != sessionVersion || s.PublicationRevision != revision), cancellationToken) ||
                 !await context.RefTests.AsNoTracking().AnyAsync(
                     t => t.Id == attempt.Id && t.Version == attemptVersion, cancellationToken)))
                 return null;

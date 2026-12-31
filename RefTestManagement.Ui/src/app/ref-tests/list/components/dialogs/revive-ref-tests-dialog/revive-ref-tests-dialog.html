@@ -1,7 +1,7 @@
 @if (show()) {
   <div
     class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4"
-    (click)="cancel.emit()"
+    (click)="!loading() && cancel.emit()"
   >
     <div
       appDialog
@@ -39,6 +39,7 @@
             </svg>
             <p class="text-sm font-medium text-info-800">
               {{ 'ref_tests.list.dialogs.revive.info' | translate }}
+              {{ 'publicationWarnings.single' | translate }}
             </p>
           </div>
         </div>
@@ -77,6 +78,7 @@
         <button
           type="button"
           (click)="cancel.emit()"
+          [disabled]="loading()"
           class="px-4 py-2 text-sm font-medium text-neutral-700 bg-white border border-neutral-300 rounded-lg hover:bg-neutral-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-neutral-500"
         >
           {{ 'ref_tests.list.dialogs.revive.cancel' | translate }}
@@ -84,6 +86,7 @@
         <button
           type="button"
           (click)="confirm.emit()"
+          [disabled]="loading() || !refTests().length"
           class="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-info-600 rounded-lg hover:bg-info-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-info-500"
         >
           @if (loading()) {

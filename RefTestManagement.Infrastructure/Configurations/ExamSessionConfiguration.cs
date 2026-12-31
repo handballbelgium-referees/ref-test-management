@@ -3,6 +3,7 @@ using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Configurations;
 
@@ -13,6 +14,13 @@ public sealed class ExamSessionConfiguration : IEntityTypeConfiguration<ExamSess
         builder.HasKey(x => x.Id);
         builder.Ignore(x => x.DomainEvents);
         builder.Property(x => x.Version).IsConcurrencyToken();
+        builder.Property(x => x.PublicationRevision).IsConcurrencyToken().HasDefaultValue(1L);
+        builder.Property(x => x.PublicationCycle).HasDefaultValue(1L);
+        var utcTicks = new ValueConverter<DateTime, long>(
+            value => value.Ticks, ticks => new DateTime(ticks, DateTimeKind.Utc));
+        builder.Property(x => x.PublicationClosedAtUtc).HasConversion(utcTicks);
+        builder.Property(x => x.NextPublicationCheckUtc).HasConversion(utcTicks);
+        builder.HasIndex(x => new { x.NextPublicationCheckUtc, x.Id });
         builder.Property(x => x.Name).HasMaxLength(256).IsRequired();
         builder.HasOne<RefTestTitle>().WithMany().HasForeignKey(x => x.TitleId).OnDelete(DeleteBehavior.Restrict);
         builder.HasIndex(x => x.CreationRequestId).IsUnique();

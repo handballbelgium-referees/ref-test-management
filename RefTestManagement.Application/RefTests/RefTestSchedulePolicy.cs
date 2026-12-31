@@ -118,8 +118,9 @@ public static class RefTestSchedulePolicy
     {
         if (attempt.IsAnonymized || attempt.Status is not (RefTestStatus.PendingApproval or RefTestStatus.Rejected))
             throw new InvalidRefTestStatusException("Only an outstanding or rejected RefTest can be approved.");
-        // A legacy unscheduled approval still starts a fresh interval at approval.
-        if (!attempt.StartBeforeUtc.HasValue && !attempt.ScheduledAt.HasValue)
+        // A legacy standalone approval starts a fresh interval. A linked attempt must respect
+        // the sitting's original window even if the close sweep has not yet run.
+        if (!attempt.ExamSessionEntryId.HasValue && !attempt.StartBeforeUtc.HasValue && !attempt.ScheduledAt.HasValue)
             return;
 
         if (RefTestExpirationRules.IsPendingDue(attempt.CreatedAt, defaultValidity, nowUtc,

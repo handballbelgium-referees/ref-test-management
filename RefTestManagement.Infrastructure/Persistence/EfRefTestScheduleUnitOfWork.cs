@@ -42,18 +42,17 @@ public sealed class EfRefTestScheduleUnitOfWork(
         }
         else
         {
+            // Read the sitting's concurrency guard before evaluating the attempt or its eligibility.
+            session = await (from test in _context.RefTests
+                             join entry in _context.ExamSessionEntries on test.ExamSessionEntryId equals entry.Id
+                             join sitting in _context.ExamSessions on entry.SessionId equals sitting.Id
+                             where test.Id == id
+                             select sitting).SingleOrDefaultAsync(cancellationToken);
             var attempt = await _context.RefTests.SingleOrDefaultAsync(t => t.Id == id && !t.IsAnonymized,
                 cancellationToken);
-            if (attempt is null)
+            if (attempt is null || attempt.ExamSessionEntryId is { } entryId &&
+                (session is null || !await entries.AnyAsync(e => e.Id == entryId && e.SessionId == session.Id, cancellationToken)))
                 return null;
-            session = null;
-            if (attempt.ExamSessionEntryId is { } entryId)
-            {
-                session = await _context.ExamSessions.SingleOrDefaultAsync(
-                    s => entries.Any(e => e.Id == entryId && e.SessionId == s.Id), cancellationToken);
-                if (session is null)
-                    return null;
-            }
             total = 1;
             attempts = [attempt];
         }
@@ -84,6 +83,11 @@ public sealed class EfRefTestScheduleUnitOfWork(
         return new ScheduleTarget(session, attempts, total,
             invitations.ToLookup(i => i.Job.RefTestId ?? i.Payload!.RefTestId));
     }
+
+    public async Task<SessionPublicationCycle> GetClosedCycleAsync(ExamSession session, CancellationToken cancellationToken) =>
+        await _context.SessionPublicationCycles.SingleOrDefaultAsync(cycle =>
+            cycle.SessionId == session.Id && cycle.Cycle == session.PublicationCycle && cycle.ReopenedAtUtc == null,
+            cancellationToken) ?? throw new RefTestScheduleConflictException();
 
     public bool HasValidInvitation(RefTest attempt)
     {

@@ -105,7 +105,8 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
     internal void LinkExamSessionEntry(Guid entryId)
     {
-        if (ExamSessionEntryId.HasValue || IsAnonymized || Status is not (RefTestStatus.Pending or RefTestStatus.PendingApproval))
+        if (ExamSessionEntryId.HasValue || PublicationPolicy != null || IsAnonymized ||
+            Status is not (RefTestStatus.Pending or RefTestStatus.PendingApproval))
             throw new InvalidOperationException("The attempt cannot be assigned to this roster entry.");
 
         ExamSessionEntryId = entryId;
@@ -147,6 +148,120 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
     public ScoringPolicy? ScoringPolicy { get; private set; }
     public bool? Passed { get; private set; }
     public Guid? CompletionId { get; private set; }
+
+    public PublicationPolicy? PublicationPolicy { get; private set; }
+    /// <summary>Same as CompletionId for new grades. Adopted historical grades retain a separate key.</summary>
+    public Guid? PublicationKey { get; private set; }
+    public DateTime? ScorePublishedAtUtc { get; private set; }
+    public PublicationTrigger? ScorePublicationTrigger { get; private set; }
+    public long? ScorePublicationCycle { get; private set; }
+    public DateTime? ReviewPublishedAtUtc { get; private set; }
+    public PublicationTrigger? ReviewPublicationTrigger { get; private set; }
+    public long? ReviewPublicationCycle { get; private set; }
+    /// <summary>Historical delivery evidence was ambiguous and needs staff reconciliation.</summary>
+    public bool PublicationNeedsReview { get; private set; }
+
+    [NotMapped]
+    public PublicationState? PublicationState
+    {
+        get
+        {
+            if (Status != RefTestStatus.Completed || CompletedAt == null || PublicationKey is not { } key ||
+                PublicationPolicy is not { } policy || policy.InSession != ExamSessionEntryId.HasValue ||
+                (CompletionId == null && ScorePublicationTrigger != PublicationTrigger.Adoption))
+                return null;
+
+            var state = new PublicationState(key,
+                ReadStamp(ScorePublishedAtUtc, ScorePublicationTrigger, ScorePublicationCycle),
+                ReadStamp(ReviewPublishedAtUtc, ReviewPublicationTrigger, ReviewPublicationCycle));
+            return state.IsValidFor(CompletionId ?? key, policy) ? state : null;
+        }
+    }
+
+    // A partially populated stamp must fail validation rather than look like an unreleased item.
+    private static PublicationStamp? ReadStamp(DateTime? atUtc, PublicationTrigger? trigger, long? cycle) =>
+        atUtc == null && trigger == null && cycle == null ? null : new(atUtc ?? default, trigger ?? default, cycle);
+
+    /// <summary>Freeze creation settings after linking the roster entry, if any.</summary>
+    public void FreezePublication(PublicationPolicy policy)
+    {
+        RequireUnboundPublication(policy);
+        if (Status is not (RefTestStatus.Pending or RefTestStatus.PendingApproval))
+            throw new InvalidOperationException("Only a new attempt can freeze publication settings.");
+        PublicationPolicy = policy;
+
+        // The builder links successful roster rows after staging. Complete the pending creation
+        // snapshot in this transaction without emitting a second audit event for the same action.
+        if (_domainEvents.FirstOrDefault() is RefTestCreatedEvent created)
+            _domainEvents[0] = created with { PublicationPolicy = policy };
+    }
+
+    /// <summary>Initialize a pre-upgrade attempt once without inventing a grade or completion ID.</summary>
+    public void AdoptPublication(PublicationPolicy policy, PublicationState? state, bool needsReview)
+    {
+        RequireUnboundPublication(policy);
+        if (Status == RefTestStatus.Completed)
+        {
+            if (CompletedAt == null || state?.Score?.Trigger != PublicationTrigger.Adoption ||
+                !state.IsValidFor(CompletionId ?? state.CompletionKey, policy) ||
+                state.Review is { Trigger: not PublicationTrigger.Adoption } || (needsReview && state.Review != null))
+                throw new InvalidOperationException("Invalid historical publication state.");
+            StorePublication(state);
+        }
+        else if (state != null || needsReview || CompletionId != null || CompletedAt != null ||
+                 (!policy.InSession && policy.Origin != PublicationOrigin.Upgrade))
+            throw new InvalidOperationException("Invalid publication settings for an unfinished attempt.");
+
+        PublicationPolicy = policy;
+        PublicationNeedsReview = needsReview;
+        RaiseDomainEvent(new RefTestPublicationAdoptedEvent(policy, state?.Content ?? PublicationContent.None));
+    }
+
+    private void RequireUnboundPublication(PublicationPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        if (IsAnonymized || policy.InSession != ExamSessionEntryId.HasValue || PublicationPolicy != null ||
+            PublicationKey != null || HasPublicationData)
+            throw new InvalidOperationException("This attempt cannot accept a publication policy.");
+    }
+
+    private bool HasPublicationData => PublicationNeedsReview ||
+        ScorePublishedAtUtc != null || ScorePublicationTrigger != null || ScorePublicationCycle != null ||
+        ReviewPublishedAtUtc != null || ReviewPublicationTrigger != null || ReviewPublicationCycle != null;
+
+    /// <summary>Bind the current completion and append releases without replacing any published fact.</summary>
+    public void ApplyPublication(PublicationState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        var current = PublicationState;
+        if (IsAnonymized || Status != RefTestStatus.Completed || CompletedAt == null ||
+            PublicationPolicy is not { } policy || policy.InSession != ExamSessionEntryId.HasValue ||
+            (current == null && (PublicationKey != null || HasPublicationData)) ||
+            !state.IsValidFor(CompletionId ?? current?.CompletionKey ?? Guid.Empty, policy) ||
+            !PreservesRelease(current?.Score, state.Score) || !PreservesRelease(current?.Review, state.Review))
+            throw new InvalidOperationException("Publication must preserve the current completion and its releases.");
+
+        var score = current?.Score is null ? state.Score : null;
+        var review = current?.Review is null ? state.Review : null;
+        StorePublication(state);
+        if ((review ?? score) is { } release)
+            RaiseDomainEvent(new RefTestPublishedEvent(state.CompletionKey, score?.Trigger, review?.Trigger, release.Cycle)
+                { OccurredAt = release.AtUtc });
+    }
+
+    private static bool PreservesRelease(PublicationStamp? prior, PublicationStamp? next) =>
+        prior != null ? prior == next : next?.Trigger != PublicationTrigger.Adoption;
+
+    private void StorePublication(PublicationState state)
+    {
+        PublicationKey = state.CompletionKey;
+        ScorePublishedAtUtc = state.Score?.AtUtc;
+        ScorePublicationTrigger = state.Score?.Trigger;
+        ScorePublicationCycle = state.Score?.Cycle;
+        ReviewPublishedAtUtc = state.Review?.AtUtc;
+        ReviewPublicationTrigger = state.Review?.Trigger;
+        ReviewPublicationCycle = state.Review?.Cycle;
+    }
 
     /// <summary>Bind verified rules to an outstanding legacy attempt without rewriting its history.</summary>
     public void AdoptScoringPolicy(ScoringPolicy policy)
@@ -436,6 +551,9 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         if (source == RefTestCompletionSource.Participant && HasPassedDeadline(now))
             throw new InvalidRefTestStatusException("The time limit for this RefTest has passed");
 
+        if (PublicationKey.HasValue || HasPublicationData)
+            throw new InvalidRefTestStatusException("The RefTest already has a publication history.");
+
         // Legacy imports have no snapshot. Live completion requires one before contacting IHF.
         // Validate the points before mutating anything so an integration failure remains retryable.
         if (ScoringPolicy is { } policy)
@@ -444,6 +562,8 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
             percentage = grade.Percentage;
             Passed = grade.Passed;
             CompletionId = Guid.NewGuid();
+            if (PublicationPolicy is not null)
+                PublicationKey = CompletionId;
         }
 
         Status = RefTestStatus.Completed;
@@ -609,11 +729,11 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
                 SendInvitationsAutomatically = sendInvitationsAutomatically.Value;
         }
 
-        // Can update sendResultsAutomatically only if results not yet sent and not expired
+        // A score receipt is not a full review receipt. A participant may still be owed a second stage.
         if (sendResultsAutomatically.HasValue &&
             !IsAnonymized &&
             Status != RefTestStatus.Expired &&
-            !ResultsSentAt.HasValue)
+            (!ResultsSentAt.HasValue || PublicationKey.HasValue))
         {
             SendResultsAutomatically = sendResultsAutomatically.Value;
         }
@@ -653,6 +773,9 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         if (IsAnonymized)
             throw new InvalidRefTestStatusException("Cannot reset a RefTest whose consent has been withdrawn");
 
+        if (HasPublicationData)
+            throw new InvalidRefTestStatusException("A published result must be preserved. Create a new RefTest instead.");
+
         if (Status != RefTestStatus.InProgress && Status != RefTestStatus.Completed)
             throw new InvalidRefTestStatusException(
                 "Cannot reset a pending or expired test - it's already in initial state when state is pending, when expired use revive instead");
@@ -675,6 +798,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         Percentage = null;
         Passed = null;
         CompletionId = null;
+        PublicationKey = null;
         SelectedAnswerIds = [];
         WrongQuestionIds = [];
         WrongAnswerIds = [];
@@ -717,6 +841,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         Percentage = null;
         Passed = null;
         CompletionId = null;
+        PublicationKey = null;
         SelectedAnswerIds = [];
         WrongQuestionIds = [];
         WrongAnswerIds = [];

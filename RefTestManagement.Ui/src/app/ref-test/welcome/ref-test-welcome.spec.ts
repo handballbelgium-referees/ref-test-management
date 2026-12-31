@@ -203,26 +203,98 @@ describe('RefTestWelcome', () => {
     },
   );
 
-  it('hides the start screen while a completed credential is exchanged', () => {
+  it.each(['PENDING', 'RELEASED'])(
+    'exchanges a completed invitation past the start deadline with a %s review',
+    reviewAvailability => {
+      show({
+        ...completed, serverTimeUtc: '2031-04-06T09:00:00Z',
+        scoreAvailability: 'RELEASED', reviewAvailability, resultsSent: false,
+      });
+      expect(fetchAttempt).toHaveBeenCalledExactlyOnceWith({
+        variables: { token: 'participant-token' }, fetchPolicy: 'no-cache', context: { queryDeduplication: false },
+      });
+      expect(createRefTestSessionMutation).toHaveBeenCalledOnce();
+      expect(acceptPrivacyNoticeMutation).not.toHaveBeenCalled();
+      expect(navigate).toHaveBeenCalledExactlyOnceWith(['/ref-test/take'], {
+        replaceUrl: true, state: { [REF_TEST_SESSION_TOKEN_STATE_KEY]: 'rts1.session-token' },
+      });
+    },
+  );
+
+  it('keeps only access status while exchanging a completed invitation', () => {
     createRefTestSessionMutation.mockReturnValueOnce(new Subject());
-    show(completed);
-    expect(welcome.refTest()).not.toBeNull();
+    show({
+      ...completed, scoreAvailability: 'RELEASED', reviewAvailability: 'RELEASED',
+      percentage: 90, selectedAnswerIds: ['selection'], questions: [{ id: 'item' }],
+    });
+    expect(welcome.refTest()).toEqual({ status: 'COMPLETED', availability: 'COMPLETED' });
     expect(welcome.resumingResults()).toBe(true);
     expect(button('start-exam')).toBeNull();
     expect(createRefTestSessionMutation).toHaveBeenCalledOnce();
   });
 
   it('retains a retry action on failed resume without an automatic exchange loop', () => {
-    createRefTestSessionMutation.mockReturnValueOnce(sessionFailure);
+    createRefTestSessionMutation.mockReturnValueOnce(of({
+      data: { createRefTestSession: { participantSessionDto: { sessionToken: 'rts1.stale' } } },
+      error: new Error(),
+    }));
     show(completed);
     expect(welcome.sessionCreationError()).toBe(true);
     expect(welcome.resumingResults()).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
     expect(button('start-exam')).toBeNull();
+    expect(page().querySelector('app-ref-test-hero, app-ref-test-details, time')).toBeNull();
+    expect(page().querySelector('[role=status]')?.textContent).toContain('participantPublication.revisit');
+    expect(button('check-availability')?.textContent).toContain('participantPublication.open');
     focus();
     expect(createRefTestSessionMutation).toHaveBeenCalledOnce();
     button('check-availability')!.click();
     expect(createRefTestSessionMutation).toHaveBeenCalledTimes(2);
     expect(navigate).toHaveBeenCalledOnce();
+  });
+
+  it('clears a completed invitation refused at exchange and stops automatic retries', () => {
+    createRefTestSessionMutation.mockReturnValueOnce(sessionFailure);
+    show(completed);
+    expect(welcome.refTest()).toBeNull();
+    expect(page().querySelector('[role=alert]')?.textContent).toContain('examAccess.link');
+    expect(button('check-availability')).toBeNull();
+    focus();
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+    expect(welcome.suspended()).toBe(false);
+    expect(fetchAttempt).toHaveBeenCalledOnce();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('cancels the completed exchange offline and rechecks the invitation before reconnecting', async () => {
+    const stale = new Subject();
+    createRefTestSessionMutation.mockReturnValueOnce(stale);
+    show(completed);
+    window.dispatchEvent(new Event('offline'));
+    stale.next({ data: { createRefTestSession: { participantSessionDto: { sessionToken: 'rts1.old' } } } });
+    await fixture.whenStable();
+    expect(page().querySelector('[role=status]')?.textContent).toContain('participantPublication.reconnect');
+    expect(navigate).not.toHaveBeenCalled();
+    fetchAttempt.mockReturnValueOnce(of(read({ __typename: 'RefTestNotFoundError' })));
+    window.dispatchEvent(new Event('online'));
+    expect(fetchAttempt).toHaveBeenCalledTimes(2);
+    expect(createRefTestSessionMutation).toHaveBeenCalledOnce();
+    expect(welcome.refTest()).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('discards a late completed read after switching to a rotated invitation', async () => {
+    const late = new Subject();
+    fetchAttempt.mockReturnValueOnce(late);
+    show({ __typename: 'RefTestNotFoundError' });
+    routeParamMap.next(convertToParamMap({ token: 'replaced-invitation' }));
+    late.next(read(completed));
+    await fixture.whenStable();
+    expect(welcome.refTest()).toBeNull();
+    expect(page().querySelector('[role=alert]')?.textContent).toContain('examAccess.link');
+    expect(createRefTestSessionMutation).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it('rechecks after a refused start without immediately redirecting a second time', () => {
@@ -378,19 +450,21 @@ describe('RefTestWelcome', () => {
     expect(createRefTestSessionMutation).not.toHaveBeenCalled();
   });
 
-  it('offers the original invitation after a direct visit with an expired session', () => {
-    routeParamMap.next(convertToParamMap({ token: 'rts1.expired-session' }));
-    show({ __typename: 'RefTestNotFoundError' });
-    expect(page().textContent).toContain('examAccess.link');
-    expect(page().textContent).not.toContain('rts1.');
-    expect(welcome.canStart()).toBe(false);
-    routeParamMap.next(convertToParamMap({ token: 'other-invitation' }));
-    fetchAttempt.mockReturnValue(of(read(ready)));
-    focus();
-    expect(welcome.canStart()).toBe(true);
-    expect(welcome.privacyAccepted()).toBe(false);
-    expect(navigate).not.toHaveBeenCalled();
-  });
+  it.each(['RefTestNotFoundError', 'RefTestExpiredError'])(
+    'offers the original invitation after a direct visit with an expired session (%s)', __typename => {
+      routeParamMap.next(convertToParamMap({ token: 'rts1.expired-session' }));
+      show({ __typename });
+      expect(page().textContent).toContain('examAccess.link');
+      expect(page().textContent).not.toContain('rts1.');
+      expect(button('check-availability')).toBeNull();
+      expect(welcome.canStart()).toBe(false);
+      fetchAttempt.mockReturnValue(of(read(ready)));
+      routeParamMap.next(convertToParamMap({ token: 'other-invitation' }));
+      expect(welcome.canStart()).toBe(true);
+      expect(welcome.privacyAccepted()).toBe(false);
+      expect(navigate).not.toHaveBeenCalled();
+    },
+  );
 
   it('does not trust stale data paired with a transport error and can recover', () => {
     show();

@@ -67,7 +67,8 @@ public sealed class ResultEmailJobHandlerTests
         var ct = TestContext.Current.CancellationToken;
         using var database = SqliteTestDatabase.Create();
         await using var db = database.CreateContext();
-        var (attempt, job) = await CreateResultJobAsync(db, ct);
+        // A reset is legal only before release. Simulate a stray intent bound to that original grade.
+        var (attempt, job) = await CreateResultJobAsync(db, ct, publish: withdrawal);
         Assert.DoesNotContain(attempt.Email, job.Payload);
         Assert.DoesNotContain(attempt.FullName, job.Payload);
         Assert.DoesNotContain("SelectedAnswerIds", job.Payload);
@@ -119,10 +120,8 @@ public sealed class ResultEmailJobHandlerTests
         var ct = TestContext.Current.CancellationToken;
         using var database = SqliteTestDatabase.Create();
         await using var db = database.CreateContext();
-        var (attempt, job) = await CreateResultJobAsync(db, ct);
         var clock = new Clock();
-        job.MarkAsProcessing(TimeSpan.FromMinutes(1), clock.Now.UtcDateTime);
-        await db.SaveChangesAsync(ct);
+        var (attempt, job) = await CreateResultJobAsync(db, ct, now: clock.Now.UtcDateTime);
         var handler = CreateHandler(db, true, beforeSend: check =>
         {
             clock.Now = clock.Now.AddMinutes(1);
@@ -142,7 +141,7 @@ public sealed class ResultEmailJobHandlerTests
         await using var db = database.CreateContext();
         var (attempt, _) = await CreateResultJobAsync(db, ct);
         var job = Job.Create(JobType.ResultEmail, JsonSerializer.Serialize(new { RefTestId = attempt.Id, Passed = true }));
-        await Assert.ThrowsAsync<JobPayloadException>(() => CreateHandler(db, true).HandleAsync(job, ct));
+        await Assert.ThrowsAsync<UnboundResultPayloadException>(() => CreateHandler(db, true).HandleAsync(job, ct));
         Assert.Null(attempt.ResultsSentAt);
     }
 
@@ -158,6 +157,9 @@ public sealed class ResultEmailJobHandlerTests
         await handler.HandleAsync(job, cancellationToken);
 
         Assert.NotNull(refTest.ResultsSentAt);
+        var intent = await context.ResultDeliveryIntents.AsNoTracking().SingleAsync(cancellationToken);
+        Assert.Equal(ResultDeliveryStatus.Accepted, intent.Status);
+        Assert.Equal(intent.AcceptedAtUtc, refTest.ResultsSentAt);
     }
 
     [Fact]
@@ -172,7 +174,10 @@ public sealed class ResultEmailJobHandlerTests
         await Assert.ThrowsAsync<EmailException>(() => handler.HandleAsync(job, cancellationToken));
 
         Assert.Null(refTest.ResultsSentAt);
-        Assert.Equal(JobStatus.Pending, job.Status);
+        Assert.Equal(ResultDeliveryStatus.Queued,
+            (await context.ResultDeliveryIntents.AsNoTracking().SingleAsync(cancellationToken)).Status);
+        await CreateHandler(context, wasAccepted: true).HandleAsync(job, cancellationToken);
+        Assert.NotNull(refTest.ResultsSentAt);
     }
 
     [Fact]
@@ -187,9 +192,11 @@ public sealed class ResultEmailJobHandlerTests
             wasAccepted: false,
             new HttpRequestException("provider request failed"));
 
-        await Assert.ThrowsAsync<HttpRequestException>(() => handler.HandleAsync(job, cancellationToken));
+        await Assert.ThrowsAsync<JobPayloadException>(() => handler.HandleAsync(job, cancellationToken));
 
         Assert.Null(refTest.ResultsSentAt);
+        Assert.Equal(ResultDeliveryStatus.Reconciliation,
+            (await context.ResultDeliveryIntents.AsNoTracking().SingleAsync(cancellationToken)).Status);
     }
 
     private static ResultEmailJobHandler CreateHandler(
@@ -214,28 +221,37 @@ public sealed class ResultEmailJobHandlerTests
 
     private static async Task<(RefTest RefTest, Job Job)> CreateResultJobAsync(
         RefTestManagementContext context,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool publish = true, DateTime? now = null)
     {
         var title = RefTestTitle.Create("Season opener");
         context.RefTestTitles.Add(title);
         await context.SaveChangesAsync(cancellationToken);
 
+        var at = now ?? DateTime.UtcNow;
         var refTest = RefTest.Create(
             title.Id,
             "Ada",
             "Lovelace",
             "ada@example.org",
-            numberOfQuestions: 10,
+            numberOfQuestions: 1,
             maxTimeInMinutes: 30,
             questionIds: ["q1"],
             sendInvitationAutomatically: true,
             sendResultsAutomatically: true,
-            scoringPolicy: RefTestScoringPolicy.Confirm(new() { PassingPercentage = 75 }, DateTime.UtcNow));
-        refTest.AcceptPrivacyNotice("v1");
-        refTest.Start("v1");
-        refTest.Complete(1, 3, 4, 75, [], [], []);
-        var payload = ResultEmailPayloadFactory.For(refTest);
-        var job = Job.Create(JobType.ResultEmail, JsonSerializer.Serialize(payload), refTestId: refTest.Id);
+            now: at, scoringPolicy: RefTestScoringPolicy.Confirm(new() { PassingPercentage = 75 }, at));
+        refTest.FreezePublication(RefTestPublicationDefaults.Freeze(false, at));
+        refTest.AcceptPrivacyNotice("v1", at);
+        refTest.Start("v1", at);
+        refTest.Complete(1, 3, 4, 75, [], [], [], now: at);
+        var key = refTest.CompletionId!.Value;
+        if (publish)
+            refTest.ApplyPublication(new(key, new(at, PublicationTrigger.Completion, null),
+                new(at, PublicationTrigger.Manual, null)));
+        var intent = new ResultDeliveryIntent(refTest.Id, key, PublicationContent.FullReview, at, at);
+        context.ResultDeliveryIntents.Add(intent);
+        var payload = ResultEmailPayloadFactory.For(intent);
+        var job = Job.Create(JobType.ResultEmail, JsonSerializer.Serialize(payload), now: at, refTestId: refTest.Id);
+        job.MarkAsProcessing(TimeSpan.FromMinutes(1), at);
         context.RefTests.Add(refTest);
         context.Jobs.Add(job);
         await context.SaveChangesAsync(cancellationToken);
@@ -255,11 +271,17 @@ public sealed class ResultEmailJobHandlerTests
 
             Assert.Equal(ScoringOutcome.Passed, args![^3]);
             Assert.Equal(75, Assert.IsType<ScoringPolicy>(args[^2]).Rules.PassingPercentage);
+            var check = Assert.IsType<Func<CancellationToken, Task<bool>>>(args[^1]);
+            return SubmitAsync(check);
+        }
+
+        private async Task<bool> SubmitAsync(Func<CancellationToken, Task<bool>> check)
+        {
+            if (!await (BeforeSend?.Invoke(check) ?? check(TestContext.Current.CancellationToken)))
+                return false;
             if (Failure is not null)
                 throw Failure;
-
-            var check = Assert.IsType<Func<CancellationToken, Task<bool>>>(args[^1]);
-            return BeforeSend?.Invoke(check) ?? Task.FromResult(WasAccepted);
+            return WasAccepted;
         }
     }
 
@@ -270,7 +292,9 @@ public sealed class ResultEmailJobHandlerTests
             if (targetMethod?.Name != nameof(IIhfRulesQuestionsService.GetQuestionsByIdAsync))
                 throw new NotSupportedException();
 
-            return Task.FromResult(new List<Question>());
+            var phrase = new Dictionary<string, string> { ["en"] = "Example" };
+            return Task.FromResult(new List<Question> { new("q1", phrase,
+                [.. Enumerable.Range(1, 4).Select(n => new Answer($"a{n}", phrase) { IsCorrect = true })]) });
         }
     }
 

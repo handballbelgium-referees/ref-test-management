@@ -47,6 +47,16 @@ public sealed class TranslationParityTests
         var service = new TranslationService();
         var email = service.GetEmailResultsTranslations(locale);
         Assert.Equal(threshold, email["scoringThreshold"]);
+        Assert.DoesNotContain("PDF", email["scoreOnlyText"], StringComparison.OrdinalIgnoreCase);
+        var export = service.GetPdfPersonalDataExportTranslations(locale);
+        Assert.NotEqual(export["resultWithheld"], export["reviewWithheld"]);
+        if (locale != "en")
+        {
+            Assert.NotEqual(service.GetEmailResultsTranslations("en")["scoreOnlyText"], email["scoreOnlyText"]);
+            var english = service.GetPdfPersonalDataExportTranslations("en");
+            Assert.NotEqual(english["resultWithheld"], export["resultWithheld"]);
+            Assert.NotEqual(english["reviewWithheld"], export["reviewWithheld"]);
+        }
         Assert.DoesNotContain("80", email["failedText"]);
         Assert.NotEqual(email["scoringUnknown"], email["scoringUngraded"]);
         string[] required = ["scoringThreshold", "scoringOutcome", "scoringPassed", "scoringFailed",

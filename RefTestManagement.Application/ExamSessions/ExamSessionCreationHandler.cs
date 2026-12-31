@@ -48,16 +48,37 @@ public sealed class ExamSessionCreationHandler(
         var organizer = await authorize(operation, cancellationToken) ?? throw new UnauthorizedAccessException();
         if (setup?.Scoring?.Override is not null && !organizer.CanOverrideScoring)
             throw new ScoringException(ScoringError.Forbidden);
+        if (setup?.Publication?.Override is not null && !organizer.CanOverridePublication)
+            throw new PublicationException(PublicationError.Forbidden);
         var rows = input.Take(201).ToArray();
         var keys = rows.Select(row => row.Key).ToArray();
         if (requestId == Guid.Empty || sessionId == Guid.Empty || rows.Length is < 1 or > 200 ||
             keys.Contains(Guid.Empty) || keys.Distinct().Count() != keys.Length)
             throw new ExamSessionSubmissionException(ExamSessionSubmissionError.Invalid);
 
+        async Task<ExamSessionCreationOutcome> ReplayAsync(ExamSessionSubmission receipt)
+        {
+            var result = Replay(receipt, operation, keys);
+            if (operation != ExamSessionOperation.Create)
+                return result;
+
+            // A retry can omit an override. Check the original grant requirement on the committed
+            // sitting, never the tracked state of a losing writer or today's deployment defaults.
+            await using var read = openUnitOfWork();
+            var original = await read.LoadSessionAsync(receipt.SessionId, cancellationToken);
+            var frozen = original?.Settings.PublicationPolicy ?? throw new PublicationException(PublicationError.Invalid);
+            var originalOverride = frozen.Origin == PublicationOrigin.Override ? frozen.Rules : null;
+            if (originalOverride != null && !organizer.CanOverridePublication)
+                throw new PublicationException(PublicationError.Forbidden);
+            if (originalOverride != setup?.Publication?.Override)
+                throw new ExamSessionSubmissionException(ExamSessionSubmissionError.Conflict);
+            return result;
+        }
+
         await using var work = openUnitOfWork();
         var saved = await work.FindReceiptAsync(sessionId, requestId, cancellationToken);
         if (saved != null)
-            return Replay(saved, operation, keys);
+            return await ReplayAsync(saved);
 
         // A committed receipt survives closure. Only a new submission needs a current window.
         var now = UtcNow;
@@ -70,6 +91,7 @@ public sealed class ExamSessionCreationHandler(
         {
             ValidateSetup(setup!);
             var policy = RefTestScoringPolicy.Confirm(defaults ?? new(), now, setup!.Scoring, organizer.CanOverrideScoring);
+            var publication = RefTestPublicationDefaults.Confirm(true, now, setup.Publication, organizer.CanOverridePublication);
             schedule = ResolveSchedule(setup!, now);
             var title = await work.ResolveTitleAsync(setup!.TitleId, setup.TitleName?.Trim(), cancellationToken);
             batchCommand = new CreateRefTestsCommand(
@@ -86,7 +108,8 @@ public sealed class ExamSessionCreationHandler(
             var settings = new ExamSessionSettings(
                 setup.NumberOfQuestions, setup.MaxTimeInMinutes, setup.Selection,
                 batchCommand.SpecificQuestionNumbers ?? [], shared,
-                setup.SendAutomatedInvitations, setup.SendAutomatedResults, null, schedule, scoringPolicy: policy);
+                setup.SendAutomatedInvitations, setup.SendAutomatedResults, null, schedule,
+                scoringPolicy: policy, publicationPolicy: publication);
             session = ExamSession.Create(requestId, setup.Name, title.Id, settings, now);
             entries = AddEntries(session, requestId, keys, session.CreatedAtUtc);
         }
@@ -99,6 +122,8 @@ public sealed class ExamSessionCreationHandler(
             {
                 schedule = settings.Schedule ?? RefTestSchedulePolicy.ResolveLegacy(session.CreatedAtUtc,
                     settings.ScheduledAt, settings.SendAutomatedInvitations, _defaultValidity);
+                if (settings.PublicationPolicy is null)
+                    throw new PublicationException(PublicationError.Invalid);
                 if (operation == ExamSessionOperation.Add)
                 {
                     if (session.RosterLockedAtUtc.HasValue)
@@ -123,7 +148,7 @@ public sealed class ExamSessionCreationHandler(
                 // A concurrent request may have committed between the first receipt read and validation.
                 var winner = await work.FindReceiptAsync(session.Id, requestId, cancellationToken);
                 if (winner != null)
-                    return Replay(winner, operation, keys);
+                    return await ReplayAsync(winner);
                 throw;
             }
 
@@ -139,7 +164,8 @@ public sealed class ExamSessionCreationHandler(
 
         var batch = await _builder.PrepareAsync(
             batchCommand, session.Settings.SharedQuestionIds, work.RefTests, cancellationToken,
-            schedule: schedule, nowUtc: now, policy: session.Settings.ScoringPolicy!, validateIndividualDraw: true);
+            schedule: schedule, nowUtc: now, policy: session.Settings.ScoringPolicy!,
+            publication: session.Settings.PublicationPolicy!, validateIndividualDraw: true);
         cancellationToken.ThrowIfCancellationRequested();
         if (operation != ExamSessionOperation.Create)
         {
@@ -152,7 +178,10 @@ public sealed class ExamSessionCreationHandler(
         }
 
         foreach (var (index, attempt) in batch.Created)
+        {
             entries[index].LinkAttempt(attempt, now);
+            attempt.FreezePublication(session.Settings.PublicationPolicy!);
+        }
         foreach (var (index, failure) in batch.Failures)
         {
             var reason = failure.Stage switch
@@ -173,9 +202,11 @@ public sealed class ExamSessionCreationHandler(
 
         work.RefTests.AddRefTests(batch.Created.Select(row => row.Attempt));
         var receipt = session.ConfirmSubmission(requestId, operation, entries, now);
+        if (operation != ExamSessionOperation.Create)
+            session.TouchPublication(UtcNow);
         var recovered = await work.CommitAsync(session, receipt, entries, cancellationToken);
         if (recovered != null)
-            return Replay(recovered, operation, keys);
+            return await ReplayAsync(recovered);
 
         // A notification outage cannot undo a commit. Retrying this request reads the saved receipt.
         await batch.PublishAsync(subscriptions, batchCommand.TitleValue, cancellationToken);
@@ -202,7 +233,8 @@ public sealed class ExamSessionCreationHandler(
         // Legacy settings can carry fractions of a second. Test the original deadline
         // before converting those dates to the new whole-second storage precision.
         var settings = session.Settings;
-        if (RefTestExpirationRules.IsPendingDue(session.CreatedAtUtc, _defaultValidity, now,
+        if (session.PublicationClosedAtUtc.HasValue ||
+            RefTestExpirationRules.IsPendingDue(session.CreatedAtUtc, _defaultValidity, now,
                 settings.ScheduledAt, settings.Schedule?.StartBeforeUtc))
             throw new ExamSessionSubmissionException(ExamSessionSubmissionError.WindowClosed);
     }

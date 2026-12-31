@@ -170,6 +170,9 @@ public class RefTestEmailMutationLoggingTests
             wrongAnswerIds: ["a2"],
             language: "en",
             source: RefTestCompletionSource.Participant);
+        var cutover = DateTime.UtcNow;
+        refTest.AdoptPublication(new(new(PublicationMode.Immediate, PublicationMode.Manual), false,
+            PublicationOrigin.Upgrade, cutover, 1), new(Guid.NewGuid(), new(cutover, PublicationTrigger.Adoption, null)), false);
         context.RefTests.Add(refTest);
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         return refTest.Id;

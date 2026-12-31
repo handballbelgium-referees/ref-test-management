@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { describe, expect, it, vi } from 'vitest';
+import { newPublicationDraft, publicationInput } from '../ref-tests/create/publication-draft';
 import { newScoringDraft, scoringInput } from '../ref-tests/create/scoring-draft';
 import { resolveSchedule, scheduleDraft, ScheduleDraft } from '../shared/components/exam-schedule/schedule-time';
 import {
@@ -32,11 +33,17 @@ describe('ExamSessionReview', () => {
       correct: 1, inCorrect: -1, notAnswered: 0, passingPercentage: 75,
       negativeScore: false, penalizeGuessingStrategy: true,
     });
+    const publication = newPublicationDraft({
+      score: 'IMMEDIATE', review: 'SESSION_CLOSE', revision: 1,
+      scoreModes: ['IMMEDIATE', 'MANUAL', 'SESSION_CLOSE'], reviewModes: ['MANUAL', 'SESSION_CLOSE'],
+    }, true)!;
     const draft: SessionReview = {
       schedule,
       scoring,
+      publication,
       input: {
         ...scoringInput(scoring),
+        ...publicationInput(publication),
         name: 'Evening', requestId: 'request', title: { id: 'existing' }, rows,
         selection: 'FIXED', specificQuestionNumbers: ['2.1', '1.4'], numberOfQuestions: 2,
         maxTimeInMinutes: 45, sendAutomatedInvitations: true, sendAutomatedResults: false,
@@ -64,6 +71,10 @@ describe('ExamSessionReview', () => {
     const rules = element.querySelector('app-scoring-settings')!;
     expect(rules.querySelector('input,button,select')).toBeNull();
     expect(rules.textContent).toContain('75');
+    const publication = element.querySelector('app-publication-settings')!;
+    expect(publication.querySelector('input,button,select')).toBeNull();
+    expect(publication.textContent).toContain('publicationCreation.IMMEDIATE');
+    expect(publication.textContent).toContain('publicationCreation.SESSION_CLOSE');
     const rows = element.querySelectorAll('ol li');
     expect(rows.length).toBe(2);
     expect(rows[0].textContent).toContain('First Row');
@@ -134,7 +145,7 @@ describe('ExamSessionReview', () => {
     fixture.componentInstance.confirm.subscribe(retry);
     buttons[2].click();
     expect(retry).toHaveBeenCalledOnce();
-    fixture.componentRef.setInput('replayDenied', true);
+    fixture.componentRef.setInput('replayDenied', 'scoring.replayDenied');
     fixture.detectChanges();
     expect(element.querySelector('[role=alert]')?.textContent).toContain('scoring.replayDenied');
     expect(buttons[2].disabled).toBe(true);

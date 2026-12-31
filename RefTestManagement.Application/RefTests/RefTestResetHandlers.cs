@@ -1,12 +1,13 @@
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
+using Handball.Belgium.RefTestManagement.Application.ExamSessions;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Application.RefTests;
 
 /// <summary>A requested RefTest that could not be reset or revived, and why.</summary>
-public sealed record RefTestItemFailure(Guid RefTestId, Exception Exception);
+public sealed record RefTestItemFailure(Guid RefTestId, Exception Exception, bool AlreadyPublished = false);
 
 /// <param name="RefTest">The RefTest after it was saved.</param>
 /// <param name="OldStatus">The status before the reset.</param>
@@ -27,7 +28,7 @@ internal readonly record struct RetakeWindow(RefTestSchedule? Original, RefTestS
 {
     public static RetakeWindow Prepare(
         RefTest attempt, DateTime now, TimeSpan validity, int count,
-        RefTestScheduleRequest? replacement, long? expectedVersion, bool canReschedule)
+        RefTestScheduleRequest? replacement, long? expectedVersion, bool canReschedule, bool reopening)
     {
         if (replacement is not null)
         {
@@ -41,12 +42,12 @@ internal readonly record struct RetakeWindow(RefTestSchedule? Original, RefTestS
         else if (expectedVersion.HasValue)
             throw new RefTestValidationException("Supply an expected version only with a replacement window.");
 
-        // Legacy unscheduled attempts retain the old soft reset, hard reset and revive semantics.
+        // A closed sitting needs explicit replacement dates even for an unscheduled legacy row.
         var current = attempt.Schedule;
-        if (current is null && attempt.ScheduledAt.HasValue)
+        if (current is null && (attempt.ScheduledAt.HasValue || reopening))
             current = RefTestSchedulePolicy.ResolveLegacy(attempt.CreatedAt, attempt.ScheduledAt,
                 attempt.SendInvitationsAutomatically, validity);
-        if (current is null || !RefTestExpirationRules.IsPendingDue(
+        if (current is null || !reopening && !RefTestExpirationRules.IsPendingDue(
             attempt.CreatedAt, validity, now, attempt.ScheduledAt, attempt.StartBeforeUtc))
         {
             if (replacement is not null)
@@ -109,7 +110,8 @@ public sealed class ResetRefTestsHandler(IRefTestSubscriptionService subscriptio
         long? expectedVersion = null,
         bool canReschedule = false,
         FindRetakeInvitationAsync? findPending = null,
-        Func<Guid, CancellationToken, Task<ScoringPolicy?>>? findSessionPolicy = null)
+        Func<Guid, CancellationToken, Task<ScoringPolicy?>>? findSessionPolicy = null,
+        string? reopeningFingerprint = null, bool acknowledgeReopening = false)
     {
         var refTests = (await unitOfWork.GetRefTestsAsync([.. ids], cancellationToken)).ToList();
         var reset = new List<ResetRefTest>();
@@ -128,9 +130,11 @@ public sealed class ResetRefTestsHandler(IRefTestSubscriptionService subscriptio
                 if (!Enum.IsDefined(resetType))
                     throw new RefTestValidationException("Select a valid reset type.");
                 refTest.EnsureCanReset();
+                var session = await SessionReopening.CheckScopeAsync(unitOfWork, refTest, ids.Count,
+                    reopeningFingerprint, acknowledgeReopening, cancellationToken);
                 var now = timeProvider.GetUtcNow().UtcDateTime;
                 var window = RetakeWindow.Prepare(refTest, now, validity, ids.Count,
-                    replacementSchedule, expectedVersion, canReschedule);
+                    replacementSchedule, expectedVersion, canReschedule, session?.PublicationClosedAtUtc != null);
                 var invitation = await window.PlanInvitationAsync(refTest, willRegenerateToken, findPending, cancellationToken);
                 // A legacy unscheduled soft reset keeps CreatedAt. Never replace a link with one
                 // that has already expired, even when the unscheduled row has no stored cutoff.
@@ -143,6 +147,9 @@ public sealed class ResetRefTestsHandler(IRefTestSubscriptionService subscriptio
                 var adopt = refTest.ScoringPolicy is null
                     ? await ResolveLegacyPolicyAsync(refTest, now, findSessionPolicy, cancellationToken)
                     : null;
+
+                await SessionReopening.ConfirmRetakeAsync(unitOfWork, session, refTest, resetType, regenerateToken,
+                    replacementSchedule, reopeningFingerprint, acknowledgeReopening, now, cancellationToken);
 
                 // Results are cleared by both kinds of reset, so result emails always go. Invitation
                 // and expiration jobs only go when the token they carry is replaced.
@@ -174,7 +181,7 @@ public sealed class ResetRefTestsHandler(IRefTestSubscriptionService subscriptio
             {
                 if (refTest is not null)
                     await ReplaceWithPersistedAsync(refTests, refTest, unitOfWork, cancellationToken);
-                failures.Add(new RefTestItemFailure(id, ex));
+                failures.Add(new RefTestItemFailure(id, ex, refTest is { IsAnonymized: false, ScorePublishedAtUtc: not null }));
             }
         }
 
@@ -233,7 +240,8 @@ public sealed class ReviveRefTestsHandler(IRefTestSubscriptionService subscripti
         RefTestScheduleRequest? replacementSchedule = null,
         long? expectedVersion = null,
         bool canReschedule = false,
-        FindRetakeInvitationAsync? findPending = null)
+        FindRetakeInvitationAsync? findPending = null,
+        string? reopeningFingerprint = null, bool acknowledgeReopening = false)
     {
         var refTests = (await unitOfWork.GetRefTestsAsync([.. ids], cancellationToken)).ToList();
         var revived = new List<RefTest>();
@@ -249,10 +257,15 @@ public sealed class ReviveRefTestsHandler(IRefTestSubscriptionService subscripti
                     throw new RefTestNotFoundException(id);
 
                 refTest.EnsureCanRevive();
+                var session = await SessionReopening.CheckScopeAsync(unitOfWork, refTest, ids.Count,
+                    reopeningFingerprint, acknowledgeReopening, cancellationToken);
                 var now = timeProvider.GetUtcNow().UtcDateTime;
                 var window = RetakeWindow.Prepare(refTest, now, validity, ids.Count,
-                    replacementSchedule, expectedVersion, canReschedule);
+                    replacementSchedule, expectedVersion, canReschedule, session?.PublicationClosedAtUtc != null);
                 var invitation = await window.PlanInvitationAsync(refTest, true, findPending, cancellationToken);
+
+                await SessionReopening.ConfirmRetakeAsync(unitOfWork, session, refTest, null, true,
+                    replacementSchedule, reopeningFingerprint, acknowledgeReopening, now, cancellationToken);
 
                 // Pending jobs carry the old token, old scores or an outdated expiry check.
                 await unitOfWork.CancelPendingJobsAsync(id, cancellationToken);

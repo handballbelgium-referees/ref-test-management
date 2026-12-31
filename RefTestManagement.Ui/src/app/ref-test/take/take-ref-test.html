@@ -29,7 +29,9 @@
     <app-ref-test-results
       [questions]="store.questions()"
       [result]="result"
-      [emailDelayMinutes]="emailDelayMinutes() ?? 0"
+      [refreshing]="store.refreshing()"
+      [refreshFailed]="store.refreshFailed()"
+      (refreshRequested)="refreshResults()"
       [currentLanguage]="currentLanguage() ?? 'en'"
       [selectedAnswerIds]="store.getSelectedAnswerIds()"
     />

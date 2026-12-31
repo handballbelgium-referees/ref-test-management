@@ -146,6 +146,16 @@ public class RefTestResultsPdfService(ILogoService logoService, ITranslationServ
         });
     }
 
+    // Keep official text visible if the bank has no translation in the attachment's language.
+    private static string Phrase(IDictionary<string, string> values, string language)
+    {
+        if (values.TryGetValue(language, out var translated) && !string.IsNullOrWhiteSpace(translated))
+            return translated;
+        if (values.TryGetValue("en", out var english) && !string.IsNullOrWhiteSpace(english))
+            return english;
+        return values.Values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? string.Empty;
+    }
+
     private void ComposeContent(IContainer container, string language, List<Question> questions,
         List<string> selectedAnswerIds, List<string> wrongQuestionIds, List<string> wrongAnswerIds)
     {
@@ -159,9 +169,7 @@ public class RefTestResultsPdfService(ILogoService logoService, ITranslationServ
             foreach (var question in questions)
             {
                 var isQuestionCorrect = !wrongQuestionIds.Contains(question.Id);
-                var questionText = question.Phrase.TryGetValue(language, out var questionValue)
-                    ? questionValue
-                    : string.Empty;
+                var questionText = Phrase(question.Phrase, language);
 
                 column.Item().PaddingBottom(16).ShowEntire().Element(cardContainer =>
                 {
@@ -214,9 +222,7 @@ public class RefTestResultsPdfService(ILogoService logoService, ITranslationServ
                             // Answers - Simple and clear approach
                             foreach (var answer in question.Answers)
                             {
-                                var answerText = answer.Phrase.TryGetValue(language, out var answerValue)
-                                    ? answerValue
-                                    : string.Empty;
+                                var answerText = Phrase(answer.Phrase, language);
                                 var isUserSelected = selectedAnswerIds.Contains(answer.Id);
                                 var isWrongAnswer = wrongAnswerIds.Contains(answer.Id);
                                 var isCorrectAnswer = answer.IsCorrect;

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
@@ -105,6 +106,35 @@ public sealed class RefTestExpirationJobHandlerTests
     }
 
     [Fact]
+    public async Task Extension_winning_during_timeout_discards_the_losing_grade_and_delivery()
+    {
+        var due = Opening.AddMinutes(30).Add(RefTestExpirationRules.DeadlineGrace);
+        using var fixture = new ExamSessionFixture { Now = due };
+        await using var db = fixture.CreateDbContext();
+        var attempt = await SeedAsync(db);
+        attempt.AcceptPrivacyNotice("v1", Opening);
+        attempt.Start("v1", Opening);
+        await db.SaveChangesAsync(Cancellation);
+        fixture.BeforeSave = async () =>
+        {
+            await using var winner = fixture.CreateDbContext();
+            (await winner.RefTests.SingleAsync(Cancellation)).ExtendTime(10);
+            await winner.SaveChangesAsync(Cancellation);
+        };
+
+        await Handler(fixture).HandleAsync(ExpirationJob(attempt, RefTestExpirationAction.AutoComplete), Cancellation);
+        Assert.Null(fixture.BeforeSave);
+        var saved = await db.RefTests.AsNoTracking().SingleAsync(Cancellation);
+        Assert.Equal(RefTestStatus.InProgress, saved.Status);
+        Assert.Equal(40, saved.MaxTimeInMinutes);
+        Assert.Null(saved.CompletionId);
+        Assert.Null(saved.ScorePublishedAtUtc);
+        Assert.False(await db.ResultDeliveryIntents.AnyAsync(Cancellation));
+        Assert.False(await db.AuditEvents.AnyAsync(e => e.Type == "RefTestCompleted", Cancellation));
+        Assert.Empty(_events);
+    }
+
+    [Fact]
     public async Task Queued_auto_completion_waits_for_the_extended_timer_and_grace_then_scores_once()
     {
         var due = Opening.AddMinutes(30).Add(RefTestExpirationRules.DeadlineGrace);
@@ -130,8 +160,14 @@ public sealed class RefTestExpirationJobHandlerTests
         fixture.Now = extended;
         await handler.HandleAsync(job, Cancellation);
         await handler.HandleAsync(job, Cancellation);
-        Assert.Equal(extended, (await db.RefTests.AsNoTracking().SingleAsync(Cancellation)).CompletedAt);
-        Assert.Equal(JobType.ResultEmail, (await db.Jobs.SingleAsync(Cancellation)).JobType);
+        var completed = await db.RefTests.AsNoTracking().SingleAsync(Cancellation);
+        Assert.Equal(extended, completed.CompletedAt);
+        Assert.Equal(extended, completed.ScorePublishedAtUtc);
+        Assert.Null(completed.ReviewPublishedAtUtc);
+        var intent = await db.ResultDeliveryIntents.SingleAsync(Cancellation);
+        Assert.Equal(completed.PublicationKey, intent.CompletionKey);
+        Assert.Equal(PublicationContent.Score, intent.Content);
+        Assert.Equal(ResultDeliveryStatus.Queued, intent.Status);
         Assert.Equal((nameof(IRefTestSubscriptionService.PublishRefTestCompletedAsync), extended), Assert.Single(_events));
     }
 
@@ -142,6 +178,7 @@ public sealed class RefTestExpirationJobHandlerTests
             1, 30, ["q"], false, true, scheduledAt: legacy ? Opening : null, now: Opening.AddDays(-10),
             schedule: legacy ? null : new RefTestSchedule(InvitationMode.Disabled, null, Opening, Opening.AddMinutes(2), "UTC"),
             scoringPolicy: new ScoringPolicy(new(80, 1, -1, 0, false, false), ScoringOrigin.Deployment, Opening.AddDays(-10), 1));
+        attempt.FreezePublication(RefTestPublicationDefaults.Freeze(false, Opening.AddDays(-10)));
         db.AddRange(title, attempt);
         await db.SaveChangesAsync(Cancellation);
         return attempt;
