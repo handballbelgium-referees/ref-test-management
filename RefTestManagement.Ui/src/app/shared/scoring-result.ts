@@ -1,4 +1,3 @@
-import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, inject, input } from '@angular/core';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import type { ScoringOutcome } from '../../../graphql/generated';
@@ -53,11 +52,14 @@ export function formatScorePercentage(value: number, language: string): string {
   }).format(value / 100);
 }
 
-/** Shared result for participant, staff and roster views. Keep text alongside the status icon. */
+/** List percentages use the recorded outcome for color and a localized screen-reader description. */
 @Component({
   selector: 'app-scoring-result',
-  imports: [NgTemplateOutlet, TranslatePipe],
-  host: { class: 'block min-w-0 wrap-anywhere' },
+  imports: [TranslatePipe],
+  host: {
+    class: 'block min-w-0 wrap-anywhere',
+    '[hidden]': "presentation() === 'mobile' && view().percentage === null",
+  },
   templateUrl: './scoring-result.html',
 })
 export class ScoringResult {
@@ -65,7 +67,7 @@ export class ScoringResult {
   readonly allowed = input(true);
   readonly showScore = input(true);
   readonly showThreshold = input(false);
-  readonly compact = input(false);
+  readonly presentation = input<'detail' | 'table' | 'mobile' | 'roster'>('detail');
   private readonly language = inject(TranslateService).currentLang;
   protected readonly view = computed(() => scoringResult(this.result(), this.allowed()));
 

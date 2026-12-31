@@ -46,33 +46,39 @@ describe('Staff scoring display', () => {
         return root.textContent;
       };
 
-      expect(render({})).toContain('scoring.failed');
-      const details = root.querySelector<HTMLDetailsElement>('app-scoring-result details')!;
-      expect(details.open).toBe(false);
-      const summary = details.querySelector('summary')!;
-      expect(summary.textContent).toContain('75%');
-      expect(summary.textContent).not.toContain('3/4');
-      summary.click();
-      expect(details.open).toBe(true);
-      for (const text of ['75%', 'scoring.points', '3/4', '1/2']) expect(root.textContent).toContain(text);
-      expect(details.textContent).not.toMatch(/80%|scoring\.passMark/);
-      expect(root.querySelector('[popover]')).toBeNull();
-      expect(render({ scoringOutcome: 'PASSED', scoringPolicy: { passingPercentage: 75 } })).toContain('scoring.passed');
+      render({});
+      const score = () => root.querySelector('app-scoring-result')!;
+      expect(score().querySelector('details, summary, button, svg, [popover]')).toBeNull();
+      expect(score().querySelector('.text-error-700')?.textContent).toContain('75%');
+      expect(score().querySelector('.sr-only')?.textContent).toContain('scoring.failed');
+      for (const text of ['question_score_short', '1/2', 'answer_score_short', '3/4']) {
+        expect(score().textContent).toContain(text);
+      }
+      expect(score().textContent).not.toMatch(/80%|scoring\.passMark/);
+
+      // Identical displayed percentages and thresholds can have different stored outcomes after rounding.
+      render({ scoringOutcome: 'PASSED', scoringPolicy: { passingPercentage: 75 } });
+      expect(score().querySelector('.text-success-700')?.textContent).toContain('75%');
+      render({ scoringOutcome: 'FAILED', scoringPolicy: { passingPercentage: 75 } });
+      expect(score().querySelector('.text-error-700')?.textContent).toContain('75%');
       expect(render({ percentage: -25, answerScore: -1, questionScore: 0 })).toContain('-25%');
-      expect(root.textContent).toContain('-1/4');
-      expect(root.textContent).toContain('0/2');
-      expect(render({ scoringOutcome: 'POLICY_UNKNOWN', scoringPolicy: null, percentage: 0, answerScore: 0 }))
-        .toContain('scoring.unknown');
-      expect(root.textContent).toContain('0%');
-      expect(root.textContent).toContain('0/4');
-      expect(root.textContent).not.toContain('scoring.passMark');
-      expect(render({ scoringOutcome: 'UNGRADED', status: 'PENDING' })).toContain('scoring.ungraded');
-      expect(root.textContent).not.toMatch(/75%|3\/4|1\/2/);
-      expect(render({ percentage: undefined, scoringOutcome: undefined })).toContain('scoring.loadingResult');
+      expect(score().textContent).toContain('-1/4');
+      expect(score().textContent).toContain('0/2');
+      render({ scoringOutcome: 'POLICY_UNKNOWN', scoringPolicy: null, percentage: 0, answerScore: 0 });
+      expect(score().querySelector('.text-neutral-700')?.textContent).toContain('0%');
+      expect(score().textContent).toContain('0/4');
+      expect(score().querySelector('.text-error-700, .text-success-700')).toBeNull();
+
+      for (const missing of [
+        { scoringOutcome: 'UNGRADED', status: 'PENDING' } as const,
+        { percentage: undefined, scoringOutcome: undefined },
+      ]) {
+        render(missing);
+        expect(score().textContent?.trim()).toBe(mobile ? '' : '-');
+      }
       render({});
       inputs.setInput('canViewResults', false);
       fixture.detectChanges();
-      expect(root.textContent).toContain('scoring.denied');
       expect(root.textContent).not.toMatch(/75%|80%|3\/4|1\/2|scoring.failed/);
     });
   }

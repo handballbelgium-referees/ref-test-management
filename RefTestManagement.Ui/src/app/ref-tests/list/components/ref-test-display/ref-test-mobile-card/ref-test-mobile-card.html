@@ -189,10 +189,7 @@
     </div>
 
     @if (isColumnVisible('score')) {
-      <div class="min-w-0 space-y-2 rounded bg-neutral-50 p-3 wrap-anywhere">
-        <p class="text-sm font-medium text-neutral-600">{{ 'ref_tests.list.table.score' | translate }}</p>
-        <app-scoring-result [result]="refTest()" [allowed]="canViewResults()" [compact]="true" />
-      </div>
+      <app-scoring-result [result]="refTest()" [allowed]="canViewResults()" presentation="mobile" />
     }
     @if (refTest().startedAt && isColumnVisible('started')) {
       <div class="flex items-center justify-between py-1.5 px-2 bg-neutral-50 rounded text-[11px]">

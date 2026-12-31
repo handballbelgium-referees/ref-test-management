@@ -78,8 +78,8 @@
   </td>
 }
 @if (isColumnVisible('score')) {
-  <td class="min-w-44 max-w-72 space-y-1 px-4 py-3 text-sm text-neutral-900 wrap-anywhere">
-    <app-scoring-result [result]="refTest()" [allowed]="canViewResults()" [compact]="true" />
+  <td class="px-4 py-3 whitespace-nowrap text-sm text-neutral-900">
+    <app-scoring-result [result]="refTest()" [allowed]="canViewResults()" presentation="table" />
   </td>
 }
 @if (isColumnVisible('invitation')) {

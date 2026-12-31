@@ -149,7 +149,7 @@ describe('Exam session scoring through the creation route', () => {
     [70, 'PASSED', 'scoring.passed'],
     [75, 'PASSED', 'scoring.passed'],
     [80, 'FAILED', 'scoring.failed'],
-  ] as const)('discloses the recorded 3/4 result at a %i%% pass mark after defaults change', async (mark, outcome, key) => {
+  ] as const)('colors the static 3/4 result at a %i%% pass mark after defaults change', async (mark, outcome, key) => {
     const { root, review, click, requests, server, harness } = await open(false, outcome);
     await review(mark !== original.passingPercentage, mark);
     expect(root.querySelector('app-exam-session-review app-scoring-settings')?.textContent).toContain(mark + '%');
@@ -158,20 +158,17 @@ describe('Exam session scoring through the creation route', () => {
     expect(requests[0].scoringOverride?.passingPercentage ?? original.passingPercentage).toBe(mark);
     expect(server.reads).toBe(1);
 
-    const details = root.querySelector<HTMLDetailsElement>('tbody app-scoring-result details')!;
-    const summary = details.querySelector('summary')!;
-    expect(details.open).toBe(false);
-    expect(summary.textContent).toContain('75%');
-    expect(summary.textContent).toContain(key);
-    expect(summary.textContent).not.toContain('scoring.passMark');
-    summary.click();
-    expect(details.open).toBe(true);
-    expect(details.textContent).not.toContain('scoring.passMark');
+    const result = root.querySelector('tbody app-scoring-result')!;
+    expect(result.querySelector('details, summary, button, svg')).toBeNull();
+    expect(result.querySelector('strong')?.textContent).toContain('75%');
+    expect(result.querySelector('strong')?.classList.contains(outcome === 'PASSED' ? 'text-success-700' : 'text-error-700')).toBe(true);
+    expect(result.querySelector('.sr-only')?.textContent).toContain(key);
+    expect(result.textContent).not.toContain('scoring.passMark');
     const settings = root.querySelector('app-scoring-settings')!;
     expect(settings.closest('details')?.open).toBe(false);
     expect(settings.textContent).toContain(mark + '%');
-    expect(details.textContent).toContain('3/4');
-    expect(details.textContent).not.toContain('90%');
+    expect(result.textContent).toContain('3/4');
+    expect(result.textContent).not.toContain('90%');
 
     await harness.navigateByUrl('/exam-sessions/create');
     // The routed form renders before its fresh Apollo configuration response arrives.

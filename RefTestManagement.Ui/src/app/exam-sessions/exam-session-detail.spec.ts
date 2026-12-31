@@ -235,10 +235,10 @@ describe('ExamSessionDetail', () => {
     const rows = root.querySelectorAll('tbody tr');
     expect(rows).toHaveLength(40);
     expect(rows[0].textContent).toContain('0/24');
-    expect(rows[0].textContent).toContain('scoring.failed');
+    expect(rows[0].querySelector('app-scoring-result strong.text-error-700')?.textContent).toContain('0%');
     expect(rows[20].querySelector('button')).toBe(button('examDetail.retry'));
     expect(rows[21].textContent).toContain('24/24');
-    expect(rows[21].textContent).toContain('scoring.passed');
+    expect(rows[21].querySelector('app-scoring-result strong.text-success-700')?.textContent).toContain('100%');
     expect(root.textContent).toContain('Mean 98.81% of 84');
     expect(document.activeElement).toBe(root.querySelector('app-session-paging [role=status]'));
 
@@ -320,7 +320,7 @@ describe('ExamSessionDetail', () => {
       expect(rows[i].querySelector('th[scope=row]')?.textContent).toContain('Row ' + node.position);
       expect(rows[i].querySelector('time')?.dateTime).toBe(submitted);
     });
-    expect(rows[0].cells[3].textContent).toContain('scoring.ungraded');
+    expect(rows[0].cells[3].textContent).toContain('examDetail.notGraded');
     expect(rows[1].cells[2].textContent).toContain('examDetail.BUILD');
     expect(rows[1].querySelector('button')).toBe(button('examDetail.retry'));
     expect(rows[2].cells[2].textContent).toContain('examDetail.excluded');
@@ -328,8 +328,10 @@ describe('ExamSessionDetail', () => {
     expect(rows[3].cells[3].textContent).toContain('0%');
     expect(rows[3].cells[3].textContent).toContain('0/24');
     expect(rows[4].cells[3].textContent).toContain('75%');
-    expect(rows[3].cells[3].textContent).toContain('scoring.failed');
-    expect(rows[4].cells[3].textContent).toContain('scoring.passed');
+    expect(rows[3].cells[3].querySelector('strong.text-error-700')).not.toBeNull();
+    expect(rows[4].cells[3].querySelector('strong.text-success-700')).not.toBeNull();
+    expect(rows[4].cells[3].textContent).toContain('examDetail.questions 15');
+    expect(table.querySelector('app-scoring-result :is(details, summary, button, svg)')).toBeNull();
     expect(rows[4].cells[3].textContent).toContain('18/24');
     expect(root.querySelectorAll('tbody button')).toHaveLength(1);
   });
@@ -344,12 +346,11 @@ describe('ExamSessionDetail', () => {
     detail.mockResolvedValue({ ...session, roster: { ...session.roster, nodes } });
     await fixture.whenStable();
     const [legacy, signed] = root.querySelectorAll('tbody app-scoring-result');
-    expect(legacy.querySelector('summary')?.textContent).toContain('75%');
-    expect(legacy.querySelector('details')?.open).toBe(false);
-    expect(legacy.textContent).toContain('scoring.unknown');
+    expect(legacy.querySelector('strong.text-neutral-700')?.textContent).toContain('75%');
+    expect(legacy.querySelector('.sr-only')?.textContent).toContain('scoring.unknownShort');
     expect(legacy.textContent).not.toContain('70%');
     expect(signed.textContent).toContain('-12.5%');
-    expect(signed.textContent).toContain('scoring.failed');
+    expect(signed.querySelector('strong.text-error-700')).not.toBeNull();
     expect(signed.textContent).not.toMatch(/0%|scoring\.passMark/);
     expect(signed.textContent).toContain('-3/24');
   });

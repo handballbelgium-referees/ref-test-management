@@ -587,8 +587,7 @@
                           <span aria-hidden="true" class="block border-t border-neutral-100 pt-3 text-xs font-medium text-neutral-600 md:hidden">
                             {{ 'ref_tests.list.table.results' | translate }}
                           </span>
-                          <!-- Keep the points disclosure above the participant link stretched across the row. -->
-                          <app-scoring-result class="relative" [result]="score" [compact]="true" />
+                          <app-scoring-result [result]="score" presentation="roster" />
                         } @else {
                           <span class="sr-only md:not-sr-only">—</span>
                         }

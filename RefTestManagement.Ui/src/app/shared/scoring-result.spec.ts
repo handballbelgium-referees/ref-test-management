@@ -30,6 +30,22 @@ describe('Recorded scoring result', () => {
       .toBe(lang === 'en' ? '-12.5%' : '-12,5%');
   });
 
+  it.each(['table', 'mobile', 'roster'])('uses only the saved outcome for the static %s percentage', presentation => {
+    TestBed.configureTestingModule({ imports: [ScoringResult], providers: [provideTranslateService()] });
+    const fixture = TestBed.createComponent(ScoringResult);
+    fixture.componentRef.setInput('presentation', presentation);
+    const root: HTMLElement = fixture.nativeElement;
+    for (const [outcome, color] of [
+      ['PASSED', 'text-success-700'], ['FAILED', 'text-error-700'], ['POLICY_UNKNOWN', 'text-neutral-700'],
+    ]) {
+      fixture.componentRef.setInput('result', { percentage: 75, scoringOutcome: outcome, passingPercentage: 75 });
+      fixture.detectChanges();
+      expect(root.querySelector('.' + color)?.textContent?.trim()).toBe('75%');
+      expect(root.querySelector('details, summary, button, svg')).toBeNull();
+      expect(root.querySelector('.sr-only')).not.toBeNull();
+    }
+  });
+
   it('removes all protected content immediately on grant loss', () => {
     TestBed.configureTestingModule({ imports: [ScoringResult], providers: [provideTranslateService()] });
     const translate = TestBed.inject(TranslateService);

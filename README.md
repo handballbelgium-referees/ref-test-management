@@ -231,7 +231,8 @@ was lost, replay the identical session request with its original request ID. For
 standalone batch, check the RefTest list before creating more tests.
 
 A score of 3 out of 4 passes at 70% or 75% and fails at 80%. The verdict uses the
-exact points before rounding. Expand a score in the results table to see the points.
+exact points before rounding. Tables and mobile cards show the score and totals together.
+The saved result determines the percentage color. Historical scores with unknown rules use a neutral color.
 On a RefTest's detail page, use the information button next to Test Scores to see
 the saved pass mark and rules. A historical score with unknown rules keeps its value and has no
 verdict. An ungraded attempt has no score. Result publication controls are tracked
