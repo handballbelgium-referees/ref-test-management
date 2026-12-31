@@ -1,51 +1,81 @@
-<div class="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-  <header class="mb-6 flex flex-wrap items-end justify-between gap-4">
-    <div>
-      <a routerLink="/" class="text-sm font-semibold text-primary-800 underline underline-offset-4">
-        {{ 'home.actions.title' | translate }}
-      </a>
-      <h1 #heading tabindex="-1" class="mt-3 text-3xl font-bold text-neutral-900">
-        {{ 'examDirectory.title' | translate }}
-      </h1>
-    </div>
+@let loading = directory.isLoading();
+
+<header class="bg-linear-to-r from-primary-600 to-primary-700 text-white py-12 px-4 sm:px-6 lg:px-8">
+  <div class="max-w-7xl mx-auto">
+    <h1 #heading tabindex="-1" class="text-3xl md:text-4xl font-bold mb-2">
+      {{ 'examDirectory.title' | translate }}
+    </h1>
+    <p class="text-primary-100 text-lg">{{ 'examDirectory.subtitle' | translate }}</p>
+  </div>
+</header>
+
+<app-banner containerClass="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4" />
+
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+  <div class="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <a
+      routerLink="/"
+      class="group inline-flex items-center gap-2 self-start sm:self-auto -ml-3 px-3 py-2 rounded-lg font-medium text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 focus-visible:ring-2 focus-visible:ring-primary-500"
+    >
+      <svg class="size-5 transition-transform group-hover:-translate-x-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+      </svg>
+      {{ 'ref_tests.create.back' | translate }}
+    </a>
     <div class="flex flex-wrap gap-3">
       <button
         type="button"
-        class="rounded-lg border border-neutral-300 bg-white px-4 py-3 font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-60"
-        [disabled]="!access() || !online() || directory.isLoading()"
+        class="inline-flex flex-auto items-center justify-center gap-2 px-4 py-3 rounded-lg border border-neutral-300 bg-white font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+        [disabled]="!access() || !online() || loading"
         (click)="directory.reload()"
       >
+        <svg class="size-5 motion-reduce:animate-none" [class.animate-spin]="loading" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v6h6M20 20v-6h-6M4 10a8 8 0 0115-2m1 6a8 8 0 01-15 2" />
+        </svg>
         {{ 'examDirectory.refresh' | translate }}
       </button>
       @if (canCreate() && online() && !denied()) {
         <a
           routerLink="/exam-sessions/create"
-          class="rounded-lg bg-primary-700 px-4 py-3 font-semibold text-white hover:bg-primary-800"
+          class="inline-flex flex-auto items-center justify-center gap-2 px-6 py-3 bg-primary-600 text-white rounded-lg hover:bg-primary-700 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 transition-colors font-medium"
         >
+          <svg class="size-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-width="2" d="M12 5v14M5 12h14" />
+          </svg>
           {{ 'examDirectory.create' | translate }}
         </a>
       }
     </div>
-  </header>
+  </div>
 
   @if (denied()) {
-    <p role="alert" class="rounded-lg bg-red-50 p-4 text-red-900">
+    <p role="alert" class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
       {{ 'examDirectory.denied' | translate }}
     </p>
   } @else if (!online()) {
-    <p role="status" class="rounded-lg bg-amber-50 p-4 text-amber-900">
+    <p role="status" class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
       {{ 'examDirectory.offline' | translate }}
     </p>
   } @else if (directory.error()) {
-    <p role="alert" class="rounded-lg bg-red-50 p-4 text-red-900">
-      {{ 'examDirectory.failed' | translate }}
-    </p>
-  } @else {
-    <div role="status" class="mb-4 flex flex-wrap justify-between gap-2 text-sm text-neutral-700">
-      @if (directory.isLoading()) {
-        {{ 'examDirectory.loading' | translate }}
-      } @else if (directory.value(); as result) {
-        <span>{{ 'examDirectory.total' | translate: { count: result.page.totalCount } }}</span>
+    <div role="alert" class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+      <p>{{ 'examDirectory.failed' | translate }}</p>
+      <button
+        type="button"
+        class="rounded font-medium underline underline-offset-2 focus-visible:ring-2 focus-visible:ring-primary-500"
+        (click)="directory.reload()"
+      >
+        {{ 'common.retry' | translate }}
+      </button>
+    </div>
+  } @else if (directory.value(); as result) {
+    @let page = result.page;
+    <div role="status" class="mb-4 flex flex-wrap items-center justify-between gap-2 text-sm text-neutral-600">
+      <span class="font-medium text-neutral-900">
+        {{ 'examDirectory.total' | translate: { count: page.totalCount } }}
+      </span>
+      @if (loading) {
+        <span>{{ 'examDirectory.loading' | translate }}</span>
+      } @else {
         <span>
           {{ 'examDirectory.updated' | translate }}
           <time [attr.datetime]="result.updated.toISOString()">
@@ -54,73 +84,132 @@
         </span>
       }
     </div>
-    @if (directory.value(); as result) {
-      @let page = result.page;
-      <ul class="divide-y divide-neutral-200 rounded-xl border border-neutral-200 bg-white shadow-sm">
+
+    @if (page.nodes.length) {
+      <ul class="space-y-3 md:hidden" [attr.aria-label]="'examDirectory.title' | translate">
         @for (session of page.nodes; track session.id) {
-          <li class="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:gap-6">
-            <div class="min-w-0 flex-1 wrap-anywhere">
-              <h2 class="text-lg font-semibold text-neutral-900">
-                @if (canOpen()) {
-                  <a
-                    [routerLink]="['/exam-sessions', session.id]"
-                    class="rounded-sm text-primary-800 underline underline-offset-4 hover:text-primary-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-800"
-                  >
-                    {{ session.name }}
-                    <span class="sr-only">{{ session.id.slice(0, 8) }}</span>
-                  </a>
-                } @else {
-                  {{ session.name }}
-                }
+          <li class="rounded-xl border border-neutral-200 bg-white p-4 shadow-sm wrap-anywhere">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <h2 class="min-w-0 text-base font-semibold text-neutral-900">
+                <ng-container *ngTemplateOutlet="identity; context: { $implicit: session }" />
               </h2>
-              <p class="mt-1 text-neutral-700">{{ session.title }}</p>
+              <ng-container *ngTemplateOutlet="rosterStatus; context: { $implicit: session.rosterLockedAtUtc }" />
             </div>
-            <div class="text-sm text-neutral-700">
-              <time [attr.datetime]="session.createdAtUtc">
-                {{ session.createdAtUtc | localizedDate: 'short' }}
-              </time>
-              <p class="mt-1 font-mono">{{ session.id.slice(0, 8) }}</p>
-            </div>
-            <div class="text-sm font-medium sm:min-w-44 sm:text-right">
-              @if (session.rosterLockedAtUtc) {
-                <span class="inline-block rounded-full bg-neutral-100 px-3 py-1 text-neutral-800">
-                  {{ 'examDirectory.locked' | translate }}
-                </span>
-              } @else {
-                <span class="inline-block rounded-full bg-emerald-50 px-3 py-1 text-emerald-900">
-                  {{ 'examDirectory.open' | translate }}
-                </span>
-              }
-            </div>
+            <dl class="mt-3 space-y-2 border-t border-neutral-100 pt-3 text-sm text-neutral-900">
+              <div>
+                <dt class="text-xs font-medium text-neutral-600">{{ 'ref_tests.list.table.title' | translate }}</dt>
+                <dd>{{ session.title }}</dd>
+              </div>
+              <div>
+                <dt class="text-xs font-medium text-neutral-600">{{ 'examDirectory.created' | translate }}</dt>
+                <dd>
+                  <time [attr.datetime]="session.createdAtUtc">{{ session.createdAtUtc | localizedDate: 'short' }}</time>
+                </dd>
+              </div>
+            </dl>
           </li>
-        } @empty {
-          <li class="p-8 text-center text-neutral-700">{{ 'examDirectory.empty' | translate }}</li>
         }
       </ul>
-      @if (cursors().length || page.pageInfo.hasNextPage) {
-        <nav
-          [attr.aria-label]="'examDirectory.browse' | translate"
-          class="mt-5 flex flex-wrap items-center justify-between gap-3"
-        >
-          <button
-            type="button"
-            [disabled]="!cursors().length || directory.isLoading()"
-            (click)="turnPage(null, heading)"
-            class="rounded-lg border border-neutral-300 px-4 py-3 font-semibold hover:bg-neutral-50 disabled:opacity-50"
-          >
-            {{ 'common.previous' | translate }}
-          </button>
-          <span>{{ 'examDirectory.page' | translate: { number: cursors().length + 1 } }}</span>
-          <button
-            type="button"
-            [disabled]="!page.pageInfo.hasNextPage || !page.pageInfo.endCursor || directory.isLoading()"
-            (click)="turnPage(page.pageInfo.endCursor, heading)"
-            class="rounded-lg border border-neutral-300 px-4 py-3 font-semibold hover:bg-neutral-50 disabled:opacity-50"
-          >
-            {{ 'common.next' | translate }}
-          </button>
-        </nav>
-      }
+
+      <div class="hidden md:block bg-white rounded-xl shadow-sm border border-neutral-200 overflow-hidden">
+        <table class="w-full table-fixed divide-y divide-neutral-200 text-left text-sm wrap-anywhere">
+          <caption class="sr-only">{{ 'examDirectory.title' | translate }}</caption>
+          <thead class="bg-neutral-100 text-xs font-semibold text-neutral-700 uppercase tracking-wide">
+            <tr>
+              <th scope="col" class="w-[30%] px-4 py-3">{{ 'examReview.name' | translate }}</th>
+              <th scope="col" class="px-4 py-3">{{ 'ref_tests.list.table.title' | translate }}</th>
+              <th scope="col" class="w-[23%] px-4 py-3">{{ 'examDirectory.created' | translate }}</th>
+              <th scope="col" class="w-1/4 px-4 py-3">{{ 'examDirectory.rosterStatus' | translate }}</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-neutral-100 text-neutral-900">
+            @for (session of page.nodes; track session.id) {
+              <tr class="hover:bg-neutral-50 transition-colors">
+                <th scope="row" class="px-4 py-3 font-semibold">
+                  <ng-container *ngTemplateOutlet="identity; context: { $implicit: session }" />
+                </th>
+                <td class="px-4 py-3">{{ session.title }}</td>
+                <td class="px-4 py-3 tabular-nums text-neutral-700">
+                  <time [attr.datetime]="session.createdAtUtc">{{ session.createdAtUtc | localizedDate: 'short' }}</time>
+                </td>
+                <td class="px-4 py-3">
+                  <ng-container *ngTemplateOutlet="rosterStatus; context: { $implicit: session.rosterLockedAtUtc }" />
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else {
+      <div role="status" class="bg-white rounded-xl shadow-sm border border-neutral-200 p-12 text-center">
+        <svg class="mx-auto size-12 text-neutral-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3" y="5" width="18" height="16" rx="2" />
+          <path stroke-linecap="round" d="M7 3v4m10-4v4M3 10h18M8 15h2m4 0h2" />
+        </svg>
+        <p class="mt-4 text-lg font-medium text-neutral-900">{{ 'examDirectory.empty' | translate }}</p>
+      </div>
     }
+
+    @if (cursors().length || page.pageInfo.hasNextPage) {
+      <nav
+        [attr.aria-label]="'examDirectory.pages' | translate"
+        class="mt-6 flex flex-wrap items-center justify-center gap-3 text-sm sm:gap-6"
+      >
+        <button
+          type="button"
+          [disabled]="!cursors().length || loading"
+          (click)="turnPage(null, heading)"
+          class="rounded-lg border border-neutral-300 bg-white px-4 py-3 font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {{ 'common.previous' | translate }}
+        </button>
+        <span aria-current="page" class="text-neutral-600">
+          {{ 'examDirectory.page' | translate: { number: cursors().length + 1 } }}
+        </span>
+        <button
+          type="button"
+          [disabled]="!page.pageInfo.hasNextPage || !page.pageInfo.endCursor || loading"
+          (click)="turnPage(page.pageInfo.endCursor, heading)"
+          class="rounded-lg border border-neutral-300 bg-white px-4 py-3 font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {{ 'common.next' | translate }}
+        </button>
+      </nav>
+    }
+  } @else {
+    <div role="status" class="bg-white rounded-xl shadow-sm border border-neutral-200 p-12 text-center">
+      <div class="motion-safe:animate-spin rounded-full size-12 border-b-4 border-primary-600 mx-auto mb-4" aria-hidden="true"></div>
+      <p class="text-neutral-600">{{ 'examDirectory.loading' | translate }}</p>
+    </div>
   }
 </div>
+
+<ng-template #identity let-session>
+  @let shortId = session.id.slice(0, 8);
+  @if (canOpen()) {
+    <a
+      [routerLink]="['/exam-sessions', session.id]"
+      class="rounded-sm text-primary-700 underline underline-offset-4 hover:text-primary-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-700"
+    >
+      {{ session.name }}
+      <span class="sr-only">{{ shortId }}</span>
+    </a>
+  } @else {
+    {{ session.name }}
+  }
+  <span class="mt-1 block text-xs font-normal text-neutral-600" [attr.aria-hidden]="canOpen() || null">
+    {{ 'examDirectory.shortId' | translate }} <span class="font-mono">{{ shortId }}</span>
+  </span>
+</ng-template>
+
+<ng-template #rosterStatus let-locked>
+  @if (locked) {
+    <span class="inline-block px-2 py-1 text-xs font-medium rounded-md bg-neutral-100 text-neutral-800">
+      {{ 'examDirectory.locked' | translate }}
+    </span>
+  } @else {
+    <span class="inline-block px-2 py-1 text-xs font-medium rounded-md bg-success-100 text-success-800">
+      {{ 'examDirectory.open' | translate }}
+    </span>
+  }
+</ng-template>

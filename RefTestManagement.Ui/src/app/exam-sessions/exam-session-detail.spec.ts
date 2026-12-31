@@ -92,13 +92,17 @@ describe('ExamSessionDetail', () => {
     await fixture.whenStable();
   }
 
-  async function fill() {
-    const inputs = root.querySelectorAll('input');
+  function enterRow(index: number, values: string[]) {
+    const inputs = root.querySelectorAll('fieldset')[index].querySelectorAll('input');
     expect(inputs).toHaveLength(3);
-    ['Test', 'Row', 'row@example.invalid'].forEach((value, i) => {
+    values.forEach((value, i) => {
       inputs[i].value = value;
       inputs[i].dispatchEvent(new Event('input'));
     });
+  }
+
+  async function fill() {
+    enterRow(0, ['Test', 'Row', 'row@example.invalid']);
     await fixture.whenStable();
     await click('examDetail.review');
   }
@@ -106,6 +110,12 @@ describe('ExamSessionDetail', () => {
   it('uses the full summary, recorded zero and server cursor, never the default question denominator', async () => {
     await fixture.whenStable();
     expect(root.querySelector('dl')?.textContent).toContain('86');
+    expect(root.querySelector('header h1')?.textContent).toContain(session.name);
+    expect(root.querySelector('header time')?.getAttribute('datetime')).toBe(submitted);
+    expect(root.querySelector('header')?.textContent).toContain('examDirectory.open');
+    expect(root.querySelector('a[href="/"]')?.textContent).toContain('ref_tests.create.back');
+    expect(root.querySelector('details summary')?.textContent).toContain('examDetail.settings');
+    expect(root.querySelector('nav [aria-current=page]')).not.toBeNull();
     expect(root.textContent).toContain('Mean 98.81% of 84');
     expect(root.textContent).toContain('0%');
     expect(root.textContent).toContain('0/24');
@@ -116,6 +126,79 @@ describe('ExamSessionDetail', () => {
     expect(document.activeElement).toBe(root.querySelector('h1'));
     await click('common.previous');
     expect(detail).toHaveBeenLastCalledWith(id, null);
+  });
+
+  it('keeps ungraded, failed and excluded entries in order without moving scores between rows', async () => {
+    const completed = session.roster.nodes[0];
+    const nodes = [
+      { ...completed, id: 'ungraded', position: 11, percentage: null, questionScore: null, answerScore: null },
+      failed,
+      { ...completed, id: 'excluded', position: 14, excluded: true, name: null, refTestId: null },
+      { ...completed, position: 15 },
+      { ...completed, id: 'graded', position: 16, percentage: 75, questionScore: 15, answerScore: 18 },
+    ];
+    detail.mockResolvedValue({ ...session, roster: { ...session.roster, nodes } });
+    await fixture.whenStable();
+
+    const table = root.querySelector<HTMLTableElement>('table[aria-labelledby="roster"]')!;
+    expect(Array.from(table.querySelectorAll('th[scope=col]'), th => th.textContent?.trim())).toEqual([
+      'ref_tests.list.table.participant', 'examDetail.submission',
+      'ref_tests.list.table.status', 'ref_tests.list.table.results',
+    ]);
+    const rows = table.tBodies[0].rows;
+    expect(rows).toHaveLength(nodes.length);
+    nodes.forEach((node, i) => {
+      expect(rows[i].querySelector('th[scope=row]')?.textContent).toContain('Row ' + node.position);
+      expect(rows[i].querySelector('time')?.dateTime).toBe(submitted);
+    });
+    expect(rows[0].cells[3].textContent).toContain('examDetail.notGraded');
+    expect(rows[1].cells[2].textContent).toContain('examDetail.BUILD');
+    expect(rows[1].querySelector('button')).toBe(button('examDetail.retry'));
+    expect(rows[2].cells[2].textContent).toContain('examDetail.excluded');
+    expect(rows[2].textContent).not.toContain('0%');
+    expect(rows[3].cells[3].textContent).toContain('0%');
+    expect(rows[3].cells[3].textContent).toContain('0/24');
+    expect(rows[4].cells[3].textContent).toContain('75%');
+    expect(rows[4].cells[3].textContent).toContain('18/24');
+    expect(root.querySelectorAll('tbody button')).toHaveLength(1);
+  });
+
+  it('allows questions-only results without attempt links and removes all score cells on revocation', async () => {
+    permissions.set([ref.ViewExamSession, ref.ViewList, ref.ViewExamSessions, ref.ViewDetailQuestions]);
+    await fixture.whenStable();
+    expect(root.querySelector('a[href="/exam-sessions"]')?.textContent).toContain('examDetail.backToSessions');
+    expect(root.querySelector('section[aria-labelledby=results]')?.textContent).toContain('Mean 98.81% of 84');
+    expect(root.querySelector('tbody')?.textContent).toContain('0/24');
+    expect(root.querySelector('tbody a, tbody button')).toBeNull();
+
+    permissions.set([ref.ViewExamSession, ref.ViewList]);
+    await fixture.whenStable();
+    expect(root.querySelector('#results')).toBeNull();
+    expect(root.querySelectorAll('th[scope=col]')).toHaveLength(3);
+    for (const row of root.querySelectorAll<HTMLTableRowElement>('tbody tr')) {
+      expect(row.cells).toHaveLength(3);
+    }
+    expect(root.querySelector('table')?.textContent).not.toContain('0/24');
+    expect(root.querySelector('table')?.textContent).toContain('Sample');
+  });
+
+  it('keeps a partial receipt through a failed reload and clears it when access is denied', async () => {
+    takeReceipt.mockReturnValue({
+      ...receipt, failed: 1, rows: [
+        { entryId: 'accepted', rowKey: 'one', failure: null },
+        { entryId: entry, rowKey: 'two', failure: 'BUILD' },
+      ],
+    });
+    detail.mockRejectedValueOnce(new Error('EXAM_SESSION_RETRYABLE'));
+    await fixture.whenStable();
+    expect(root.querySelector('[role=alert]')?.textContent).toContain('examDetail.failed');
+    const saved = root.querySelector('section[role=status]')!;
+    expect(saved.textContent).toContain('examDetail.recover');
+    expect(saved.querySelector('li')?.textContent).toContain('Row 2');
+    detail.mockRejectedValueOnce(new Error('EXAM_SESSION_DENIED'));
+    await click('examDirectory.refresh');
+    expect(root.querySelector('section[role=status]')).toBeNull();
+    expect(root.textContent).toContain('examDetail.denied');
   });
 
   it('distinguishes no graded results from a recorded zero and hides both on access loss', async () => {
@@ -158,6 +241,109 @@ describe('ExamSessionDetail', () => {
     expect(root.textContent).toContain('examDetail.denied');
     expect(root.textContent).not.toContain('Sample');
     expect(add).not.toHaveBeenCalled();
+  });
+
+  it('focuses the first invalid field and associates only that field with its error', async () => {
+    await fixture.whenStable();
+    await click('examDetail.add');
+    enterRow(0, ['First', 'Row', 'first@example.invalid']);
+    await click('examDetail.more');
+    enterRow(1, ['Second', 'Row', 'invalid']);
+    await click('examDetail.review');
+
+    const email = root.querySelectorAll<HTMLInputElement>('input[type=email]')[1];
+    expect(document.activeElement).toBe(email);
+    expect(root.querySelectorAll('input[aria-invalid=true]')).toHaveLength(1);
+    expect(email.labels?.[0].textContent).toContain('ref_tests.create.form.users.email');
+    const description = email.getAttribute('aria-describedby')!.split(' ');
+    expect(root.querySelector('#' + description[0])?.textContent).toContain('email_invalid');
+    expect(description).toContain('entry-error');
+
+    enterRow(1, ['Second', ' ', 'FIRST@example.invalid']);
+    await click('examDetail.review');
+    expect(document.activeElement).toBe(root.querySelectorAll('fieldset')[1].querySelectorAll('input')[1]);
+    expect(email.hasAttribute('aria-describedby')).toBe(false);
+    enterRow(1, ['Second', 'Row', 'FIRST@example.invalid']);
+    await click('examDetail.review');
+    expect(document.activeElement).toBe(root.querySelector('#editor'));
+    const review = root.querySelector('section[aria-labelledby=editor]')!;
+    const rows = review.querySelectorAll('ol li');
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row.textContent).toContain('examReview.duplicate');
+    expect(Array.from(review.querySelectorAll('button'), b => b.textContent?.trim())).toEqual([
+      'examReview.back', 'common.cancel', 'examDetail.confirm',
+    ]);
+    await click('examReview.back');
+    expect(root.querySelectorAll<HTMLInputElement>('input[type=email]')[1].value).toBe('FIRST@example.invalid');
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it('keeps focus beside removed rows and falls back to the heading if the initiating button is hidden', async () => {
+    await fixture.whenStable();
+    const origin = button('examDetail.add')!;
+    await click('examDetail.add');
+    await click('examDetail.more');
+    await click('examDetail.more');
+    const rows = () => root.querySelectorAll('fieldset');
+    expect(document.activeElement).toBe(rows()[2].querySelector('input'));
+    expect(root.querySelector('nav button:enabled')).toBeNull();
+    enterRow(2, ['Last', 'Row', 'last@example.invalid']);
+    const remove = rows()[1].querySelector('button')!;
+    expect(remove.getAttribute('aria-label')).toContain('remove_participant 2');
+    remove.click();
+    await fixture.whenStable();
+    expect(rows()).toHaveLength(2);
+    expect(document.activeElement).toBe(rows()[1].querySelector('input'));
+    expect(rows()[1].querySelector('input')?.value).toBe('Last');
+    rows()[1].querySelector('button')!.click();
+    await fixture.whenStable();
+    expect(document.activeElement).toBe(rows()[0].querySelector('input'));
+    expect(rows()[0].querySelector('button')).toBeNull();
+    origin.hidden = true;
+    await click('common.cancel');
+    expect(document.activeElement).toBe(root.querySelector('h1'));
+    expect(root.querySelector('nav button:enabled')).not.toBeNull();
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it('closes a reviewed addition on lock but keeps an eligible retry available', async () => {
+    await fixture.whenStable();
+    await click('examDetail.add');
+    await fill();
+    detail.mockResolvedValue({ ...session, rosterLockedAtUtc: submitted });
+    invalidated.update(n => n + 1);
+    await fixture.whenStable();
+    expect(root.querySelector('#editor')).toBeNull();
+    expect(button('examDetail.add')).toBeUndefined();
+    expect(root.querySelector('[role=alert]')?.textContent).toContain('examDetail.locked');
+    expect(document.activeElement).toBe(root.querySelector('h1'));
+    const origin = button('examDetail.retry')!;
+    await click('examDetail.retry');
+    await click('common.cancel');
+    expect(document.activeElement).toBe(origin);
+    expect(add).not.toHaveBeenCalled();
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  it('announces saving and blocks repeated confirmation or cancellation until the receipt arrives', async () => {
+    let finish!: (value: typeof receipt) => void;
+    const pending = new Promise<typeof receipt>(resolve => { finish = resolve; });
+    add.mockReturnValueOnce(pending);
+    await fixture.whenStable();
+    await click('examDetail.add');
+    await fill();
+    const confirm = button('examDetail.confirm')!;
+    confirm.click();
+    TestBed.tick();
+    expect(confirm.querySelector('[aria-live=polite]')?.textContent).toContain('common.saving');
+    expect(root.querySelector('form button:enabled')).toBeNull();
+    confirm.click();
+    expect(add).toHaveBeenCalledOnce();
+    finish(receipt);
+    await pending;
+    await fixture.whenStable();
+    expect(root.querySelector('#editor')).toBeNull();
+    expect(root.textContent).toContain('Saved 1, failed 0');
   });
 
   it('offers only the existing failed row after lock and preserves its position on another failure', async () => {

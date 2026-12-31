@@ -14,7 +14,9 @@ describe('ExamSessionReview', () => {
       imports: [ExamSessionReview],
       providers: [provideTranslateService({ fallbackLang: 'en' })],
     });
-    TestBed.inject(TranslateService).use('en');
+    const translate = TestBed.inject(TranslateService);
+    translate.setTranslation('en', { examReview: { roster: 'Participants ({{count}})' } });
+    translate.use('en');
     const fixture = TestBed.createComponent(ExamSessionReview);
     const rows = [
       { rowKey: 'b', firstName: 'First', lastName: 'Row', email: 'shared@example.test' },
@@ -39,7 +41,14 @@ describe('ExamSessionReview', () => {
   }
 
   it('displays settings in local time and flags both shared mailboxes without merging or reordering', () => {
-    const { fixture, element, buttons } = render();
+    const { fixture, element, buttons, draft } = render();
+    expect(element.querySelector('#review-heading')?.getAttribute('aria-describedby')).toBe('review-session-name');
+    expect(element.querySelector('#review-session-name')?.textContent).toContain(draft.input.name);
+    expect(element.querySelector('time')?.dateTime).toBe(draft.input.scheduledAt);
+    expect(element.querySelector('#review-roster')?.textContent).toContain('Participants (2)');
+    expect(Array.from(buttons, (button) => button.textContent?.trim())).toEqual([
+      'examReview.back', 'common.cancel', 'examReview.confirm',
+    ]);
     const rows = element.querySelectorAll('li');
     expect(rows.length).toBe(2);
     expect(rows[0].textContent).toContain('First Row');
@@ -62,14 +71,37 @@ describe('ExamSessionReview', () => {
     expect(buttons[2].disabled).toBe(true);
     expect(element.querySelector('[role=status]')?.textContent).toContain('examReview.offline');
     fixture.componentRef.setInput('offline', false);
-    fixture.componentRef.setInput('draft', { ...draft, canConfirm: false, invalidRows: [true, false] });
+    const rows = [{ ...draft.input.rows[0], email: 'invalid' }, draft.input.rows[1]];
+    fixture.componentRef.setInput('draft', {
+      ...draft, input: { ...draft.input, rows }, duplicates: duplicateMailboxes(rows),
+      canConfirm: false, invalidRows: [true, false],
+    });
     fixture.detectChanges();
     expect(buttons[2].disabled).toBe(true);
     expect(element.querySelector('[role=alert]')?.textContent).toContain('examReview.rowError');
+    const participants = element.querySelectorAll('ol li');
+    expect(participants[0].textContent).toContain('examReview.invalid');
+    expect(participants[1].textContent).toContain('examReview.ready');
     fixture.componentRef.setInput('draft', draft);
     fixture.componentRef.setInput('loading', true);
     fixture.detectChanges();
     for (const button of buttons) expect(button.disabled).toBe(true);
+    expect(buttons[2].querySelector('[aria-live="polite"]')?.textContent).toContain('ref_tests.create.form.submitting');
+  });
+
+  it('allows cancellation or retry but prevents editing an uncertain submission', async () => {
+    const { fixture, buttons, element } = render();
+    fixture.componentRef.setInput('error', 'examReview.uncertain');
+    await fixture.whenStable();
+
+    expect(element.querySelector('[role=alert]')?.textContent).toContain('examReview.uncertain');
+    expect(buttons[0].disabled).toBe(true);
+    expect(buttons[1].disabled).toBe(false);
+    expect(buttons[2].textContent).toContain('common.retry');
+    const retry = vi.fn();
+    fixture.componentInstance.confirm.subscribe(retry);
+    buttons[2].click();
+    expect(retry).toHaveBeenCalledOnce();
   });
 
   it('validates names and mailbox format before confirmation', () => {

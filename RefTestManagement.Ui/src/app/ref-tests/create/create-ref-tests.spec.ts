@@ -184,6 +184,10 @@ describe('CreateRefTests in exam session mode', () => {
     const { fixture, element, component, create, navigate, mutate } = render();
     expect(element.querySelector('app-title-autocomplete')).toBeNull();
     expect(element.querySelector('app-question-search-autocomplete')).toBeNull();
+    const name = element.querySelector<HTMLInputElement>('#session-name')!;
+    expect(name.labels?.[0].textContent).toContain('examReview.name');
+    expect(name.getAttribute('aria-describedby')).toBe('session-name-hint');
+    expect(element.querySelector('#session-name-hint')?.textContent).toContain('examReview.nameHint');
     element.querySelector<HTMLButtonElement>('button[type=submit]')!.click();
     fixture.detectChanges();
     const original = component.review()!.input;
@@ -195,6 +199,8 @@ describe('CreateRefTests in exam session mode', () => {
     element.querySelector<HTMLButtonElement>('app-exam-session-review button')!.click();
     fixture.detectChanges();
     expect(document.activeElement).toBe(element.querySelector('button[type=submit]'));
+    expect(element.querySelector<HTMLInputElement>('#session-name')?.value.trim()).toBe('Morning');
+    expect(element.querySelector<HTMLInputElement>('#session-title')?.value).toBe('Training');
     component.sessionName.set('Evening');
     component.onSubmit();
     const next = component.review()!.input;
@@ -293,6 +299,29 @@ describe('CreateRefTests in exam session mode', () => {
     expect(component.review()?.invalidRows).toEqual([true, false]);
     expect(element.querySelector('[role=alert]')?.textContent).toContain('examReview.rowError');
     await component.confirmSession();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 200, 201])('reviews %i participants in order and enforces the roster limit', async (count) => {
+    const { component, fixture, element, create } = render();
+    const users = Array.from({ length: count }, (_, i) => ({ ...first, email: `row${i + 1}@example.test` }));
+    component.refTestModel.update((model) => ({ ...model, users }));
+    component.onSubmit();
+    await fixture.whenStable();
+
+    const review = element.querySelector('app-exam-session-review')!;
+    const rows = review.querySelectorAll('ol li');
+    expect(rows).toHaveLength(count);
+    users.forEach((user, i) => {
+      expect(rows[i].textContent?.trim().startsWith(`${i + 1}.`)).toBe(true);
+      expect(rows[i].textContent).toContain(user.email);
+    });
+    expect(component.review()?.validSettings).toBe(true);
+    expect(review.querySelectorAll('button')[2].disabled).toBe(count > 200);
+    if (count > 200) {
+      expect(review.querySelector('[role=alert]')?.textContent).toContain('examReview.limit');
+      await component.confirmSession();
+    }
     expect(create).not.toHaveBeenCalled();
   });
 

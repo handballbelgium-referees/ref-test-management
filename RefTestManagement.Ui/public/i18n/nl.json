@@ -71,6 +71,9 @@
     "logout": "Uitloggen"
   },
   "examDetail": {
+    "backToSessions": "Terug naar de examensessies",
+    "submission": "Tijdstip van indiening",
+    "notGraded": "Niet beoordeeld",
     "title": "Examensessie",
     "summary": "Totalen voor de sessie",
     "settings": "Exameninstellingen",
@@ -112,6 +115,11 @@
     "answers": "Antwoorden"
   },
   "examDirectory": {
+    "subtitle": "Onderscheid sessies met dezelfde naam aan de hand van de datum en de korte ID.",
+    "shortId": "Korte ID",
+    "created": "Aangemaakt op",
+    "rosterStatus": "Status deelnemerslijst",
+    "pages": "Pagina’s met examensessies",
     "title": "Examensessies",
     "browse": "Sessies bekijken",
     "create": "Sessie aanmaken",
@@ -146,6 +154,12 @@
       "manage": {
         "title": "RefTests Beheren",
         "description": "Volg en beheer RefTests"
+      },
+      "createSession": {
+        "description": "Stel een examen in en controleer de deelnemerslijst."
+      },
+      "browseSessions": {
+        "description": "Zoek een examensessie en bekijk de voortgang."
       },
       "auditLogs": {
         "title": "Auditlogboek",

@@ -1,13 +1,15 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, effect, inject, linkedSignal, resource } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ExamSessionAccess } from '../auth/models/permissions';
 import { PermissionsService } from '../auth/services/permissions';
+import { Banner } from '../shared/components/banner/banner';
 import { LocalizedDate } from '../shared/pipes/localized-date';
 import { ExamSessionData } from './exam-session-data';
 
 @Component({
-  imports: [RouterLink, TranslatePipe, LocalizedDate],
+  imports: [NgTemplateOutlet, RouterLink, TranslatePipe, Banner, LocalizedDate],
   selector: 'app-exam-session-list',
   templateUrl: './exam-session-list.html',
 })

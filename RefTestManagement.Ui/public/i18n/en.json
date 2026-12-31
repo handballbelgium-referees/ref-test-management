@@ -71,6 +71,9 @@
     "logout": "Logout"
   },
   "examDetail": {
+    "backToSessions": "Back to exam sessions",
+    "submission": "Submission time",
+    "notGraded": "Not graded",
     "title": "Exam session",
     "summary": "Session totals",
     "settings": "Exam settings",
@@ -112,6 +115,11 @@
     "answers": "Answers"
   },
   "examDirectory": {
+    "subtitle": "Use the date and short ID to tell sessions with the same name apart.",
+    "shortId": "Short ID",
+    "created": "Created",
+    "rosterStatus": "Roster status",
+    "pages": "Exam session pages",
     "title": "Exam sessions",
     "browse": "Browse sessions",
     "create": "Create session",
@@ -146,6 +154,12 @@
       "manage": {
         "title": "Manage RefTests",
         "description": "Track and manage RefTests"
+      },
+      "createSession": {
+        "description": "Set up an exam and review its participant list."
+      },
+      "browseSessions": {
+        "description": "Find an exam session and check its progress."
       },
       "auditLogs": {
         "title": "Audit Log",

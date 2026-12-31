@@ -71,6 +71,9 @@
     "logout": "Déconnexion"
   },
   "examDetail": {
+    "backToSessions": "Retour aux sessions d’examen",
+    "submission": "Date d’envoi",
+    "notGraded": "Non noté",
     "title": "Session d’examen",
     "summary": "Bilan de la session",
     "settings": "Paramètres de l’examen",
@@ -112,6 +115,11 @@
     "answers": "Réponses"
   },
   "examDirectory": {
+    "subtitle": "Utilisez la date et l’identifiant court pour distinguer les sessions qui portent le même nom.",
+    "shortId": "Identifiant court",
+    "created": "Date de création",
+    "rosterStatus": "État de la liste",
+    "pages": "Pages des sessions d’examen",
     "title": "Sessions d’examen",
     "browse": "Voir les sessions",
     "create": "Créer une session",
@@ -146,6 +154,12 @@
       "manage": {
         "title": "Gérer les RefTests",
         "description": "Suivre et gérer les RefTests"
+      },
+      "createSession": {
+        "description": "Préparez un examen et vérifiez la liste des participants."
+      },
+      "browseSessions": {
+        "description": "Trouvez une session d’examen et suivez son avancement."
       },
       "auditLogs": {
         "title": "Journal d'audit",
