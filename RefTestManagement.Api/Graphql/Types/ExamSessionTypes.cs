@@ -1,5 +1,6 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
+using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
 using Handball.Belgium.RefTestManagement.Security;
 
@@ -44,6 +45,10 @@ public sealed class ExamSessionType : ObjectType<ExamSessionDto>
         descriptor.Field(x => x.RosterLockedAtUtc);
         descriptor.Field(x => x.Version);
         descriptor.Field(x => x.Settings);
+        descriptor.Field("canReschedule")
+            .Description("Whether the session defaults are still editable before the first start.")
+            .Authorize(Permissions.RefTests.RescheduleExamSession)
+            .Resolve(ctx => ctx.Parent<ExamSessionDto>().RosterLockedAtUtc == null);
         descriptor.Field("roster")
             .Description("A page of current entries and totals across the entire session.")
             .Type<NonNullType<ExamSessionRosterType>>()
@@ -59,8 +64,10 @@ public sealed class ExamSessionType : ObjectType<ExamSessionDto>
                 var paging = ExamSessionReads.Paging(
                     ctx.ArgumentValue<int?>("first"), ctx.ArgumentValue<string?>("after"),
                     ctx.ArgumentValue<int?>("last"), ctx.ArgumentValue<string?>("before"));
+                var expiration = ctx.Services.GetService<RefTestExpirationConfiguration>() ?? new();
                 var roster = await ctx.DataLoader<ExamSessionRosterByKeyDataLoader>()
-                    .LoadAsync(new RosterPageKey(session.Id, session.CanViewResults, paging), ct);
+                    .LoadAsync(new RosterPageKey(session.Id, session.CanViewResults, paging,
+                        session.Settings.Schedule, expiration.ExpirationIfNotStarted), ct);
                 if (roster?.Summary.SessionVersion is { } version && version != session.Version)
                     throw new GraphQLException(ErrorBuilder.New()
                         .SetCode("EXAM_SESSION_CHANGED")
@@ -82,6 +89,7 @@ public sealed class ExamSessionSettingsType : ObjectType<ExamSessionSettingsDto>
         descriptor.Field(x => x.SendAutomatedInvitations);
         descriptor.Field(x => x.SendAutomatedResults);
         descriptor.Field(x => x.ScheduledAt);
+        descriptor.Field(x => x.Schedule);
         descriptor.Field(x => x.SpecificQuestionNumbers).Authorize(Permissions.RefTests.ViewDetailQuestions);
         descriptor.Field(x => x.SharedQuestionIds).Authorize(Permissions.RefTests.ViewDetailQuestions);
     }
@@ -115,6 +123,14 @@ public sealed class ExamSessionRosterEntryType : ObjectType<ExamSessionRosterEnt
         descriptor.Field(x => x.RetryExpiresAtUtc);
         descriptor.Field(x => x.RetryBlockedUntilUtc);
         descriptor.Field(x => x.RefTestId).ID("RefTest");
+        descriptor.Field(x => x.InvitationSent);
+        descriptor.Field(x => x.IsScheduleOverride);
+        descriptor.Field("schedule").Resolve(ctx =>
+        {
+            var row = ctx.Parent<ExamSessionRosterEntry>();
+            var expiration = ctx.Services.GetService<RefTestExpirationConfiguration>() ?? new();
+            return row.Schedule == null ? null : StaffScheduleDto.From(row.Schedule, expiration.ExpirationIfNotStarted);
+        });
         descriptor.Field(x => x.Name);
         descriptor.Field(x => x.Email);
         descriptor.Field(x => x.Percentage).Authorize(RefTestType.ViewDetailsPolicy);
@@ -134,6 +150,7 @@ public sealed class ExamSessionSummaryType : ObjectType<ExamSessionSummary>
         descriptor.Field(x => x.RemovedCount);
         descriptor.Field(x => x.ExcludedCount);
         descriptor.Field(x => x.UncreatedCount);
+        descriptor.Field(x => x.DeliveredCount);
         descriptor.Field(x => x.PendingApproval);
         descriptor.Field(x => x.Rejected);
         descriptor.Field(x => x.Pending);

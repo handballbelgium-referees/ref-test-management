@@ -1,4 +1,4 @@
-import { DestroyRef } from '@angular/core';
+import { DestroyRef, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ApolloCache, ApolloClient, ApolloLink, gql } from '@apollo/client';
 import { Router } from '@angular/router';
@@ -34,6 +34,11 @@ import {
 import { createAppApolloCache } from '../../app.config';
 import { ErrorReporter } from '../../services/error-reporter';
 import { PermissionsService } from '../../auth/services/permissions';
+import { Permissions } from '../../auth/models/permissions';
+import { RefTestLocalStateManager } from '../list/services/ref-test-local-state-manager';
+import { RefTestSelectionManager } from '../list/services/ref-test-selection-manager';
+import { RefTestOperationManager } from '../list/services/ref-test-operation-manager';
+import { provideTranslateService } from '@ngx-translate/core';
 import { RefTestDetailData } from '../detail/services/ref-test-detail-data';
 import { RefTestFilterState } from '../list/services/ref-test-filter-state';
 import { RefTestQueryBuilder } from '../list/services/ref-test-query-builder';
@@ -270,7 +275,9 @@ type TestSubscriptionEvent = {
 type ListQueryResult = { data?: TestListData; loading?: boolean; error?: unknown };
 type CountsQueryResult = { data?: TestCountsData; loading?: boolean };
 type DetailQueryResult = { data?: { refTest?: TestRefTest }; loading: boolean };
-type ListSubscriptionResult = { data?: { refTestsUpdated: TestSubscriptionEvent } };
+type ListSubscriptionResult = {
+  data?: { refTestsUpdated: TestSubscriptionEvent | { __typename: 'ExamSessionRescheduled'; sessionId: string } };
+};
 type DetailSubscriptionResult = { data?: { refTestUpdated: TestSubscriptionEvent } };
 
 type TestHarness = {
@@ -393,6 +400,8 @@ function createHarness(
   TestBed.configureTestingModule({
     providers: [
       RefTestCacheUpdater,
+      RefTestOperationManager,
+      provideTranslateService(),
       RefTestData,
       RefTestDetailData,
       RefTestFilterState,
@@ -432,7 +441,10 @@ function createHarness(
       { provide: UpdateRefTestDetailsGQL, useValue: emptyGql },
       { provide: UpdateRefTestNotificationSettingsGQL, useValue: emptyGql },
       { provide: ErrorReporter, useValue: { report: vi.fn() } },
-      { provide: PermissionsService, useValue: { hasPermission: () => false } },
+      {
+        provide: PermissionsService,
+        useValue: { hasPermission: (permission: string) => permission === Permissions.RefTests.ViewList },
+      },
       { provide: Router, useValue: { navigate: vi.fn() } },
     ],
   });
@@ -863,6 +875,117 @@ function expectTransitionedOnce(harness: TestHarness, transition: TransitionCase
 
 describe('RefTestCacheUpdater subscription reconciliation', () => {
   afterEach(() => TestBed.resetTestingModule());
+
+  it.each([
+    { __typename: 'ExamSessionRescheduled' as const, sessionId: 'session' },
+    { __typename: 'RefTestRescheduled' as const, id: 'attempt' },
+  ])('revalidates every cached page, count and detail for $__typename', (event) => {
+    const harness = createHarness({ sortField: 'scheduledAt' });
+    const row = makeRefTest('attempt');
+    seedList(harness, undefined, [{ cursor: 'page', node: row }]);
+    seedList(harness, 'PENDING', [{ cursor: 'other', node: row }]);
+    seedDetail(harness, row);
+    seedCounts(harness, { all: 1, pending: 1 });
+    const local = TestBed.inject(RefTestLocalStateManager);
+    local.addLoadedRefTests([{ ...row, questionTotal: 10, schedule: null }]);
+    harness.data.subscribeToRefTestUpdates(testDestroyRef());
+    harness.listEvents.next({ data: { refTestsUpdated: event } });
+    expect(readList(harness)).toBeNull();
+    expect(readList(harness, 'PENDING')).toBeNull();
+    expect(readCounts(harness)).toBeNull();
+    expect(local.getAdditionalLoadedRefTests()).toEqual([]);
+    expect(harness.cache.readQuery({
+      query: REF_TEST_DETAIL_QUERY, variables: { id: row.id },
+    })).toBeNull();
+    expect(harness.listQueryRef.refetch).toHaveBeenCalledTimes(1);
+    expect(harness.countsQueryRef.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('coalesces schedule changes during a read and evicts its stale response', () => {
+    const harness = createHarness();
+    harness.cacheUpdater.setListQueryLoading(true);
+    harness.data.refreshSchedules();
+    harness.data.refreshSchedules();
+    expect(harness.listQueryRef.refetch).not.toHaveBeenCalled();
+    seedList(harness, undefined, [{ cursor: 'old', node: makeRefTest('old') }]);
+    harness.cacheUpdater.setListQueryLoading(false);
+    harness.cacheUpdater.replayPendingEvents();
+    expect(readList(harness)).toBeNull();
+    expect(harness.listQueryRef.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires a new confirmation when an updated page no longer contains a selected row', () => {
+    createHarness();
+    const operations = TestBed.inject(RefTestOperationManager);
+    const selection = TestBed.inject(RefTestSelectionManager);
+    selection.toggleSelection('hidden');
+    selection.toggleSelection('visible');
+    operations.approveDialog.initiate();
+    expect(operations.approveDialog.show()).toBe(true);
+    operations.reconcileSelection([{ ...makeRefTest('visible'), questionTotal: 10, schedule: null }]);
+    expect(operations.approveDialog.show()).toBe(false);
+    expect([...selection.selectedIds()]).toEqual(['visible']);
+    expect(TestBed.inject(ApproveRefTestsGQL).mutate).not.toHaveBeenCalled();
+  });
+
+  it('discards stale results on an authorization failure even before grants refresh', () => {
+    const harness = createHarness();
+    TestBed.tick();
+    seedList(harness, undefined, [{ cursor: 'old', node: makeRefTest('old') }]);
+    const data = { refTests: readList(harness) };
+    harness.listQueryResults.next({ loading: false, data });
+    expect(harness.data.hasData()).toBe(true);
+    harness.listQueryResults.next({
+      loading: false, data, error: { errors: [{ extensions: { code: 'AUTH_NOT_AUTHORIZED' } }] },
+    });
+    expect(harness.data.accessLost()).toBe(true);
+    expect(harness.data.queryResult()).toBeUndefined();
+    expect(readList(harness)).toBeNull();
+  });
+
+  it('clears rows and cached details on access loss without starting another read', () => {
+    const harness = createHarness();
+    const allowed = signal(true);
+    vi.spyOn(TestBed.inject(PermissionsService), 'hasPermission').mockImplementation(
+      permission => permission === Permissions.RefTests.ViewList && allowed(),
+    );
+    TestBed.tick();
+    const row = makeRefTest('row');
+    seedList(harness, undefined, [{ cursor: 'row', node: row }]);
+    seedDetail(harness, row);
+    harness.listQueryResults.next({ loading: false, data: { refTests: readList(harness) } });
+    expect(harness.data.hasData()).toBe(true);
+    allowed.set(false);
+    TestBed.tick();
+    harness.data.refreshSchedules();
+    expect(harness.data.queryResult()).toBeUndefined();
+    expect(readList(harness)).toBeNull();
+    expect(harness.cache.readQuery({
+      query: REF_TEST_DETAIL_QUERY, variables: { id: row.id },
+    })).toBeNull();
+    expect(harness.listQueryRef.refetch).not.toHaveBeenCalled();
+  });
+
+  it('surfaces a closed start window in mixed approval failures without returning participant details', () => {
+    const harness = createHarness();
+    const response = stubMutation(harness, TestBed.inject(ApproveRefTestsGQL), ApproveRefTestsDocument);
+    const onSuccess = vi.fn();
+    harness.data.approveRefTests(['first', 'second'], testDestroyRef(), { onSuccess });
+    response.respond({
+      approveRefTests: {
+        approveRefTestsResult: {
+          totalRequested: 2, successfullyApproved: 0, failed: 2, approvedRefTests: [],
+          errors: [
+            { refTestId: 'first', errorCode: 'REFTEST_INVALID_STATUS', errorMessage: 'status' },
+            { refTestId: 'second', errorCode: 'REFTEST_WINDOW_CLOSED', errorMessage: 'closed' },
+          ],
+        },
+      },
+    });
+    expect(onSuccess).toHaveBeenCalledWith({
+      successCount: 0, failedCount: 2, errorCode: 'REFTEST_WINDOW_CLOSED',
+    });
+  });
 
   it('uses the approved CreatedAt without fabricating a target connection cursor', () => {
     const harness = createHarness();

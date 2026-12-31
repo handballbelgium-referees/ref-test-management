@@ -1,6 +1,7 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
+using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
@@ -18,7 +19,8 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Email;
 public static partial class RefTestEmailMutations
 {
     /// <summary>
-    /// Send RefTest invitation emails
+    /// Request a new invitation. Each accepted request replaces the previous link and
+    /// respects any planned dispatch time.
     /// </summary>
     /// <param name="input">The input containing the IDs of the RefTests to send invitations for.</param>
     /// <param name="context">The database context for accessing RefTests and related entities.</param>
@@ -26,6 +28,8 @@ public static partial class RefTestEmailMutations
     /// <param name="loggerFactory">The logger factory for creating loggers.</param>
     /// <param name="httpContextAccessor">The HTTP context accessor for accessing the current HTTP context.</param>
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
+    /// <param name="timeProvider">Server clock used to check the start deadline.</param>
+    /// <param name="expiration">Validity for legacy attempts without a stored cutoff.</param>
     /// <returns></returns>
     [Authorize(Policy = "live:" + Permissions.RefTests.SendInvitations)]
     public static async Task<SendInvitationsResult> SendInvitationsAsync(
@@ -34,13 +38,15 @@ public static partial class RefTestEmailMutations
         [Service] IJobEnqueueService jobEnqueueService,
         [Service] ILoggerFactory loggerFactory,
         [Service] IHttpContextAccessor httpContextAccessor,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [Service] TimeProvider? timeProvider = null,
+        [Service] RefTestExpirationConfiguration? expiration = null)
     {
         var logger = loggerFactory.CreateLogger("RefTestEmailMutations");
         var correlationId = MutationErrorHandling.GetCorrelationId(httpContextAccessor);
 
         var outcome = await RefTestEmailHandler.SendInvitationsAsync(
-            input.Ids, new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
+            input.Ids, new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken, timeProvider, expiration);
 
         var result = new SendInvitationsResult
         {
@@ -60,7 +66,10 @@ public static partial class RefTestEmailMutations
             {
                 RefTestId = failure.RefTestId,
                 User = ToUser(failure.Participant),
-                ErrorMessage = "Failed to send invitation email."
+                ErrorCode = MutationErrorHandling.GetErrorCode(failure.Exception),
+                ErrorMessage = failure.Exception is RefTestExpiredException
+                    ? MutationErrorHandling.GetUserSafeMessage(failure.Exception)
+                    : "Failed to send invitation email."
             });
         }
 

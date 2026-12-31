@@ -21,6 +21,7 @@ mutation ResetRefTests($input: ResetRefTestsInput!) {
       }
       errors {
         refTestId
+        errorCode
         errorMessage
       }
     }

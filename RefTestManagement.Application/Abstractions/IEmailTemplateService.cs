@@ -1,3 +1,5 @@
+using Handball.Belgium.RefTestManagement.Application.Models;
+
 namespace Handball.Belgium.RefTestManagement.Application.Abstractions;
 
 /// <summary>
@@ -7,7 +9,7 @@ public interface IEmailTemplateService
 {
     // Complete email builders - build the entire email including logo fetch
     Task<string> BuildCompleteInvitationEmailAsync(List<LanguageContent> enabledLanguages,
-        string name, int numberOfQuestions, int maxTimeInMinutes);
+        string name, int numberOfQuestions, int maxTimeInMinutes, RefTestWindow window);
 
     Task<string> BuildCompleteResultsEmailAsync(List<LanguageContent> enabledLanguages,
         string name, int questionScore, int answerScore, int totalQuestions, int answerTotal, double percentage,
@@ -20,7 +22,7 @@ public interface IEmailTemplateService
         List<LanguageContent> enabledLanguages,
         string creatorName,
         string? titleValue,
-        List<(string FullName, string Email, DateTime? ScheduledAt)> refTestItems,
+        List<(string FullName, string Email, RefTestWindow Window)> refTestItems,
         string baseUrl);
 
     Task<string> BuildCompleteApprovalDecisionEmailAsync(
@@ -29,7 +31,7 @@ public interface IEmailTemplateService
         bool isApproved,
         string? rejectionReason,
         string? titleValue,
-        List<(string FullName, string Email, DateTime? ScheduledAt)> refTestItems);
+        List<(string FullName, string Email, RefTestWindow Window)> refTestItems);
 
     Task<string> BuildCompletePersonalDataExportVerificationEmailAsync(
         List<LanguageContent> enabledLanguages);
@@ -43,5 +45,6 @@ public interface IEmailTemplateService
 
 public record LanguageContent(
     string RefTestUrl,
-    IReadOnlyDictionary<string, string> Translations
+    IReadOnlyDictionary<string, string> Translations,
+    string Language
 );

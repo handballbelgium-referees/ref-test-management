@@ -33,6 +33,74 @@ public sealed class CreateRefTestsHandlerTests
         new(new FakeQuestions(), subscriptions ?? SubscriptionCounter.Create().Service, new FixedTime(Now));
 
     [Fact]
+    public async Task ConfirmationSnapshotsOneOpeningAndOneConfiguredIntervalForTheWholeBatch()
+    {
+        var clock = new FixedTime(Now);
+        var expiration = new RefTestExpirationConfiguration { ExpirationIfNotStarted = TimeSpan.FromHours(5) };
+        var handler = new CreateRefTestsHandler(new FakeQuestions(), SubscriptionCounter.Create().Service, clock, expiration);
+        var work = new FakeUnitOfWork();
+        var outcome = await handler.HandleAsync(Command(), work, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, clock.Reads);
+        Assert.Equal(2, outcome.Created.Count);
+        Assert.All(outcome.Created, attempt =>
+        {
+            Assert.Equal(InvitationMode.AsSoonAsEligible, attempt.ScheduledInvitationMode);
+            Assert.Equal(Now, attempt.CreatedAt);
+            Assert.Equal(Now, attempt.ScheduledAt);
+            Assert.Equal(Now.AddHours(5), attempt.StartBeforeUtc);
+            Assert.Equal(1L, attempt.ScheduleRevision);
+        });
+    }
+
+    [Theory]
+    [InlineData(true, InvitationMode.AtOpening)]
+    [InlineData(false, InvitationMode.Disabled)]
+    public async Task LegacyInputBecomesAStoredWindowEvenWithInvitationsDisabled(bool automatic, InvitationMode mode)
+    {
+        var work = new FakeUnitOfWork();
+        var opening = Now.AddDays(10);
+        var result = await Handler().HandleAsync(Command(sendInvitations: automatic) with { ScheduledAt = opening },
+            work, TestContext.Current.CancellationToken);
+
+        Assert.All(result.Created, attempt =>
+        {
+            Assert.Equal(mode, attempt.ScheduledInvitationMode);
+            Assert.Equal(opening, attempt.ScheduledAt);
+            Assert.Equal(automatic ? opening : null, attempt.InvitationAtUtc);
+            Assert.Equal(opening.AddDays(7), attempt.StartBeforeUtc);
+        });
+        Assert.Equal(automatic ? 2 : 0, work.Jobs.Count);
+    }
+
+    [Fact]
+    public async Task ConflictingScheduleCannotResolveATitleDrawQuestionsOrStageWork()
+    {
+        var work = new FakeUnitOfWork();
+        var questions = new FakeQuestions();
+        var handler = new CreateRefTestsHandler(questions, SubscriptionCounter.Create().Service, new FixedTime(Now));
+        var request = new RefTestScheduleRequest(InvitationMode.AtOpening, "UTC", Now.AddDays(1));
+        var command = Command() with { Schedule = request };
+        foreach (var invalid in new[]
+        {
+            command with { ScheduledAt = Now.AddDays(1) },
+            command with { SendAutomatedInvitations = false },
+            command with { Schedule = request with { Validity = TimeSpan.Zero } },
+            command with { Schedule = request with { StartBefore = Now } },
+            command with { Schedule = request with { Validity = TimeSpan.FromDays(2), StartBefore = Now.AddDays(3) } }
+        })
+        {
+            await Assert.ThrowsAsync<RefTestValidationException>(() => handler.HandleAsync(
+                invalid, work, TestContext.Current.CancellationToken, _ => throw new InvalidOperationException("Resolved title")));
+        }
+
+        Assert.Equal(0, questions.Draws);
+        Assert.Equal(0, work.Saves);
+        Assert.Empty(work.Added);
+        Assert.Empty(work.Jobs);
+    }
+
+    [Fact]
     public async Task InvitationsAreStagedAndEverythingIsSavedOnce()
     {
         var unitOfWork = new FakeUnitOfWork();
@@ -158,7 +226,8 @@ public sealed class CreateRefTestsHandlerTests
         public Task StageApprovalDecisionEmailAsync(ApprovalDecisionEmailPayload payload, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken)
+        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken,
+            InvitationIntent intent = InvitationIntent.Automatic)
         {
             Jobs.Add($"invitation:{refTest.Id}");
             if (CancelOnInvitation is not null)
@@ -196,8 +265,13 @@ public sealed class CreateRefTestsHandlerTests
 
     private sealed class FakeQuestions : IIhfRulesQuestionsService
     {
-        public Task<List<string>> GetRandomQuestionIdsAsync(int count, CancellationToken cancellationToken = default) =>
-            Task.FromResult<List<string>>([.. Enumerable.Range(1, count).Select(i => $"q{i}")]);
+        public int Draws { get; private set; }
+
+        public Task<List<string>> GetRandomQuestionIdsAsync(int count, CancellationToken cancellationToken = default)
+        {
+            Draws++;
+            return Task.FromResult<List<string>>([.. Enumerable.Range(1, count).Select(i => $"q{i}")]);
+        }
 
         public Task<List<string>> GetQuestionIdsByNumberAsync(List<string> numbers, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
@@ -238,6 +312,7 @@ public sealed class CreateRefTestsHandlerTests
 
     private sealed class FixedTime(DateTime now) : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => new(now);
+        public int Reads { get; private set; }
+        public override DateTimeOffset GetUtcNow() => new(now.AddSeconds(Reads++));
     }
 }

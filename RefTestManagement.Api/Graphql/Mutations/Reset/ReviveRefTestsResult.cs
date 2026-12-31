@@ -15,5 +15,6 @@ public record ReviveRefTestsResult
 public record ReviveRefTestsError
 {
     public Guid RefTestId { get; init; }
+    public string ErrorCode { get; init; } = string.Empty;
     public string ErrorMessage { get; init; } = string.Empty;
 }

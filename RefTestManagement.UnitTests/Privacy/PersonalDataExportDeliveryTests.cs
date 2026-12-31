@@ -49,6 +49,9 @@ public sealed class PersonalDataExportDeliveryTests
                     ? "Ada@Example.org"
                     : ParticipantEmail;
                 var refTest = CreateRefTestForStatus(title.Id, status, email);
+                if (status == RefTestStatus.Pending)
+                    refTest.ReplaceSchedule(new RefTestSchedule(InvitationMode.Disabled, null,
+                        Now.AddDays(10), Now.AddDays(11), "Europe/Brussels"));
                 seed.RefTests.Add(refTest);
                 expectedIds.Add(status, refTest.Id);
                 tokens.Add(refTest.GetIssuedToken());
@@ -178,7 +181,10 @@ public sealed class PersonalDataExportDeliveryTests
         Assert.DoesNotContain(document.RefTests, refTest => refTest.Email == "other@example.org");
         Assert.DoesNotContain(document.RefTests, refTest => refTest.FirstName == "Erased");
 
+        var scheduled = Assert.Single(document.RefTests, rt => rt.Id == expectedIds[RefTestStatus.Pending]);
+        Assert.Equal(new RefTestWindow(Now.AddDays(10), Now.AddDays(11), "Europe/Brussels"), scheduled.Window);
         var completed = Assert.Single(document.RefTests, refTest => refTest.CompletedAt is not null);
+        Assert.Equal(new RefTestWindow(completed.CreatedAt, completed.CreatedAt.AddDays(7), "UTC"), completed.Window);
         Assert.Equal(12, completed.NumberOfQuestions);
         Assert.Equal(8, completed.QuestionScore);
         Assert.Equal(9, completed.AnswerScore);
@@ -1586,7 +1592,7 @@ public sealed class PersonalDataExportDeliveryTests
             Language: "en",
             PrivacyNoticeVersion: "v2",
             PrivacyNoticeAcceptedAt: null,
-            ScheduledAt: null);
+            Window: new RefTestWindow(Now, Now.AddDays(7), "UTC"));
         var auditEvents = Enumerable.Range(1, 4)
             .Select(version => new PersonalDataExportAuditEventData(
                 streamId,
@@ -1650,7 +1656,7 @@ public sealed class PersonalDataExportDeliveryTests
                     Language: "en",
                     PrivacyNoticeVersion: "v2",
                     PrivacyNoticeAcceptedAt: Now,
-                    ScheduledAt: null)
+                    Window: new RefTestWindow(Now, Now.AddDays(7), "UTC"))
             ],
             [
                 new PersonalDataExportAuditEventData(
@@ -1730,7 +1736,7 @@ public sealed class PersonalDataExportDeliveryTests
             Language: "fr",
             PrivacyNoticeVersion: "v2",
             PrivacyNoticeAcceptedAt: Now,
-            ScheduledAt: null);
+            Window: new RefTestWindow(Now, Now.AddDays(7), "Europe/Brussels"));
         var document = new PersonalDataExportDocumentData(
             ParticipantEmail,
             [refTest],
@@ -1998,6 +2004,7 @@ public sealed class PersonalDataExportDeliveryTests
             pdfService,
             emailService,
             configuration,
+            new RefTestExpirationConfiguration(),
             loggerFactory.CreateLogger<PersonalDataExportDeliveryEmailJobHandler>());
 
     private static IHttpContextAccessor StaffHttpContextAccessor() => new HttpContextAccessor
@@ -2074,6 +2081,8 @@ public sealed class PersonalDataExportDeliveryTests
             string token,
             int numberOfQuestions,
             int maxTimeInMinutes,
+            RefTestWindow window,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<bool> SendRefTestResultsAsync(
@@ -2100,23 +2109,25 @@ public sealed class PersonalDataExportDeliveryTests
             int refTestCount,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task SendApprovalNotificationAsync(
+        public Task<bool> SendApprovalNotificationAsync(
             string approverName,
             string approverEmail,
             string creatorName,
             string? titleValue,
-            List<(string FullName, string Email, DateTime? ScheduledAt)> refTestItems,
+            List<(string FullName, string Email, RefTestWindow Window)> refTestItems,
             string baseUrl,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task SendApprovalDecisionAsync(
+        public Task<bool> SendApprovalDecisionAsync(
             string creatorName,
             string creatorEmail,
             string approverName,
             bool isApproved,
             string? rejectionReason,
             string? titleValue,
-            List<(string FullName, string Email, DateTime? ScheduledAt)> refTestItems,
+            List<(string FullName, string Email, RefTestWindow Window)> refTestItems,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<bool> SendPersonalDataExportVerificationAsync(

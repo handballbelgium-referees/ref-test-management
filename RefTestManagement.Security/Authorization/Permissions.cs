@@ -1,7 +1,7 @@
 namespace Handball.Belgium.RefTestManagement.Security;
 
 /// <summary>
-/// Task-based permission constants. Each constant maps 1:1 to a protected GraphQL operation.
+/// Task-based permission constants for protected operations and conditional grants.
 /// Wildcards (e.g. <see cref="RefTests.All"/>) grant all permissions in the namespace.
 /// <see cref="Superadmin"/> bypasses all permission checks.
 /// </summary>
@@ -26,6 +26,8 @@ public static class Permissions
         public const string RegenerateToken = "ref-tests:regenerate-token";
         public const string Reset = "ref-tests:reset";
         public const string Revive = "ref-tests:revive";
+        public const string Reschedule = "ref-tests:reschedule";
+        public const string RescheduleExamSession = "ref-tests:reschedule-exam-session";
         public const string SendInvitations = "ref-tests:send-invitations";
         public const string SendResults = "ref-tests:send-results";
         public const string SendReport = "ref-tests:send-report";
@@ -77,6 +79,8 @@ public static class Permissions
         RefTests.RegenerateToken,
         RefTests.Reset,
         RefTests.Revive,
+        RefTests.Reschedule,
+        RefTests.RescheduleExamSession,
         RefTests.SendInvitations,
         RefTests.SendResults,
         RefTests.SendReport,

@@ -58,7 +58,7 @@
         </svg>
         {{ 'examDirectory.refresh' | translate }}
       </button>
-      @if (session() && !session()?.rosterLockedAtUtc && canAdd()) {
+      @if (session() && !session()?.rosterLockedAtUtc && canAdd() && !windowClosed()) {
         <button
           #add
           type="button"
@@ -184,10 +184,6 @@
             <dt class="text-neutral-600">{{ 'ref_tests.create.form.send_invitations.label' | translate }}</dt>
             <dd class="mt-1 font-semibold">
               {{ (sitting.settings.sendAutomatedInvitations ? 'common.yes' : 'common.no') | translate }}
-              @if (sitting.settings.scheduledAt; as scheduled) {
-                · <time [attr.datetime]="scheduled">{{ scheduled | localizedDate: 'short' }}</time>
-                ({{ 'examReview.local' | translate }})
-              }
             </dd>
           </div>
           <div>
@@ -196,6 +192,38 @@
           </div>
         </dl>
       </details>
+
+      @if (sitting.settings.schedule; as schedule) {
+        <section aria-labelledby="schedule" class="space-y-4 rounded-xl border border-neutral-200 bg-white p-4 sm:p-6 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 id="schedule" class="text-lg font-bold">{{ 'scheduleSession.heading' | translate }}</h2>
+            @if (canReschedule()) {
+              <button type="button" class="rounded-lg border border-primary-700 px-4 py-3 font-semibold text-primary-800 hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                [disabled]="editing() || loading" (click)="reschedule()">
+                {{ 'scheduleSession.change' | translate }}
+              </button>
+            }
+          </div>
+          <app-schedule-summary [schedule]="schedule" class="block sm:[&>dl]:grid sm:[&>dl]:grid-cols-3 sm:[&>dl]:gap-4" />
+          <p class="text-sm">{{ 'scheduleSession.delivered' | translate: { count: counts.deliveredCount } }} ·
+            {{ 'examSchedule.duration' | translate: { minutes: sitting.settings.maxTimeInMinutes } }}
+            {{ 'examSchedule.finish' | translate }}
+          </p>
+          @if (windowClosed()) {
+            <p role="alert" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+              {{ (sitting.rosterLockedAtUtc ? 'scheduleSession.closedLocked' : 'scheduleSession.closed') | translate }}
+            </p>
+          } @else if (sitting.rosterLockedAtUtc) {
+            <p class="text-sm text-neutral-700">{{ 'scheduleSession.frozen' | translate }}</p>
+          }
+        </section>
+      }
+      @if (canReschedule() && scheduling()) {
+        <app-reschedule-dialog [show]="true" [session]="true" [targetId]="sitting.id"
+          [version]="sitting.version" [schedule]="sitting.settings.schedule"
+          [durationMinutes]="sitting.settings.maxTimeInMinutes"
+          (cancel)="scheduling.set(false)" (saved)="scheduleSaved()" (refresh)="refreshSchedule()" />
+      }
 
       @if (editing()) {
         @let original = target();
@@ -237,6 +265,10 @@
 
           <form (submit)="$event.preventDefault(); review()" autocomplete="off" novalidate>
             @if (action) {
+              <div class="space-y-2 border-b border-neutral-200 bg-primary-50 px-4 py-4 sm:px-6">
+                <p class="text-sm font-semibold">{{ 'scheduleSession.inherit' | translate }}</p>
+                <app-schedule-summary [schedule]="sitting.settings.schedule" />
+              </div>
               <ol class="divide-y divide-neutral-100 text-sm">
                 @for (person of action.input.rows; track $index; let i = $index) {
                   <li class="flex items-start gap-3 px-4 py-4 sm:px-6">
@@ -366,7 +398,7 @@
                 <button
                   type="button"
                   class="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-6 py-3 font-semibold text-white shadow-md hover:bg-primary-700 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed sm:ml-auto"
-                  [disabled]="sending() || !online()"
+                  [disabled]="sending() || !online() || (windowClosed() && !uncertain())"
                   (click)="confirm()"
                 >
                   @if (sending()) {
@@ -383,7 +415,8 @@
               } @else {
                 <button
                   type="submit"
-                  class="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-6 py-3 font-semibold text-white shadow-md transition-all hover:bg-primary-700 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 sm:ml-auto"
+                  [disabled]="windowClosed()"
+                  class="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-6 py-3 font-semibold text-white shadow-md transition-all hover:bg-primary-700 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed sm:ml-auto"
                 >
                   {{ 'examDetail.review' | translate }}
                   <svg class="size-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -449,6 +482,15 @@
                         <span class="inline-block rounded-md px-2 py-1 text-xs font-medium" [class]="uiHelpers.getStatusClass(row.status)">
                           {{ 'ref_tests.list.status.' + row.status | translate }}
                         </span>
+                        @if (row.invitationSent) {
+                          <p class="mt-1 text-sm text-neutral-700">{{ 'scheduleSession.sent' | translate }}</p>
+                        }
+                        @if (row.isScheduleOverride && row.schedule) {
+                          <div class="mt-2 rounded-md bg-primary-50 p-2 text-sm text-primary-950">
+                            <strong>{{ 'scheduleSession.override' | translate }}</strong>
+                            <app-schedule-summary [schedule]="row.schedule" />
+                          </div>
+                        }
                       } @else if (row.failure) {
                         <span class="inline-block rounded-md bg-amber-100 px-2 py-1 text-xs font-medium text-amber-900">
                           {{ 'examDetail.' + row.failure | translate }}
@@ -460,7 +502,7 @@
                             {{ 'examDetail.deadline' | translate }}
                             <time [attr.datetime]="row.retryExpiresAtUtc">{{ row.retryExpiresAtUtc | localizedDate: 'short' }}</time>
                           </p>
-                          @if (canRetry()) {
+                          @if (canRetry() && !windowClosed()) {
                             @if (eligible(row)) {
                               <button
                                 #retry

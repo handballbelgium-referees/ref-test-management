@@ -1,5 +1,5 @@
-import { Component, computed, DestroyRef, inject } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Component, computed, DestroyRef, effect, inject } from '@angular/core';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import {
   ActivatedRoute,
   Router,
@@ -8,10 +8,11 @@ import {
   RouterOutlet,
 } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
-import { catchError, EMPTY, filter, map, tap } from 'rxjs';
+import { catchError, EMPTY, filter, map, tap, timer } from 'rxjs';
 import { RefTestStatus } from '../../../../graphql/generated';
 import { HasPermission } from '../../auth/directives/has-permission.directive';
 import { Permissions } from '../../auth/models/permissions';
+import { PermissionsService } from '../../auth/services/permissions';
 import { Banner } from '../../shared/components/banner/banner';
 import { ApproveRefTestsDialog } from '../list/components/dialogs/approve-ref-tests-dialog/approve-ref-tests-dialog';
 import { DeleteRefTestsDialog } from '../list/components/dialogs/delete-ref-tests-dialog/delete-ref-tests-dialog';
@@ -36,7 +37,11 @@ import { RefTestDetailOperationManager } from './services/ref-test-detail-operat
     Banner,
     HasPermission,
   ],
-  providers: [RefTestDetailOperationManager],
+  providers: [RefTestDetailData, RefTestDetailOperationManager],
+  host: {
+    '(window:focus)': 'refresh()',
+    '(window:online)': 'refresh()',
+  },
   templateUrl: './ref-test-detail.html',
 })
 export class RefTestDetail {
@@ -44,6 +49,8 @@ export class RefTestDetail {
   private readonly _router = inject(Router);
   private readonly _destroyRef = inject(DestroyRef);
   private readonly _dataService = inject(RefTestDetailData);
+  private readonly permissions = inject(PermissionsService);
+  private readonly now = toSignal(timer(0, 1000).pipe(map(() => Date.now())), { initialValue: Date.now() });
   protected readonly operationManager = inject(RefTestDetailOperationManager);
 
   protected readonly refTestData = this._dataService.refTestData;
@@ -65,13 +72,32 @@ export class RefTestDetail {
       .subscribe();
 
     this._dataService.subscribeToRefTestUpdates(this._destroyRef).subscribe();
+
+    effect(() => {
+      if (!this.permissions.hasPermission(Permissions.RefTests.ViewDetail)) {
+        this._dataService.clearDetail();
+      }
+    });
+  }
+
+  protected refresh(): void {
+    this._dataService.refreshSchedules();
   }
 
   // Computed properties for actions
   protected readonly isAnonymized = computed(() => this.refTestData().isAnonymized);
 
+  protected readonly windowClosed = computed(() => {
+    const test = this.refTestData();
+    if (!test?.schedule || test.isAnonymized) return false;
+    // Legacy unscheduled approvals still receive a new interval on approval.
+    const needsWindow = test.status === 'PENDING' ||
+      (!!test.scheduledAt && (test.status === 'PENDING_APPROVAL' || test.status === 'REJECTED'));
+    return needsWindow && Date.parse(test.schedule.startBeforeUtc) <= this.now();
+  });
+
   protected readonly canSendInvitation = computed(() => {
-    return this.refTestData().status === 'PENDING' && !this.isAnonymized();
+    return this.refTestData().status === 'PENDING' && !this.isAnonymized() && !this.windowClosed();
   });
 
   protected readonly canSendResults = computed(() => {
@@ -103,7 +129,7 @@ export class RefTestDetail {
 
   protected readonly canApprove = computed(() => {
     const s = this.refTestData().status;
-    return (s === 'PENDING_APPROVAL' || s === 'REJECTED') && !this.isAnonymized();
+    return (s === 'PENDING_APPROVAL' || s === 'REJECTED') && !this.isAnonymized() && !this.windowClosed();
   });
 
   protected readonly canReject = computed(
@@ -112,7 +138,10 @@ export class RefTestDetail {
 
   protected readonly refTestForApproval = computed(() => {
     const refTest = this.refTestData();
-    return [{ name: refTest.name, email: refTest.email }];
+    return [{
+      id: refTest.id, name: refTest.name, email: refTest.email,
+      schedule: refTest.schedule, scheduledAt: refTest.scheduledAt,
+    }];
   });
 
   protected getStatusClass(status: RefTestStatus): string {
@@ -142,7 +171,7 @@ export class RefTestDetail {
   // ========================================================================
 
   protected confirmSendInvitation(): void {
-    this.operationManager.sendInvitationDialog.confirm();
+    if (this.canSendInvitation()) this.operationManager.sendInvitationDialog.confirm();
   }
 
   protected confirmSendResults(): void {
@@ -154,7 +183,7 @@ export class RefTestDetail {
   }
 
   protected confirmApprove(): void {
-    this.operationManager.approveDialog.confirm();
+    if (this.canApprove()) this.operationManager.approveDialog.confirm();
   }
 
   protected confirmReject(reason: string): void {

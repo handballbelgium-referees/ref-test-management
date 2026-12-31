@@ -5,7 +5,8 @@ namespace Handball.Belgium.RefTestManagement.Application.Abstractions;
 public interface IEmailService
 {
     Task<bool> SendRefTestInvitationAsync(Guid refTestId, string name, string email, string token, int numberOfQuestions,
-        int maxTimeInMinutes, CancellationToken cancellationToken);
+        int maxTimeInMinutes, RefTestWindow window, Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
+        CancellationToken cancellationToken);
 
     Task<bool> SendRefTestResultsAsync(Guid refTestId, string name, string email, int questionScore, int answerScore, int totalQuestions,
         int answerTotal, double percentage, List<string> selectedAnswerIds, List<string> wrongQuestionIds,
@@ -15,23 +16,25 @@ public interface IEmailService
     Task SendReportEmailAsync(string recipientEmail, byte[] excelReport, byte[] pdfReport, string timestamp,
         int refTestCount, CancellationToken cancellationToken);
 
-    Task SendApprovalNotificationAsync(
+    Task<bool> SendApprovalNotificationAsync(
         string approverName,
         string approverEmail,
         string creatorName,
         string? titleValue,
-        List<(string FullName, string Email, DateTime? ScheduledAt)> refTestItems,
+        List<(string FullName, string Email, RefTestWindow Window)> refTestItems,
         string baseUrl,
+        Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
         CancellationToken cancellationToken);
 
-    Task SendApprovalDecisionAsync(
+    Task<bool> SendApprovalDecisionAsync(
         string creatorName,
         string creatorEmail,
         string approverName,
         bool isApproved,
         string? rejectionReason,
         string? titleValue,
-        List<(string FullName, string Email, DateTime? ScheduledAt)> refTestItems,
+        List<(string FullName, string Email, RefTestWindow Window)> refTestItems,
+        Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
         CancellationToken cancellationToken);
 
     Task<bool> SendPersonalDataExportVerificationAsync(

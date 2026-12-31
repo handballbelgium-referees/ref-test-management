@@ -33,6 +33,10 @@ const session = {
     sendAutomatedInvitations: true,
     sendAutomatedResults: false,
     scheduledAt: null,
+    schedule: {
+      mode: 'AS_SOON_AS_ELIGIBLE', invitationAtUtc: null, timeZoneId: 'UTC',
+      opensAtUtc: '2026-01-03T08:30:00Z', startBeforeUtc: '2026-01-10T08:30:00Z', validitySeconds: 604800,
+    },
   },
 };
 const row = {
@@ -43,6 +47,9 @@ const row = {
   excluded: false,
   version: null,
   status: 'PENDING',
+  schedule: session.settings.schedule,
+  isScheduleOverride: false,
+  invitationSent: false,
   failure: null,
   retryExpiresAtUtc: null,
   retryBlockedUntilUtc: null,
@@ -51,6 +58,7 @@ const row = {
   email: 'first@example.invalid',
 };
 const summary = {
+  deliveredCount: 0,
   confirmedCount: 2, rosterCount: 2, excludedCount: 0, removedCount: 0, uncreatedCount: 1,
   pendingApproval: 0, rejected: 0, pending: 1, inProgress: 0, completed: 0, expired: 0,
 };
@@ -128,7 +136,9 @@ async function review(browser: Awaited<ReturnType<typeof open>>) {
     type(root.querySelector('#lastName-' + index)!, 'Row');
     type(root.querySelector('#email-' + index)!, index ? failedEmail : row.email);
   }
-  root.querySelector<HTMLInputElement>('#sendInvitations')!.click();
+  const invitations = root.querySelector<HTMLSelectElement>('select[name=invitationMode]')!;
+  invitations.value = 'AS_SOON_AS_ELIGIBLE';
+  invitations.dispatchEvent(new Event('change'));
   await browser.settle();
   await click('examReview.heading');
   expect(root.querySelector('app-exam-session-review')).not.toBeNull();
@@ -194,7 +204,8 @@ describe('Exam session workflow', () => {
             { ...row, status: locked ? 'IN_PROGRESS' : 'PENDING' },
             recovered
               ? { ...second, name: 'Second Row', email: failedEmail, refTestId: 'ref-recovered' }
-              : { ...second, status: null, failure: 'INVITATION', version: 1,
+              : { ...second, status: null, failure: 'INVITATION', version: 1, schedule: null,
+                  isScheduleOverride: null, invitationSent: null,
                   retryExpiresAtUtc: '2026-01-10T08:30:00Z', refTestId: null, name: null, email: null },
           ],
         },
@@ -207,6 +218,8 @@ describe('Exam session workflow', () => {
     await creator.click('examReview.confirm');
     expect(creates.length).toBe(1);
     expect(creates[0].sendAutomatedInvitations).toBe(true);
+    expect(creates[0].schedule).toMatchObject({ mode: 'AS_SOON_AS_ELIGIBLE', validity: 'PT604800S' });
+    expect(creates[0]).not.toHaveProperty('scheduledAt');
     expect(creator.router.url).toBe('/exam-sessions/' + morning);
     expect(creator.root.textContent).toContain('Saved 1, failed 1');
     const receipt = creator.root.querySelector('section[role=status]')!;
@@ -246,6 +259,8 @@ describe('Exam session workflow', () => {
     expect(editor.querySelector('ol li')?.textContent?.trim().startsWith('2.')).toBe(true);
     expect(editor.querySelector('time')?.dateTime).toBe(session.createdAtUtc);
     expect(editor.textContent).toContain('examReview.ready');
+    expect(root.textContent).toContain('scheduleSession.inherit');
+    expect(root.textContent).toContain('UTC (UTC+00:00)');
     expect(retries.length).toBe(0);
     await click('examDetail.confirm');
     expect(retries.length).toBe(1);
@@ -256,6 +271,7 @@ describe('Exam session workflow', () => {
     expect(retries).toHaveLength(2);
     expect(retries[1]).toEqual(retries[0]);
     expect(retries[0].sessionId).toBe(morning);
+    expect(retries[0]).not.toHaveProperty('schedule');
     expect(retries[0].requestId).not.toBe(creates[0].requestId);
     expect(retries[0].rows.length).toBe(1);
     expect(retries[0].rows[0].entryId).toBe(entry);

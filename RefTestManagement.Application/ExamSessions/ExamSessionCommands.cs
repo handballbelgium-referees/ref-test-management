@@ -16,7 +16,8 @@ public sealed record ExamSessionRetryRow(Guid EntryId, long ExpectedVersion, Ref
 public sealed record ExamSessionSetup(
     string Name, Guid? TitleId, string? TitleName, int NumberOfQuestions, int MaxTimeInMinutes,
     ExamQuestionSelection Selection, IReadOnlyList<string> SpecificQuestionNumbers,
-    bool SendAutomatedInvitations, bool SendAutomatedResults, DateTime? ScheduledAt);
+    bool SendAutomatedInvitations, bool SendAutomatedResults, DateTime? ScheduledAt,
+    RefTestScheduleRequest? Schedule = null);
 
 public sealed record CreateExamSessionCommand(Guid RequestId, ExamSessionSetup Setup, IReadOnlyList<ExamSessionRow> Rows);
 

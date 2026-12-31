@@ -14,6 +14,10 @@ public sealed class PersonalDataExportEmailTests
 {
     private const string ParticipantEmail = "ada@example.org";
     private static readonly string ChallengeKey = new('B', 43);
+    private static readonly RefTestWindow Window = new(
+        new DateTime(2027, 3, 25, 8, 15, 23, DateTimeKind.Utc),
+        new DateTime(2027, 4, 1, 16, 5, 47, DateTimeKind.Utc),
+        "Europe/Brussels");
 
     [Fact]
     public async Task ChallengeEmailContainsEveryEnabledLanguageAndLanguageSpecificConfirmationLinks()
@@ -145,16 +149,31 @@ public sealed class PersonalDataExportEmailTests
 
         var wasAccepted = await service.SendRefTestInvitationAsync(
             Guid.NewGuid(),
-            "Ada Lovelace",
+            "Referee <A> & <B>",
             ParticipantEmail,
             token,
             numberOfQuestions: 10,
             maxTimeInMinutes: 30,
+            Window,
+            static _ => Task.FromResult(true),
             TestContext.Current.CancellationToken);
 
         Assert.True(wasAccepted);
         using var providerRequest = JsonDocument.Parse(handler.RequestBody!);
+        Assert.Equal(JsonValueKind.Null, providerRequest.RootElement.GetProperty("scheduledAt").ValueKind);
         var html = providerRequest.RootElement.GetProperty("htmlContent").GetString()!;
+        Assert.Contains("Referee &lt;A&gt; &amp; &lt;B&gt;", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Referee <A>", html, StringComparison.Ordinal);
+        AssertLocalizedWindows(html);
+        Assert.DoesNotContain("valid for", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Time Limit:</strong> 30 minutes", html, StringComparison.Ordinal);
+        Assert.Contains("Tijdslimiet:</strong> 30 minuten", html, StringComparison.Ordinal);
+        Assert.Contains("Limite de Temps:</strong> 30 minutes", html, StringComparison.Ordinal);
+        Assert.Contains("Zeitlimit:</strong> 30 Minuten", html, StringComparison.Ordinal);
+        Assert.Contains("including approved extensions", html, StringComparison.Ordinal);
+        Assert.Contains("inclusief goedgekeurde verlengingen", html, StringComparison.Ordinal);
+        Assert.Contains("y compris les prolongations accordées", html, StringComparison.Ordinal);
+        Assert.Contains("einschließlich genehmigter Verlängerungen", html, StringComparison.Ordinal);
         foreach (var language in new[] { "en", "nl", "fr", "de" })
         {
             var expectedLink = $"https://app.example.org/ref-test?lang={language}#{token}";
@@ -162,6 +181,114 @@ public sealed class PersonalDataExportEmailTests
         }
 
         Assert.DoesNotContain($"/ref-test/{token}", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DeniedInvitationNeverReachesTheProvider()
+    {
+        var handler = new RecordingHttpMessageHandler(HttpStatusCode.Accepted);
+        using var client = new HttpClient(handler);
+        var service = CreateService(client, NullLogger<EmailService>.Instance);
+        var checks = 0;
+        var accepted = await service.SendRefTestInvitationAsync(
+            Guid.NewGuid(), "Referee", ParticipantEmail, new string('t', 32), 10, 30, Window,
+            cancellationToken =>
+            {
+                checks++;
+                Assert.Equal(TestContext.Current.CancellationToken, cancellationToken);
+                return Task.FromResult(false);
+            }, TestContext.Current.CancellationToken);
+
+        Assert.False(accepted);
+        Assert.Equal(1, checks);
+        Assert.Null(handler.RequestBody);
+    }
+
+    [Fact]
+    public async Task CancellationDuringInvitationRecheckPreventsProviderHandoff()
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var handler = new RecordingHttpMessageHandler(HttpStatusCode.Accepted);
+        using var client = new HttpClient(handler);
+        var service = CreateService(client, NullLogger<EmailService>.Instance);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.SendRefTestInvitationAsync(
+            Guid.NewGuid(), "Referee", ParticipantEmail, new string('t', 32), 10, 30, Window,
+            _ =>
+            {
+                cancellation.Cancel();
+                return Task.FromResult(true);
+            }, cancellation.Token));
+
+        Assert.Null(handler.RequestBody);
+    }
+
+    [Theory]
+    [InlineData("notification")]
+    [InlineData("approved")]
+    [InlineData("rejected")]
+    public async Task ApprovalMailShowsEachLocalizedWindowAndEscapesParticipantData(string kind)
+    {
+        var handler = new RecordingHttpMessageHandler(HttpStatusCode.Accepted);
+        using var client = new HttpClient(handler);
+        var service = CreateService(client, NullLogger<EmailService>.Instance);
+        var other = Window with { OpensAtUtc = Window.OpensAtUtc.AddMinutes(25) };
+        List<(string FullName, string Email, RefTestWindow Window)> items =
+            [("Referee <A>", ParticipantEmail, Window), ("Referee <B>", "other@example.org", other)];
+
+        if (kind == "notification")
+            await service.SendApprovalNotificationAsync("Reviewer", "review@example.org", "Creator", "Season", items,
+                "https://app.example.org", static _ => Task.FromResult(true), TestContext.Current.CancellationToken);
+        else
+            await service.SendApprovalDecisionAsync("Creator", "review@example.org", "Reviewer", kind == "approved",
+                kind == "rejected" ? "Reschedule" : null, "Season", items,
+                static _ => Task.FromResult(true), TestContext.Current.CancellationToken);
+
+        using var request = JsonDocument.Parse(handler.RequestBody!);
+        var html = request.RootElement.GetProperty("htmlContent").GetString()!;
+        Assert.Contains("Referee &lt;A&gt;", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Referee <B>", html, StringComparison.Ordinal);
+        AssertLocalizedWindows(html);
+        Assert.Contains(other.Format(other.OpensAtUtc, "en"), WebUtility.HtmlDecode(html), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChangedApprovalRowsPreventProviderSubmission(bool notification)
+    {
+        var http = new RecordingHttpMessageHandler(HttpStatusCode.Accepted);
+        using var client = new HttpClient(http);
+        var service = CreateService(client, NullLogger<EmailService>.Instance);
+        var ct = TestContext.Current.CancellationToken;
+        List<(string FullName, string Email, RefTestWindow Window)> items = [("Test", ParticipantEmail, Window)];
+        var delivered = notification
+            ? await service.SendApprovalNotificationAsync("Reviewer", "review@example.invalid", "Creator", null,
+                items, "https://app.example.invalid", static _ => Task.FromResult(false), ct)
+            : await service.SendApprovalDecisionAsync("Creator", "review@example.invalid", "Reviewer", true,
+                null, null, items, static _ => Task.FromResult(false), ct);
+        Assert.False(delivered);
+        Assert.Null(http.RequestBody);
+    }
+
+    private static void AssertLocalizedWindows(string html)
+    {
+        // Brussels switches from UTC+01 to UTC+02 between the two instants.
+        var decoded = WebUtility.HtmlDecode(html);
+        foreach (var (language, opens, before) in new[]
+                 {
+                     ("en", "Opens", "Start before"),
+                     ("nl", "Opent op", "Start vóór"),
+                     ("fr", "Ouverture", "Commencez avant"),
+                     ("de", "Geöffnet ab", "Start vor")
+                 })
+        {
+            var culture = System.Globalization.CultureInfo.GetCultureInfo(language);
+            var start = Window.OpensAtUtc.AddHours(1).ToString("G", culture);
+            var end = Window.StartBeforeUtc.AddHours(2).ToString("G", culture);
+            Assert.Contains($"{opens}:</strong> {start} Europe/Brussels (UTC+01:00)", decoded, StringComparison.Ordinal);
+            Assert.Contains($"{before}:</strong> {end} Europe/Brussels (UTC+02:00)", decoded, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -182,6 +309,8 @@ public sealed class PersonalDataExportEmailTests
             token,
             numberOfQuestions: 10,
             maxTimeInMinutes: 30,
+            Window,
+            static _ => Task.FromResult(true),
             TestContext.Current.CancellationToken);
 
         Assert.False(wasAccepted);
@@ -223,6 +352,8 @@ public sealed class PersonalDataExportEmailTests
                 token,
                 numberOfQuestions: 10,
                 maxTimeInMinutes: 30,
+                Window,
+                static _ => Task.FromResult(true),
                 TestContext.Current.CancellationToken));
 
         Assert.DoesNotContain(token, exception.Message, StringComparison.Ordinal);
@@ -549,7 +680,6 @@ public sealed class PersonalDataExportEmailTests
             emailConfiguration,
             LanguageConfiguration.CreateDefault(),
             new ScoreConfiguration(),
-            new RefTestExpirationConfiguration(),
             new EmptyResultsPdfService(),
             templateService,
             new TranslationService(),
@@ -568,7 +698,7 @@ public sealed class PersonalDataExportEmailTests
             using var client = new HttpClient(handler);
             await CreateService(client, NullLogger<EmailService>.Instance, jobExecution)
                 .SendRefTestInvitationAsync(Guid.NewGuid(), "Ada", recipient, new string('t', 32), 10, 30,
-                    TestContext.Current.CancellationToken);
+                    Window, static _ => Task.FromResult(true), TestContext.Current.CancellationToken);
             using var request = JsonDocument.Parse(handler.RequestBody!);
             return request.RootElement.GetProperty("headers").GetProperty("idempotencyKey").GetString();
         }
@@ -583,24 +713,39 @@ public sealed class PersonalDataExportEmailTests
         using var outsideClient = new HttpClient(outsideJob);
         await CreateService(outsideClient, NullLogger<EmailService>.Instance, jobExecution)
             .SendRefTestInvitationAsync(Guid.NewGuid(), "Ada", ParticipantEmail, new string('t', 32), 10, 30,
-                TestContext.Current.CancellationToken);
+                Window, static _ => Task.FromResult(true), TestContext.Current.CancellationToken);
         using var outsideRequest = JsonDocument.Parse(outsideJob.RequestBody!);
         Assert.Equal(JsonValueKind.Null, outsideRequest.RootElement.GetProperty("headers").ValueKind);
     }
 
-    [Fact]
-    public async Task ADuplicateKeyRejectionMeansAnEarlierAttemptAlreadySentTheEmail()
+    [Theory]
+    [InlineData("idempotencyKey already used")]
+    [InlineData("Email for the idempotency key has already been processed")]
+    public async Task ADuplicateKeyRejectionMeansAnEarlierAttemptAlreadySentTheEmail(string message)
     {
-        const string duplicate = """{"code":"duplicate_parameter","message":"idempotencyKey already used"}""";
+        var duplicate = JsonSerializer.Serialize(new { code = "duplicate_parameter", message });
         using var client = new HttpClient(new RecordingHttpMessageHandler(HttpStatusCode.BadRequest, duplicate));
         var inJob = CreateService(client, NullLogger<EmailService>.Instance,
             new JobExecutionContext { CurrentJobId = Guid.NewGuid() });
         var outsideJob = CreateService(client, NullLogger<EmailService>.Instance);
 
         Assert.True(await inJob.SendRefTestInvitationAsync(Guid.NewGuid(), "Ada", ParticipantEmail,
-            new string('t', 32), 10, 30, TestContext.Current.CancellationToken));
+            new string('t', 32), 10, 30, Window, static _ => Task.FromResult(true), TestContext.Current.CancellationToken));
         Assert.False(await outsideJob.SendRefTestInvitationAsync(Guid.NewGuid(), "Ada", ParticipantEmail,
-            new string('t', 32), 10, 30, TestContext.Current.CancellationToken));
+            new string('t', 32), 10, 30, Window, static _ => Task.FromResult(true), TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData("duplicate_parameter")]
+    [InlineData("""{"code":"invalid_parameter","message":"duplicate_parameter"}""")]
+    [InlineData("""{"code":"duplicate_parameter","message":"duplicate recipient"}""")]
+    public async Task UnrelatedProviderRejectionsAreNotDeliveryReceipts(string error)
+    {
+        using var client = new HttpClient(new RecordingHttpMessageHandler(HttpStatusCode.BadRequest, error));
+        var service = CreateService(client, NullLogger<EmailService>.Instance,
+            new JobExecutionContext { CurrentJobId = Guid.NewGuid() });
+        Assert.False(await service.SendRefTestInvitationAsync(Guid.NewGuid(), "Test", ParticipantEmail,
+            new string('t', 32), 10, 30, Window, static _ => Task.FromResult(true), TestContext.Current.CancellationToken));
     }
 
     private static Task<bool> SendResultEmailAsync(IEmailService service) =>
@@ -622,7 +767,7 @@ public sealed class PersonalDataExportEmailTests
 
     private static Task SendJobBackedEmailAsync(IEmailService service, string emailType)
     {
-        var refTestItems = new List<(string FullName, string Email, DateTime? ScheduledAt)>();
+        var refTestItems = new List<(string FullName, string Email, RefTestWindow Window)>();
         var cancellationToken = TestContext.Current.CancellationToken;
 
         return emailType switch
@@ -636,6 +781,7 @@ public sealed class PersonalDataExportEmailTests
                 "Season",
                 refTestItems,
                 "https://app.example.org",
+                static _ => Task.FromResult(true),
                 cancellationToken),
             "approval-decision" => service.SendApprovalDecisionAsync(
                 "Creator",
@@ -645,6 +791,7 @@ public sealed class PersonalDataExportEmailTests
                 rejectionReason: null,
                 titleValue: "Season",
                 refTestItems: refTestItems,
+                finalDeliverabilityCheck: static _ => Task.FromResult(true),
                 cancellationToken: cancellationToken),
             _ => throw new ArgumentOutOfRangeException(nameof(emailType), emailType, "Unknown job-backed email.")
         };

@@ -17,6 +17,7 @@ public class RefTestExpirationService : PollingBackgroundService
 {
     private readonly IServiceProvider _serviceProvider;
     private readonly ILogger<RefTestExpirationService> _logger;
+    private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _checkInterval;
     private readonly TimeSpan _startupDelay;
     private readonly TimeSpan _expirationIfNotStarted;
@@ -24,10 +25,12 @@ public class RefTestExpirationService : PollingBackgroundService
     public RefTestExpirationService(
         IServiceProvider serviceProvider,
         ILogger<RefTestExpirationService> logger,
-        RefTestExpirationConfiguration? configuration = null)
+        RefTestExpirationConfiguration? configuration = null,
+        TimeProvider? timeProvider = null)
     {
         _serviceProvider = serviceProvider;
         _logger = logger;
+        _timeProvider = timeProvider ?? TimeProvider.System;
 
         configuration ??= new RefTestExpirationConfiguration();
         _checkInterval = TimeSpan.FromMinutes(configuration.ExpirationCheckIntervalMinutes);
@@ -60,7 +63,7 @@ public class RefTestExpirationService : PollingBackgroundService
         var jobEnqueueService = scope.ServiceProvider.GetRequiredService<IJobEnqueueService>();
 
         var expiredTests = await LoadDueTestsAsync(
-            context, DateTime.UtcNow, _expirationIfNotStarted, MaxTestsPerSweep, cancellationToken);
+            context, _timeProvider.GetUtcNow().UtcDateTime, _expirationIfNotStarted, MaxTestsPerSweep, cancellationToken);
 
         if (expiredTests.Count == 0)
         {

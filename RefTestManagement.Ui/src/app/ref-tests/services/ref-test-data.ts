@@ -1,4 +1,4 @@
-import { computed, DestroyRef, ErrorHandler, inject, Service, Signal, signal } from '@angular/core';
+import { computed, DestroyRef, effect, ErrorHandler, inject, Service, Signal, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { ApolloClient } from '@apollo/client';
 import { Apollo } from 'apollo-angular';
@@ -8,6 +8,7 @@ import {
   EMPTY,
   map,
   Observable,
+  of,
   startWith,
   Subject,
   switchMap,
@@ -29,11 +30,33 @@ import {
   SendReportGQL,
 } from '../../../../graphql/generated';
 import { MutationCallbacks, runMutation } from '../../shared/utils/apollo-utils';
+import { Permissions } from '../../auth/models/permissions';
+import { PermissionsService } from '../../auth/services/permissions';
 import { REF_TEST_CONFIG } from '../list/services/constants';
 import { RefTestFilterState } from '../list/services/ref-test-filter-state';
 import { RefTestQueryBuilder } from '../list/services/ref-test-query-builder';
 import { IRefTestFilter, IReportResult } from '../list/services/types';
 import { RefTestCacheUpdater } from './ref-test-cache-updater';
+
+type BatchOutcome = { successCount: number; failedCount: number; errorCode?: string };
+
+function failureCode(errors?: readonly { errorCode: string }[]): string | undefined {
+  // Mixed batches must still explain how to recover a closed attempt.
+  return errors?.find((error) => error.errorCode === 'REFTEST_WINDOW_CLOSED')?.errorCode
+    ?? errors?.[0]?.errorCode;
+}
+
+function denied(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const failure = error as {
+    status?: number;
+    statusCode?: number;
+    errors?: { extensions?: { code?: string } }[];
+  };
+  return [401, 403].includes(failure.statusCode ?? failure.status ?? 0)
+    || !!failure.errors?.some(({ extensions }) =>
+      ['AUTH_NOT_AUTHENTICATED', 'AUTH_NOT_AUTHORIZED', 'FORBIDDEN'].includes(extensions?.code ?? ''));
+}
 
 /* -------------------------------------------------------------------------- */
 /* Service                                                                    */
@@ -62,6 +85,10 @@ export class RefTestData {
   private readonly _queryError = signal<unknown | null>(null);
   private readonly _queryLoading = signal(true);
   private readonly _queryRefresh = new Subject<void>();
+  private readonly _permissions = inject(PermissionsService);
+  private readonly _canView = computed(() => this._permissions.hasPermission(Permissions.RefTests.ViewList));
+  private readonly _accessDenied = signal(false);
+  readonly accessLost = computed(() => !this._canView() || this._accessDenied());
 
   /* ------------------------------------------------------------------------ */
   /* Queries                                                                  */
@@ -85,17 +112,39 @@ export class RefTestData {
   private _activeFilter: IRefTestFilter = this._filterState.filter();
 
   constructor() {
+    effect(() => {
+      if (!this._canView()) this.clearList();
+    });
     this._cacheUpdater.refreshRequests
       .pipe(takeUntilDestroyed(this._destroyRef))
       .subscribe((refresh) => this.refreshActiveQueries(refresh));
+  }
+
+  private clearList(): void {
+    this._lastQueryData.set(undefined);
+    this._cacheUpdater.setListQueryLoading(false);
+    this._cacheUpdater.setCountsQueryLoading(false);
+    this._cacheUpdater.clearSchedules();
+  }
+
+  private handleAccessError(error: unknown): void {
+    if (!denied(error)) return;
+    this._accessDenied.set(true);
+    this.clearList();
+  }
+
+  refreshSchedules(): void {
+    if (this._canView()) this._cacheUpdater.invalidateSchedules();
   }
 
   private readonly _queryResult = toSignal(
     combineLatest([
       toObservable(this._filterState.filter),
       this._queryRefresh.pipe(startWith(undefined)),
+      toObservable(this._canView),
     ]).pipe(
-      switchMap(([filter]) => {
+      switchMap(([filter, , canView]) => {
+        if (!canView) return of(undefined);
         if (this._activeFilter !== filter) {
           this._activeFilter = filter;
           this._lastQueryData.set(undefined);
@@ -109,13 +158,18 @@ export class RefTestData {
         });
         return this._queryRef.valueChanges.pipe(
           tap((result) => {
-            if (result.data) this._lastQueryData.set(result.data);
+            if (result.error) this.handleAccessError(result.error);
+            if (result.data && !result.error && !result.loading) {
+              this._accessDenied.set(false);
+              this._lastQueryData.set(result.data);
+            }
             this._queryError.set(result.error ?? null);
             this._queryLoading.set(result.loading);
           }),
           tap((result) => this._cacheUpdater.setListQueryLoading(result.loading)),
           tap(() => this._cacheUpdater.replayPendingEvents()),
           catchError((error: unknown) => {
+            this.handleAccessError(error);
             this._queryError.set(error);
             this._queryLoading.set(false);
             this._cacheUpdater.setListQueryLoading(false);
@@ -127,6 +181,7 @@ export class RefTestData {
   );
 
   readonly queryResult = computed(() => {
+    if (this.accessLost()) return undefined;
     const result = this._queryResult();
     const lastData = this._lastQueryData();
     return result && !result.data && lastData ? { ...result, data: lastData } : result;
@@ -161,37 +216,38 @@ export class RefTestData {
     return loaded >= REF_TEST_CONFIG.MAX_LOADABLE_ITEMS && this.hasNextPage();
   });
 
-  readonly statusCounts = toSignal(
-    toObservable(this._filterState.filter).pipe(
-      switchMap(() => {
+  private readonly _counts = toSignal(
+    combineLatest([toObservable(this._filterState.filter), toObservable(this._canView)]).pipe(
+      switchMap(([, canView]) => {
+        if (!canView) return of(undefined);
         this._countsQueryRef.setVariables(this._cacheUpdater.buildCountsVariables());
         return this._countsQueryRef.valueChanges.pipe(
+          tap((result) => this.handleAccessError(result.error)),
           tap((result) => this._cacheUpdater.setCountsQueryLoading(result.loading)),
           tap(() => this._cacheUpdater.replayPendingEvents()),
+          catchError((error: unknown) => {
+            this._cacheUpdater.setCountsQueryLoading(false);
+            this.handleAccessError(error);
+            return of(undefined);
+          }),
         );
       }),
-      map((r) => ({
-        all: r.data?.all?.totalCount ?? 0,
-        pending: r.data?.pending?.totalCount ?? 0,
-        inProgress: r.data?.inProgress?.totalCount ?? 0,
-        completed: r.data?.completed?.totalCount ?? 0,
-        expired: r.data?.expired?.totalCount ?? 0,
-        pendingApproval: r.data?.pendingApproval?.totalCount ?? 0,
-        rejected: r.data?.rejected?.totalCount ?? 0,
-      })),
+      map((result) => result?.data),
     ),
-    {
-      initialValue: {
-        all: 0,
-        pending: 0,
-        inProgress: 0,
-        completed: 0,
-        expired: 0,
-        pendingApproval: 0,
-        rejected: 0,
-      },
-    },
   );
+
+  readonly statusCounts = computed(() => {
+    const data = this.accessLost() ? undefined : this._counts();
+    return {
+      all: data?.all?.totalCount ?? 0,
+      pending: data?.pending?.totalCount ?? 0,
+      inProgress: data?.inProgress?.totalCount ?? 0,
+      completed: data?.completed?.totalCount ?? 0,
+      expired: data?.expired?.totalCount ?? 0,
+      pendingApproval: data?.pendingApproval?.totalCount ?? 0,
+      rejected: data?.rejected?.totalCount ?? 0,
+    };
+  });
 
   /* ------------------------------------------------------------------------ */
   /* Pagination / Reset                                                       */
@@ -223,11 +279,13 @@ export class RefTestData {
   }
 
   private refreshActiveQueries(refresh: { lists: boolean; counts: boolean }): void {
+    if (!this._canView()) return;
     if (refresh.lists) {
       this._queryLoading.set(true);
       this._queryRefresh.next();
       this._cacheUpdater.trackListRead(() => this._queryRef.refetch()).subscribe({
         error: (error: unknown) => {
+          this.handleAccessError(error);
           this._queryError.set(error);
           this._errorHandler.handleError(error);
         },
@@ -235,7 +293,10 @@ export class RefTestData {
     }
     if (refresh.counts) {
       this._cacheUpdater.trackCountsRead(() => this._countsQueryRef.refetch()).subscribe({
-        error: (error: unknown) => this._errorHandler.handleError(error),
+        error: (error: unknown) => {
+          this.handleAccessError(error);
+          this._errorHandler.handleError(error);
+        },
       });
     }
   }
@@ -332,7 +393,7 @@ export class RefTestData {
       regenerateToken: boolean;
     },
     destroyRef: DestroyRef,
-    callbacks: MutationCallbacks<{ successCount: number; failedCount: number }> = {},
+    callbacks: MutationCallbacks<BatchOutcome> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     const transition = this._cacheUpdater.beginTransition('RefTestReset', input.ids);
     return runMutation(
@@ -348,6 +409,7 @@ export class RefTestData {
         return {
           successCount: res?.successfullyReset ?? 0,
           failedCount: res?.failed ?? 0,
+          errorCode: failureCode(res?.errors),
         };
       },
     );
@@ -356,7 +418,7 @@ export class RefTestData {
   reviveRefTests(
     ids: string[],
     destroyRef: DestroyRef,
-    callbacks: MutationCallbacks<{ successCount: number; failedCount: number }> = {},
+    callbacks: MutationCallbacks<BatchOutcome> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     const transition = this._cacheUpdater.beginTransition('RefTestRevived', ids);
     return runMutation(
@@ -372,6 +434,7 @@ export class RefTestData {
         return {
           successCount: res?.successfullyRevived ?? 0,
           failedCount: res?.failed ?? 0,
+          errorCode: failureCode(res?.errors),
         };
       },
     );
@@ -380,7 +443,7 @@ export class RefTestData {
   approveRefTests(
     ids: string[],
     destroyRef: DestroyRef,
-    callbacks: MutationCallbacks<{ successCount: number; failedCount: number }> = {},
+    callbacks: MutationCallbacks<BatchOutcome> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     const transition = this._cacheUpdater.beginTransition('RefTestApproved', ids);
     return runMutation(
@@ -396,6 +459,7 @@ export class RefTestData {
         return {
           successCount: res?.successfullyApproved ?? 0,
           failedCount: res?.failed ?? 0,
+          errorCode: failureCode(res?.errors),
         };
       },
     );
@@ -432,16 +496,24 @@ export class RefTestData {
 
   public subscribeToRefTestUpdates(destroyRef: DestroyRef): void {
     this._refTestsUpdatedGQL
-      .subscribe()
+      .subscribe({ fetchPolicy: 'no-cache' })
       .pipe(
+        tap((result) => this.handleAccessError(result.error)),
         map((r) => r.data?.refTestsUpdated),
         tap((event) => {
-          if (!event) return;
+          if (!event || this.accessLost()) return;
           this.syncQueryLoadingState();
+          if (event.__typename === 'RefTestRescheduled' || event.__typename === 'ExamSessionRescheduled') {
+            this.refreshSchedules();
+            return;
+          }
           this._cacheUpdater.replayPendingEvents();
           this._cacheUpdater.updateCacheFromSubscription(event, undefined, 'list');
         }),
-        catchError(() => EMPTY),
+        catchError((error: unknown) => {
+          this.handleAccessError(error);
+          return EMPTY;
+        }),
         takeUntilDestroyed(destroyRef),
       )
       .subscribe();

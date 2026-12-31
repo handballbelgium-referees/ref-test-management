@@ -119,10 +119,10 @@ public sealed class RefTestSessionTokenService : IRefTestSessionTokenService
 
         var startedAt = new DateTimeOffset(
             DateTime.SpecifyKind(refTest.StartedAt.Value, DateTimeKind.Utc));
-        // Older protected payloads did not include StartBy; their original expiry is the safest
-        // compatible cutoff for when the test must have started.
-        var startBy = claims.StartBy ?? claims.ExpiresAt;
-        if (startedAt > startBy)
+        // A start through another link at or after expiry cannot revive a pending credential.
+        // This also covers legacy payloads without StartBy. For a credential issued mid-exam,
+        // the start may coincide with issuance, so the earlier StartBy remains inclusive.
+        if (startedAt >= claims.ExpiresAt || startedAt > claims.StartBy)
             return false;
 
         // An in-progress test may outlive the credential's initial expiry. Recompute its deadline

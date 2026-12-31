@@ -108,6 +108,49 @@ public class BackgroundJobProcessingTests
     }
 
     [Fact]
+    public async Task DeferralReleasesTheSameClaimWithoutSpendingAnAttempt()
+    {
+        using var database = SqliteTestDatabase.Create();
+        var id = await SeedClaimedJobAsync(database);
+        var dispatch = new DateTime(2030, 2, 1, 8, 0, 0, DateTimeKind.Utc);
+        var handler = new StubHandler(job =>
+        {
+            job.DeferUntil(dispatch);
+            return Task.CompletedTask;
+        });
+
+        var stored = await RunAsync(database, id, ProviderFor(JobType.InvitationEmail, handler));
+
+        Assert.Equal(id, stored.Id);
+        Assert.Equal(JobStatus.Pending, stored.Status);
+        Assert.Equal(dispatch, stored.ExecuteAfter);
+        Assert.Equal(0, stored.Attempts);
+        Assert.Null(stored.CompletedAt);
+        Assert.Null(stored.LockedUntil);
+        Assert.Null(stored.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task CancellationByAnotherContextDuringHandlingWinsOverWorkerCompletion()
+    {
+        using var database = SqliteTestDatabase.Create();
+        var id = await SeedClaimedJobAsync(database);
+        var handler = new StubHandler(async _ =>
+        {
+            var ct = TestContext.Current.CancellationToken;
+            await using var other = database.CreateContext();
+            var current = await other.Jobs.SingleAsync(ct);
+            current.Cancel("Cancelled");
+            await other.SaveChangesAsync(ct);
+        });
+
+        var stored = await RunAsync(database, id, ProviderFor(JobType.InvitationEmail, handler));
+        Assert.Equal(JobStatus.Cancelled, stored.Status);
+        Assert.Empty(stored.Payload);
+        Assert.Equal(0, stored.Attempts);
+    }
+
+    [Fact]
     public async Task AHandlerThatReturnsMarksTheJobCompleted()
     {
         using var database = SqliteTestDatabase.Create();

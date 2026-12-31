@@ -68,7 +68,8 @@ public static partial class RefTestSubscriptions
     /// <summary>
     /// Subscribe to status/notification events for a SPECIFIC RefTest (for admin detail views).
     /// AUTHORIZED: Requires authentication - returns RefTestStarted, RefTestCompleted, RefTestExpired,
-    /// RefTestInvitationSent, or RefTestResultSent (excludes RefTestTimeExtended, which has its own public subscription).
+    /// RefTestInvitationSent, RefTestRescheduled, or RefTestResultSent (excludes RefTestTimeExtended,
+    /// which has its own public subscription).
     /// </summary>
     /// <param name="id">The ID of the RefTest to monitor</param>
     /// <param name="message">The event message</param>
@@ -80,6 +81,7 @@ public static partial class RefTestSubscriptions
     {
         return message.DeserializeEvent() switch
         {
+            RefTestRescheduledEvent e => new RefTestRescheduled(e.Id),
             RefTestStartedEvent e => new RefTestStarted(e.Id, e.Status, e.StartedAt),
             RefTestCompletedEvent e => new RefTestCompleted(e.Id, e.Status, e.CompletedAt, e.QuestionScore,
                 e.QuestionTotal, e.AnswerScore, e.AnswerTotal, e.Percentage, e.Language, e.SelectedAnswerIds),
@@ -107,7 +109,8 @@ public static partial class RefTestSubscriptions
     /// Subscribe to ALL RefTest events for ALL RefTests (optimized for list views).
     /// Use this when displaying lists to avoid N subscriptions for N items.
     /// Returns a union type that can be RefTestStarted, RefTestCompleted, RefTestExpired,
-    /// RefTestInvitationSent, or RefTestResultSent.
+    /// RefTestInvitationSent, RefTestResultSent or a schedule invalidation. Session invalidations
+    /// additionally require live access to session detail.
     /// </summary>
     /// <param name="message">The event message containing the RefTest ID and event data</param>
     /// <returns>The RefTest event</returns>
@@ -118,6 +121,8 @@ public static partial class RefTestSubscriptions
     {
         return message.DeserializeEvent() switch
         {
+            RefTestRescheduledEvent e => new RefTestRescheduled(e.Id),
+            ExamSessionRescheduledEvent e => new ExamSessionRescheduled(e.SessionId),
             RefTestStartedEvent e => new RefTestStarted(e.Id, e.Status, e.StartedAt),
             RefTestCompletedEvent e => new RefTestCompleted(e.Id, e.Status, e.CompletedAt, e.QuestionScore,
                 e.QuestionTotal, e.AnswerScore, e.AnswerTotal, e.Percentage, e.Language, null),
@@ -239,14 +244,24 @@ public static partial class RefTestSubscriptions
                 var message = events.Current;
                 nextEvent = events.MoveNextAsync().AsTask();
 
+                // Session IDs are restricted to session-detail readers. Always recheck both
+                // grants for these infrequent invalidations, even during the list throttle.
+                var sessionChange = message.EventType == nameof(ExamSessionRescheduledEvent);
+                if (sessionChange && topic != RefTestSubscriptionService.GlobalTopic)
+                    continue;
+
                 var now = timeProvider.GetUtcNow();
-                if (now - lastCheckedAt >= eventRecheckThrottle)
+                if (sessionChange || now - lastCheckedAt >= eventRecheckThrottle)
                 {
                     if (!await permissionVerifier.HasPermissionAsync(user, permission, token))
                         yield break;
 
                     lastCheckedAt = now;
                 }
+
+                if (sessionChange &&
+                    !await permissionVerifier.HasPermissionAsync(user, Permissions.RefTests.ViewExamSession, token))
+                    continue;
 
                 yield return message;
             }

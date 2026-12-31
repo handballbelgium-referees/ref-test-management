@@ -34,6 +34,7 @@ public interface IJobEnqueueService
     Task EnqueueInvitationEmailAsync(RefTest refTest, DateTime? executeAfter = null,
         bool saveChanges = true,
         IJobPersistenceContext? unitOfWorkContext = null,
+        InvitationIntent intent = InvitationIntent.Automatic,
         CancellationToken cancellationToken = default);
 
     Task EnqueueResultEmailAsync(ResultEmailPayload payload, DateTime? executeAfter = null,
@@ -97,7 +98,7 @@ public class JobEnqueueService(
     TimeProvider? timeProvider = null)
     : IJobEnqueueService
 {
-    private DateTime? Now() => timeProvider?.GetUtcNow().UtcDateTime;
+    private DateTime Now() => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
     private readonly JsonSerializerOptions _jsonOptions = new()
     {
@@ -111,20 +112,26 @@ public class JobEnqueueService(
     public async Task EnqueueInvitationEmailAsync(RefTest refTest, DateTime? executeAfter = null,
         bool saveChanges = true,
         IJobPersistenceContext? unitOfWorkContext = null,
+        InvitationIntent intent = InvitationIntent.Automatic,
         CancellationToken cancellationToken = default)
     {
         var dbContext = ResolveContext(unitOfWorkContext);
-        var token = refTest.GetIssuedToken();
-        var protectedToken = tokenProtection.Protect(token);
-        var payload = new InvitationEmailPayload(
-            refTest.Id,
-            refTest.FullName,
-            refTest.Email,
-            refTest.Token,
-            refTest.NumberOfQuestions,
-            refTest.MaxTimeInMinutes);
+        // A replacement for an unsent job can reuse the protected token after reloading the attempt.
+        var protectedToken = refTest.ProtectedInvitationToken ?? tokenProtection.Protect(refTest.GetIssuedToken());
+        var payload = new InvitationEmailPayload(refTest.Id, refTest.Token, refTest.ScheduleRevision, intent);
         var payloadJson = JsonSerializer.Serialize(payload, _jsonOptions);
-        var job = Job.Create(JobType.InvitationEmail, payloadJson, executeAfter, now: Now(), refTestId: refTest.Id);
+        var now = Now();
+        // Legacy producers pass the opening. A stored window has its own independent dispatch time.
+        var planned = RefTestWindow.PlannedInvitationAt(refTest);
+        // A pending manual request retains its delay when a toggle removes the dispatch.
+        // An explicit invitation time always wins over a legacy caller's opening argument.
+        if (intent == InvitationIntent.Manual && !planned.HasValue && executeAfter > now)
+            planned = executeAfter;
+        if (refTest.ScheduleRevision.HasValue)
+            executeAfter = planned > now ? planned : now;
+        else if (planned > (executeAfter ?? now))
+            executeAfter = planned;
+        var job = Job.Create(JobType.InvitationEmail, payloadJson, executeAfter, now: now, refTestId: refTest.Id);
 
         // Prepare the job completely before mutating the RefTest, so a payload/protection failure
         // cannot leave a token update staged without the corresponding outbox row.

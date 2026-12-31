@@ -1,17 +1,18 @@
-import { DestroyRef, inject, Service } from '@angular/core';
+import { DestroyRef, inject, Service, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { TranslateService } from '@ngx-translate/core';
 import {
   ExtendRefTestTimeInput,
   GetRefTestByIdQuery,
   RegenerateRefTestTokenInput,
+  ResetRefTestsInput,
+  ReviveRefTestsInput,
   UpdateRefTestConfigurationInput,
   UpdateRefTestDetailsInput,
   UpdateRefTestNotificationSettingsInput,
 } from '../../../../../graphql/generated';
 import { Banner } from '../../../services/banner';
 import { createDialogOperation } from '../../../shared/utils/dialog-utils';
-import { IResetOptions } from '../../list/services/types';
 import { RefTestData } from '../../services/ref-test-data';
 import { RefTestDetailData } from './ref-test-detail-data';
 
@@ -54,6 +55,7 @@ export class RefTestDetailOperationManager {
     (ids, _, bannerManager) =>
       this._dataService.sendResults(ids, this._destroyRef, {
         onSuccess: () => {
+          this._detailDataService.refreshDetail();
           this._bannerService.success(
             this._translateService.instant('ref_tests.detail.results_sent'),
           );
@@ -68,7 +70,13 @@ export class RefTestDetailOperationManager {
   readonly sendInvitationDialog = createDialogOperation(
     (ids, _, bannerManager) =>
       this._dataService.sendInvitations(ids, this._destroyRef, {
-        onSuccess: () => {
+        onSuccess: sent => {
+          if (!sent.length) {
+            this._bannerService.error(this._translateService.instant('scheduleApproval.invite'));
+            this._detailDataService.refreshSchedules();
+            return;
+          }
+          this._detailDataService.refreshDetail();
           this._bannerService.success(
             this._translateService.instant('ref_tests.detail.invitation_sent'),
           );
@@ -80,59 +88,70 @@ export class RefTestDetailOperationManager {
     () => [this._detailDataService.refTestId()],
   );
 
-  readonly resetDialog = createDialogOperation<IResetOptions>(
-    (ids, options, bannerManager) =>
-      this._dataService.resetRefTests(
-        { ids, resetType: options.resetType, regenerateToken: options.regenerateToken },
+  readonly replacementRequired = signal(false);
+
+  private retakeError(error: unknown, fallback: string): string {
+    let key = fallback;
+    switch (error instanceof Error && error.message) {
+      case 'REFTEST_WINDOW_CLOSED':
+        this.replacementRequired.set(true);
+        key = 'scheduleEdit.replacement';
+        break;
+      case 'REFTEST_SCHEDULE_STALE':
+      case 'REFTEST_INVALID_STATUS':
+        this._detailDataService.refreshSchedules();
+        key = 'scheduleEdit.stale';
+        break;
+      case 'REFTEST_SCHEDULE_INVALID': key = 'examSchedule.invalid'; break;
+      case 'REFTEST_FORBIDDEN':
+        this._detailDataService.refreshSchedules();
+        key = 'scheduleEdit.forbidden';
+        break;
+    }
+    return this._translateService.instant(key);
+  }
+
+  readonly resetDialog = createDialogOperation<Omit<ResetRefTestsInput, 'ids'>, RefTest>(
+    (_, options, bannerManager) =>
+      this._detailDataService.resetRefTests(
+        options,
         this._destroyRef,
         {
-          onSuccess: ({ successCount, failedCount }) => {
-            if (successCount > 0) {
-              this._bannerService.success(
-                this._translateService.instant('ref_tests.detail.reset.success'),
-              );
-            }
-            if (failedCount > 0) {
-              bannerManager?.error(this._translateService.instant('ref_tests.detail.reset.error'));
-            }
-          },
-          onError: () =>
-            bannerManager?.error(this._translateService.instant('ref_tests.list.reset_error')),
+          onSuccess: () => this._bannerService.success(
+            this._translateService.instant('ref_tests.detail.reset.success'),
+          ),
+          onError: error => bannerManager?.error(this.retakeError(error, 'ref_tests.list.reset_error')),
         },
       ),
     () => [this._detailDataService.refTestId()],
   );
 
-  readonly reviveDialog = createDialogOperation(
-    (ids, _, bannerManager) =>
-      this._dataService.reviveRefTests(ids, this._destroyRef, {
-        onSuccess: ({ successCount, failedCount }) => {
-          if (successCount > 0) {
-            this._bannerService.success(
-              this._translateService.instant('ref_tests.detail.revive.success'),
-            );
-          }
-          if (failedCount > 0) {
-            bannerManager?.error(this._translateService.instant('ref_tests.detail.revive.error'));
-          }
-        },
-        onError: () =>
-          bannerManager?.error(this._translateService.instant('ref_tests.list.revive_error')),
-      }),
+  readonly reviveDialog = createDialogOperation<Omit<ReviveRefTestsInput, 'ids'> | undefined, RefTest>(
+    (_, options, bannerManager) =>
+      this._detailDataService.reviveRefTests(this._destroyRef, {
+        onSuccess: () => this._bannerService.success(
+          this._translateService.instant('ref_tests.detail.revive.success'),
+        ),
+        onError: error => bannerManager?.error(this.retakeError(error, 'ref_tests.list.revive_error')),
+      }, options),
     () => [this._detailDataService.refTestId()],
   );
 
   readonly approveDialog = createDialogOperation(
     (ids, _, bannerManager) =>
       this._dataService.approveRefTests(ids, this._destroyRef, {
-        onSuccess: ({ successCount, failedCount }) => {
+        onSuccess: ({ successCount, failedCount, errorCode }) => {
           if (successCount > 0) {
+            this._detailDataService.refreshSchedules();
             this._bannerService.success(
               this._translateService.instant('ref_tests.list.approve_success', { count: 1 }),
             );
           }
           if (failedCount > 0) {
-            bannerManager?.error(this._translateService.instant('ref_tests.list.approve_error'));
+            this._bannerService.error(this._translateService.instant(
+              errorCode === 'REFTEST_WINDOW_CLOSED' ? 'scheduleApproval.closed' : 'ref_tests.list.approve_error',
+            ));
+            this._detailDataService.refreshSchedules();
           }
         },
         onError: () =>
@@ -146,6 +165,7 @@ export class RefTestDetailOperationManager {
       this._dataService.rejectRefTests(ids, reason, this._destroyRef, {
         onSuccess: ({ successCount, failedCount }) => {
           if (successCount > 0) {
+            this._detailDataService.refreshDetail();
             this._bannerService.success(
               this._translateService.instant('ref_tests.list.reject_success', { count: 1 }),
             );

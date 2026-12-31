@@ -50,6 +50,39 @@ export class RefTestOperationManager {
 
   private getSelectedIds = () => Array.from(this._selectionManager.selectedIds());
 
+  /** Do not confirm an operation against a selection the refreshed page no longer shows. */
+  reconcileSelection(rows: readonly RefTestNode[]): void {
+    const selected = this._selectionManager.selectedIds();
+    if (!selected.size) return;
+    const visible = new Set(rows.filter(row => selected.has(row.id)).map(row => row.id));
+    if (visible.size === selected.size) return;
+    this._selectionManager.selectedIds.set(visible);
+    this.cancelDialogs();
+  }
+
+  cancelDialogs(): void {
+    this.deleteDialog.cancel();
+    this.sendInvitationsDialog.cancel();
+    this.sendResultsDialog.cancel();
+    this.generateReportDialog.cancel();
+    this.resetDialog.cancel();
+    this.reviveDialog.cancel();
+    this.approveDialog.cancel();
+    this.rejectDialog.cancel();
+  }
+
+  private showBatchFailure(message: string, count: number, errorCode?: string): void {
+    // The mutation can partially succeed and close the modal. Keep recovery advice visible.
+    const advice = errorCode === 'REFTEST_WINDOW_CLOSED'
+      ? (message === 'ref_tests.list.approve_partial_error' ? 'scheduleApproval.closed' : 'scheduleApproval.retake')
+      : 'scheduleApproval.retry';
+    this._bannerService.error(
+      this._translateService.instant(message, { count }),
+      this._translateService.instant(advice),
+    );
+    this._dataService.refreshSchedules();
+  }
+
   // ========================================================================
   // DIALOG OPERATIONS
   // ========================================================================
@@ -80,6 +113,11 @@ export class RefTestOperationManager {
         onSuccess: (sendIds) => {
           this._localStateManager.markInvitationsSent(sendIds);
           this._selectionManager.clearSelection();
+          if (sendIds.length !== filtered.length) {
+            this._bannerService.error(this._translateService.instant('scheduleApproval.invite'));
+            this._dataService.refreshSchedules();
+            return;
+          }
           this._bannerService.success(
             this._translateService.instant('ref_tests.list.invitations_sent'),
           );
@@ -140,7 +178,7 @@ export class RefTestOperationManager {
       { ids, resetType: options.resetType, regenerateToken: options.regenerateToken },
       this._destroyRef,
       {
-        onSuccess: ({ successCount, failedCount }) => {
+        onSuccess: ({ successCount, failedCount, errorCode }) => {
           if (successCount > 0) {
             this._selectionManager.clearSelection();
             this._bannerService.success(
@@ -150,11 +188,7 @@ export class RefTestOperationManager {
             );
           }
           if (failedCount > 0) {
-            bannerManager?.error(
-              this._translateService.instant('ref_tests.list.reset_partial_error', {
-                count: failedCount,
-              }),
-            );
+            this.showBatchFailure('ref_tests.list.reset_partial_error', failedCount, errorCode);
           }
         },
         onError: () =>
@@ -167,7 +201,7 @@ export class RefTestOperationManager {
   readonly reviveDialog = createDialogOperation((ids, _, bannerManager) => {
     this.addIds(this._revivingRefTestIds, ids);
     return this._dataService.reviveRefTests(ids, this._destroyRef, {
-      onSuccess: ({ successCount, failedCount }) => {
+      onSuccess: ({ successCount, failedCount, errorCode }) => {
         if (successCount > 0) {
           this._selectionManager.clearSelection();
           this._bannerService.success(
@@ -177,11 +211,7 @@ export class RefTestOperationManager {
           );
         }
         if (failedCount > 0) {
-          bannerManager?.error(
-            this._translateService.instant('ref_tests.list.revive_partial_error', {
-              count: failedCount,
-            }),
-          );
+          this.showBatchFailure('ref_tests.list.revive_partial_error', failedCount, errorCode);
         }
       },
       onError: () =>
@@ -193,7 +223,7 @@ export class RefTestOperationManager {
   readonly approveDialog = createDialogOperation((ids, _, bannerManager) => {
     this.addIds(this._approvingRefTestIds, ids);
     return this._dataService.approveRefTests(ids, this._destroyRef, {
-      onSuccess: ({ successCount, failedCount }) => {
+      onSuccess: ({ successCount, failedCount, errorCode }) => {
         if (successCount > 0) {
           this._selectionManager.clearSelection();
           this._bannerService.success(
@@ -203,11 +233,7 @@ export class RefTestOperationManager {
           );
         }
         if (failedCount > 0) {
-          bannerManager?.error(
-            this._translateService.instant('ref_tests.list.approve_partial_error', {
-              count: failedCount,
-            }),
-          );
+          this.showBatchFailure('ref_tests.list.approve_partial_error', failedCount, errorCode);
         }
       },
       onError: () =>

@@ -1,4 +1,41 @@
 {
+  "examSchedule": {
+    "heading": "Pr\u00fcfungszeitplan",
+    "timeZoneId": "Zeitzone",
+    "automatic": "Automatische Einladungen",
+    "DISABLED": "Keine automatische Einladung",
+    "AS_SOON_AS_ELIGIBLE": "Sobald der Versand zul\u00e4ssig ist",
+    "AT_OPENING": "Bei \u00d6ffnung",
+    "SCHEDULED": "Zum geplanten Zeitpunkt",
+    "invitationAt": "Einladung",
+    "opensAt": "Pr\u00fcfungsbeginn",
+    "startBefore": "Start vor",
+    "immediate": "Sofort \u00f6ffnen",
+    "onDate": "Datum und Uhrzeit w\u00e4hlen",
+    "relative": "Zeitraum ab \u00d6ffnung",
+    "validity": "Startfrist ab \u00d6ffnung (24 Stunden pro Tag)",
+    "days": "Tage",
+    "hours": "Stunden",
+    "minutes": "Minuten",
+    "seconds": "Sekunden",
+    "offset": "UTC-Abweichung",
+    "chooseOffset": "Abweichung w\u00e4hlen",
+    "estimate": "Die Pr\u00fcfung \u00f6ffnet bei Best\u00e4tigung. Davon abh\u00e4ngige Zeiten sind bis dahin vorl\u00e4ufig.",
+    "duration": "Pr\u00fcfungsdauer \u00b7 {{minutes}} Min.",
+    "finish": "Wer rechtzeitig startet, beh\u00e4lt die gesamte Pr\u00fcfungszeit einschlie\u00dflich genehmigter Verl\u00e4ngerungen.",
+    "invalid": "Pr\u00fcfen Sie Zeitzone, Versandzeit, \u00d6ffnung und Startfrist und versuchen Sie es erneut.",
+    "correct": "Pr\u00fcfungszeitplan pr\u00fcfen",
+    "errors": {
+      "zone": "W\u00e4hlen Sie eine g\u00fcltige Zeitzone oder UTC.",
+      "date": "Geben Sie ein g\u00fcltiges Datum und eine g\u00fcltige Uhrzeit ein.",
+      "gap": "Diese Ortszeit entf\u00e4llt bei der Zeitumstellung. W\u00e4hlen Sie eine andere Uhrzeit.",
+      "fold": "Diese Uhrzeit kommt zweimal vor. W\u00e4hlen Sie die gew\u00fcnschte UTC-Abweichung.",
+      "past": "Behalten Sie die urspr\u00fcngliche \u00d6ffnung bei, \u00f6ffnen Sie sofort oder w\u00e4hlen Sie einen zuk\u00fcnftigen Zeitpunkt.",
+      "late": "Planen Sie den Versand sp\u00e4testens zur \u00d6ffnung.",
+      "closed": "W\u00e4hlen Sie eine Frist in der Zukunft nach der \u00d6ffnung.",
+      "interval": "Geben Sie 1 Sekunde bis 3.650 Tage in ganzen Einheiten ein. Verwenden Sie 0\u201323 Stunden und 0\u201359 Minuten oder Sekunden."
+    }
+  },
   "examReview": {
     "titlePending": "W\u00e4hlen Sie einen Titel oder warten Sie, bis die Titelpr\u00fcfung abgeschlossen ist.",
     "subtitle": "Legen Sie die Pr\u00fcfungsdaten fest und pr\u00fcfen Sie die Teilnehmerliste vor der Best\u00e4tigung.",
@@ -33,6 +70,30 @@
   "pwa": {
     "update_available": "Eine neue Version ist verf\u00fcgbar.",
     "update_now": "Aktualisieren"
+  },
+  "scheduleEdit": {
+    "individual": "Diesen Versuch neu planen",
+    "session": "Diese Sitzung neu planen",
+    "all": "\u00c4ndern Sie die Standardzeiten der Sitzung und alle daf\u00fcr infrage kommenden Versuche, auch wenn die Genehmigung noch aussteht.",
+    "one": "Nur dieser Versuch \u00e4ndert sich. Andere Versuche und die Standardzeiten der Sitzung bleiben unver\u00e4ndert.",
+    "counts": "Betroffene Versuche \u00b7 {{affected}}. Ausgeschlossen \u00b7 {{excluded}}. Bereits zugestellte Einladungen \u00b7 {{delivered}}.",
+    "warning": "Informieren Sie alle, die bereits eine Einladung erhalten haben. Ihre Links bleiben g\u00fcltig und es wird keine neue E-Mail versendet.",
+    "override": "F\u00fcr diesen Versuch gelten andere Zeiten als die Standardzeiten der Sitzung.",
+    "previous": "Aktuelle Zeiten",
+    "proposed": "Vorgeschlagene Zeiten",
+    "edit": "Zur\u00fcck zur Bearbeitung",
+    "review": "\u00c4nderungen pr\u00fcfen",
+    "saved": "Zeiten gespeichert.",
+    "refreshFailed": "Zeiten gespeichert. Einige Ansichten zeigen m\u00f6glicherweise noch die bisherigen Zeiten. Aktualisieren Sie diese Ansichten vor weiteren \u00c4nderungen.",
+    "stale": "Die Pr\u00fcfung hat sich ge\u00e4ndert. Pr\u00fcfen Sie die aktuellen Zeiten und Ihre \u00c4nderungen erneut.",
+    "closed": "Diese Zeiten lassen sich nicht mehr \u00e4ndern. Nach Sitzungsbeginn k\u00f6nnen nur noch nicht gestartete Versuche einzeln neu geplant werden.",
+    "forbidden": "Sie haben keine Berechtigung mehr, diese Zeiten zu \u00e4ndern.",
+    "busy": "Eine Einladung wird gerade verarbeitet. Versuchen Sie es nach der Zustellung erneut.",
+    "repair": "Die Einladung kann nicht neu geplant werden. Pr\u00fcfen Sie die Einladung und die Versandeinstellungen und versuchen Sie es erneut.",
+    "unchanged": "Die Zeiten sind unver\u00e4ndert. W\u00e4hlen Sie andere Zeiten, um sie zu \u00e4ndern.",
+    "failed": "Die Zeiten konnten nicht best\u00e4tigt werden. Aktualisieren Sie die Seite und pr\u00fcfen Sie die aktuellen Zeiten vor einem neuen Versuch.",
+    "replacement": "Die Startfrist ist abgelaufen. W\u00e4hlen Sie f\u00fcr diesen Versuch ein neues Startfenster, um fortzufahren.",
+    "noReplacement": "Die Startfrist ist abgelaufen. Eine zur Neuplanung berechtigte Person muss bei dieser Aktion ein neues Startfenster festlegen."
   },
   "common": {
     "cancel": "Abbrechen",
@@ -69,6 +130,17 @@
     "language": "Sprache",
     "select_language": "Zu {{language}} wechseln",
     "logout": "Abmelden"
+  },
+  "scheduleSession": {
+    "heading": "Zeitplan der Pr\u00fcfungssitzung",
+    "change": "Sitzung neu planen",
+    "delivered": "Versendete Einladungen \u00b7 {{count}}",
+    "sent": "Einladung versendet",
+    "override": "Individueller Zeitplan",
+    "inherit": "F\u00fcr diese Teilnehmenden gilt der Zeitplan der Sitzung.",
+    "frozen": "Die erste Pr\u00fcfung hat begonnen. Nur einzelne Pr\u00fcfungen, die noch nicht begonnen haben, k\u00f6nnen neu geplant werden.",
+    "closed": "Die Startfrist ist abgelaufen. Planen Sie die Sitzung neu, bevor Sie Teilnehmende hinzuf\u00fcgen oder fehlgeschlagene Eintr\u00e4ge erneut versuchen. Die urspr\u00fcnglichen Wiederholungsfristen gelten weiterhin.",
+    "closedLocked": "Die Startfrist ist abgelaufen und die erste Pr\u00fcfung hat bereits begonnen. Die Sitzung kann f\u00fcr fehlgeschlagene Eintr\u00e4ge nicht wieder ge\u00f6ffnet werden. Die urspr\u00fcnglichen Wiederholungsfristen bleiben unver\u00e4ndert."
   },
   "examDetail": {
     "backToSessions": "Zur\u00fcck zu den Pr\u00fcfungsterminen",
@@ -178,6 +250,13 @@
         "description": "Verfolgen Sie RefTests w\u00e4hrend ihres gesamten Lebenszyklus: ausstehend, in Bearbeitung, abgeschlossen oder abgelaufen. Filtern und sortieren Sie nach Status, Datum, Punktzahl oder Benutzer-E-Mail. Senden Sie Einladungen und verwalten Sie alle RefTest-Aktionen."
       }
     }
+  },
+  "scheduleApproval": {
+    "deadline": "Start vor {{time}}",
+    "closed": "Die Startfrist ist abgelaufen. Planen Sie die Pr\u00fcfung neu, bevor Sie sie genehmigen oder eine Einladung senden.",
+    "retake": "\u00d6ffnen Sie die Details jeder geschlossenen Pr\u00fcfung und legen Sie beim Zur\u00fccksetzen oder Reaktivieren einen neuen Startzeitraum fest.",
+    "invite": "Einige Einladungen konnten nicht gesendet werden. Pr\u00fcfen Sie den Status und planen Sie geschlossene Pr\u00fcfungen vor einem erneuten Versuch neu.",
+    "retry": "Pr\u00fcfen Sie vor einem erneuten Versuch den aktuellen Status und den Startzeitraum."
   },
   "ref_tests": {
     "list": {
@@ -708,6 +787,24 @@
         "title": "Fehler beim Erstellen von RefTests"
       }
     }
+  },
+  "examAccess": {
+    "opens": "\u00d6ffnung",
+    "before": "Beginn vor",
+    "finish": "Die Frist gilt nur f\u00fcr den Start. Nach dem Start steht Ihnen die volle Pr\u00fcfungsdauer einschlie\u00dflich aller genehmigten Zeitverl\u00e4ngerungen zur Verf\u00fcgung.",
+    "WAITING": "Ihre Pr\u00fcfung ist noch nicht ge\u00f6ffnet",
+    "READY": "Sie k\u00f6nnen jetzt beginnen",
+    "CLOSED": "Diese Pr\u00fcfung ist geschlossen",
+    "changed": "Die Pr\u00fcfungszeiten haben sich ge\u00e4ndert. Pr\u00fcfen Sie die neuen Zeiten, bevor Sie beginnen.",
+    "ended": "Die Pr\u00fcfungszeit ist abgelaufen. Pr\u00fcfen Sie in K\u00fcrze erneut, ob Ihre Ergebnisse vorliegen.",
+    "RUNNING": "Ihre Pr\u00fcfung l\u00e4uft",
+    "COMPLETED": "Ihre Pr\u00fcfung ist abgeschlossen",
+    "return": "Diese Seite pr\u00fcft beim \u00d6ffnen der Pr\u00fcfung erneut, ob Sie beginnen k\u00f6nnen. Sie k\u00f6nnen die Seite auch schlie\u00dfen und die urspr\u00fcngliche Einladung sp\u00e4ter erneut \u00f6ffnen.",
+    "contact": "Wenden Sie sich an die Pr\u00fcfungsleitung, wenn Sie einen neuen Startzeitraum ben\u00f6tigen.",
+    "recheck": "Die Pr\u00fcfung konnte nicht ge\u00f6ffnet werden. Pr\u00fcfen Sie die aktuellen Zeiten und versuchen Sie es erneut.",
+    "offline": "Stellen Sie die Internetverbindung wieder her, um zu pr\u00fcfen, wann Sie beginnen k\u00f6nnen.",
+    "check": "Erneut pr\u00fcfen",
+    "link": "Diese Pr\u00fcfung konnte nicht ge\u00f6ffnet werden. \u00d6ffnen Sie den urspr\u00fcnglichen Link in Ihrer Einladung erneut. Wenn das Problem weiterhin besteht, wenden Sie sich an die Pr\u00fcfungsleitung."
   },
   "ref_test": {
     "page_title": "Handball-RefTest",

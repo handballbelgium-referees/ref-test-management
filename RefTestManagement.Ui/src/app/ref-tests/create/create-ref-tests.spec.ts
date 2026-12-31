@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal, WritableSignal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, provideRouter, Router } from '@angular/router';
+import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { Subject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,8 +10,10 @@ import { CreateRefTestsGQL, GetQuestionsByNumberGQL, GetRefTestTitlesGQL } from 
 import { ExamSessionAccess, Permissions } from '../../auth/models/permissions';
 import { PermissionsService } from '../../auth/services/permissions';
 import { ExamSessionData } from '../../exam-sessions/exam-session-data';
+import { RefTestCacheUpdater } from '../services/ref-test-cache-updater';
 import { SessionReview } from '../../exam-sessions/exam-session-review';
 import { Banner } from '../../services/banner';
+import { ScheduleDraft } from '../../shared/components/exam-schedule/schedule-time';
 import { CreateRefTests } from './create-ref-tests';
 
 interface ICreateModel {
@@ -20,9 +23,7 @@ interface ICreateModel {
   randomQuestionsForEachUser: boolean;
   maxTimeInMinutes: number;
   specificQuestionNumbers: string;
-  sendInvitations: boolean;
   sendResults: boolean;
-  scheduledAt: string;
 }
 
 interface IQuestionImportResult {
@@ -37,6 +38,7 @@ interface IQuestionImportResult {
 
 interface ICreateRefTestsHarness {
   refTestModel: WritableSignal<ICreateModel>;
+  schedule: WritableSignal<ScheduleDraft>;
   loading: () => boolean;
   loadingQuestions: () => boolean;
   questionImportError: () => boolean;
@@ -47,6 +49,10 @@ interface ICreateRefTestsHarness {
 }
 
 describe('CreateRefTests', () => {
+  const canCreate = signal(true);
+  const invalidateSchedules = vi.fn();
+  const shared = { firstName: 'First', lastName: 'Row', email: 'shared@example.invalid' };
+  const failed = { ...shared, firstName: 'Second' };
   let mutation = new Subject<unknown>();
   const questionImportResults: Subject<IQuestionImportResult>[] = [];
   const mutate = vi.fn(() => mutation.asObservable());
@@ -58,6 +64,8 @@ describe('CreateRefTests', () => {
   const banner = { error: vi.fn(), success: vi.fn() };
 
   beforeEach(() => {
+    canCreate.set(true);
+    invalidateSchedules.mockClear();
     mutation = new Subject<unknown>();
     questionImportResults.length = 0;
     mutate.mockClear();
@@ -70,6 +78,8 @@ describe('CreateRefTests', () => {
       providers: [
         provideRouter([]),
         provideTranslateService({ fallbackLang: 'en' }),
+        { provide: PermissionsService, useValue: { hasPermission: () => canCreate(), refresh: vi.fn() } },
+        { provide: RefTestCacheUpdater, useValue: { invalidateSchedules } },
         { provide: CreateRefTestsGQL, useValue: { mutate } },
         { provide: GetQuestionsByNumberGQL, useValue: { fetch: fetchQuestions } },
         { provide: Banner, useValue: banner },
@@ -77,7 +87,10 @@ describe('CreateRefTests', () => {
     }).overrideComponent(CreateRefTests, { set: { imports: [], template: '' } });
   });
 
-  afterEach(() => TestBed.resetTestingModule());
+  afterEach(() => {
+    vi.useRealTimers();
+    TestBed.resetTestingModule();
+  });
 
   function render(): { fixture: ComponentFixture<CreateRefTests>; component: ICreateRefTestsHarness } {
     const fixture = TestBed.createComponent(CreateRefTests);
@@ -95,9 +108,7 @@ describe('CreateRefTests', () => {
       randomQuestionsForEachUser: false,
       maxTimeInMinutes: 60,
       specificQuestionNumbers: '',
-      sendInvitations: false,
       sendResults: false,
-      scheduledAt: '',
     });
 
     component.onSubmit();
@@ -109,6 +120,80 @@ describe('CreateRefTests', () => {
     mutation.error(new Error('creation failed'));
     expect(component.loading()).toBe(false);
     expect(banner.error).toHaveBeenCalledWith('creation failed');
+  });
+
+  it('keeps the window without mail, refuses a repeated time without its offset and retains the draft on rejection', () => {
+    vi.setSystemTime(new Date('2027-01-01T00:00:00Z'));
+    const { component } = render();
+    component.refTestModel.update(model => ({
+      ...model, title: { name: 'Training' },
+      users: [{ firstName: 'First', lastName: 'Row', email: 'row@example.invalid' }],
+    }));
+    component.schedule.update(draft => ({
+      ...draft, timeZoneId: 'Europe/Brussels', immediate: false, opensAt: '2027-10-31T02:30',
+    }));
+    component.onSubmit();
+    expect(mutate).not.toHaveBeenCalled();
+    component.schedule.update(draft => ({ ...draft, opensAtOffset: '+01:00' }));
+    component.onSubmit();
+    expect(mutate).toHaveBeenCalledWith({ variables: { input: expect.objectContaining({
+      sendAutomatedInvitations: false,
+      schedule: { mode: 'DISABLED', opensAt: '2027-10-31T02:30:00+01:00',
+        validity: 'PT604800S', timeZoneId: 'Europe/Brussels' },
+    }) } });
+    mutation.error(new CombinedGraphQLErrors({
+      errors: [{ message: 'Rejected', extensions: { code: 'REFTEST_SCHEDULE_INVALID' } }],
+    }));
+    expect(banner.error).toHaveBeenLastCalledWith('examSchedule.invalid');
+    expect(component.schedule().opensAtOffset).toBe('+01:00');
+    expect(component.refTestModel().title?.name).toBe('Training');
+  });
+
+  function submitBatch() {
+    const { component, fixture } = render();
+    component.refTestModel.update(model => ({
+      ...model, title: { name: 'Training' }, users: [shared, failed],
+      numberOfQuestions: 2, specificQuestionNumbers: '2.1, 1.4', maxTimeInMinutes: 45,
+    }));
+    component.schedule.update(draft => ({ ...draft, days: 5, mode: 'AS_SOON_AS_ELIGIBLE' }));
+    component.onSubmit();
+    const partialSuccess = () => {
+      mutation.next({ data: { createRefTests: { createRefTestsResult: {
+        totalRequested: 2, successfullyCreated: 1, failed: 1, errors: [{ user: failed, errorMessage: 'Failed' }],
+      } } } });
+      mutation.complete();
+    };
+    return { component, fixture, partialSuccess };
+  }
+
+  it('keeps only unsuccessful rows and preserves their questions, duration and schedule', () => {
+    const { component, partialSuccess } = submitBatch();
+    partialSuccess();
+    expect(invalidateSchedules).toHaveBeenCalledTimes(1);
+    expect(component.refTestModel()).toMatchObject({
+      users: [failed], numberOfQuestions: 2, specificQuestionNumbers: '2.1, 1.4', maxTimeInMinutes: 45,
+    });
+    expect(component.schedule()).toMatchObject({ days: 5, mode: 'AS_SOON_AS_ELIGIBLE' });
+    component.onSubmit();
+    expect(mutate).toHaveBeenLastCalledWith({ variables: { input: expect.objectContaining({
+      users: [expect.objectContaining({ firstName: 'Second', lastName: 'Row', email: 'shared@example.invalid' })],
+      specificQuestionNumbers: ['2.1', '1.4'], maxTimeInMinutes: 45,
+      schedule: expect.objectContaining({ mode: 'AS_SOON_AS_ELIGIBLE', validity: 'PT432000S' }),
+    }) } });
+  });
+
+  it('clears the standalone draft on access loss and ignores a late partial response after restoration', () => {
+    const { component, fixture, partialSuccess } = submitBatch();
+    canCreate.set(false);
+    fixture.detectChanges();
+    expect(component.refTestModel().title).toBeNull();
+    expect(component.schedule().mode).toBe('DISABLED');
+    canCreate.set(true);
+    fixture.detectChanges();
+    partialSuccess();
+    expect(component.refTestModel().users).toMatchObject([{ firstName: '', lastName: '', email: '' }]);
+    expect(banner.success).not.toHaveBeenCalled();
+    expect(mutate).toHaveBeenCalledOnce();
   });
 
   it('shows question lookup failures and retries the retained import', () => {
@@ -272,19 +357,62 @@ describe('CreateRefTests in exam session mode', () => {
     expect(mutate).not.toHaveBeenCalled();
   });
 
-  it('preserves fixed question order and converts local invitations to an instant', () => {
+  it('preserves fixed question order and keeps invitation, opening and exclusive deadline separate', () => {
     const { component } = render();
-    const local = '2030-01-03T11:25';
     component.refTestModel.update((model) => ({
       ...model, specificQuestionNumbers: '2.1, 1.4', numberOfQuestions: 2,
-      sendInvitations: true, scheduledAt: local, sendResults: true,
+      sendResults: true,
+    }));
+    component.schedule.update(draft => ({
+      ...draft, mode: 'SCHEDULED', timeZoneId: 'Europe/Brussels', immediate: false, fixed: true,
+      invitationAt: '2030-03-19T11:25', opensAt: '2030-03-29T11:25', startBefore: '2030-04-05T11:25',
     }));
     component.onSubmit();
     expect(component.review()?.input).toMatchObject({
       selection: 'FIXED', specificQuestionNumbers: ['2.1', '1.4'],
       sendAutomatedInvitations: true, sendAutomatedResults: true,
-      scheduledAt: new Date(local).toISOString(),
+      schedule: { invitationAt: '2030-03-19T11:25:00+01:00', opensAt: '2030-03-29T11:25:00+01:00',
+        startBefore: '2030-04-05T11:25:00+02:00', mode: 'SCHEDULED', timeZoneId: 'Europe/Brussels' },
     });
+    expect(component.review()?.input).not.toHaveProperty('scheduledAt');
+    expect(component.review()?.input.schedule).not.toHaveProperty('validity');
+  });
+
+  it('keeps the session opening with mail off and allows editing after a rejected schedule', async () => {
+    const { component, create, fixture, element } = render();
+    create.mockRejectedValueOnce(new Error('REFTEST_SCHEDULE_INVALID'));
+    component.schedule.update(draft => ({
+      ...draft, timeZoneId: 'UTC', immediate: false, opensAt: '2030-01-03T11:25',
+    }));
+    component.onSubmit();
+    await component.confirmSession();
+    fixture.detectChanges();
+    expect(create.mock.calls[0][0]).toMatchObject({
+      sendAutomatedInvitations: false,
+      schedule: { mode: 'DISABLED', opensAt: '2030-01-03T11:25:00+00:00' },
+    });
+    expect(element.textContent).toContain('examSchedule.invalid');
+    component.editSession();
+    expect(component.schedule().opensAt).toBe('2030-01-03T11:25');
+  });
+
+  it('requires a new review if the chosen opening elapses before confirmation', async () => {
+    try {
+      vi.setSystemTime(new Date('2030-01-03T11:24:59Z'));
+      const { component, create, fixture, element } = render();
+      component.schedule.update(draft => ({
+        ...draft, timeZoneId: 'UTC', immediate: false, opensAt: '2030-01-03T11:25',
+      }));
+      component.onSubmit();
+      expect(component.review()?.canConfirm).toBe(true);
+      vi.setSystemTime(new Date('2030-01-03T11:25:01Z'));
+      await component.confirmSession();
+      fixture.detectChanges();
+      expect(create).not.toHaveBeenCalled();
+      expect(element.textContent).toContain('examSchedule.invalid');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows row validation in the review even when the browser considers an email invalid', async () => {

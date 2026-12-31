@@ -7,6 +7,8 @@ import {
 } from '../../../../graphql/generated';
 import { MutationCallbacks } from '../../shared/utils/apollo-utils';
 import { RefTestFilterState } from '../list/services/ref-test-filter-state';
+import { RefTestLocalStateManager } from '../list/services/ref-test-local-state-manager';
+import { RefTestSelectionManager } from '../list/services/ref-test-selection-manager';
 import { defer, from, Observable, Subject, tap } from 'rxjs';
 import {
   getRefTestCacheStatus,
@@ -76,6 +78,9 @@ export class RefTestCacheUpdater {
   private readonly _apollo = inject(Apollo);
   private readonly _cacheWriter = inject(RefTestCacheWriter);
   private readonly _filterState = inject(RefTestFilterState);
+  private readonly _localState = inject(RefTestLocalStateManager);
+  private readonly _selection = inject(RefTestSelectionManager);
+  private _scheduleRefreshPending = false;
   /** Local deletes awaiting their mutation response, which is their sole cache updater. */
   private readonly _pendingDeleteIds = new Set<string>();
   private readonly _processedSubscriptionDeleteIds = new Set<string>();
@@ -100,6 +105,42 @@ export class RefTestCacheUpdater {
   private readonly _staleCreatedAt = new Map<string, unknown>();
 
   public readonly refreshRequests = this._refreshRequests.asObservable();
+
+  /** Discard inaccessible pages, including snapshots held outside Apollo for event replay. */
+  public clearSchedules(): void {
+    this._scheduleRefreshPending = false;
+    this._deferredRefresh = null;
+    this._pendingSubscriptionEvents.length = 0;
+    this._pendingTransitions.clear();
+    this._subscriptionStatuses.clear();
+    this._staleCreatedAt.clear();
+    this._selection.clearSelection();
+    this._localState.resetAllState();
+    this._cacheWriter.evictSchedules(this._apollo.client.cache);
+  }
+
+  public invalidateSchedules(): void {
+    // A pre-change response (including fetchMore) could otherwise repopulate stale pages.
+    if (this.hasListOrCountsReadInFlight() || this._detailQueriesLoading.size > 0) {
+      this._scheduleRefreshPending = true;
+      return;
+    }
+    this._scheduleRefreshPending = false;
+    this._localState.resetAllState();
+    this._cacheWriter.evictSchedules(this._apollo.client.cache);
+    this.requestRefresh({ lists: true, counts: true });
+    this.refreshActiveDetail();
+  }
+
+  /** Transition events omit the version and permission-dependent eligibility fields. */
+  public refreshActiveDetail(): void {
+    for (const query of this._apollo.client.getObservableQueries('active')) {
+      if (query.queryName === 'GetRefTestById') {
+        // The detail watch handles errors and clears inaccessible data.
+        void query.refetch().catch(() => this.clearSchedules());
+      }
+    }
+  }
 
   public markPendingDeletes(ids: readonly string[]): void {
     for (const id of ids) this._pendingDeleteIds.add(id);
@@ -221,6 +262,10 @@ export class RefTestCacheUpdater {
   /** Replays events received before query data was available or while a read was in flight. */
   public replayPendingEvents(): void {
     if (this.hasListOrCountsReadInFlight()) return;
+    if (this._scheduleRefreshPending && this._detailQueriesLoading.size === 0) {
+      this.invalidateSchedules();
+      return;
+    }
     const pending = this._pendingSubscriptionEvents.splice(0);
     const cache = this._apollo.client.cache;
     this._replayingPendingEvents = true;

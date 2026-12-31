@@ -203,6 +203,7 @@ public class RefTestEmailMutationLoggingTests
             DateTime? executeAfter = null,
             bool saveChanges = true,
             IJobPersistenceContext? unitOfWorkContext = null,
+            InvitationIntent intent = InvitationIntent.Automatic,
             CancellationToken cancellationToken = default) =>
             Task.FromException(_invitationException ?? new NotSupportedException());
 

@@ -52,6 +52,20 @@ public class RefTestDeadlineTests
             source: source);
 
     [Fact]
+    public void Legacy_start_uses_configured_validity_from_opening_and_never_uses_submission_grace()
+    {
+        var opening = new DateTime(2031, 2, 11, 8, 0, 0, DateTimeKind.Utc);
+        var validity = TimeSpan.FromHours(2);
+        var test = RefTest.Create(Guid.NewGuid(), "Test", "Fixture", "test@example.invalid", 1, 30,
+            ["q1"], false, false, scheduledAt: opening, now: opening.AddDays(-10));
+        test.AcceptPrivacyNotice("v1", opening);
+
+        Assert.Throws<RefTestExpiredException>(() => test.Start("v1", opening + validity, validity));
+        Assert.Null(test.StartedAt);
+        Assert.Equal(RefTestStatus.Pending, test.Status);
+    }
+
+    [Fact]
     public void SaveProgress_IsAllowedBeforeTheDeadline()
     {
         var refTest = StartedRefTest();

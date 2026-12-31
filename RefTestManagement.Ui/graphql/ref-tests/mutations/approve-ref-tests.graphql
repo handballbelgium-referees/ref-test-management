@@ -12,6 +12,7 @@ mutation ApproveRefTests($input: ApproveRefTestsInput!) {
       }
       errors {
         refTestId
+        errorCode
         errorMessage
       }
     }

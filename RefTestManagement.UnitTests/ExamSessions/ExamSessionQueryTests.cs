@@ -42,6 +42,61 @@ public sealed class ExamSessionQueryTests
     }
 
     [Fact]
+    public async Task Schedule_defaults_are_distinct_from_overrides_and_delivery_totals_cover_the_entire_sitting()
+    {
+        using var fixture = new ExamSessionFixture { Now = new DateTimeOffset(2031, 2, 1, 8, 0, 0, TimeSpan.Zero) };
+        var created = await fixture.Handler().HandleAsync(Create(103), Cancellation);
+        var opening = fixture.Now.UtcDateTime;
+        var later = new RefTestSchedule(InvitationMode.AtOpening, opening.AddDays(1), opening.AddDays(1),
+            opening.AddDays(2), "Europe/Brussels");
+        await using (var context = fixture.CreateDbContext())
+        {
+            var attempts = await context.RefTests.ToDictionaryAsync(t => t.ExamSessionEntryId!.Value, Cancellation);
+            var session = await context.ExamSessions.SingleAsync(Cancellation);
+            session.LockRoster(opening);
+            Start(attempts[created.Rows[1].EntryId], opening);
+            var first = attempts[created.Rows[0].EntryId];
+            first.ReplaceSchedule(later);
+            first.SendInvitation(opening);
+            attempts[created.Rows[^1].EntryId].SendInvitation(opening);
+            var excluded = attempts[created.Rows[^2].EntryId];
+            excluded.SendInvitation(opening);
+            excluded.Anonymize(opening);
+            await context.SaveChangesAsync(Cancellation);
+        }
+
+        await using var app = await StartApiTestServerAsync(fixture);
+        using var client = app.GetTestClient();
+        var data = await QueryAsync(client, $$"""
+            { examSession(id: "{{created.SessionId}}") {
+                version canReschedule
+                settings { schedule { opensAtUtc startBeforeUtc validitySeconds } }
+                roster(first: 2) {
+                  nodes { isScheduleOverride invitationSent schedule { invitationAtUtc timeZoneId startBeforeUtc } }
+                  summary { deliveredCount }
+                }
+            } }
+            """);
+        var sessionView = data.GetProperty("examSession");
+        Assert.False(sessionView.GetProperty("canReschedule").GetBoolean());
+        var defaults = sessionView.GetProperty("settings").GetProperty("schedule");
+        Assert.Equal(opening, defaults.GetProperty("opensAtUtc").GetDateTime());
+        Assert.Equal(opening.AddDays(7), defaults.GetProperty("startBeforeUtc").GetDateTime());
+        Assert.Equal(604800, defaults.GetProperty("validitySeconds").GetInt64());
+        var page = sessionView.GetProperty("roster");
+        Assert.Equal(2, page.GetProperty("summary").GetProperty("deliveredCount").GetInt32());
+        var nodes = page.GetProperty("nodes");
+        Assert.True(nodes[0].GetProperty("isScheduleOverride").GetBoolean());
+        Assert.True(nodes[0].GetProperty("invitationSent").GetBoolean());
+        var schedule = nodes[0].GetProperty("schedule");
+        Assert.Equal("Europe/Brussels", schedule.GetProperty("timeZoneId").GetString());
+        Assert.Equal(later.OpensAtUtc, schedule.GetProperty("invitationAtUtc").GetDateTime());
+        Assert.Equal(later.StartBeforeUtc, schedule.GetProperty("startBeforeUtc").GetDateTime());
+        Assert.False(nodes[1].GetProperty("isScheduleOverride").GetBoolean());
+        Assert.False(nodes[1].GetProperty("invitationSent").GetBoolean());
+    }
+
+    [Fact]
     public async Task All_pages_reconcile_123_confirmed_entries_and_refresh_after_a_retry()
     {
         using var fixture = new ExamSessionFixture { RequiresApproval = true };
@@ -345,7 +400,8 @@ public sealed class ExamSessionQueryTests
     private static void AssertExcluded(JsonElement node)
     {
         Assert.True(node.GetProperty("excluded").GetBoolean());
-        string[] fields = ["name", "email", "status", "refTestId", "percentage", "questionScore", "answerScore", "answerTotal"];
+        string[] fields = ["name", "email", "status", "refTestId", "percentage", "questionScore", "answerScore", "answerTotal",
+            "schedule", "isScheduleOverride", "invitationSent"];
         foreach (var field in fields)
             Assert.Equal(JsonValueKind.Null, node.GetProperty(field).ValueKind);
     }
@@ -361,7 +417,10 @@ public sealed class ExamSessionQueryTests
                   totalCount
                   pageInfo { hasNextPage startCursor endCursor }
                   edges { cursor node { id } }
-                  nodes { id name email refTestId status excluded percentage questionScore answerScore answerTotal }
+                  nodes {
+                    id name email refTestId status excluded percentage questionScore answerScore answerTotal
+                    schedule { mode } isScheduleOverride invitationSent
+                  }
                   summary {
                     rosterCount confirmedCount removedCount excludedCount uncreatedCount
                     pendingApproval rejected pending inProgress completed expired

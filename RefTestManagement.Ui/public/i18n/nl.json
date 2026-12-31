@@ -1,4 +1,41 @@
 {
+  "examSchedule": {
+    "heading": "Examenplanning",
+    "timeZoneId": "Tijdzone",
+    "automatic": "Automatische uitnodigingen",
+    "DISABLED": "Geen automatische uitnodiging",
+    "AS_SOON_AS_ELIGIBLE": "Zodra verzending is toegestaan",
+    "AT_OPENING": "Bij opening",
+    "SCHEDULED": "Op een gepland tijdstip",
+    "invitationAt": "Uitnodiging",
+    "opensAt": "Examen opent",
+    "startBefore": "Start vóór",
+    "immediate": "Meteen openen",
+    "onDate": "Kies een datum en tijd",
+    "relative": "Tijd vanaf opening",
+    "validity": "Tijd om te starten vanaf de opening (24 uur per dag)",
+    "days": "Dagen",
+    "hours": "Uren",
+    "minutes": "Minuten",
+    "seconds": "Seconden",
+    "offset": "Tijdsverschil met UTC",
+    "chooseOffset": "Kies het tijdsverschil",
+    "estimate": "Het examen opent bij bevestiging. Tijden die van de opening afhangen, zijn tot dan schattingen.",
+    "duration": "Examenduur · {{minutes}} min",
+    "finish": "Wie op tijd start, behoudt de volledige examentijd, inclusief goedgekeurde verlengingen.",
+    "invalid": "Controleer de tijdzone, de uitnodiging, de opening en de startdeadline en probeer opnieuw.",
+    "correct": "Controleer de examenplanning",
+    "errors": {
+      "zone": "Kies een geldige tijdzone of UTC.",
+      "date": "Vul een geldige datum en tijd in.",
+      "gap": "Deze lokale tijd bestaat niet door de uurwisseling. Kies een ander tijdstip.",
+      "fold": "Dit tijdstip komt twee keer voor. Kies het juiste tijdsverschil met UTC.",
+      "past": "Behoud de oorspronkelijke opening, open meteen of kies een tijdstip in de toekomst.",
+      "late": "Plan de uitnodiging uiterlijk bij de opening.",
+      "closed": "Kies een toekomstige deadline na de opening.",
+      "interval": "Vul 1 seconde tot 3650 dagen in met gehele getallen. Gebruik 0–23 uur en 0–59 minuten of seconden."
+    }
+  },
   "examReview": {
     "titlePending": "Kies een titel of wacht tot de titel is gecontroleerd om verder te gaan.",
     "subtitle": "Stel het examen in en controleer de deelnemerslijst vóór je bevestigt.",
@@ -33,6 +70,30 @@
   "pwa": {
     "update_available": "Er is een nieuwe versie beschikbaar.",
     "update_now": "Bijwerken"
+  },
+  "scheduleEdit": {
+    "individual": "Deze poging opnieuw plannen",
+    "session": "Deze sessie opnieuw plannen",
+    "all": "Wijzig de standaardplanning van de sessie en alle pogingen die daarvoor in aanmerking komen, ook als ze nog op goedkeuring wachten.",
+    "one": "Alleen deze poging verandert. Andere pogingen en de standaardplanning van de sessie blijven gelijk.",
+    "counts": "Betrokken pogingen · {{affected}}. Uitgesloten · {{excluded}}. Al bezorgde uitnodigingen · {{delivered}}.",
+    "warning": "Breng iedereen die al een uitnodiging kreeg op de hoogte. Hun links blijven geldig en er wordt geen nieuwe e-mail verstuurd.",
+    "override": "Voor deze poging gelden andere tijden dan de standaardplanning van de sessie.",
+    "previous": "Huidige planning",
+    "proposed": "Voorgestelde planning",
+    "edit": "Terug naar bewerken",
+    "review": "Wijzigingen controleren",
+    "saved": "Planning opgeslagen.",
+    "refreshFailed": "Planning opgeslagen. Sommige schermen tonen mogelijk nog de vorige tijden. Vernieuw die schermen voor je verdergaat.",
+    "stale": "Het examen is gewijzigd. Controleer de huidige tijden en kijk je wijzigingen opnieuw na.",
+    "closed": "Deze planning kan niet meer worden gewijzigd. Na de start van de sessie kun je alleen pogingen die nog niet gestart zijn afzonderlijk opnieuw plannen.",
+    "forbidden": "Je hebt geen toestemming meer om deze planning te wijzigen.",
+    "busy": "Een uitnodiging wordt verwerkt. Probeer het na de bezorging opnieuw.",
+    "repair": "De uitnodiging kan niet opnieuw worden gepland. Controleer de uitnodiging en de verzendinstellingen en probeer het opnieuw.",
+    "unchanged": "De planning is ongewijzigd. Kies andere tijden om deze aan te passen.",
+    "failed": "De planning kon niet worden bevestigd. Vernieuw het scherm en controleer de huidige tijden voor je het opnieuw probeert.",
+    "replacement": "De starttermijn is verstreken. Kies een nieuwe startperiode voor deze poging om door te gaan.",
+    "noReplacement": "De starttermijn is verstreken. Een medewerker met toestemming om de planning te wijzigen moet bij deze actie een nieuwe startperiode instellen."
   },
   "common": {
     "cancel": "Annuleren",
@@ -69,6 +130,17 @@
     "language": "Taal",
     "select_language": "Overschakelen naar {{language}}",
     "logout": "Uitloggen"
+  },
+  "scheduleSession": {
+    "heading": "Sessieschema",
+    "change": "Sessie opnieuw plannen",
+    "delivered": "Verzonden uitnodigingen · {{count}}",
+    "sent": "Uitnodiging verzonden",
+    "override": "Individueel schema",
+    "inherit": "Voor deze deelnemers geldt het sessieschema.",
+    "frozen": "Het eerste examen is gestart. Alleen individuele examens die nog niet gestart zijn, kunnen opnieuw worden gepland.",
+    "closed": "De starttermijn is verstreken. Plan de sessie opnieuw voordat je deelnemers toevoegt of mislukte invoer opnieuw probeert. De oorspronkelijke termijnen voor nieuwe pogingen blijven gelden.",
+    "closedLocked": "De starttermijn is verstreken en het eerste examen is al gestart. De sessie kan niet worden heropend voor mislukte invoer. De oorspronkelijke termijnen blijven ongewijzigd."
   },
   "examDetail": {
     "backToSessions": "Terug naar de examensessies",
@@ -178,6 +250,13 @@
         "description": "Volg RefTests gedurende hun levenscyclus: in afwachting, bezig, voltooid of verlopen. Filter en sorteer op status, datum, score of gebruikers e-mail. Verstuur uitnodigingen en beheer alle RefTest acties."
       }
     }
+  },
+  "scheduleApproval": {
+    "deadline": "Start vóór {{time}}",
+    "closed": "De uiterste starttijd is verstreken. Plan het examen opnieuw voordat je het goedkeurt of een uitnodiging verstuurt.",
+    "retake": "Open de details van elk gesloten examen en kies een nieuwe startperiode bij het resetten of opnieuw activeren.",
+    "invite": "Sommige uitnodigingen konden niet worden verstuurd. Controleer de status en plan gesloten examens opnieuw voordat je het nog eens probeert.",
+    "retry": "Controleer de huidige status en de startperiode voordat je het opnieuw probeert."
   },
   "ref_tests": {
     "list": {
@@ -708,6 +787,24 @@
         "title": "Fout bij Aanmaken van RefTests"
       }
     }
+  },
+  "examAccess": {
+    "opens": "Opent op",
+    "before": "Start vóór",
+    "finish": "De uiterste starttijd geldt alleen voor het starten. Zodra je begint, krijg je de volledige examenduur en alle goedgekeurde extra tijd.",
+    "WAITING": "Je examen is nog niet open",
+    "READY": "Je kunt nu starten",
+    "CLOSED": "Dit examen is gesloten",
+    "changed": "De examentijden zijn gewijzigd. Controleer de nieuwe tijden voordat je start.",
+    "ended": "De examentijd is verstreken. Controleer zo meteen opnieuw of je resultaten beschikbaar zijn.",
+    "RUNNING": "Je examen is bezig",
+    "COMPLETED": "Je examen is afgerond",
+    "return": "Deze pagina controleert opnieuw wanneer het examen opent. Je kunt de pagina ook sluiten en de oorspronkelijke uitnodiging later opnieuw openen.",
+    "contact": "Neem contact op met de organisator als je een nieuwe startperiode nodig hebt.",
+    "recheck": "We konden het examen niet openen. Controleer de huidige tijden en probeer het opnieuw.",
+    "offline": "Maak opnieuw verbinding om te controleren wanneer je kunt starten.",
+    "check": "Opnieuw controleren",
+    "link": "We konden dit examen niet openen. Open de oorspronkelijke link in je uitnodiging opnieuw. Lukt het nog steeds niet, neem dan contact op met de organisator."
   },
   "ref_test": {
     "page_title": "Handbal RefTest",

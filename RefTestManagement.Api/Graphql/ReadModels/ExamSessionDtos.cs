@@ -22,6 +22,7 @@ public sealed record ExamSessionDto(
 public sealed record ExamSessionSettingsDto(
     int NumberOfQuestions, int MaxTimeInMinutes, ExamQuestionSelection Selection,
     bool SendAutomatedInvitations, bool SendAutomatedResults, DateTime? ScheduledAt,
+    StaffScheduleDto Schedule,
     IReadOnlyList<string>? SpecificQuestionNumbers, IReadOnlyList<string>? SharedQuestionIds);
 
 /// <summary>Only the public ordering keys participate in the database cursor.</summary>

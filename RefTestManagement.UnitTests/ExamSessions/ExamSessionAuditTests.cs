@@ -1,9 +1,11 @@
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
+using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
@@ -21,6 +23,88 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public sealed class ExamSessionAuditTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Schedule_audit_identifies_the_actor_and_scope_without_roster_or_question_data(bool individual)
+    {
+        using var fixture = new ExamSessionFixture { Now = new DateTimeOffset(2031, 2, 1, 8, 0, 0, TimeSpan.Zero) };
+        var create = Create(2);
+        await fixture.Handler().HandleAsync(create with
+        {
+            Setup = create.Setup with { SendAutomatedInvitations = false }
+        }, Cancellation);
+        await using var db = fixture.CreateDbContext();
+        if (individual)
+        {
+            var first = await db.RefTests.FirstAsync(Cancellation);
+            first.RegenerateToken();
+            first.AcceptPrivacyNotice("v1", fixture.Now.UtcDateTime);
+            await db.SaveChangesAsync(Cancellation);
+            await using var start = fixture.CreateDbContext();
+            await StartAsync(start, first.GetIssuedToken(), fixture);
+        }
+
+        var sitting = await db.ExamSessions.AsNoTracking().SingleAsync(Cancellation);
+        var attempt = await db.RefTests.AsNoTracking().FirstAsync(t => t.Status == RefTestStatus.Pending, Cancellation);
+        var command = new RescheduleRefTestsCommand(individual ? attempt.Id : sitting.Id,
+            individual ? attempt.Version : sitting.Version, new RefTestScheduleRequest(InvitationMode.Disabled,
+                "Europe/Brussels", fixture.Now.AddDays(10).ToOffset(TimeSpan.FromHours(1)),
+                Validity: TimeSpan.FromDays(7)), null, !individual);
+        var accessor = new HttpContextAccessor
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new(new System.Security.Claims.ClaimsIdentity(
+                    [new System.Security.Claims.Claim("name", "Test Organizer")], "test"))
+            }
+        };
+        try
+        {
+            var protection = new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider());
+            await using var work = new EfRefTestScheduleUnitOfWork(fixture, Jobs(db, fixture), protection);
+            var handler = new RescheduleRefTestsHandler(work, Subscriptions(), fixture,
+                new RefTestExpirationConfiguration(), _ => Task.FromResult(true));
+            var review = await handler.HandleAsync(command, Cancellation);
+            Assert.NotNull(review.PreviewFingerprint);
+            Assert.False(await db.AuditEvents.AnyAsync(e => e.Type == "RefTestScheduleChanged" ||
+                e.Type == "ExamSessionScheduleChanged", Cancellation));
+            fixture.Now = fixture.Now.AddMinutes(2);
+            var confirmation = command with { PreviewFingerprint = review.PreviewFingerprint };
+            Assert.True((await handler.HandleAsync(confirmation, Cancellation)).Applied);
+        }
+        finally
+        {
+            accessor.HttpContext = null;
+        }
+
+        var events = await db.AuditEvents.Where(e => e.Type == "RefTestScheduleChanged" ||
+            e.Type == "ExamSessionScheduleChanged").ToListAsync(Cancellation);
+        Assert.Equal(individual ? 1 : 3, events.Count);
+        Assert.Contains(events, e => e.StreamId == attempt.Id.ToString());
+        Assert.Equal(!individual, events.Any(e => e.StreamId == sitting.Id.ToString()));
+        foreach (var entry in events)
+        {
+            Assert.Equal("Test Organizer", entry.ActorName);
+            Assert.Equal(fixture.Now.UtcDateTime, entry.Timestamp);
+            Assert.DoesNotContain(attempt.Email, entry.Data!);
+            Assert.DoesNotContain(attempt.Token, entry.Data!);
+            Assert.DoesNotContain(attempt.QuestionIds[0], entry.Data!);
+            using var json = System.Text.Json.JsonDocument.Parse(entry.Data!);
+            var data = json.RootElement;
+            Assert.Equal(2, data.GetProperty("revision").GetInt64());
+            Assert.Equal("UTC", data.GetProperty("old").GetProperty("timeZoneId").GetString());
+            Assert.Equal("Europe/Brussels", data.GetProperty("new").GetProperty("timeZoneId").GetString());
+            Assert.Equal(attempt.StartBeforeUtc, data.GetProperty("old").GetProperty("startBeforeUtc").GetDateTime());
+            Assert.Equal(command.Schedule.OpensAt!.Value.UtcDateTime.AddDays(7),
+                data.GetProperty("new").GetProperty("startBeforeUtc").GetDateTime());
+            if (entry.Type == "RefTestScheduleChanged")
+                Assert.Equal(individual, data.GetProperty("isOverride").GetBoolean());
+            else
+                Assert.Equal(2, data.GetProperty("affectedCount").GetInt32());
+        }
+    }
+
     [Fact]
     public async Task Anonymous_start_and_token_withdrawal_keep_session_events_anonymous_and_other_entries_intact()
     {

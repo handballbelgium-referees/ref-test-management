@@ -4,7 +4,7 @@ This document describes the task-based permission system used by the RefTest Man
 
 ## Overview
 
-The application uses **Auth0** or **Keycloak** for authentication (selected by `Identity:Provider`) and a **task-based permission system** for authorization. Every protected GraphQL operation maps 1:1 to a named permission. Effective permissions are refreshed from the active provider (Auth0 Management API, or Keycloak client roles on `reftest-api`; see [KEYCLOAK.md](KEYCLOAK.md)) and supplied to authorization as `permissions` claims.
+The application uses **Auth0** or **Keycloak** for authentication (selected by `Identity:Provider`) and a **task-based permission system** for authorization. Each protected GraphQL operation requires a named permission. Some changes within an operation require additional grants. Effective permissions are refreshed from the active provider (Auth0 Management API, or Keycloak client roles on `reftest-api`; see [KEYCLOAK.md](KEYCLOAK.md)) and supplied to authorization as `permissions` claims.
 
 The backend enforcement lives in the `RefTestManagement.Security` class library. The Angular frontend uses a `PermissionsService` and a `HasPermission` structural directive for reactive, signal-based UI control.
 
@@ -126,6 +126,8 @@ unauthorized.
 | `ref-tests:regenerate-token`      | `regenerateRefTestToken` mutation                 | Mutation |
 | `ref-tests:reset`                 | `resetRefTests` mutation                          | Mutation |
 | `ref-tests:revive`                | `reviveRefTests` mutation                         | Mutation |
+| `ref-tests:reschedule`            | `rescheduleRefTest` with `ref-tests:view-detail`, also required for replacing a closed window on single reset or revival | Mutation |
+| `ref-tests:reschedule-exam-session` | `rescheduleExamSession` with `ref-tests:view-exam-session` and `ref-tests:view-list` | Mutation |
 | `ref-tests:approve`               | `approveRefTests` / `rejectRefTests` mutations    | Mutation |
 | `ref-tests:send-invitations`      | `sendRefTestInvitations` mutation                 | Mutation |
 | `ref-tests:send-results`          | `sendRefTestResults` mutation                     | Mutation |
@@ -138,7 +140,8 @@ unauthorized.
 | `ref-tests:view-titles`           | `refTestTitles` query                             | Query    |
 | `ref-tests:*`                     | Wildcard — grants all `ref-tests:*` permissions   | Wildcard |
 
-**Exam session commands.** Each mutation requires its own permission and `ref-tests:create`.
+**Exam session submissions.** Creating a sitting, adding rows and retrying an entry each require
+their own permission and `ref-tests:create`.
 Adding or retrying entries also requires both `ref-tests:view-exam-session` and
 `ref-tests:view-list`. Each required grant must pass the cached and live checks on every
 submission, including a replay. The existing namespace wildcard and superadmin rules apply.
@@ -175,8 +178,10 @@ operation's own permission and `ref-tests:view-list`. Existing `ref-tests:*` and
 rules apply. Granting access to the directory does not grant access to individual sessions.
 The directory exposes only the sitting ID, name, title, creation time and roster lock.
 The detail query accepts a session UUID and includes settings and a paged roster. Participant
-credentials grant neither permission. Session types have no global node, participant or
-subscription lookup.
+credentials grant neither permission. Session types have no global node or participant lookup.
+The session detail includes the default schedule, each active attempt's effective schedule and
+override indicator, and the delivered invitation count across pages. These fields grant no
+access to grades or questions. The individual detail includes the attempt version.
 
 The `roster` connection includes a `summary` over the entire session, independent of the page.
 It exposes operational status counts, uncreated entries and a combined excluded count. Removed
@@ -213,6 +218,60 @@ extensions in real time. It requires the participant credential (`token`: the in
 session token) and resolves the RefTest from it; a RefTest ID alone grants no access. A
 malformed, stale, unknown, or anonymized credential yields an empty stream.
 
+Both standalone and exam session creation verify approval privileges live before
+allowing a batch to bypass approval. If that grant cannot be confirmed, the batch
+awaits approval and no participant invitations are queued.
+
+**Staff schedule changes.** Both review and confirmation require the complete set of live
+permissions in the table. The usual namespace wildcard and superadmin rules apply. Creation,
+approval, configuration and read grants alone cannot authorize an edit. Staff may change a
+standalone attempt individually. Before the first start, edit the whole sitting. After the
+first start, its defaults stay locked and only individual unstarted attempts may change.
+Rescheduling a pending approval or rejected attempt requires a separate approval action
+before it can be used. An expired record must go through the revival flow.
+
+Submit the target ID, `expectedVersion` and the complete schedule without a
+`previewFingerprint` to review the old and new times, scope and delivery warning. This step
+writes nothing. For confirmation, return the fingerprint with the same proposal. The server
+checks the current versions, eligible attempts, delivery state and relevant jobs across the
+entire sitting. A fingerprint never grants access. A stale review requires a fresh read and
+confirmation. Omitting the opening requests the server time at confirmation. An unchanged
+elapsed opening may be retained when moving the cutoff. Historical subsecond times are shown
+and audited at their original precision and round up when stored in a new schedule.
+
+| Schedule response | Staff action |
+| --- | --- |
+| `REFTEST_SCHEDULE_INVALID` | Correct the proposed window, zone, offset or invitation timing. |
+| `REFTEST_SCHEDULE_CLOSED` | Reload the attempt or sitting and check which actions are still available. |
+| `REFTEST_SCHEDULE_CONFLICT` | Refresh the target and review all changes again. |
+| `REFTEST_SCHEDULE_BUSY` | Wait for the in-flight delivery to finish and review its outcome. |
+| `REFTEST_SCHEDULE_FORBIDDEN` | Clear the unavailable target. GraphQL can also reject the operation before execution. |
+| `REFTEST_SCHEDULE_REPAIR_REQUIRED` | Resolve the missing or invalid pending invitation through the separately authorized invitation controls. |
+
+Saving changes the schedule, its audit events and affected pending invitations in a single
+transaction. The audit stream records the actor, target, time, old and new dates, zone,
+revision and individual override status. A pending manual send retains its intent even if
+automatic mail is disabled. Schedule edits never rotate credentials or resend delivered
+invitations. When `deliveredCount` is positive, notify those participants of the revised
+times. Their existing links show the updated schedule.
+
+After commit, `RefTestRescheduled` supplies only the attempt ID on the existing detail
+and list subscriptions. `ExamSessionRescheduled` supplies only the session ID on the list
+stream after fresh list and session-detail checks. Re-read the authorized data when an
+event arrives. If `applied` and `refreshFailed` are both true, the write succeeded.
+Refresh the views without resubmitting the change.
+
+The live reset or revive policy still applies when a replacement schedule is supplied.
+Replacing a closed window also requires the live `ref-tests:reschedule` grant and the
+current attempt version. A bulk request cannot replace dates. The audit entry records
+the actor, attempt and schedule change in the same transaction. The new grant alone
+cannot reset a test, approve it or change a session's defaults.
+
+An update to participant details, notification preferences or a token that queues
+an invitation also requires live `ref-tests:send-invitations` permission. A closed
+start window blocks invitation delivery. An authorized manual send rotates the link
+and respects any planned dispatch time, even if opening is later.
+
 `createRefTests` accepts at most 200 users and 200 questions per request. Larger requests fail
 with the GraphQL error code `REFTEST_BATCH_TOO_LARGE` before any database or question-bank work,
 so one `ref-tests:create` holder cannot tie up the API or the external IHF service with a single
@@ -248,10 +307,10 @@ listed with the control that replaces authorization. Any new public operation mu
 
 | Operation                    | Type         | Control                                                                                                 |
 | ---------------------------- | ------------ | ------------------------------------------------------------------------------------------------------- |
-| `refTestByToken`             | Query        | Participant invitation or session credential; returns the `ParticipantRefTest` contract only            |
+| `refTestByToken`             | Query        | Participant credential, own schedule and state only before start                                        |
 | `createRefTestSession`       | Mutation     | Participant credential (see [The Participant Invitation Token](#the-participant-invitation-token))      |
 | `acceptPrivacyNotice`        | Mutation     | Participant credential                                                                                  |
-| `startRefTest`               | Mutation     | Participant credential; status and deadline re-checked                                                  |
+| `startRefTest`               | Mutation     | Participant credential, current notice acceptance, approval and server-side start window                 |
 | `saveRefTestProgress`        | Mutation     | Participant credential; status and deadline re-checked                                                  |
 | `completeRefTest`            | Mutation     | Participant credential; status and deadline re-checked                                                  |
 | `withdrawConsent`            | Mutation     | Participant credential                                                                                  |
@@ -353,6 +412,21 @@ For OR-semantics (a field accessible with any one of several permissions), the `
 | `Creator`  | `ref-tests:create`, `ref-tests:view-list`, `ref-tests:view-detail`, `ref-tests:view-detail-questions`, `ref-tests:view-titles`                                     |
 | `Manager`  | `ref-tests:view-list`, `ref-tests:view-detail`, `ref-tests:view-detail-questions`, `ref-tests:send-invitations`, `ref-tests:send-results`, `ref-tests:send-report` |
 | `Viewer`   | `ref-tests:view-list`, `ref-tests:view-detail`                                                                                                                     |
+
+For [scheduling](../README.md#scheduling-an-exam), choose the smallest applicable set below.
+These are suggested assignments of [existing permissions](#reftests). Check wildcard roles
+and inherited access when rolling out new grants.
+
+| Staff task | Required grants for the workflow |
+| --- | --- |
+| Find and reschedule a sitting from the directory | `ref-tests:view-list`, `ref-tests:view-exam-sessions`, `ref-tests:view-exam-session`, `ref-tests:reschedule-exam-session` |
+| Reschedule a standalone or eligible individual attempt from its detail page | `ref-tests:view-detail`, `ref-tests:reschedule` |
+| Replace a closed window on an individual reset or revival | Individual edit grants plus `ref-tests:reset` or `ref-tests:revive` for the requested action |
+
+Keep approval and manual delivery separate. Verify that a creator without either edit grant
+cannot reschedule, that a revoked grant prevents confirmation and that a session editor
+cannot change a single attempt without the individual grant. Check [legacy deadlines](CONFIGURATION.md#reftestexpirationconfiguration)
+and [invitation data handling](PRIVACY.md#exam-schedules-and-invitations) before enabling dispatch.
 
 ---
 
@@ -498,21 +572,38 @@ session URL as a group invitation.
 A participant opens their test through a link containing an invitation token. The token is the
 initial credential: there is no sign-in on that flow, because participants are not Auth0 users.
 
-Participant token queries and lifecycle mutations use the dedicated `ParticipantRefTest` GraphQL
-contract rather than the administrator `RefTest` type. This keeps administrator authorization rules
-and fields isolated from the anonymous participant flow. Answer correctness is omitted while a test
-is in progress and requested only after the RefTest is completed; participant answers are randomized
-deterministically per RefTest so the order remains stable across refreshes and result review.
+Participant queries and lifecycle mutations return the dedicated `ParticipantRefTest` GraphQL
+contract. The welcome response includes `serverTimeUtc`, `opensAtUtc`, `startBeforeUtc`,
+`timeZoneId`, `maxTimeInMinutes` and `availability` for that attempt. These values come from the
+server, including for previously delivered invitations. Invalid credentials, anonymized attempts,
+pending approval and rejection yield the same lookup error without a schedule or roster details.
+Submitting a withdrawal queues work. The worker invalidates both credentials when it anonymizes
+the attempt.
 
-The public `createRefTestSession` mutation exchanges an invitation or existing session credential
-for a fresh, data-protected session credential after the participant has accepted the privacy
-notice. It intentionally has no `[Authorize]` policy or permission constant; possession of the
-participant credential is the authorization method. Test operations then use the session credential.
-Pending session credentials have a 12-hour window to start the test. When a test starts within that
-window, the credential remains valid until one hour after the current test deadline; this deadline
-is rechecked against the RefTest on participant requests, including after an administrative time
-extension. Credentials issued while a test is in progress are valid for at least 12 hours or until
-one hour after the deadline, whichever is later. All session credentials are bound to the RefTest ID
+An approved attempt is `WAITING` until opening and `READY` from opening up to the exclusive
+start deadline. Neither status reveals question IDs, selections or scores. Selecting nested
+questions returns an empty list without contacting the question bank, including when accepting
+the privacy notice. A lookup that detects expiry before the worker runs returns the existing
+`RefTestExpiredError` and requests expiration processing. An attempt already marked expired
+reports `CLOSED`. Both states block a new start.
+
+Only the server can start the timer. It checks the credential, current privacy notice acceptance,
+approval and time window again at start. The first valid start and the roster lock commit together.
+A competing write requires a fresh decision. A `RUNNING` attempt retains its original start time
+even with no saved answers. Passing the start deadline never shortens the timer or an approved
+extension. At the end of the timer the server stops returning questions and refuses resume.
+The existing 60-second grace still accepts answers in flight and final submission.
+Answer correctness and question numbers are requested only for `COMPLETED` attempts.
+The answer order stays stable across refreshes and result review.
+
+After acceptance, the public `createRefTestSession` mutation exchanges an invitation for a
+data-protected session credential. Possession of the participant credential authorizes the
+operation. Repeated exchange of a pending session keeps the original 12-hour expiry. If that
+credential expires before opening, the participant can reopen the original valid invitation.
+Only a start strictly before expiry can extend the credential through a running exam. Its
+validity then covers at least one hour beyond the current deadline, including approved
+extensions. Credentials issued during an exam are valid for at least 12 hours or until one hour
+after the deadline, whichever is later. All session credentials are bound to the RefTest ID
 and its current invitation-token digest, so token rotation and anonymization invalidate them.
 Session-lock subscriptions revalidate credentials every 30 seconds and release their lock after
 expiry or invalidation.

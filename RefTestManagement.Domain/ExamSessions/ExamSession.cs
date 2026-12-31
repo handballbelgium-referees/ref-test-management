@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Domain.Events;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 
@@ -40,6 +41,29 @@ public sealed class ExamSession : IHasDomainEvents
         };
         session._domainEvents.Add(new ExamSessionCreatedEvent(titleId) { OccurredAt = now });
         return session;
+    }
+
+    /// <summary>Replace only the timing defaults, preserving the original draw and other settings.</summary>
+    public void ReplaceSchedule(RefTestSchedule schedule)
+    {
+        ArgumentNullException.ThrowIfNull(schedule);
+        if (RosterLockedAtUtc.HasValue)
+            throw new InvalidOperationException("The exam roster is locked.");
+        if (Settings.Schedule != schedule)
+            Settings = Settings.WithSchedule(schedule);
+    }
+
+    /// <summary>Include the roster version even when only a child differs from the selected defaults.</summary>
+    public void ChangeSchedule(RefTestSchedule previous, RefTestSchedule replacement, DateTime now, int affectedCount,
+        LegacySchedule? legacy = null)
+    {
+        if (previous == replacement && affectedCount == 0 && legacy == null)
+            return;
+
+        ReplaceSchedule(replacement);
+        Version = checked(Version + 1);
+        _domainEvents.Add(new ExamSessionScheduleChangedEvent(previous, replacement,
+            Settings.ScheduleRevision!.Value, affectedCount, legacy) { OccurredAt = now });
     }
 
     /// <summary>First successful start wins, even if an individual test is later reset or removed.</summary>

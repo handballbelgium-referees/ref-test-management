@@ -14,6 +14,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { applyEach, disabled, email, form, FormField, min, required } from '@angular/forms/signals';
 import { ActivatedRoute, Router } from '@angular/router';
+import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { catchError, map, of, tap } from 'rxjs';
 import {
@@ -21,6 +22,7 @@ import {
   CreateRefTestsGQL,
   CreateRefTestsMutation,
   GetQuestionsByNumberGQL,
+  RefTestScheduleInput,
 } from '../../../../graphql/generated';
 import { ExamSessionAccess, Permissions } from '../../auth/models/permissions';
 import { PermissionsService } from '../../auth/services/permissions';
@@ -33,7 +35,9 @@ import {
   validSessionText,
 } from '../../exam-sessions/exam-session-review';
 import { Banner } from '../../services/banner';
-import { DatetimePicker } from '../../shared/components/datetime-picker/datetime-picker';
+import { ExamSchedule } from '../../shared/components/exam-schedule/exam-schedule';
+import { RefTestCacheUpdater } from '../services/ref-test-cache-updater';
+import { resolveSchedule, scheduleDraft } from '../../shared/components/exam-schedule/schedule-time';
 import { runMutation } from '../../shared/utils/apollo-utils';
 import { QuestionImportModal } from './components/question-import-modal/question-import-modal';
 import { QuestionSearchAutocomplete } from './components/question-search-autocomplete/question-search-autocomplete';
@@ -54,10 +58,19 @@ interface IRefTestFormData {
   randomQuestionsForEachUser: boolean;
   maxTimeInMinutes: number;
   specificQuestionNumbers: string;
-  sendInvitations: boolean;
   sendResults: boolean;
-  /** "YYYY-MM-DDTHH:mm" local time string from the DatetimePicker, only relevant when sendInvitations is true */
-  scheduledAt: string;
+}
+
+function emptyForm(): IRefTestFormData {
+  return {
+    users: [{ firstName: '', lastName: '', email: '' }],
+    title: null,
+    numberOfQuestions: 30,
+    randomQuestionsForEachUser: false,
+    maxTimeInMinutes: 60,
+    specificQuestionNumbers: '',
+    sendResults: false,
+  };
 }
 
 @Component({
@@ -70,7 +83,7 @@ interface IRefTestFormData {
     QuestionSearchAutocomplete,
     QuestionImportModal,
     TitleAutocomplete,
-    DatetimePicker,
+    ExamSchedule,
     ExamSessionReview,
   ],
   templateUrl: './create-ref-tests.html',
@@ -87,27 +100,32 @@ export class CreateRefTests {
   private readonly _bannerService = inject(Banner);
   protected readonly sessionMode = inject(ActivatedRoute).snapshot.data['examSession'] === true;
   private readonly _sessions = this.sessionMode ? inject(ExamSessionData) : null;
-  private readonly _permissions = this.sessionMode ? inject(PermissionsService) : null;
+  private readonly _standaloneCache = this.sessionMode ? null : inject(RefTestCacheUpdater);
+  private readonly _permissions = inject(PermissionsService);
+  private _draftRevision = 0;
   protected readonly offline = computed(() => this._sessions?.online() === false);
   protected readonly sessionName = signal('');
   protected readonly sessionNameField = form(this.sessionName);
   protected readonly titlePending = signal(false);
   protected readonly review = signal<SessionReview | null>(null);
+  protected readonly schedule = signal(scheduleDraft());
+  protected readonly validSchedule = computed(() => !!resolveSchedule(this.schedule()));
   protected readonly submissionError = signal('');
   private readonly _denied = signal(false);
   protected readonly canCreate = computed(() =>
-    !this._denied() && !!this._sessions?.accessKey() &&
-    ExamSessionAccess.create.every((p) => this._permissions?.hasPermission(p)),
+    !this._denied() && (this._sessions
+      ? !!this._sessions.accessKey() && ExamSessionAccess.create.every(p => this._permissions.hasPermission(p))
+      : this._permissions.hasPermission(Permissions.RefTests.Create)),
   );
   protected readonly requiresApproval = computed(() =>
-    !this._permissions?.hasPermission(Permissions.RefTests.Approve),
+    !this._permissions.hasPermission(Permissions.RefTests.Approve),
   );
   protected readonly canSearchTitles = computed(() =>
-    !this.sessionMode || this._permissions?.hasPermission(Permissions.RefTests.ViewTitles),
+    !this.sessionMode || this._permissions.hasPermission(Permissions.RefTests.ViewTitles),
   );
   protected readonly canChooseQuestions = computed(() =>
     !this.sessionMode ||
-    (this._permissions?.hasPermission(Permissions.Questions.Search) &&
+    (this._permissions.hasPermission(Permissions.Questions.Search) &&
       this._permissions.hasPermission(Permissions.Questions.View)),
   );
   private readonly _reviewButton = viewChild<ElementRef<HTMLButtonElement>>('reviewButton');
@@ -116,17 +134,7 @@ export class CreateRefTests {
   protected readonly messagesContainer = viewChild<ElementRef>('messagesContainer');
 
   // Angular v21 Signal Forms - model signal
-  protected readonly refTestModel = signal<IRefTestFormData>({
-    users: [{ firstName: '', lastName: '', email: '' }],
-    title: null,
-    numberOfQuestions: 30,
-    randomQuestionsForEachUser: false,
-    maxTimeInMinutes: 60,
-    specificQuestionNumbers: '',
-    sendInvitations: false,
-    sendResults: false,
-    scheduledAt: '',
-  });
+  protected readonly refTestModel = signal(emptyForm());
 
   // Form field tree with validation schema
   protected readonly refTestForm = form(this.refTestModel, (schemaPath) => {
@@ -192,7 +200,6 @@ export class CreateRefTests {
   protected readonly userCount = computed(() => this.refTestModel().users.length);
 
   constructor() {
-    if (!this.sessionMode) return;
     // Permission polls return new arrays even if the grants have not changed.
     let previous: string | undefined;
     effect(() => {
@@ -204,19 +211,17 @@ export class CreateRefTests {
   }
 
   private clearDraft(): void {
+    this._draftRevision++;
     this.review.set(null);
+    this.schedule.set(scheduleDraft());
     this.submissionError.set('');
     this.sessionName.set('');
     this.titlePending.set(false);
     this.showImport.set(false);
     this.onQuestionCancel();
     this.selectedQuestions.set([]);
-    this.refTestModel.update((model) => ({
-      ...model,
-      users: [{ firstName: '', lastName: '', email: '' }],
-      title: null,
-      specificQuestionNumbers: '',
-    }));
+    this.refTestModel.set(emptyForm());
+    this.refTestForm().reset();
   }
 
   protected addUser(): void {
@@ -315,7 +320,7 @@ export class CreateRefTests {
   }
 
   protected onQuestionImport(text: string): void {
-    if (this.loadingQuestions() || !this.canChooseQuestions()) {
+    if (this.loadingQuestions() || !this.canCreate() || !this.canChooseQuestions()) {
       return;
     }
 
@@ -339,6 +344,7 @@ export class CreateRefTests {
     this.loadingQuestions.set(true);
     this.questionImportError.set(false);
     this._questionImportText = text;
+    const revision = this._draftRevision;
 
     // Validate and add questions
     this._getQuestionsByNumberGQL
@@ -359,7 +365,8 @@ export class CreateRefTests {
             .filter((q) => !this.selectedQuestions().some((sq) => sq.number === q.number));
         }),
         tap((validQuestions) => {
-          if (validQuestions.length > 0 && this.canChooseQuestions() && (!this.sessionMode || this.canCreate())) {
+          if (validQuestions.length > 0 && revision === this._draftRevision &&
+            this.canChooseQuestions() && this.canCreate()) {
             this.selectedQuestions.update((current) => [...current, ...validQuestions]);
             this.updateQuestionNumbersField();
           }
@@ -445,13 +452,20 @@ export class CreateRefTests {
   }
 
   protected onSubmit(): void {
-    if (this.loading()) {
+    if (this.loading() || !this.canCreate()) {
+      return;
+    }
+
+    // Re-evaluate the clock at submission, even when the draft has not changed.
+    const schedule = resolveSchedule(this.schedule());
+    if (!schedule) {
+      this._bannerService.error(this._translate.instant('examSchedule.invalid'));
       return;
     }
 
     if (this.sessionMode) {
-      if (this.canCreate() && !this.review() && !this.loadingQuestions() && !this.titlePending()) {
-        this.reviewSession();
+      if (!this.review() && !this.loadingQuestions() && !this.titlePending()) {
+        this.reviewSession(schedule);
       }
       return;
     }
@@ -465,6 +479,7 @@ export class CreateRefTests {
     }
 
     const formData = this.refTestModel();
+    const revision = this._draftRevision;
 
     if (formData.users.length === 0) {
       this._bannerService.error(this._translate.instant('ref_tests.create.form.no_participants'));
@@ -488,12 +503,9 @@ export class CreateRefTests {
             randomQuestionsForEachUser: formData.randomQuestionsForEachUser,
             maxTimeInMinutes: formData.maxTimeInMinutes,
             specificQuestionNumbers: specificQuestions.length > 0 ? specificQuestions : undefined,
-            sendAutomatedInvitations: formData.sendInvitations,
+            sendAutomatedInvitations: schedule.mode !== 'DISABLED',
             sendAutomatedResults: formData.sendResults,
-            scheduledAt:
-              formData.sendInvitations && formData.scheduledAt
-                ? new Date(formData.scheduledAt).toISOString()
-                : undefined,
+            schedule,
           },
         },
       }),
@@ -501,6 +513,7 @@ export class CreateRefTests {
       {
         onStart: () => this.loading.set(true),
         onSuccess: (data: CreateRefTestsMutation['createRefTests']['createRefTestsResult']) => {
+          if (revision !== this._draftRevision || !this.canCreate()) return;
           if (data) {
             if (data.errors.length > 0) {
               // Show error banner with failed count
@@ -521,20 +534,16 @@ export class CreateRefTests {
                 this._translate.instant(successKey, { count: data.successfullyCreated }),
               );
 
-              // Reset form to initial state
-              this.refTestModel.set({
-                users: [{ firstName: '', lastName: '', email: '' }],
-                title: null,
-                numberOfQuestions: 30,
-                randomQuestionsForEachUser: false,
-                maxTimeInMinutes: 60,
-                specificQuestionNumbers: '',
-                sendInvitations: false,
-                sendResults: false,
-                scheduledAt: '',
-              });
-              // Reset form state
-              this.refTestForm().reset();
+              if (data.failed > 0) {
+                // A partial success stays on this form, bypassing the list's fromCreate refresh.
+                this._standaloneCache?.invalidateSchedules();
+                // A shared mailbox cannot identify a row. The server returns one user per failed creation.
+                const users = data.errors.map(({ user: { firstName, lastName, email } }) =>
+                  ({ firstName, lastName, email }));
+                this.refTestModel.update(model => ({ ...model, users }));
+              } else {
+                this.clearDraft();
+              }
             }
 
             if (data.successfullyCreated > 0 && data.failed === 0) {
@@ -545,6 +554,18 @@ export class CreateRefTests {
           }
         },
         onError: (err) => {
+          if (revision !== this._draftRevision || !this.canCreate()) return;
+          if (CombinedGraphQLErrors.is(err) &&
+            err.errors.some(e => String(e.extensions?.['code']).startsWith('AUTH_'))) {
+            this._denied.set(true);
+            this._permissions.refresh();
+            return;
+          }
+          if (CombinedGraphQLErrors.is(err) &&
+            err.errors.some(e => e.extensions?.['code'] === 'REFTEST_SCHEDULE_INVALID')) {
+            this._bannerService.error(this._translate.instant('examSchedule.invalid'));
+            return;
+          }
           const message = err instanceof Error ? err.message : null;
           this._bannerService.error(
             message || this._translate.instant('ref_tests.create.form.submit_error'),
@@ -556,18 +577,16 @@ export class CreateRefTests {
     );
   }
 
-  private reviewSession(): void {
+  private reviewSession(schedule: RefTestScheduleInput): void {
     const model = this.refTestModel();
     const titleName = model.title?.name.trim() ?? '';
     const numbers = model.specificQuestionNumbers.split(',').map((n) => n.trim()).filter(Boolean);
-    const when = model.sendInvitations && model.scheduledAt ? new Date(model.scheduledAt) : null;
-    const validDate = !when || Number.isFinite(when.getTime());
     const validSettings =
       validSessionText(this.sessionName()) && validSessionText(titleName) &&
       Number.isInteger(model.numberOfQuestions) && model.numberOfQuestions > 0 &&
       model.numberOfQuestions <= 200 &&
       Number.isInteger(model.maxTimeInMinutes) && model.maxTimeInMinutes > 0 &&
-      model.maxTimeInMinutes <= 2147483647 && validDate &&
+      model.maxTimeInMinutes <= 2147483647 &&
       (!numbers.length || (numbers.length === model.numberOfQuestions &&
         new Set(numbers).size === numbers.length && numbers.every(validSessionText)));
     const invalidRows = model.users.map((user, i) =>
@@ -582,9 +601,9 @@ export class CreateRefTests {
       selection: numbers.length ? 'FIXED'
         : model.randomQuestionsForEachUser ? 'RANDOM_PER_PARTICIPANT' : 'SHARED_RANDOM',
       specificQuestionNumbers: numbers.length ? numbers : undefined,
-      sendAutomatedInvitations: model.sendInvitations,
+      sendAutomatedInvitations: schedule.mode !== 'DISABLED',
       sendAutomatedResults: model.sendResults,
-      scheduledAt: validDate ? when?.toISOString() : undefined,
+      schedule,
       rows: model.users.map((user) => ({
         rowKey: crypto.randomUUID(),
         firstName: user.firstName.trim(),
@@ -594,6 +613,7 @@ export class CreateRefTests {
     };
     this.review.set({
       input,
+      schedule: this.schedule(),
       titleName,
       validSettings,
       invalidRows,
@@ -612,7 +632,13 @@ export class CreateRefTests {
 
   protected async confirmSession(): Promise<void> {
     const review = this.review();
-    if (!this._sessions || !this.canCreate() || !review?.canConfirm || this.loading() || this.offline()) {
+    if (!this._sessions || !this.canCreate() || !review?.canConfirm || this.loading() ||
+      this.offline() || this.submissionError() === 'examSchedule.invalid') {
+      return;
+    }
+    // A resubmission must be allowed to recover an existing receipt after the opening has passed.
+    if (this.submissionError() !== 'examReview.uncertain' && !resolveSchedule(review.schedule)) {
+      this.submissionError.set('examSchedule.invalid');
       return;
     }
 
@@ -629,6 +655,8 @@ export class CreateRefTests {
       if (code === 'EXAM_SESSION_DENIED') {
         this._denied.set(true);
         this.clearDraft();
+      } else if (code === 'REFTEST_SCHEDULE_INVALID' || code === 'EXAM_SESSION_WINDOW_CLOSED') {
+        this.submissionError.set('examSchedule.invalid');
       } else {
         this.submissionError.set(code === 'EXAM_SESSION_INVALID' || code === 'EXAM_SESSION_STALE'
           ? 'examReview.revise'
@@ -643,9 +671,5 @@ export class CreateRefTests {
     if (this.loading()) return;
     if (this.sessionMode) this.clearDraft();
     this._router.navigate(['/']);
-  }
-
-  protected onScheduledAtChange(value: string): void {
-    this.refTestModel.update((m) => ({ ...m, scheduledAt: value }));
   }
 }

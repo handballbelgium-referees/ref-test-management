@@ -34,7 +34,10 @@ The application requires an affirmative acceptance of the current privacy-notice
 Beyond the service providers above, participant data is disclosed to people inside Handball Belgium as part of running an assessment. Art. 13(1)(e) requires these recipient categories to be named:
 
 - **Assessment administrators.** Staff who create, schedule, and manage assessments see the participant's name, email address, scheduled time, status, and score in the application, and receive batch report emails summarising assessment results.
-- **Approvers.** Where an assessment requires approval, the designated approvers receive an approval-request email and an approval-decision email. Both carry the participant's name, email address, and scheduled time.
+- **Approvers and creators.** When an assessment requires approval, designated approvers
+  receive the request and the assessment creator receives the decision. Both messages use
+  the name, email address, opening and start deadline of each participant still eligible
+  for that notification at dispatch.
 
 No participant data is disclosed to any other recipient, and none is sold or used for marketing.
 
@@ -71,6 +74,28 @@ Erasure is a two-step, irreversible process:
 
 The standard administrative `deleteRefTests` operation and the participant-facing `withdrawConsent` operation both use this same erasure path. `withdrawConsent` performs step 1; `deleteRefTests` performs step 1 followed by step 2, so a staff delete leaves no personal data whether or not the RefTest was already anonymized. An already delivered email cannot be recalled from a participant's inbox.
 
+### Exam schedules and invitations
+
+The opening, start deadline, time zone and invitation timing belong to the assessment.
+The [individual invitation](SECURITY.md#the-participant-invitation-token) shows the
+participant their current window before consent without exposing the roster or questions.
+Opening the link does not start the exam. A change of dates preserves that link. An old
+email can still show the previous dates, so notify each affected participant privately
+and direct them to their original link. Never send a roster or a group of invitation links.
+
+New invitation jobs store an attempt ID, a credential hash, a schedule revision when
+available and the automatic or manual send intent. They omit the recipient's name, address
+and usable link. Older jobs may still contain recipient fields. The worker reads the current
+details and protected credential from the attempt and rechecks eligibility before dispatch.
+Treat the queue and identifiers as sensitive. Inspect aggregate counts during
+[rollout](DEPLOYMENT.md#exam-scheduling-rollout) and keep payloads out of diagnostics.
+
+The personal-data export shows the effective opening and start deadline with their zone and
+offsets at preparation time. The audit trail records schedule changes, including previous and
+new dates and the staff actor. The existing export redaction and audit retention rules apply.
+Once an invitation has been accepted by the provider, changing dates or withdrawing consent
+cannot recall it.
+
 ### Exam sessions and failed roster entries
 
 A successful roster entry refers to its RefTest. The RefTest holds the participant's identity
@@ -85,6 +110,9 @@ It lets staff retry the same place by re-entering those details, including after
 The other is the normalized email lookup digest used for mailbox withdrawal. Both are personal
 data. Neither stores a readable name or address. Repeated mismatches trigger a per-entry cooldown.
 An unavailable protection key prevents a retry and does not prevent withdrawal.
+The first mismatch blocks another attempt for five seconds. The delay doubles up to five
+minutes and stops at the original retry deadline. A closed exam window blocks recovery
+without counting a mismatch. Rescheduling cannot extend the seven-day retention period.
 
 A retry cannot extend the deadline or replace a participant. Success or verified withdrawal
 clears both values, the deadline, the rejection count and the cooldown. At expiry the application

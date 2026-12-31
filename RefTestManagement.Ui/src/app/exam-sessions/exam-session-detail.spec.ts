@@ -1,9 +1,11 @@
 import { computed, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { firstValueFrom, of } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { RescheduleExamSessionGQL, RescheduleRefTestGQL } from '../../../graphql/generated';
 import { Permissions } from '../auth/models/permissions';
 import { PermissionsService } from '../auth/services/permissions';
 import { ExamSessionData, SessionDetail, SessionResults } from './exam-session-data';
@@ -13,15 +15,22 @@ const ref = Permissions.RefTests;
 const id = '10000000-0000-0000-0000-000000000001';
 const entry = '10000000-0000-0000-0000-000000000002';
 const submitted = '2026-01-03T08:30:00Z';
+const schedule = {
+  mode: 'AT_OPENING' as const, timeZoneId: 'Europe/Brussels',
+  opensAtUtc: '2099-01-03T08:30:00Z', startBeforeUtc: '2099-01-10T08:30:00Z',
+  invitationAtUtc: '2099-01-03T08:30:00Z', validitySeconds: 604800,
+};
 const failed = {
   id: entry, position: 13, submittedAtUtc: submitted, version: 3, excluded: false,
   status: null, failure: 'BUILD' as const, retryExpiresAtUtc: '2099-01-10T08:30:00Z',
   retryBlockedUntilUtc: null, refTestId: null, name: null, email: null,
+  schedule: null, invitationSent: null, isScheduleOverride: null,
   percentage: null, questionScore: null, answerScore: null, answerTotal: null,
 };
 const session: SessionResults = {
   id, version: 5, name: 'Spring', title: 'Weekend', createdAtUtc: submitted, rosterLockedAtUtc: null,
   settings: {
+    schedule,
     numberOfQuestions: 20, maxTimeInMinutes: 45, selection: 'SHARED_RANDOM',
     sendAutomatedInvitations: true, sendAutomatedResults: false, scheduledAt: null,
   },
@@ -29,12 +38,13 @@ const session: SessionResults = {
     totalCount: 123,
     pageInfo: { hasNextPage: true, endCursor: 'opaque+/==' },
     summary: {
-      confirmedCount: 123, rosterCount: 123, removedCount: 0, excludedCount: 1, uncreatedCount: 2,
+      deliveredCount: 62, confirmedCount: 123, rosterCount: 123, removedCount: 0, excludedCount: 1, uncreatedCount: 2,
       pendingApproval: 5, rejected: 3, pending: 10, inProgress: 12, completed: 86, expired: 4,
       withdrawnCount: 1, anonymizedCount: 0, gradedCount: 84, meanPercentage: 8300 / 84,
     },
     nodes: [
       { ...failed, id: 'completed', status: 'COMPLETED', name: 'Sample', refTestId: 'ref-id',
+        schedule: { ...schedule, timeZoneId: 'UTC' }, invitationSent: true, isScheduleOverride: true,
         failure: null, percentage: 0, questionScore: 0, answerScore: 0, answerTotal: 24 },
       failed,
     ],
@@ -52,6 +62,8 @@ describe('ExamSessionDetail', () => {
   const add = vi.fn();
   const retry = vi.fn();
   const takeReceipt = vi.fn();
+  const invalidateSchedules = vi.fn();
+  const mutate = vi.fn();
 
   beforeEach(async () => {
     permissions.set([ref.ViewExamSession, ref.ViewList, ref.ViewDetail, ref.Create,
@@ -60,6 +72,8 @@ describe('ExamSessionDetail', () => {
     invalidated.set(0);
     detail.mockReset().mockResolvedValue(session);
     takeReceipt.mockReset().mockReturnValue(null);
+    invalidateSchedules.mockReset();
+    mutate.mockReset();
     add.mockReset().mockResolvedValue(receipt);
     retry.mockReset().mockResolvedValue(receipt);
     TestBed.configureTestingModule({
@@ -68,12 +82,14 @@ describe('ExamSessionDetail', () => {
         provideRouter([]), provideTranslateService({ fallbackLang: 'en' }),
         { provide: ActivatedRoute, useValue: { paramMap: of(convertToParamMap({ id })) } },
         { provide: PermissionsService, useValue: { hasPermission: (p: string) => permissions().includes(p) } },
-        { provide: ExamSessionData, useValue: { detail, takeReceipt, add, retry,
+        { provide: RescheduleExamSessionGQL, useValue: { mutate } },
+        { provide: RescheduleRefTestGQL, useValue: { mutate } },
+        { provide: ExamSessionData, useValue: { detail, takeReceipt, add, retry, invalidateSchedules,
           online, invalidated, accessKey: computed(() => permissions().join('|')) } },
       ],
     });
     const translate = TestBed.inject(TranslateService);
-    translate.setTranslation('en', { examDetail: {
+    translate.setTranslation('en', { scheduleSession: { delivered: 'Delivered {{count}}' }, examDetail: {
       mean: 'Mean {{mean}} of {{count}}', row: 'Row {{number}}',
       receipt: 'Saved {{accepted}}, failed {{failed}}',
     } });
@@ -109,6 +125,12 @@ describe('ExamSessionDetail', () => {
 
   it('uses the full summary, recorded zero and server cursor, never the default question denominator', async () => {
     await fixture.whenStable();
+    expect(root.textContent).toContain('Delivered 62');
+    expect(root.textContent).toContain('Europe/Brussels (UTC+01:00)');
+    expect(root.textContent).toContain('scheduleSession.sent');
+    expect(root.textContent).toContain('scheduleSession.override');
+    expect(root.textContent).toContain('UTC (UTC+00:00)');
+    expect(button('scheduleSession.change')).toBeUndefined();
     expect(root.querySelector('dl')?.textContent).toContain('86');
     expect(root.querySelector('header h1')?.textContent).toContain(session.name);
     expect(root.querySelector('header time')?.getAttribute('datetime')).toBe(submitted);
@@ -199,6 +221,93 @@ describe('ExamSessionDetail', () => {
     await click('examDirectory.refresh');
     expect(root.querySelector('section[role=status]')).toBeNull();
     expect(root.textContent).toContain('examDetail.denied');
+  });
+
+  it('requires both the session grant and eligibility, then closes the review on a lock or access loss', async () => {
+    permissions.update(p => [...p, ref.RescheduleExamSession]);
+    await fixture.whenStable();
+    expect(button('scheduleSession.change')).toBeUndefined();
+    detail.mockResolvedValue({ ...session, canReschedule: true });
+    await click('examDirectory.refresh');
+    await click('scheduleSession.change');
+    expect(root.querySelector('[role=dialog]')).not.toBeNull();
+    permissions.set([ref.ViewExamSession, ref.ViewList, ref.Reschedule]);
+    await fixture.whenStable();
+    expect(root.querySelector('[role=dialog]')).toBeNull();
+    expect(button('scheduleSession.change')).toBeUndefined();
+    permissions.update(p => [...p, ref.RescheduleExamSession]);
+    await fixture.whenStable();
+    await click('scheduleSession.change');
+    detail.mockResolvedValue({ ...session, version: 6, canReschedule: false, rosterLockedAtUtc: submitted });
+    invalidated.update(n => n + 1);
+    await fixture.whenStable();
+    expect(root.querySelector('[role=dialog]')).toBeNull();
+    expect(root.textContent).toContain('scheduleSession.frozen');
+    expect(button('scheduleSession.change')).toBeUndefined();
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it('does not write on cancel and refreshes the current page and navigation cache after a save', async () => {
+    permissions.update(p => [...p, ref.RescheduleExamSession]);
+    detail.mockResolvedValue({ ...session, canReschedule: true });
+    await fixture.whenStable();
+    await click('common.next');
+    await click('scheduleSession.change');
+    const dialog = () => fixture.debugElement.query(By.css('app-reschedule-dialog'));
+    dialog().triggerEventHandler('cancel');
+    await fixture.whenStable();
+    expect(dialog()).toBeNull();
+    expect(invalidateSchedules).not.toHaveBeenCalled();
+    expect(mutate).not.toHaveBeenCalled();
+    await click('scheduleSession.change');
+    const proposedDays = root.querySelector<HTMLInputElement>('[name=days]')!;
+    proposedDays.value = '5';
+    proposedDays.dispatchEvent(new Event('input'));
+    detail.mockResolvedValue({ ...session, canReschedule: true, version: 6 });
+    dialog().triggerEventHandler('refresh');
+    await fixture.whenStable();
+    expect(root.textContent).toContain('scheduleEdit.stale');
+    expect(root.querySelector<HTMLInputElement>('[name=days]')?.value).toBe('5');
+    const before = detail.mock.calls.length;
+    dialog().triggerEventHandler('saved');
+    await fixture.whenStable();
+    expect(detail).toHaveBeenCalledTimes(before + 1);
+    expect(detail).toHaveBeenLastCalledWith(id, 'opaque+/==');
+    expect(invalidateSchedules).toHaveBeenCalledOnce();
+  });
+
+  it('retains the retry deadline but blocks new actions after closure, even when locked', async () => {
+    const closed = { ...session, settings: { ...session.settings,
+      schedule: { ...schedule, startBeforeUtc: '2021-01-10T08:30:00Z' } } };
+    detail.mockResolvedValue(closed);
+    await fixture.whenStable();
+    expect(root.textContent).toContain('scheduleSession.closed');
+    expect(button('examDetail.add')).toBeUndefined();
+    expect(button('examDetail.retry')).toBeUndefined();
+    expect(root.textContent).toContain('examDetail.deadline');
+    detail.mockResolvedValue({ ...closed, rosterLockedAtUtc: submitted });
+    await click('examDirectory.refresh');
+    expect(root.textContent).toContain('scheduleSession.closedLocked');
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  it('requires a new retry review after rescheduling and respects server closure ahead of the browser clock', async () => {
+    await fixture.whenStable();
+    await click('examDetail.retry');
+    await fill();
+    expect(root.textContent).toContain('scheduleSession.inherit');
+    detail.mockResolvedValue({ ...session, version: 6 });
+    invalidated.update(n => n + 1);
+    await fixture.whenStable();
+    expect(button('examDetail.confirm')).toBeUndefined();
+    expect(root.textContent).toContain('examDetail.changed');
+    await click('examDetail.review');
+    retry.mockRejectedValueOnce(new Error('EXAM_SESSION_WINDOW_CLOSED'));
+    await click('examDetail.confirm');
+    expect(root.textContent).toContain('scheduleSession.closed');
+    expect(root.textContent).not.toContain('examDetail.uncertain');
+    expect(button('examDetail.review')?.disabled).toBe(true);
+    expect(retry).toHaveBeenCalledOnce();
   });
 
   it('distinguishes no graded results from a recorded zero and hides both on access loss', async () => {

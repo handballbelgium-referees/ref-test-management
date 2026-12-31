@@ -16,6 +16,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 
 - [Features](#features)
 - [Running an exam session](#running-an-exam-session)
+- [Scheduling an exam](#scheduling-an-exam)
 - [Tech Stack](#tech-stack)
 - [Architecture](#architecture)
 - [Getting Started](#getting-started)
@@ -107,7 +108,7 @@ their original meaning, and a shared title never adds an older attempt to a sess
    notifications. A fixed or shared random selection also applies to later additions and
    retries. Random selection per participant draws independently.
 2. Enter up to 200 rows per submission and select **Review session**. Check the original
-   order, shared email warnings, local invitation time and approval requirement. People can
+   order, shared email warnings, [exam schedule](#scheduling-an-exam) and approval requirement. People can
    share a mailbox. Use **Back to editing** to correct mistakes or cancel without saving.
    **Confirm and create** saves the sitting. A linked participant's identity is then fixed.
 3. Check accepted and failed counts. An accepted row has its own RefTest and may still need
@@ -149,6 +150,62 @@ statuses and grading.
 See [staff permissions](docs/SECURITY.md#route-guards),
 [failed-entry privacy](docs/PRIVACY.md#exam-sessions-and-failed-roster-entries) and
 [upgrade and rollback](docs/CONFIGURATION.md#exam-sessions-migration).
+
+## Scheduling an exam
+
+Use **Exam schedule** in **Create session** or **Create RefTests**. Each sitting has its
+own schedule, even when two sittings use the same title.
+
+1. Check **Time zone**. The editor starts with your browser's zone. Choose the exam's zone
+   or UTC and check the offset beside each date. If a clock change skips the time, choose
+   another time. If the hour occurs twice, select the intended UTC offset.
+2. Set **Exam opens**. **Open immediately** uses server time when you confirm. Until then,
+   the review shows an estimate. Alternatively, choose a date and time.
+3. Set **Start before** to a fixed deadline or choose **Time from opening**. The editor
+   starts with seven days. Each day is 24 elapsed hours, even across a clock change.
+   The exam duration controls how long each participant can work once started.
+4. Choose when to invite. **As soon as eligible** can send before opening. **At opening**
+   waits until the exam opens. **At a scheduled time** accepts a time up to and including
+   opening. Turn off **Automatic invitations** to handle delivery manually. All four
+   options enforce the same start window.
+5. Review the dates, offsets and duration before confirming. If approval is required,
+   no invitation goes out before approval. A missed send time becomes due on approval
+   while the window is still valid. Approval does not give a new window.
+
+**Example** · In Europe/Brussels, invite on 1 February 2027 at 09:00, open on 11 February
+at 09:00 and allow seven days to start. Participants can start from 11 February at 09:00
+up to, but excluding, 18 February at 09:00. All three times are UTC+01:00. A 30-minute
+exam started at 08:59 on the 18th runs until 09:29, or 09:39 with an approved ten-minute
+extension. A second sitting can open on 12 February at 09:00 and close for starts on
+19 February at 09:00 without changing the first.
+
+An early visitor sees the times without questions or a running timer. They can use
+**Check again** or reopen their original invitation. At opening, they review the privacy
+notice, give consent and start without an account. Refreshing a running exam resumes the
+same timer, including when no answers have been saved.
+
+### Changing dates and recovering missed starts
+
+- Before anyone starts, use **Reschedule session** on the session detail page. This
+  updates the defaults and all eligible attempts across the roster. After the first start,
+  open an individual unstarted RefTest to change its dates. The defaults and other attempts
+  stay fixed. For a standalone RefTest, always use the individual action.
+- Select **Review changes**. Compare the current and proposed schedule and check the affected,
+  excluded and already delivered counts. If the data changed, refresh and review again.
+  **Notify everyone already invited** after saving. Their links still work and display the
+  revised times. The application sends no replacement message for a date change.
+- At the start deadline, new starts, approvals and invitations stop immediately. Set a
+  future deadline for an eligible attempt, then repeat any outstanding approval. A record
+  already marked expired needs **Revive**. A closed window requires a replacement on the
+  individual reset or revival, with the appropriate permissions.
+- Additions and recovered rows inherit the session's current dates. A closed window blocks
+  both without spending a retry. If nobody has started, reschedule the session and retry
+  within seven days of the original submission. Once locked, a session whose window has
+  closed cannot recover an entry that has no RefTest to reschedule.
+
+See [staff permissions](docs/SECURITY.md#suggested-roles),
+[deadlines and legacy settings](docs/CONFIGURATION.md#reftestexpirationconfiguration)
+and the [release checklist](docs/DEPLOYMENT.md#exam-scheduling-rollout).
 
 ## Tech Stack
 

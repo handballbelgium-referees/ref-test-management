@@ -143,6 +143,75 @@ See Microsoft's [SQL Server Linux container quickstart](https://learn.microsoft.
 
 Never put credentials, plans, state, database passwords, or certificate bytes in the repository.
 
+## Exam scheduling rollout
+
+Release the migration, API, worker and UI as one compatible version. An older worker can
+misinterpret the new invitation payload. An older API can ignore the start deadline.
+
+### Rehearse on isolated data
+
+1. Use a fresh, disposable database per provider and synthetic participants. Disable
+   external delivery and identity synchronization. Check the effective provider and
+   destination before any write. Follow [migration setup](CONFIGURATION.md#exam-scheduling-migration)
+   and the [disposable server settings](CONFIGURATION.md#exam-sessions-migration).
+2. Check for pending model changes and list migrations for the matching provider project.
+   Expect `AddExamSessions` followed by `AddExamScheduling`. Test an empty upgrade, then
+   upgrade a populated copy and repeat. Compare counts, settings, links, results and the
+   index on `Status`, `IsAnonymized` and `StartBeforeUtc`. Rehearse downgrade to
+   `AddExamSessions` and reapply only on a throwaway copy.
+3. Run `ExamSchedulePersistenceTests` and `ExamSessionPersistenceTests` on each provider.
+   Run both full suites as well. The backend `ExamScheduleWorkflowTests` uses the GraphQL
+   schema, SQLite and queued jobs with a controlled clock, test identities and intercepted
+   mail requests. The Angular `exam-schedule-workflow.spec.ts` uses application routes
+   and generated operations with simulated GraphQL responses. Neither verifies a live
+   identity provider or inbox.
+4. With an organizer, a restricted staff identity and two separate participant profiles,
+   verify [the example window](../README.md#scheduling-an-exam). Check early access, a
+   single first start, approval at cutoff, rescheduling a waiting sibling and a running
+   timer with extra time. Compare totals across roster pages. Review the four languages
+   in the staff screens, participant screens and captured invitations.
+
+### Deploy and verify
+
+1. Where data exists, take a backup and verify a restore on an isolated copy. Record
+   aggregate counts of pending, running and completed attempts and outstanding mail.
+   Pause writes and outgoing jobs. Drain in-flight deliveries and stop all old writers,
+   including combined API and worker hosts. Reconcile uncertain provider outcomes.
+2. Check UTC clock synchronization and IANA time-zone data on every host. Confirm that
+   the API and worker share the [Data Protection key ring](SECURITY.md#data-protection-key-ring)
+   used by existing links and retries. Keep keys available through the upgrade.
+3. Keep all combined hosts and workers stopped. Install the compatible API and worker
+   together. Run the [one-shot migration](CONFIGURATION.md#applying-migrations) for the
+   configured provider, even for a normally combined deployment. Verify migration history,
+   the index and counts. Blocking network delivery alone still lets a worker claim jobs
+   and spend retries.
+4. Start an isolated instance in `Hosting:Mode=Api` with public traffic still paused.
+   Verify [staff grants](SECURITY.md#suggested-roles) and sample effective deadlines on
+   legacy scheduled and unscheduled attempts. Use synthetic cases on the rehearsal copy
+   to check old links and refused starts without changing participant records.
+5. Before enabling dispatch, use a read-only aggregate over the queue at a single UTC
+   instant. Count pending and reclaimable processing jobs separately by job type. Include
+   only due, unlocked rows below `BackgroundJobConfiguration:MaxAttempts`, allowing for
+   one more attempt on a reclaimed lease. Compare invitation counts with approved, unsent,
+   non-anonymized pending attempts whose dispatch is due and start deadline is still ahead.
+   Investigate differences, stale revisions, old jobs without send intent and uncertain
+   deliveries. Keep [payloads and credentials](PRIVACY.md#exam-schedules-and-invitations)
+   out of logs. Queue counts alone cannot establish deliverability.
+6. Only when the checks agree and dispatch is authorized, start the split worker or
+   replace the isolated API with the combined `Hosting:Mode=All` instance. Resume writes.
+   Check the first batches for unexpected deferrals, failures and duplicate deliveries.
+   Enable the UI after the API and worker are ready.
+
+### Stop and recover
+
+Hold the release if any provider or acceptance check remains unverified, eligibility differs
+between components, mail goes to a stale target, access controls regress or data is exposed.
+Pause writes and dispatch first. Before any new windows or payloads are persisted, reverting
+the binaries while retaining the additive schema is an option only after verifying old
+readers and writers against a restored copy. Once new data exists, reconcile accepted mail,
+preserve the queue and fix forward. A down migration discards timing data and cannot undo
+an accepted email. Never run that rehearsal against a shared or production database.
+
 ## Deployment gates
 
 - Azure App Service: configured Web App names, runtime settings, database connectivity, and

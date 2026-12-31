@@ -18,6 +18,11 @@ public sealed class ParticipantRefTestType : ObjectType<ParticipantRefTestDto>
         descriptor.Field(x => x.Email).Description("The participant email");
         descriptor.Field(x => x.NumberOfQuestions).Description("Number of questions");
         descriptor.Field(x => x.MaxTimeInMinutes).Description("Maximum time in minutes");
+        descriptor.Field(x => x.ServerTimeUtc).Description("Server time when this participant's availability was evaluated");
+        descriptor.Field(x => x.OpensAtUtc).Description("First instant at which the participant may start");
+        descriptor.Field(x => x.StartBeforeUtc).Description("Exclusive start deadline. A running exam keeps its own timer");
+        descriptor.Field(x => x.TimeZoneId).Description("IANA time zone for displaying the exam window");
+        descriptor.Field(x => x.Availability).Description("Exam availability at the reported server time");
         descriptor.Field(x => x.StartedAt).Description("Start date and time");
         descriptor.Field(x => x.Status).Description("The RefTest status");
         descriptor.Field(x => x.CurrentQuestionIndex).Description("Current question index");
@@ -36,6 +41,10 @@ public sealed class ParticipantRefTestType : ObjectType<ParticipantRefTestDto>
                 (ctx, ct) =>
                 {
                     var refTest = ctx.Parent<ParticipantRefTestDto>();
+                    if (refTest.Availability is not (ParticipantAvailability.Running or ParticipantAvailability.Completed)
+                        || refTest.QuestionIds.Count == 0)
+                        return Task.FromResult<List<ParticipantQuestionDto>>([]);
+
                     return GetQuestions(
                         refTest.Id,
                         refTest.QuestionIds,

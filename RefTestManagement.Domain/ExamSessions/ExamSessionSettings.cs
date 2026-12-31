@@ -1,3 +1,6 @@
+using System.Text.Json.Serialization;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
+
 namespace Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 
 public enum ExamQuestionSelection
@@ -21,7 +24,9 @@ public sealed class ExamSessionSettings
         IReadOnlyList<string> sharedQuestionIds,
         bool sendAutomatedInvitations,
         bool sendAutomatedResults,
-        DateTime? scheduledAt)
+        DateTime? scheduledAt,
+        RefTestSchedule? schedule = null,
+        long? scheduleRevision = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(numberOfQuestions, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(numberOfQuestions, 200);
@@ -38,7 +43,15 @@ public sealed class ExamSessionSettings
             selection == ExamQuestionSelection.RandomPerParticipant ? 0 : numberOfQuestions);
         SendAutomatedInvitations = sendAutomatedInvitations;
         SendAutomatedResults = sendAutomatedResults;
-        ScheduledAt = scheduledAt;
+        if (scheduleRevision is <= 0 || (schedule is null && scheduleRevision.HasValue))
+            throw new ArgumentOutOfRangeException(nameof(scheduleRevision));
+        if (schedule is not null && ((scheduledAt.HasValue && scheduledAt != schedule.OpensAtUtc)
+            || sendAutomatedInvitations != (schedule.Mode != InvitationMode.Disabled)))
+            throw new ArgumentException("Session defaults conflict with the schedule.", nameof(schedule));
+
+        ScheduledAt = schedule?.OpensAtUtc ?? scheduledAt;
+        Schedule = schedule;
+        ScheduleRevision = schedule is null ? null : scheduleRevision ?? 1;
     }
 
     public int NumberOfQuestions { get; }
@@ -49,6 +62,18 @@ public sealed class ExamSessionSettings
     public bool SendAutomatedInvitations { get; }
     public bool SendAutomatedResults { get; }
     public DateTime? ScheduledAt { get; }
+
+    // Older settings JSON has neither field. Keep that shape until staff apply a schedule.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RefTestSchedule? Schedule { get; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ScheduleRevision { get; }
+
+    internal ExamSessionSettings WithSchedule(RefTestSchedule schedule) =>
+        new(NumberOfQuestions, MaxTimeInMinutes, Selection, SpecificQuestionNumbers, SharedQuestionIds,
+            schedule.Mode != InvitationMode.Disabled, SendAutomatedResults, schedule.OpensAtUtc, schedule,
+            Schedule?.HasSameTiming(schedule) == true ? ScheduleRevision : checked((ScheduleRevision ?? 0) + 1));
 
     private static IReadOnlyList<string> Snapshot(IReadOnlyList<string> values, int count)
     {

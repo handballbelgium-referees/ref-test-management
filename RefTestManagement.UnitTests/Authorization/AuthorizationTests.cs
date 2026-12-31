@@ -6,6 +6,21 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public class AuthorizationTests
 {
+    [Theory]
+    [InlineData(Permissions.RefTests.Reschedule, Permissions.RefTests.RescheduleExamSession)]
+    [InlineData(Permissions.RefTests.RescheduleExamSession, Permissions.RefTests.Reschedule)]
+    public void Rescheduling_permissions_are_registered_independent_grants(string required, string other)
+    {
+        Assert.Single(Permissions.All, name => name == required);
+        Assert.False(PermissionMatcher.IsSatisfied(
+            [other, Permissions.RefTests.Create, Permissions.RefTests.CreateExamSession, Permissions.RefTests.Approve,
+             Permissions.RefTests.UpdateConfiguration, Permissions.RefTests.ViewDetail, Permissions.RefTests.ViewList,
+             Permissions.RefTests.ViewExamSession], required));
+        Assert.True(PermissionMatcher.IsSatisfied([required], required));
+        Assert.True(PermissionMatcher.IsSatisfied([Permissions.RefTests.All], required));
+        Assert.True(PermissionMatcher.IsSatisfied([Permissions.Superadmin], required));
+    }
+
     [Fact]
     public async Task AnonymousUsersCannotSatisfyRefTestDetailPolicy()
     {

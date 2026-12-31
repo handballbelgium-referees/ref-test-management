@@ -1,6 +1,12 @@
 subscription RefTestsUpdated {
   refTestsUpdated {
     __typename
+    ... on RefTestRescheduled {
+      id
+    }
+    ... on ExamSessionRescheduled {
+      sessionId
+    }
     ... on RefTestStarted {
       id
       status

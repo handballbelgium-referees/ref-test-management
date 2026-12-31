@@ -5,6 +5,8 @@ export const Permissions = {
     CreateExamSession: 'ref-tests:create-exam-session',
     AddExamSessionEntries: 'ref-tests:add-exam-session-entries',
     RetryExamSessionEntries: 'ref-tests:retry-exam-session-entries',
+    RescheduleExamSession: 'ref-tests:reschedule-exam-session',
+    Reschedule: 'ref-tests:reschedule',
     Delete: 'ref-tests:delete',
     UpdateDetails: 'ref-tests:update-details',
     UpdateConfiguration: 'ref-tests:update-configuration',

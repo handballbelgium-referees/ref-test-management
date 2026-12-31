@@ -19,6 +19,7 @@ function redirectToWelcomeWithInvitationToken(
     router.createUrlTree(['/ref-test/welcome'], { queryParams }),
     {
       replaceUrl: true,
+      onSameUrlNavigation: 'reload',
       state: { [REF_TEST_LEGACY_TOKEN_STATE_KEY]: token },
     },
   );
@@ -50,18 +51,13 @@ export const refTestTakeGuard: CanActivateFn = (route) => {
   const navigationState = router.currentNavigation()?.extras.state;
   const historyState = location.getState();
 
+  // A new invitation must never resume the previous history entry's exam.
+  const incoming = refTestInvitationTokenFromState(navigationState);
+  if (incoming) return redirectToWelcomeWithInvitationToken(incoming, route.queryParams, router);
   if (resolveRefTestSessionToken(navigationState, historyState)) return true;
 
-  const invitationToken =
-    refTestInvitationTokenFromState(navigationState) ??
-    refTestInvitationTokenFromState(historyState);
-  if (!invitationToken) return router.parseUrl('/');
-
-  return new RedirectCommand(
-    router.createUrlTree(['/ref-test/welcome'], { queryParams: route.queryParams }),
-    {
-      replaceUrl: true,
-      state: { [REF_TEST_LEGACY_TOKEN_STATE_KEY]: invitationToken },
-    },
-  );
+  const invitation = refTestInvitationTokenFromState(historyState);
+  return invitation
+    ? redirectToWelcomeWithInvitationToken(invitation, route.queryParams, router)
+    : router.parseUrl('/');
 };

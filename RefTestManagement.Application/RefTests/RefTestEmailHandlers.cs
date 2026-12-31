@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Application.RefTests;
@@ -20,17 +21,20 @@ public static class RefTestEmailHandler
     /// earlier invitation link stops working.
     /// </summary>
     public static Task<SendRefTestEmailsOutcome> SendInvitationsAsync(
-        IReadOnlyList<Guid> ids, IRefTestUnitOfWork unitOfWork, CancellationToken cancellationToken) =>
-        SendAsync(ids, unitOfWork, async refTest =>
+        IReadOnlyList<Guid> ids, IRefTestUnitOfWork unitOfWork, CancellationToken cancellationToken,
+        TimeProvider? timeProvider = null, RefTestExpirationConfiguration? expiration = null)
+    {
+        var clock = timeProvider ?? TimeProvider.System;
+        var validity = (expiration ?? new RefTestExpirationConfiguration()).ExpirationIfNotStarted;
+        return SendAsync(ids, unitOfWork, async refTest =>
         {
-            if (refTest.IsAnonymized)
-                throw new InvalidRefTestStatusException("Cannot send an invitation for a RefTest whose consent has been withdrawn");
-            if (refTest.Status != RefTestStatus.Pending)
-                throw new InvalidRefTestStatusException(refTest.Status, RefTestStatus.Pending);
-
+            // Each item commits separately. A slow earlier item can cross the start deadline.
+            RefTestSchedulePolicy.EnsureCanInvite(refTest, clock.GetUtcNow().UtcDateTime, validity);
             refTest.RegenerateToken();
-            await unitOfWork.StageInvitationEmailAsync(refTest, executeAfter: null, cancellationToken);
+            await unitOfWork.StageInvitationEmailAsync(refTest, RefTestWindow.PlannedInvitationAt(refTest),
+                cancellationToken, InvitationIntent.Manual);
         }, cancellationToken);
+    }
 
     /// <summary>Sends the results of each completed RefTest.</summary>
     public static Task<SendRefTestEmailsOutcome> SendResultsAsync(

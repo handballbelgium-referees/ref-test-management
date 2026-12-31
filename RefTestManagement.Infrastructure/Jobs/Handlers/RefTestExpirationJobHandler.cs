@@ -30,10 +30,19 @@ public sealed class RefTestExpirationJobHandler(
     IRefTestInvitationTokenProtection tokenProtection,
     ILogger<RefTestExpirationJobHandler> logger,
     ILogger<JobEnqueueService> jobEnqueueLogger,
-    TimeProvider? timeProvider = null) : IJobHandler
+    TimeProvider? timeProvider = null,
+    RefTestExpirationConfiguration? configuration = null) : IJobHandler
 {
+    private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
+    private readonly TimeSpan _expirationIfNotStarted =
+        (configuration ?? new RefTestExpirationConfiguration()).ExpirationIfNotStarted;
+
     public async Task HandleAsync(Job job, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (job.Status == JobStatus.Cancelled)
+            return;
+
         var payload = JobPayload.Deserialize<RefTestExpirationPayload>(job, logger);
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -48,73 +57,37 @@ public sealed class RefTestExpirationJobHandler(
             return;
         }
 
-        // Skip if already completed, expired, or its consent has been withdrawn
-        if (refTest.Status == RefTestStatus.Completed || refTest.Status == RefTestStatus.Expired ||
-            refTest.IsAnonymized)
-        {
-            logger.LogDebug(
-                "RefTest {Id} already in status {Status} or anonymized ({IsAnonymized}), skipping",
-                refTest.Id, refTest.Status, refTest.IsAnonymized);
+        // The sweep is only a hint. A reschedule, time extension or withdrawal may have
+        // committed since selection. A subsequent sweep will pick up the new deadline.
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var due = refTest.IsExpired(_expirationIfNotStarted, now);
+        ServiceLoggerMessages.LogRefTestExpirationCheck(logger, refTest.Id, due, refTest.Status);
+        if (!due)
             return;
-        }
 
-        ServiceLoggerMessages.LogRefTestExpirationCheck(logger, refTest.Id, true, refTest.Status);
-
-        try
+        switch (payload.Action)
         {
-            switch (payload.Action)
+            case RefTestExpirationAction.AutoComplete when refTest.Status == RefTestStatus.InProgress:
             {
-                case RefTestExpirationAction.AutoComplete when refTest.Status == RefTestStatus.InProgress:
-                {
-                    var jobEnqueueService = new JobEnqueueService(context, tokenProtection, jobEnqueueLogger, timeProvider);
-                    await new CompleteRefTestHandler(
-                            ihfRulesQuestionsService, subscriptionService, emailConfiguration,
-                            timeProvider ?? TimeProvider.System)
-                        .HandleAsync(
-                            refTest,
-                            refTest.SelectedAnswerIds,
-                            refTest.Language,
-                            RefTestCompletionSource.ExpirationService,
-                            new EfRefTestUnitOfWork(context, jobEnqueueService),
-                            cancellationToken);
-
-                    ServiceLoggerMessages.LogAutoCompleted(logger, refTest.Id);
-                    break;
-                }
-                case RefTestExpirationAction.MarkAsExpired:
-                    if (refTest.Status != RefTestStatus.Pending)
-                    {
-                        logger.LogWarning(
-                            "Ignoring MarkAsExpired for RefTest {Id} in status {Status}",
-                            refTest.Id,
-                            refTest.Status);
-                        break;
-                    }
-
-                    refTest.Expire(timeProvider?.GetUtcNow().UtcDateTime);
-                    await context.SaveChangesWithRetryAsync(cancellationToken);
-
-                    // Publish subscription event
-                    await subscriptionService.PublishRefTestExpiredAsync(
-                        refTest.Id,
-                        refTest.Status,
-                        DateTime.UtcNow,
+                var jobs = new JobEnqueueService(context, tokenProtection, jobEnqueueLogger, _clock);
+                await new CompleteRefTestHandler(ihfRulesQuestionsService, subscriptionService, emailConfiguration, _clock)
+                    .HandleAsync(
+                        refTest,
+                        refTest.SelectedAnswerIds,
+                        refTest.Language,
+                        RefTestCompletionSource.ExpirationService,
+                        new EfRefTestUnitOfWork(context, jobs),
                         cancellationToken);
 
-                    ServiceLoggerMessages.LogExpired(logger, refTest.Id, refTest.Status);
-                    break;
-                case RefTestExpirationAction.AutoComplete:
-                    logger.LogWarning(
-                        "Ignoring AutoComplete for RefTest {Id} in status {Status}",
-                        refTest.Id,
-                        refTest.Status);
-                    break;
+                ServiceLoggerMessages.LogAutoCompleted(logger, refTest.Id);
+                break;
             }
-        }
-        catch (Exception ex)
-        {
-            ServiceLoggerMessages.LogAutoCompleteFailed(logger, ex, refTest.Id);
-            throw; // Re-throw so the job can be retried
+            case RefTestExpirationAction.MarkAsExpired when refTest.Status == RefTestStatus.Pending:
+                refTest.Expire(now);
+                await context.SaveChangesWithRetryAsync(cancellationToken);
+                await subscriptionService.PublishRefTestExpiredAsync(refTest.Id, refTest.Status, now, cancellationToken);
+                ServiceLoggerMessages.LogExpired(logger, refTest.Id, refTest.Status);
+                break;
         }
     }
 }

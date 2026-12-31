@@ -6,6 +6,9 @@ using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Auth0.Services;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
+using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -18,29 +21,87 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
     public async Task SendsNotificationsOnlyToApproversWithPermissionOnConfiguredAudience()
     {
         using var provider = Auth0ManagementTestServices.CreateProvider();
+        using var database = SqliteTestDatabase.Create();
+        await using var context = database.CreateContext();
+        var attempt = await SeedPendingAsync(context);
         var emailService = new RecordingEmailService();
         var handler = new ApprovalNotificationEmailJobHandler(
             provider.GetRequiredService<IAuth0ManagementService>(),
             emailService,
             new EmailConfiguration { BaseUrl = "https://ref-test.example" },
+            context,
+            new RefTestExpirationConfiguration(),
             NullLogger<ApprovalNotificationEmailJobHandler>.Instance);
         var payload = new ApprovalNotificationEmailPayload(
             "Test Creator",
             "creator@example.org",
             "Season",
             [new ApprovalNotificationRefTestItem(
-                Guid.NewGuid(),
+                attempt.Id,
                 "Ref",
                 "Test",
                 "participant@example.org",
                 ScheduledAt: null)]);
         var job = Job.Create(JobType.ApprovalNotificationEmail, JsonSerializer.Serialize(payload));
 
+        // The worker still tracks the old row. A separate request changed its schedule after enqueue.
+        var opens = new DateTime(2026, 10, 25, 0, 30, 0, DateTimeKind.Utc);
+        await using (var edit = database.CreateContext())
+        {
+            var current = await edit.RefTests.FindAsync([attempt.Id], TestContext.Current.CancellationToken);
+            Assert.NotNull(current);
+            current.ReplaceSchedule(new RefTestSchedule(InvitationMode.Disabled, null,
+                opens, opens.AddHours(2), "Europe/Brussels"));
+            await edit.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
         await handler.HandleAsync(job, TestContext.Current.CancellationToken);
 
+        var row = Assert.Single(emailService.Rows);
+        Assert.Equal(attempt.FullName, row.FullName);
+        Assert.Equal(attempt.Email, row.Email);
+        Assert.Equal(new RefTestWindow(opens, opens.AddHours(2), "Europe/Brussels"), row.Window);
         Assert.Equal(
             ExpectedApproverEmails.OrderBy(email => email, StringComparer.Ordinal),
             emailService.Recipients.OrderBy(email => email, StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public async Task WithdrawalDuringFirstNotificationStopsTheRemainingApprovers(bool beforeHandoff, int accepted)
+    {
+        using var provider = Auth0ManagementTestServices.CreateProvider();
+        using var database = SqliteTestDatabase.Create();
+        await using var context = database.CreateContext();
+        var attempt = await SeedPendingAsync(context);
+        async Task WithdrawAsync(CancellationToken cancellationToken)
+        {
+            await using var withdrawal = database.CreateContext();
+            var current = await withdrawal.RefTests.FindAsync([attempt.Id], cancellationToken);
+            Assert.NotNull(current);
+            current.Anonymize();
+            await withdrawal.SaveChangesAsync(cancellationToken);
+        }
+        var emailService = new RecordingEmailService
+        {
+            BeforeNotification = beforeHandoff ? WithdrawAsync : null,
+            AfterNotification = beforeHandoff ? null : WithdrawAsync
+        };
+        var handler = new ApprovalNotificationEmailJobHandler(
+            provider.GetRequiredService<IAuth0ManagementService>(),
+            emailService,
+            new EmailConfiguration { BaseUrl = "https://ref-test.example" },
+            context,
+            new RefTestExpirationConfiguration(),
+            NullLogger<ApprovalNotificationEmailJobHandler>.Instance);
+        var payload = new ApprovalNotificationEmailPayload("Creator", attempt.CreatorEmail, "Season",
+            [new ApprovalNotificationRefTestItem(attempt.Id, attempt.FirstName, attempt.LastName, attempt.Email, null)]);
+        var job = Job.Create(JobType.ApprovalNotificationEmail, JsonSerializer.Serialize(payload));
+
+        await handler.HandleAsync(job, TestContext.Current.CancellationToken);
+
+        Assert.Equal(accepted, emailService.Recipients.Count);
     }
 
     [Fact]
@@ -50,6 +111,7 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
         using var auth0Provider = Auth0ManagementTestServices.CreateProvider();
         using var database = SqliteTestDatabase.Create();
         await using var context = database.CreateContext();
+        var attempt = await SeedPendingAsync(context);
         var emailService = new RecordingEmailService(
             new EmailException("direct-target-exact@example.org"),
             failFor: "direct-target-exact@example.org");
@@ -57,13 +119,15 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
             auth0Provider.GetRequiredService<IAuth0ManagementService>(),
             emailService,
             new EmailConfiguration { BaseUrl = "https://ref-test.example" },
+            context,
+            new RefTestExpirationConfiguration(),
             NullLogger<ApprovalNotificationEmailJobHandler>.Instance);
         var payload = new ApprovalNotificationEmailPayload(
             "Test Creator",
             "creator@example.org",
             "Season",
             [new ApprovalNotificationRefTestItem(
-                Guid.NewGuid(),
+                attempt.Id,
                 "Ref",
                 "Test",
                 "participant@example.org",
@@ -96,6 +160,17 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
             emailService.Recipients.OrderBy(email => email, StringComparer.Ordinal));
     }
 
+    private static async Task<RefTest> SeedPendingAsync(RefTestManagementContext context)
+    {
+        var title = RefTestTitle.Create("Season");
+        var attempt = RefTest.Create(title.Id, "Current", "Participant", "current@example.org",
+            1, 30, ["q"], false, false, requiresApproval: true, creatorEmail: "creator@example.org",
+            now: new DateTime(2026, 10, 24, 12, 0, 0, DateTimeKind.Utc));
+        context.AddRange(title, attempt);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        return attempt;
+    }
+
     private static readonly string[] ExpectedApproverEmails =
     [
         "direct-target-exact@example.org",
@@ -106,22 +181,35 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
         "role-target-wildcard@example.org",
     ];
 
-    private sealed class RecordingEmailService(Exception? failure = null, string? failFor = null) : IEmailService
+    internal sealed class RecordingEmailService(Exception? failure = null, string? failFor = null) : IEmailService
     {
         public List<string> Recipients { get; } = [];
+        public List<(string FullName, string Email, RefTestWindow Window)> Rows { get; private set; } = [];
+        public string? RejectionReason { get; private set; }
+        public Func<CancellationToken, Task>? BeforeNotification { get; init; }
+        public Func<CancellationToken, Task>? AfterNotification { get; init; }
 
-        public Task SendApprovalNotificationAsync(
+        public async Task<bool> SendApprovalNotificationAsync(
             string approverName,
             string approverEmail,
             string creatorName,
             string? titleValue,
-            List<(string FullName, string Email, DateTime? ScheduledAt)> refTestItems,
+            List<(string FullName, string Email, RefTestWindow Window)> refTestItems,
             string baseUrl,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken)
         {
+            if (BeforeNotification is not null)
+                await BeforeNotification(cancellationToken);
+            if (!await finalDeliverabilityCheck(cancellationToken))
+                return false;
             Recipients.Add(approverEmail);
-            var shouldFail = failure is not null && (failFor is null || failFor == approverEmail);
-            return shouldFail ? Task.FromException(failure!) : Task.CompletedTask;
+            Rows = refTestItems;
+            if (failure is not null && (failFor is null || failFor == approverEmail))
+                throw failure;
+            if (AfterNotification is not null)
+                await AfterNotification(cancellationToken);
+            return true;
         }
 
         public Task<bool> SendRefTestInvitationAsync(
@@ -131,6 +219,8 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
             string token,
             int numberOfQuestions,
             int maxTimeInMinutes,
+            RefTestWindow window,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<bool> SendRefTestResultsAsync(
@@ -157,15 +247,24 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
             int refTestCount,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task SendApprovalDecisionAsync(
+        public async Task<bool> SendApprovalDecisionAsync(
             string creatorName,
             string creatorEmail,
             string approverName,
             bool isApproved,
             string? rejectionReason,
             string? titleValue,
-            List<(string FullName, string Email, DateTime? ScheduledAt)> refTestItems,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            List<(string FullName, string Email, RefTestWindow Window)> refTestItems,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
+            CancellationToken cancellationToken)
+        {
+            if (!await finalDeliverabilityCheck(cancellationToken))
+                return false;
+            Recipients.Add(creatorEmail);
+            Rows = refTestItems;
+            RejectionReason = rejectionReason;
+            return true;
+        }
 
         public Task<bool> SendPersonalDataExportVerificationAsync(
             string recipientEmail,

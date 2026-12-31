@@ -227,11 +227,18 @@ public class BackgroundJobService : PollingBackgroundService
                     jobExecution.CurrentJobId = null;
             }
 
-            // Mark as completed
+            // A handler can release a claim when the current dispatch time is still in the future.
+            if (job.Status == JobStatus.Pending)
+            {
+                await jobQueueStore.SaveChangesAsync(cancellationToken);
+                return;
+            }
+
             job.MarkAsCompleted(clock?.GetUtcNow().UtcDateTime);
             await jobQueueStore.SaveChangesAsync(cancellationToken);
 
-            ServiceLoggerMessages.LogJobCompleted(logger, job.Id, job.JobType);
+            if (job.Status == JobStatus.Completed)
+                ServiceLoggerMessages.LogJobCompleted(logger, job.Id, job.JobType);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -282,7 +289,7 @@ public class BackgroundJobService : PollingBackgroundService
             {
                 ServiceLoggerMessages.LogJobFailedPermanently(logger, job.Id, job.JobType, job.Attempts);
             }
-            else
+            else if (job.Status == JobStatus.Pending)
             {
                 ServiceLoggerMessages.LogJobFailed(logger, job.Id, job.JobType, job.Attempts, maxAttempts,
                     errorMessage);

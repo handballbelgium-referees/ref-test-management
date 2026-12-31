@@ -318,6 +318,8 @@ public class RefTestExpirationQueriesTests
         Assert.Contains("Pending", sql, StringComparison.Ordinal);
         Assert.Contains("StartedAt", sql, StringComparison.Ordinal);
         Assert.Contains("CreatedAt", sql, StringComparison.Ordinal);
+        Assert.Contains("ScheduledAt", sql, StringComparison.Ordinal);
+        Assert.Contains("StartBeforeUtc", sql, StringComparison.Ordinal);
         Assert.Contains("MaxTimeInMinutes", sql, StringComparison.Ordinal);
         Assert.Contains("IsAnonymized", sql, StringComparison.Ordinal);
     }

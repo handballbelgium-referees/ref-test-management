@@ -24,6 +24,7 @@ export class RefTestStore {
   // === CORE STATE =====================================================
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
+  readonly startRefused = signal(false);
 
   readonly token = signal<string>('');
   readonly questions = signal<Question[]>([]);
@@ -33,6 +34,7 @@ export class RefTestStore {
   readonly visitedQuestions = signal<Set<string>>(new Set());
 
   readonly startTime = signal<Date | null>(null);
+  private _startTick = 0;
   readonly maxTimeInMinutes = signal(60);
   readonly timeRemainingSeconds = signal(0);
 
@@ -157,13 +159,21 @@ export class RefTestStore {
     }
   }
 
-  setTimer(start: Date, maxMinutes: number): void {
+  setTimer(start: Date, maxMinutes: number, serverTimeUtc: number): void {
+    // Use the server's elapsed time on resume. A local wall clock adjustment must never
+    // extend the attempt or force an early submission. A later check can catch up a
+    // suspended device but a delayed response cannot move the same start forward.
+    const observedStart = performance.now() - Math.max(0, serverTimeUtc - start.getTime());
+    this._startTick = this.startTime()?.getTime() === start.getTime()
+      ? Math.min(this._startTick, observedStart)
+      : observedStart;
     this.startTime.set(start);
     this.maxTimeInMinutes.set(maxMinutes);
     this.updateRemainingTime();
   }
 
   extendTime(newMinutes: number): void {
+    if (newMinutes <= this.maxTimeInMinutes()) return;
     this.maxTimeInMinutes.set(newMinutes);
     this.updateRemainingTime();
   }
@@ -172,13 +182,15 @@ export class RefTestStore {
     const start = this.startTime();
     if (!start) return;
 
-    const elapsed = Math.floor((Date.now() - start.getTime()) / 1000);
+    const elapsed = Math.floor((performance.now() - this._startTick) / 1000);
     const total = this.maxTimeInMinutes() * 60;
     this.timeRemainingSeconds.set(Math.max(0, total - elapsed));
   }
 
   complete(result: RefTestResult): void {
     this.completed.set(true);
+    this.startTime.set(null);
+    this.timeRemainingSeconds.set(0);
     this.result.set(result);
     this.sendResultsAutomatically.set(result.sendResultsAutomatically ?? false);
     this.showSubmitDialog.set(false);
@@ -217,6 +229,7 @@ export class RefTestStore {
 
   reset(): void {
     this.loading.set(false);
+    this.startRefused.set(false);
     this.error.set(null);
     this.questions.set([]);
     this.selectedAnswers.set({});
@@ -233,6 +246,7 @@ export class RefTestStore {
     this.withdrawError.set(false);
     this.withdrawalQueued.set(false);
     this.startTime.set(null);
+    this._startTick = 0;
     this.maxTimeInMinutes.set(60);
     this.timeRemainingSeconds.set(0);
     this.token.set('');

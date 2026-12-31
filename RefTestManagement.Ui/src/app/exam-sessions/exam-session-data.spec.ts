@@ -19,6 +19,7 @@ import {
 import { Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
+import { RefTestCacheUpdater } from '../ref-tests/services/ref-test-cache-updater';
 import { ExamSessionData } from './exam-session-data';
 
 const ref = Permissions.RefTests;
@@ -34,6 +35,8 @@ function setup(...extra: string[]) {
   const isAuthenticated = signal(true);
   const user = signal({ sub: 'staff' });
   const refresh = vi.fn();
+  const invalidateSchedules = vi.fn();
+  const clearSchedules = vi.fn();
   const operational = vi.fn().mockReturnValue(of({ data: { examSession: { id } } }));
   const results = vi.fn().mockReturnValue(of({ data: { examSession: { id, roster: {} } } }));
   const directory = vi.fn().mockReturnValue(of({ data: { examSessions: { nodes: [] } } }));
@@ -49,6 +52,7 @@ function setup(...extra: string[]) {
     providers: [
       provideRouter([]),
       { provide: Auth, useValue: { isAuthenticated, user } },
+      { provide: RefTestCacheUpdater, useValue: { invalidateSchedules, clearSchedules } },
       { provide: PermissionsService, useValue: {
         permissions, refresh, hasPermission: (key: string) => permissions().includes(key),
       } },
@@ -62,7 +66,7 @@ function setup(...extra: string[]) {
     ],
   });
   return { data: TestBed.inject(ExamSessionData), permissions, isAuthenticated, user, refresh,
-    operational, results, directory, subscribe, create, add, retry };
+    operational, results, directory, subscribe, create, add, retry, invalidateSchedules, clearSchedules };
 }
 
 describe('ExamSessionData', () => {
@@ -73,7 +77,8 @@ describe('ExamSessionData', () => {
     await data.detail(id, 'opaque==');
     await data.directory(null);
     expect(operational).toHaveBeenCalledWith({
-      variables: { id, after: 'opaque==' }, fetchPolicy: 'no-cache', context: { queryDeduplication: false },
+      variables: { id, after: 'opaque==', includeScheduleAction: false },
+      fetchPolicy: 'no-cache', context: { queryDeduplication: false },
     });
     expect(directory).toHaveBeenCalledWith(expect.objectContaining({ fetchPolicy: 'no-cache' }));
     expect(results).not.toHaveBeenCalled();
@@ -81,6 +86,18 @@ describe('ExamSessionData', () => {
       /percentage|score|answerTotal|gradedCount|withdrawnCount|anonymizedCount|sharedQuestionIds|specificQuestionNumbers/i,
     );
     expect(print(ExamSessionsInvalidatedDocument)).toMatch(/refTestsUpdated\s*\{\s*__typename\s*\}/);
+  });
+
+  it('only asks for the protected action with the separate live session grant', async () => {
+    const { data, results, permissions, operational } = setup(ref.RescheduleExamSession);
+    await data.detail(id, null);
+    expect(operational.mock.calls[0][0].variables.includeScheduleAction).toBe(true);
+    permissions.set([ref.ViewList, ref.ViewExamSession, ref.ViewDetail, ref.RescheduleExamSession]);
+    await data.detail(id, null);
+    expect(results.mock.calls[0][0].variables.includeScheduleAction).toBe(true);
+    permissions.set([ref.ViewList, ref.ViewExamSession, ref.ViewDetail, ref.Reschedule]);
+    await data.detail(id, null);
+    expect(results.mock.calls[1][0].variables.includeScheduleAction).toBe(false);
   });
 
   it.each([ref.ViewDetail, ref.ViewDetailQuestions])('requires current result access via %s', async grant => {
@@ -119,11 +136,14 @@ describe('ExamSessionData', () => {
     expect(data.takeReceipt(id)).toBeNull();
   });
 
-  it('skips the initial Apollo loading emission for each command', async () => {
-    const { data } = setup(ref.Create, ref.CreateExamSession, ref.AddExamSessionEntries, ref.RetryExamSessionEntries);
+  it('refreshes navigation data once per receipt and skips the initial Apollo loading emission', async () => {
+    const { data, invalidateSchedules } = setup(
+      ref.Create, ref.CreateExamSession, ref.AddExamSessionEntries, ref.RetryExamSessionEntries,
+    );
     await expect(data.create(input)).resolves.toEqual(receipt);
     await expect(data.add({ ...input, sessionId: id, expectedVersion: 1 })).resolves.toEqual(receipt);
     await expect(data.retry({ ...input, sessionId: id })).resolves.toEqual(receipt);
+    expect(invalidateSchedules).toHaveBeenCalledTimes(3);
   });
 
   it('never exposes error bodies, distinguishes conflicts and refreshes denied permissions', async () => {
@@ -134,6 +154,10 @@ describe('ExamSessionData', () => {
     }));
     add.mockReturnValueOnce(failure('EXAM_SESSION_STALE'));
     await expect(data.add(variables)).rejects.toEqual(new Error('EXAM_SESSION_STALE'));
+    for (const code of ['EXAM_SESSION_WINDOW_CLOSED', 'REFTEST_SCHEDULE_INVALID']) {
+      add.mockReturnValueOnce(failure(code));
+      await expect(data.add(variables)).rejects.toEqual(new Error(code));
+    }
     retry.mockReturnValueOnce(throwError(() => new Error('untrusted text')));
     await expect(data.retry(variables)).rejects.toEqual(new Error('EXAM_SESSION_RETRYABLE'));
     retry.mockReturnValueOnce(failure('AUTH_NOT_AUTHORIZED'));
@@ -146,22 +170,27 @@ describe('ExamSessionData', () => {
 
   it('coalesces updates on staff pages, reacts to focus and stops when permissions disappear', () => {
     vi.useFakeTimers();
-    const { data, permissions, subscribe } = setup();
+    const { data, permissions, subscribe, invalidateSchedules, clearSchedules } = setup();
     const events = new Subject<unknown>();
     subscribe.mockReturnValue(events);
     vi.spyOn(TestBed.inject(Router), 'url', 'get').mockReturnValue('/exam-sessions/' + id);
     TestBed.tick();
     expect(subscribe).toHaveBeenCalledWith({ fetchPolicy: 'no-cache' });
-    events.next({});
-    events.next({});
+    events.next({ data: { refTestsUpdated: { __typename: 'ExamSessionRescheduled' } } });
+    events.next({ data: { refTestsUpdated: { __typename: 'RefTestRescheduled' } } });
+    expect(invalidateSchedules).toHaveBeenCalledTimes(2);
     vi.advanceTimersByTime(499);
     expect(data.invalidated()).toBe(0);
     vi.advanceTimersByTime(1);
     expect(data.invalidated()).toBe(1);
     window.dispatchEvent(new Event('focus'));
     expect(data.invalidated()).toBe(2);
+    window.dispatchEvent(new Event('online'));
+    expect(data.invalidated()).toBe(3);
+    expect(invalidateSchedules).toHaveBeenCalledTimes(4);
     permissions.set([]);
     TestBed.tick();
     expect(events.observed).toBe(false);
+    expect(clearSchedules).toHaveBeenCalledOnce();
   });
 });

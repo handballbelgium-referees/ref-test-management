@@ -74,4 +74,37 @@ describe('ResetRefTestDialog', () => {
     await fixture.whenStable();
     footerButtons()[1].click();
     expect(confirmed).toHaveBeenCalledWith({ resetType: 'HARD', regenerateToken: true });
-  });});
+  });
+
+  it('blocks a reset of a closed test without permission to replace its window', () => {
+    fixture.componentRef.setInput('closedWindow', {
+      canReplace: false, version: 3, durationMinutes: 30,
+      schedule: { mode: 'DISABLED', timeZoneId: 'UTC', opensAtUtc: '2000-01-01T10:00:00Z',
+        startBeforeUtc: '2000-01-02T10:00:00Z', invitationAtUtc: null, validitySeconds: 86400 },
+    });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('scheduleEdit.noReplacement');
+    expect(fixture.nativeElement.querySelector('app-exam-schedule')).toBeNull();
+    footerButtons()[1].click();
+    expect(confirmed).not.toHaveBeenCalled();
+  });
+
+  it('submits the current version and replacement together with the original reset options', () => {
+    fixture.componentRef.setInput('closedWindow', {
+      canReplace: true, version: 3, durationMinutes: 30,
+      schedule: { mode: 'DISABLED', timeZoneId: 'UTC', opensAtUtc: '2000-01-01T10:00:00Z',
+        startBeforeUtc: '2000-01-02T10:00:00Z', invitationAtUtc: null, validitySeconds: 86400 },
+    });
+    fixture.detectChanges();
+    expect(footerButtons()[1].disabled).toBe(true);
+    const opening = fixture.nativeElement.querySelector('[name="opening"]') as HTMLSelectElement;
+    opening.value = 'now';
+    opening.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    footerButtons()[1].click();
+    expect(confirmed).toHaveBeenCalledWith({
+      resetType: 'SOFT', regenerateToken: false, expectedVersion: 3,
+      replacementSchedule: { mode: 'DISABLED', timeZoneId: 'UTC', validity: 'PT86400S' },
+    });
+  });
+});

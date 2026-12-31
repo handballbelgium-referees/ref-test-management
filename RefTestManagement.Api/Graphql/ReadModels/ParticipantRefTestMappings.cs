@@ -5,27 +5,46 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 
 public static class ParticipantRefTestMappings
 {
-    public static ParticipantRefTestDto ToParticipantDto(this RefTest refTest) =>
-        new()
+    public static ParticipantRefTestDto ToParticipantDto(this RefTest refTest, DateTime now, TimeSpan expirationIfNotStarted)
+    {
+        var window = RefTestWindow.From(refTest, expirationIfNotStarted);
+        var availability = refTest.Status switch
+        {
+            _ when refTest.IsAnonymized => ParticipantAvailability.Closed,
+            RefTestStatus.Completed => ParticipantAvailability.Completed,
+            RefTestStatus.InProgress when refTest.CanResumeAt(now) => ParticipantAvailability.Running,
+            RefTestStatus.Pending when refTest.CanStartAt(now, expirationIfNotStarted) => ParticipantAvailability.Ready,
+            RefTestStatus.Pending when now < window.OpensAtUtc => ParticipantAvailability.Waiting,
+            _ => ParticipantAvailability.Closed
+        };
+        // All participant queries and mutations use this projection, including privacy acceptance.
+        var showExam = availability is ParticipantAvailability.Running or ParticipantAvailability.Completed;
+        return new ParticipantRefTestDto
         {
             Id = refTest.Id,
             Name = refTest.FullName,
             Email = refTest.Email,
             NumberOfQuestions = refTest.NumberOfQuestions,
             MaxTimeInMinutes = refTest.MaxTimeInMinutes,
-            QuestionIds = refTest.QuestionIds,
+            ServerTimeUtc = now,
+            OpensAtUtc = window.OpensAtUtc,
+            StartBeforeUtc = window.StartBeforeUtc,
+            TimeZoneId = window.TimeZoneId,
+            Availability = availability,
+            QuestionIds = showExam ? refTest.QuestionIds : [],
             StartedAt = refTest.StartedAt,
             Status = refTest.Status,
-            CurrentQuestionIndex = refTest.CurrentQuestionIndex,
-            SelectedAnswerIds = refTest.SelectedAnswerIds,
-            QuestionTotal = refTest.QuestionTotal,
-            QuestionScore = refTest.QuestionScore,
-            AnswerScore = refTest.AnswerScore,
-            AnswerTotal = refTest.AnswerTotal,
-            Percentage = refTest.Percentage,
+            CurrentQuestionIndex = showExam ? refTest.CurrentQuestionIndex : null,
+            SelectedAnswerIds = showExam ? refTest.SelectedAnswerIds : [],
+            QuestionTotal = showExam ? refTest.QuestionTotal : 0,
+            QuestionScore = showExam ? refTest.QuestionScore : null,
+            AnswerScore = showExam ? refTest.AnswerScore : null,
+            AnswerTotal = showExam ? refTest.AnswerTotal : null,
+            Percentage = showExam ? refTest.Percentage : null,
             SendResultsAutomatically = refTest.SendResultsAutomatically,
             ResultsSent = refTest.ResultsSentAt.HasValue
         };
+    }
 
     public static ParticipantQuestionDto ToParticipantDto(this Question question) =>
         new()

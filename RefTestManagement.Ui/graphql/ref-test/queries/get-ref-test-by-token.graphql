@@ -9,6 +9,12 @@ query GetRefTestByToken($token: String!) {
       maxTimeInMinutes
       resultsSent
       status
+      availability
+      serverTimeUtc
+      opensAtUtc
+      startBeforeUtc
+      timeZoneId
+      startedAt
       currentQuestionIndex
       selectedAnswerIds
       questionScore

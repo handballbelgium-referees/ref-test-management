@@ -1,6 +1,7 @@
 using Handball.Belgium.RefTestManagement.Api.Extensions;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
+using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
@@ -28,6 +29,8 @@ public static partial class RefTestApprovalMutations
     /// <param name="httpContextAccessor">Accessor for the current HTTP context.</param>
     /// <param name="loggerFactory">Factory for creating loggers.</param>
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
+    /// <param name="timeProvider">Server clock used for this decision.</param>
+    /// <param name="expiration">Validity for legacy scheduled attempts without a stored cutoff.</param>
     [Authorize(Policy = "live:" + Permissions.RefTests.Approve)]
     public static async Task<ApproveRefTestsResult> ApproveRefTestsAsync(
         ApproveRefTestsInput input,
@@ -37,13 +40,14 @@ public static partial class RefTestApprovalMutations
         [Service] IHttpContextAccessor httpContextAccessor,
         [Service] ILoggerFactory loggerFactory,
         CancellationToken cancellationToken,
-        [Service] TimeProvider? timeProvider = null)
+        [Service] TimeProvider? timeProvider = null,
+        [Service] RefTestExpirationConfiguration? expiration = null)
     {
         var logger = loggerFactory.CreateLogger(nameof(RefTestApprovalMutations));
         var approverName = (httpContextAccessor.HttpContext?.User).GetDisplayName();
         var correlationId = MutationErrorHandling.GetCorrelationId(httpContextAccessor);
 
-        var outcome = await new ApproveRefTestsHandler(subscriptionService, timeProvider ?? TimeProvider.System)
+        var outcome = await new ApproveRefTestsHandler(subscriptionService, timeProvider ?? TimeProvider.System, expiration)
             .HandleAsync(input.Ids, approverName, new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
 
         var errors = new List<ApproveRefTestsError>();
@@ -53,6 +57,7 @@ public static partial class RefTestApprovalMutations
             errors.Add(new ApproveRefTestsError
             {
                 RefTestId = failure.RefTestId,
+                ErrorCode = MutationErrorHandling.GetErrorCode(failure.Exception),
                 ErrorMessage = failure.DuringInvitation ? $"Invitation email could not be prepared: {message}" : message
             });
             MutationErrorHandling.LogMutationFailure(

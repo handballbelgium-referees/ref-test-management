@@ -5,11 +5,15 @@ fragment SessionHeader on ExamSession {
   createdAtUtc
   rosterLockedAtUtc
   version
+  canReschedule @include(if: $includeScheduleAction)
   settings {
     numberOfQuestions
     maxTimeInMinutes
     selection
     scheduledAt
+    schedule {
+      ...StaffSchedule
+    }
     sendAutomatedInvitations
     sendAutomatedResults
   }
@@ -27,6 +31,7 @@ fragment SessionPage on ExamSessionRosterConnection {
     removedCount
     excludedCount
     uncreatedCount
+    deliveredCount
     pendingApproval
     rejected
     pending
@@ -45,12 +50,17 @@ fragment SessionPage on ExamSessionRosterConnection {
     retryExpiresAtUtc
     retryBlockedUntilUtc
     refTestId
+    invitationSent
+    isScheduleOverride
+    schedule {
+      ...StaffSchedule
+    }
     name
     email
   }
 }
 
-query GetExamSession($id: UUID!, $after: String) {
+query GetExamSession($id: UUID!, $after: String, $includeScheduleAction: Boolean! = false) {
   examSession(id: $id) {
     ...SessionHeader
     roster(first: 20, after: $after) {
@@ -59,7 +69,7 @@ query GetExamSession($id: UUID!, $after: String) {
   }
 }
 
-query GetExamSessionResults($id: UUID!, $after: String) {
+query GetExamSessionResults($id: UUID!, $after: String, $includeScheduleAction: Boolean! = false) {
   examSession(id: $id) {
     ...SessionHeader
     roster(first: 20, after: $after) {

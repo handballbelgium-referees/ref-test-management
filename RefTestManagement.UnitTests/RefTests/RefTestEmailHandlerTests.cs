@@ -8,6 +8,10 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public sealed class RefTestEmailHandlerTests
 {
     private static readonly DateTime Now = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+    private sealed class Clock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
 
     private static RefTest Pending(string email = "ada@example.org") =>
         RefTest.Create(Guid.NewGuid(), "Ada", "Lovelace", email, 2, 30, ["q1", "q2"],
@@ -23,6 +27,29 @@ public sealed class RefTestEmailHandlerTests
     }
 
     [Fact]
+    public async Task ClosedPendingAndAwaitingApprovalCannotRotateTokensOrQueueMail()
+    {
+        var closed = Pending();
+        closed.ReplaceSchedule(new RefTestSchedule(InvitationMode.Disabled, null, Now.AddHours(-1), Now, "UTC"));
+        var unapproved = RefTest.Create(Guid.NewGuid(), "Test", "Fixture", "unapproved@example.invalid",
+            1, 30, ["q"], false, false, requiresApproval: true, now: Now);
+        var tokens = new[] { closed.Token, unapproved.Token };
+        var future = Pending();
+        future.ReplaceSchedule(new RefTestSchedule(InvitationMode.Disabled, null, Now.AddDays(10), Now.AddDays(17), "UTC"));
+        var work = new FakeUnitOfWork(closed, unapproved, future);
+
+        var result = await RefTestEmailHandler.SendInvitationsAsync([closed.Id, unapproved.Id, future.Id], work,
+            TestContext.Current.CancellationToken, new Clock());
+
+        Assert.Collection(result.Failures,
+            item => Assert.IsType<RefTestExpiredException>(item.Exception),
+            item => Assert.IsType<InvalidRefTestStatusException>(item.Exception));
+        Assert.Equal(tokens, new[] { closed.Token, unapproved.Token });
+        Assert.Same(future, Assert.Single(result.Sent));
+        Assert.Equal([$"invitation:{future.Id}"], work.Log.Where(item => item.StartsWith("invitation:")));
+    }
+
+    [Fact]
     public async Task InvitationsRotateTheTokenAndSavePerRefTest()
     {
         var first = Pending();
@@ -30,7 +57,7 @@ public sealed class RefTestEmailHandlerTests
         var tokenBefore = first.Token;
         var unitOfWork = new FakeUnitOfWork(first, second);
 
-        var outcome = await RefTestEmailHandler.SendInvitationsAsync([first.Id, second.Id], unitOfWork, CancellationToken.None);
+        var outcome = await RefTestEmailHandler.SendInvitationsAsync([first.Id, second.Id], unitOfWork, CancellationToken.None, new Clock());
 
         Assert.Empty(outcome.Failures);
         Assert.Equal([first, second], outcome.Sent);
@@ -48,7 +75,7 @@ public sealed class RefTestEmailHandlerTests
         var unitOfWork = new FakeUnitOfWork(completed, anonymized);
 
         var outcome = await RefTestEmailHandler.SendInvitationsAsync(
-            [completed.Id, anonymized.Id, unknown], unitOfWork, CancellationToken.None);
+            [completed.Id, anonymized.Id, unknown], unitOfWork, CancellationToken.None, new Clock());
 
         Assert.Empty(outcome.Sent);
         Assert.Collection(outcome.Failures,
@@ -69,7 +96,7 @@ public sealed class RefTestEmailHandlerTests
         var fine = Pending("grace@example.org");
         var unitOfWork = new FakeUnitOfWork(failing, fine) { FailSaveFor = failing.Id };
 
-        var outcome = await RefTestEmailHandler.SendInvitationsAsync([failing.Id, fine.Id], unitOfWork, CancellationToken.None);
+        var outcome = await RefTestEmailHandler.SendInvitationsAsync([failing.Id, fine.Id], unitOfWork, CancellationToken.None, new Clock());
 
         Assert.Equal(fine, Assert.Single(outcome.Sent));
         Assert.Equal(failing.Id, Assert.Single(outcome.Failures).RefTestId);
@@ -99,7 +126,8 @@ public sealed class RefTestEmailHandlerTests
         public Task<IReadOnlyList<RefTest>> GetRefTestsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<RefTest>>([.. stored.Where(refTest => ids.Contains(refTest.Id))]);
 
-        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken)
+        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken,
+            InvitationIntent intent = InvitationIntent.Automatic)
         {
             _pending = refTest;
             Log.Add($"invitation:{refTest.Id}");

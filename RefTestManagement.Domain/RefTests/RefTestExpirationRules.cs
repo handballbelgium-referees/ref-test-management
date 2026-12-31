@@ -10,9 +10,14 @@ public static class RefTestExpirationRules
         DateTime now)
         => startedAt.AddMinutes(maxTimeInMinutes).Add(DeadlineGrace) <= now;
 
+    /// <summary>Legacy validity starts at the later of creation (or approval) and opening.</summary>
     public static bool IsPendingDue(
         DateTime createdAt,
         TimeSpan expirationIfNotStarted,
-        DateTime now)
-        => createdAt.Add(expirationIfNotStarted) <= now;
+        DateTime now,
+        DateTime? scheduledAt = null,
+        DateTime? startBeforeUtc = null)
+        => startBeforeUtc is { } cutoff
+            ? now >= cutoff
+            : now - (scheduledAt > createdAt ? scheduledAt.Value : createdAt) >= expirationIfNotStarted;
 }

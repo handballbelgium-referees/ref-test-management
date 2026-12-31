@@ -10,7 +10,8 @@ namespace Handball.Belgium.RefTestManagement.Infrastructure.Services;
 /// Publishes live-refresh events after the change they describe has committed. Publishing is best
 /// effort: a failed publish is logged and swallowed, because surfacing it would fail a mutation that
 /// already committed (inviting a duplicate retry) or a job whose email already went out (sending it
-/// again). Clients that miss an event catch up on their next query.
+/// again). Schedule mutations handle a sanitized failure themselves to request a client refresh.
+/// Clients that miss an event catch up on their next query.
 /// </summary>
 public class RefTestSubscriptionService(
     ITopicEventSender eventSender,
@@ -22,7 +23,8 @@ public class RefTestSubscriptionService(
     private Task SendRefTestEventAsync(string topic, object message, CancellationToken cancellationToken) =>
         SendAsync(topic, RefTestSubscriptionMessage.Create(message), cancellationToken);
 
-    private async Task SendAsync<TMessage>(string topic, TMessage message, CancellationToken cancellationToken)
+    private async Task SendAsync<TMessage>(string topic, TMessage message, CancellationToken cancellationToken,
+        bool reportFailure = false)
     {
         try
         {
@@ -40,8 +42,22 @@ public class RefTestSubscriptionService(
                 : message?.GetType().Name ?? typeof(TMessage).Name;
             ServiceLoggerMessages.LogSubscriptionPublishFailed(
                 logger, eventType, exception.GetType().Name);
+            if (reportFailure)
+                throw new InvalidOperationException("The schedule refresh could not be published.");
         }
     }
+
+    public Task PublishRefTestRescheduledAsync(Guid refTestId, CancellationToken cancellationToken = default)
+    {
+        var evt = RefTestSubscriptionMessage.Create(new RefTestRescheduledEvent(refTestId));
+        return Task.WhenAll(
+            SendAsync(refTestId.ToString(), evt, cancellationToken, reportFailure: true),
+            SendAsync(GlobalTopic, evt, cancellationToken, reportFailure: true));
+    }
+
+    public Task PublishExamSessionRescheduledAsync(Guid sessionId, CancellationToken cancellationToken = default) =>
+        SendAsync(GlobalTopic, RefTestSubscriptionMessage.Create(new ExamSessionRescheduledEvent(sessionId)),
+            cancellationToken, reportFailure: true);
 
     public async Task PublishTimeExtendedAsync(
         Guid refTestId,
@@ -257,6 +273,10 @@ public class RefTestSubscriptionService(
 }
 
 // Internal event records used for publishing
+public record RefTestRescheduledEvent(Guid Id);
+
+public record ExamSessionRescheduledEvent(Guid SessionId);
+
 public record RefTestTimeExtendedEvent(Guid Id, int NewMaxTimeInMinutes, int AdditionalMinutes, DateTime ExtendedAt);
 
 public record RefTestInvitationSentEvent(Guid Id, DateTime SentAt);
@@ -337,6 +357,8 @@ public sealed record RefTestSubscriptionMessage(string EventType, JsonElement Pa
 
     public object DeserializeEvent() => EventType switch
     {
+        nameof(RefTestRescheduledEvent) => Deserialize<RefTestRescheduledEvent>(),
+        nameof(ExamSessionRescheduledEvent) => Deserialize<ExamSessionRescheduledEvent>(),
         nameof(RefTestTimeExtendedEvent) => Deserialize<RefTestTimeExtendedEvent>(),
         nameof(RefTestInvitationSentEvent) => Deserialize<RefTestInvitationSentEvent>(),
         nameof(RefTestResultSentEvent) => Deserialize<RefTestResultSentEvent>(),

@@ -65,10 +65,6 @@
           </dt>
           <dd class="mt-1 font-semibold">
             {{ (session.sendAutomatedInvitations ? 'common.yes' : 'common.no') | translate }}
-            @if (session.scheduledAt) {
-              · <time [attr.datetime]="session.scheduledAt">{{ session.scheduledAt | localizedDate }}</time>
-              ({{ 'examReview.local' | translate }})
-            }
           </dd>
         </div>
         <div>
@@ -86,6 +82,13 @@
           </div>
         }
       </dl>
+
+      <app-exam-schedule
+        class="block"
+        [draft]="review.schedule"
+        [durationMinutes]="session.maxTimeInMinutes"
+        [readOnly]="true"
+      />
 
       <div class="space-y-1 rounded-lg border border-primary-100 bg-primary-50 p-4 text-sm text-primary-900">
         <p class="font-medium">{{ (requiresApproval() ? 'examReview.approval' : 'examReview.direct') | translate }}</p>
@@ -192,7 +195,7 @@
       <button
         type="button"
         class="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-6 py-3 font-semibold text-white shadow-md hover:bg-primary-700 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed sm:ml-auto"
-        [disabled]="!review.canConfirm || loading() || offline()"
+        [disabled]="!review.canConfirm || loading() || offline() || error() === 'examSchedule.invalid'"
         (click)="confirm.emit()"
       >
         @if (loading()) {
