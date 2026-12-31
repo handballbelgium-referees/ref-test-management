@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.ExamSessions;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
@@ -17,6 +18,59 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public sealed class ExamSessionRetryTests
 {
+    [Fact]
+    public async Task Recovery_inherits_the_remaining_hour_and_closure_never_spends_a_retry()
+    {
+        using var fixture = new ExamSessionFixture
+        {
+            Now = new DateTimeOffset(2031, 2, 1, 8, 0, 0, TimeSpan.Zero),
+            FailApproval = true,
+            RequiresApproval = true
+        };
+        var opening = fixture.Now;
+        var cutoff = opening.AddDays(2);
+        var schedule = new RefTestScheduleRequest(InvitationMode.AsSoonAsEligible, "UTC", StartBefore: cutoff);
+        var command = Create(2, ExamQuestionSelection.RandomPerParticipant);
+        command = command with { Setup = command.Setup with { Schedule = schedule } };
+        var created = await fixture.Handler().HandleAsync(command, Cancellation);
+        Assert.Equal(0, created.Accepted);
+        fixture.FailApproval = false;
+        fixture.RequiresApproval = false;
+        fixture.Now = cutoff.AddHours(-1);
+        var retry = Retry(created, 0);
+        var recovered = await fixture.Handler().HandleAsync(retry, Cancellation);
+        Assert.Equal(1, recovered.Accepted);
+        await using var read = fixture.CreateDbContext();
+        var attempt = await read.RefTests.SingleAsync(Cancellation);
+        Assert.Equal(opening.UtcDateTime, attempt.ScheduledAt);
+        Assert.Equal(cutoff.UtcDateTime, attempt.StartBeforeUtc);
+        Assert.Equal(fixture.Now.UtcDateTime, (await read.Jobs.SingleAsync(Cancellation)).ExecuteAfter);
+        var outstanding = await read.ExamSessionEntries.AsNoTracking().SingleAsync(e => e.Failure != null, Cancellation);
+
+        fixture.Now = cutoff;
+        Assert.True((await fixture.Handler().HandleAsync(retry, Cancellation)).Replayed);
+        fixture.Authorized = false;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Handler().HandleAsync(retry, Cancellation));
+        fixture.Authorized = true;
+        var other = Retry(created, 1);
+        var mismatch = other.Rows[0] with { Participant = Participant with { LastName = "Changed" } };
+        await Error(ExamSessionSubmissionError.WindowClosed, () =>
+            fixture.Handler().HandleAsync(other with { Rows = [mismatch] }, Cancellation));
+        await Error(ExamSessionSubmissionError.WindowClosed, () => fixture.Handler().HandleAsync(other, Cancellation));
+
+        var unchanged = await read.ExamSessionEntries.AsNoTracking().SingleAsync(e => e.Failure != null, Cancellation);
+        Assert.Equal(outstanding.Version, unchanged.Version);
+        Assert.Equal(opening.AddDays(7).UtcDateTime, unchanged.RetryExpiresAtUtc);
+        Assert.True(unchanged.ProtectedMatch == outstanding.ProtectedMatch);
+        Assert.Equal(0, unchanged.RejectedMatchCount);
+        Assert.Null(unchanged.RetryBlockedUntilUtc);
+        Assert.Equal(3, fixture.Draws);
+        Assert.Equal(1, fixture.Published);
+        Assert.Equal(1, await read.RefTests.CountAsync(Cancellation));
+        Assert.Equal(1, await read.Jobs.CountAsync(Cancellation));
+        Assert.Equal(2, await read.ExamSessionSubmissions.CountAsync(Cancellation));
+    }
+
     [Fact]
     public async Task Retry_after_restart_and_key_rotation_keeps_completed_attempt_and_invitation_unchanged()
     {

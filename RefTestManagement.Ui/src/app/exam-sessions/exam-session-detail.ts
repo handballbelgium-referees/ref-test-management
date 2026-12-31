@@ -12,6 +12,8 @@ import {
 } from '../../../graphql/generated';
 import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
 import { PermissionsService } from '../auth/services/permissions';
+import { RescheduleDialog } from '../ref-tests/detail/components/ref-test-detail-tab/components/dialogs/reschedule-dialog/reschedule-dialog';
+import { ScheduleSummary } from '../ref-tests/detail/components/ref-test-detail-tab/components/timeline-card/timeline-card';
 import { RefTestUIHelpers } from '../ref-tests/list/services/ref-test-ui-helpers';
 import { Banner } from '../shared/components/banner/banner';
 import { LocalizedDate } from '../shared/pipes/localized-date';
@@ -21,12 +23,12 @@ import {
 import { duplicateMailboxes, validParticipant, validSessionText } from './exam-session-review';
 
 type Action = { kind: 'add'; input: AddExamSessionEntriesInput }
-  | { kind: 'retry'; input: RetryExamSessionEntriesInput };
+  | { kind: 'retry'; version: number; input: RetryExamSessionEntriesInput };
 const blank = () => ({ firstName: '', lastName: '', email: '' });
 const grants = Permissions.RefTests;
 
 @Component({
-  imports: [Banner, FormField, LocalizedDate, RouterLink, TranslatePipe],
+  imports: [Banner, FormField, LocalizedDate, RescheduleDialog, RouterLink, ScheduleSummary, TranslatePipe],
   selector: 'app-exam-session-detail',
   templateUrl: './exam-session-detail.html',
 })
@@ -68,6 +70,15 @@ export class ExamSessionDetail {
   protected readonly denied = computed(() =>
     !this.access() || this.page.error()?.message === 'EXAM_SESSION_DENIED');
   protected readonly session = computed(() => this.page.hasValue() ? this.page.value().session : null);
+  protected readonly canReschedule = computed(() => this.has(grants.RescheduleExamSession)
+    && this.session()?.canReschedule === true && !this.session()?.rosterLockedAtUtc);
+  protected readonly scheduling = signal(false);
+  private readonly rejectedDeadline = signal<string | null>(null);
+  protected readonly windowClosed = computed(() => {
+    this.now();
+    const deadline = this.session()?.settings.schedule.startBeforeUtc;
+    return !!deadline && (deadline === this.rejectedDeadline() || Date.parse(deadline) <= Date.now());
+  });
   protected readonly results = computed(() => {
     const page = this.session()?.roster;
     return page && 'gradedCount' in page.summary
@@ -105,6 +116,8 @@ export class ExamSessionDetail {
       const { id, access } = this.context();
       untracked(() => {
         this.reset();
+        this.scheduling.set(false);
+        this.rejectedDeadline.set(null);
         this.sending.set(false);
         this.retryPosition.set(null);
         this.refreshAfterWrite.set(false);
@@ -131,10 +144,16 @@ export class ExamSessionDetail {
     effect(() => {
       if (this.denied()) {
         this.reset();
+        this.scheduling.set(false);
+        this.rejectedDeadline.set(null);
         this.receipt.set(null);
         return;
       }
       const session = this.session();
+      if (this.scheduling() && !this.canReschedule()) {
+        this.scheduling.set(false);
+        this.notice.set('changed');
+      }
       if (!session || !this.editing() || this.sending() || this.uncertain()) return;
       const target = this.target();
       const action = this.reviewed();
@@ -142,6 +161,9 @@ export class ExamSessionDetail {
         const current = session.roster.nodes.find(row => row.id === target.id);
         if (!current || current.version !== target.version || !this.eligible(current)) {
           this.close('unavailable');
+        } else if (action?.kind === 'retry' && action.version !== session.version) {
+          this.back();
+          this.notice.set('changed');
         }
       } else if (session.rosterLockedAtUtc) {
         this.close('locked');
@@ -173,14 +195,32 @@ export class ExamSessionDetail {
   }
 
   protected turnPage(cursor: string | null): void {
-    if (this.editing() || this.page.isLoading()) return;
+    if (this.editing() || this.scheduling() || this.page.isLoading()) return;
     this.cursors.update(history => cursor ? [...history, cursor] : history.slice(0, -1));
     this.focus('h1');
   }
 
+  protected reschedule(): void {
+    if (!this.canReschedule() || this.page.isLoading() || this.editing()) return;
+    this.notice.set('');
+    this.scheduling.set(true);
+  }
+
+  protected scheduleSaved(): void {
+    this.scheduling.set(false);
+    this.refreshAfterWrite.set(true);
+    this.data.invalidateSchedules();
+  }
+
+  protected refreshSchedule(): void {
+    // Let the dialog discard its previous preview but keep the proposed dates for review.
+    this.refreshAfterWrite.set(true);
+  }
+
   protected begin(origin: HTMLElement, target: RosterEntry | null = null): void {
     const session = this.session();
-    if (!session || this.editing() || (target ? !this.canRetry() || !this.eligible(target)
+    if (!session || this.scheduling() || this.editing() || this.windowClosed()
+      || (target ? !this.canRetry() || !this.eligible(target)
       : !this.canAdd() || session.rosterLockedAtUtc)) return;
     this.origin = origin;
     this.target.set(target);
@@ -212,7 +252,7 @@ export class ExamSessionDetail {
 
   protected review(): void {
     const session = this.session();
-    if (!session || this.reviewed() || this.sending()) return;
+    if (!session || this.reviewed() || this.sending() || this.windowClosed()) return;
     this.attempted.set(true);
     if (this.invalid()) {
       this.focus('fieldset input[aria-invalid="true"]');
@@ -224,7 +264,7 @@ export class ExamSessionDetail {
       firstName: p.firstName.trim(), lastName: p.lastName.trim(), email: p.email.trim(),
     }));
     if (target && this.canRetry() && target.version != null && this.eligible(target)) {
-      this.reviewed.set({ kind: 'retry', input: { ...base,
+      this.reviewed.set({ kind: 'retry', version: session.version, input: { ...base,
         rows: [{ ...rows[0], entryId: target.id, expectedVersion: target.version }] } });
     } else if (!target && this.canAdd() && !session.rosterLockedAtUtc) {
       this.reviewed.set({ kind: 'add', input: { ...base, expectedVersion: session.version,
@@ -242,7 +282,10 @@ export class ExamSessionDetail {
   protected async confirm(): Promise<void> {
     const action = this.reviewed();
     if (!action || this.sending() || !this.online() || this.denied()) return;
+    // Unknown outcomes must still be replayable with the original keys after the cutoff.
+    if (!this.uncertain() && this.windowClosed()) return;
     const context = this.context();
+    const deadline = this.session()?.settings.schedule.startBeforeUtc ?? null;
     this.sending.set(true);
     this.notice.set('');
     try {
@@ -258,6 +301,12 @@ export class ExamSessionDetail {
         case 'EXAM_SESSION_DENIED': this.close('denied'); break;
         case 'EXAM_SESSION_LOCKED': this.close('locked'); break;
         case 'EXAM_SESSION_RETRY_UNAVAILABLE': this.close('unavailable'); break;
+        case 'EXAM_SESSION_WINDOW_CLOSED':
+          this.rejectedDeadline.set(deadline);
+          this.uncertain.set(false);
+          this.back();
+          break;
+        case 'REFTEST_SCHEDULE_INVALID':
         case 'EXAM_SESSION_INVALID':
         case 'EXAM_SESSION_STALE':
           this.uncertain.set(false);

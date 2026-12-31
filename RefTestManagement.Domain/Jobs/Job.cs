@@ -122,6 +122,17 @@ public class Job
         LockedUntil = Clock(now).Add(lockDuration);
     }
 
+    /// <summary>Release an early claim without consuming a retry or changing the delivery key.</summary>
+    public void DeferUntil(DateTime executeAfter)
+    {
+        if (Status is not (JobStatus.Pending or JobStatus.Processing))
+            throw new InvalidOperationException($"A job in '{Status}' status cannot be deferred.");
+
+        ExecuteAfter = executeAfter;
+        Status = JobStatus.Pending;
+        LockedUntil = null;
+    }
+
     /// <summary>
     /// Marks the job as completed
     /// </summary>

@@ -17,6 +17,45 @@ public sealed class RefTestSubscriptionStreamTests
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);
 
     [Fact]
+    public async Task SessionChangesRequireLiveSessionDetailWithoutEndingListAccess()
+    {
+        var source = new FakeSource();
+        var first = new ExamSessionRescheduledEvent(Guid.NewGuid());
+        var revoked = new ExamSessionRescheduledEvent(Guid.NewGuid());
+        var attempt = new RefTestRescheduledEvent(Guid.NewGuid());
+        foreach (var change in new object[] { first, revoked, attempt })
+            source.Pipe.Writer.TryWrite(RefTestSubscriptionMessage.Create(change));
+        source.Pipe.Writer.Complete();
+
+        var verifier = new SessionVerifier();
+        var received = new List<object>();
+        await foreach (var message in RefTestSubscriptions.SubscribeToRefTestsUpdated(
+                           new ClaimsPrincipal(), new FakeReceiver(source), verifier, TimeProvider.System,
+                           TestContext.Current.CancellationToken))
+            received.Add(message.DeserializeEvent());
+
+        Assert.Collection(received,
+            item => Assert.Equal(first, Assert.IsType<ExamSessionRescheduledEvent>(item)),
+            item => Assert.Equal(attempt, Assert.IsType<RefTestRescheduledEvent>(item)));
+        Assert.Equal(2, verifier.SessionChecks);
+    }
+
+    [Fact]
+    public async Task LossOfListAccessBlocksSessionChangeEvenDuringTheRecheckThrottle()
+    {
+        var source = new FakeSource();
+        source.Pipe.Writer.TryWrite(RefTestSubscriptionMessage.Create(new ExamSessionRescheduledEvent(Guid.NewGuid())));
+        source.Pipe.Writer.Complete();
+        var verifier = new ScriptedVerifier(call => call == 0);
+        var stream = RefTestSubscriptions.SubscribeToRefTestsUpdated(
+            new ClaimsPrincipal(), new FakeReceiver(source), verifier, TimeProvider.System,
+            TestContext.Current.CancellationToken);
+        await using var events = stream.GetAsyncEnumerator(TestContext.Current.CancellationToken);
+        Assert.False(await events.MoveNextAsync());
+        Assert.Equal(2, verifier.Calls);
+    }
+
+    [Fact]
     public async Task DeniedUpFrontYieldsNothingAndCompletes()
     {
         var verifier = new ScriptedVerifier(_ => false);
@@ -156,6 +195,16 @@ public sealed class RefTestSubscriptionStreamTests
 
         await feeding;
         return received;
+    }
+
+    private sealed class SessionVerifier : ILivePermissionVerifier
+    {
+        public int SessionChecks { get; private set; }
+
+        public Task<bool> HasPermissionAsync(ClaimsPrincipal user, string requiredPermission,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(requiredPermission == Permissions.RefTests.ViewList ||
+                requiredPermission == Permissions.RefTests.ViewExamSession && ++SessionChecks == 1);
     }
 
     private sealed class ScriptedVerifier(Func<int, bool> decide) : ILivePermissionVerifier

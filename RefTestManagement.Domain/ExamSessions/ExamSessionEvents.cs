@@ -1,13 +1,22 @@
 using Handball.Belgium.RefTestManagement.Domain.Events;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 
-// Deliberately project only server-generated identifiers and closed sets of codes.
+// Only project server-generated identifiers, operational dates and closed sets of codes.
 // Never put a session name, a request key, a settings snapshot or a verifier into audit data.
 public sealed record ExamSessionCreatedEvent(Guid TitleId) : DomainEventBase
 {
     public override string ActionName => "ExamSessionCreated";
     public override object GetChanges() => new { TitleId };
+}
+
+/// <summary>Project only the changed schedule. The full settings include protected question IDs.</summary>
+public sealed record ExamSessionScheduleChangedEvent(
+    RefTestSchedule Previous, RefTestSchedule Current, long Revision, int AffectedCount, LegacySchedule? Legacy) : DomainEventBase
+{
+    public override string ActionName => "ExamSessionScheduleChanged";
+    public override object GetChanges() => new { old = (object?)Legacy ?? Previous, @new = Current, Revision, AffectedCount };
 }
 
 public sealed record ExamSessionRosterLockedEvent : DomainEventBase

@@ -15,7 +15,7 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230210515_AddExamSessions";
+    public override string LastMigrationId => "20261230233849_AddExamScheduling";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -558,6 +558,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(256)
                     .HasColumnType("TEXT");
 
+                b.Property<DateTime?>("InvitationAtUtc")
+                    .HasColumnType("TEXT");
+
                 b.Property<DateTime?>("InvitationSentAt")
                     .HasColumnType("TEXT");
 
@@ -609,7 +612,21 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime?>("ResultsSentAt")
                     .HasColumnType("TEXT");
 
+                b.Property<long?>("ScheduleRevision")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("ScheduleTimeZoneId")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("ScheduleValiditySeconds")
+                    .HasColumnType("INTEGER");
+
                 b.Property<DateTime?>("ScheduledAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ScheduledInvitationMode")
+                    .HasMaxLength(32)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("SelectedAnswerIds")
@@ -622,6 +639,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
 
                 b.Property<bool>("SendResultsAutomatically")
                     .HasColumnType("INTEGER");
+
+                b.Property<DateTime?>("StartBeforeUtc")
+                    .HasColumnType("TEXT");
 
                 b.Property<DateTime?>("StartedAt")
                     .HasColumnType("TEXT");
@@ -681,6 +701,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("Status", "IsAnonymized", "ExpiredAt")
                     .HasDatabaseName("IX_RefTests_Status_IsAnonymized_ExpiredAt");
+
+                b.HasIndex("Status", "IsAnonymized", "StartBeforeUtc")
+                    .HasDatabaseName("IX_RefTests_Status_IsAnonymized_StartBeforeUtc");
 
                 b.HasIndex("Status", "IsAnonymized", "StartedAt")
                     .HasDatabaseName("IX_RefTests_Status_IsAnonymized_StartedAt");

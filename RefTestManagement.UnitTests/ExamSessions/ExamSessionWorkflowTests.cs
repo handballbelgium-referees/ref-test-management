@@ -49,7 +49,7 @@ public sealed class ExamSessionWorkflowTests
         await using var db = new RefTestManagementContext(options);
         await db.Database.OpenConnectionAsync(Cancellation);
         var migrations = db.GetService<IMigrator>();
-        await migrations.MigrateAsync("AddExamSessions", Cancellation);
+        await migrations.MigrateAsync(cancellationToken: Cancellation);
 
         var keys = new EphemeralDataProtectionProvider();
         var jobs = Jobs(db, keys, clock);
@@ -76,7 +76,7 @@ public sealed class ExamSessionWorkflowTests
         // point the invitation and queued report exist without any session tables.
         await migrations.MigrateAsync("AddDataProtectionKeys", Cancellation);
         Assert.Equal(2, await db.Jobs.CountAsync(Cancellation));
-        await migrations.MigrateAsync("AddExamSessions", Cancellation);
+        await migrations.MigrateAsync(cancellationToken: Cancellation);
         var sessionTokens = new RefTestSessionTokenService(keys, clock);
         var opened = await RefTestQueries.GetRefTestByTokenAsync(oldLink, db, new RefTestExpirationConfiguration(),
             sessionTokens, jobs, Cancellation);

@@ -1,10 +1,37 @@
 ﻿using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
+
+/// <summary>Effective schedule only. The stored invitation credential never leaves the server.</summary>
+[GraphQLName("StaffSchedule")]
+public sealed record StaffScheduleDto(InvitationMode Mode, DateTime? InvitationAtUtc,
+    DateTime OpensAtUtc, DateTime StartBeforeUtc, string TimeZoneId, long? ValiditySeconds)
+{
+    public static StaffScheduleDto From(RefTestSchedule schedule) =>
+        new(schedule.Mode, schedule.InvitationAtUtc, schedule.OpensAtUtc, schedule.StartBeforeUtc,
+            schedule.TimeZoneId, schedule.ValiditySeconds);
+
+    public static StaffScheduleDto From(LegacySchedule schedule) =>
+        new(schedule.Mode, schedule.InvitationAtUtc, schedule.OpensAtUtc, schedule.StartBeforeUtc, schedule.TimeZoneId, null);
+
+    internal static StaffScheduleDto From(AttemptScheduleRead row, TimeSpan validity)
+    {
+        // Historical attempts retain the exact creation/approval anchor used by expiration.
+        // A read must never round or upgrade that legacy deadline.
+        var window = RefTestWindow.From(row.CreatedAt, row.ScheduledAt, row.StartBeforeUtc, row.TimeZoneId, validity);
+        var mode = row.Mode ?? (!row.Automatic ? InvitationMode.Disabled
+            : row.ScheduledAt.HasValue ? InvitationMode.AtOpening : InvitationMode.AsSoonAsEligible);
+        return new StaffScheduleDto(mode, mode == InvitationMode.AtOpening ? window.OpensAtUtc : row.InvitationAtUtc,
+            window.OpensAtUtc, window.StartBeforeUtc, window.TimeZoneId, row.ValiditySeconds);
+    }
+}
 
 public sealed class RefTestDto
 {
     public Guid Id { get; init; }
+    public long Version { get; init; }
 
     public RefTestTitleDto? Title { get; init; }
 

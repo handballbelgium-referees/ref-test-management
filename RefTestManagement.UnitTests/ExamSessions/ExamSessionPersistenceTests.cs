@@ -178,7 +178,8 @@ public sealed class ExamSessionPersistenceTests
         if (context.Database.IsSqlite())
             await context.Database.OpenConnectionAsync(Cancellation);
         var migrator = context.GetService<IMigrator>();
-        await migrator.MigrateAsync("AddExamSessions", Cancellation);
+        // Use the current schema whenever EF reads or writes a complete RefTest.
+        await migrator.MigrateAsync(cancellationToken: Cancellation);
 
         var title = RefTestTitle.Create("Legacy");
         var first = CreateAttempt(title.Id);
@@ -191,6 +192,7 @@ public sealed class ExamSessionPersistenceTests
         await migrator.MigrateAsync("AddDataProtectionKeys", Cancellation);
         await migrator.MigrateAsync("AddExamSessions", Cancellation);
         await migrator.MigrateAsync("AddExamSessions", Cancellation);
+        await migrator.MigrateAsync(cancellationToken: Cancellation);
         var legacy = await context.RefTests.AsNoTracking().ToListAsync(Cancellation);
         Assert.Equal(2, legacy.Count);
         Assert.All(legacy, t => Assert.Null(t.ExamSessionEntryId));
@@ -245,7 +247,7 @@ public sealed class ExamSessionPersistenceTests
         Assert.Equal(122, await context.RefTests.CountAsync(Cancellation));
     }
 
-    private static DbContextOptions<RefTestManagementContext> MigrationOptions()
+    internal static DbContextOptions<RefTestManagementContext> MigrationOptions()
     {
         var builder = new DbContextOptionsBuilder<RefTestManagementContext>()
             .AddInterceptors(new ConcurrencyTokenInterceptor());

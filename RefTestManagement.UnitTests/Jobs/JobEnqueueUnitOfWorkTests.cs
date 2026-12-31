@@ -1,3 +1,4 @@
+using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
@@ -57,6 +58,92 @@ public sealed class JobEnqueueUnitOfWorkTests
             questionIds: ["q1", "q2"],
             sendInvitationAutomatically: true,
             sendResultsAutomatically: true);
+    }
+
+    [Fact]
+    public async Task ManualInvitationHonorsTheLegacyOpeningOnlyWhenAutomaticMailIsEnabled()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var opening = new DateTime(2035, 3, 10, 12, 0, 0, DateTimeKind.Utc);
+        using var clock = new ExamSessionFixture { Now = opening.AddDays(-1) };
+        await using var db = clock.CreateDbContext();
+        var title = RefTestTitle.Create("Test");
+        db.Add(title);
+        var service = new JobEnqueueService(db, TokenProtection(), NullLogger<JobEnqueueService>.Instance, clock);
+        foreach (var automatic in new[] { true, false })
+        {
+            var attempt = RefTest.Create(title.Id, "Test", "Fixture", "test@example.invalid", 1, 30, ["q"],
+                automatic, false, scheduledAt: opening, now: clock.Now.UtcDateTime);
+            db.Add(attempt);
+            await service.EnqueueInvitationEmailAsync(attempt, intent: InvitationIntent.Manual, cancellationToken: ct);
+            var job = await db.Jobs.AsNoTracking().SingleAsync(j => j.RefTestId == attempt.Id, ct);
+            Assert.Equal(automatic ? opening : clock.Now.UtcDateTime, job.ExecuteAfter);
+        }
+    }
+
+    [Fact]
+    public async Task RescheduledUnsentInvitationReusesTheProtectedTokenAndBindsTheNewRevision()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = SqliteTestDatabase.Create();
+        await using var context = db.CreateContext();
+        var attempt = await NewRefTestAsync(db, ct);
+        context.RefTests.Add(attempt);
+        var protection = TokenProtection();
+        var service = Service(context, protection);
+        await service.EnqueueInvitationEmailAsync(attempt, cancellationToken: ct);
+        var credential = attempt.ProtectedInvitationToken;
+        context.ChangeTracker.Clear();
+        var reloaded = await context.RefTests.SingleAsync(ct);
+        var opening = new DateTime(2040, 3, 10, 12, 0, 0, DateTimeKind.Utc);
+        reloaded.ReplaceSchedule(new RefTestSchedule(InvitationMode.Scheduled, opening.AddDays(-3),
+            opening, opening.AddDays(7), "UTC"));
+        await service.EnqueueInvitationEmailAsync(reloaded, opening, intent: InvitationIntent.Manual, cancellationToken: ct);
+
+        await using var observer = db.CreateContext();
+        var saved = await observer.RefTests.SingleAsync(ct);
+        Assert.Equal(credential, saved.ProtectedInvitationToken);
+        var job = await observer.Jobs.SingleAsync(j => j.ExecuteAfter == opening.AddDays(-3), ct);
+        using var payload = System.Text.Json.JsonDocument.Parse(job.Payload);
+        Assert.Equal(saved.ScheduleRevision, payload.RootElement.GetProperty("scheduleRevision").GetInt64());
+        Assert.Equal((int)InvitationIntent.Manual, payload.RootElement.GetProperty("intent").GetInt32());
+        Assert.Equal(saved.Token, payload.RootElement.GetProperty("tokenHash").GetString());
+        Assert.False(payload.RootElement.TryGetProperty("name", out _));
+        Assert.False(payload.RootElement.TryGetProperty("email", out _));
+        Assert.DoesNotContain(credential!, job.Payload, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(InvitationMode.Scheduled, -2, -1)]
+    [InlineData(InvitationMode.Scheduled, 1, 1)]
+    [InlineData(InvitationMode.AsSoonAsEligible, -2, -2)]
+    [InlineData(InvitationMode.AtOpening, -2, 0)]
+    public async Task ApprovalQueuesAtThePlannedInstantOrImmediatelyIfOverdue(
+        InvitationMode mode, int approvalDay, int expectedDay)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var opening = new DateTime(2035, 3, 10, 12, 0, 0, DateTimeKind.Utc);
+        using var clock = new ExamSessionFixture { Now = opening.AddDays(approvalDay) };
+        await using var db = clock.CreateDbContext();
+        var title = RefTestTitle.Create("Test");
+        DateTime? dispatch = mode switch
+        {
+            InvitationMode.Scheduled => opening.AddDays(-1),
+            InvitationMode.AtOpening => opening,
+            _ => null
+        };
+        var schedule = new RefTestSchedule(mode, dispatch, opening, opening.AddDays(7), "UTC");
+        var attempt = RefTest.Create(title.Id, "Test", "Fixture", "test@example.invalid", 1, 30, ["q"],
+            true, false, requiresApproval: true, now: opening.AddDays(-10), schedule: schedule);
+        db.AddRange(title, attempt);
+        attempt.Approve(clock.Now.UtcDateTime);
+        var service = new JobEnqueueService(db, TokenProtection(), NullLogger<JobEnqueueService>.Instance, clock);
+        await service.EnqueueInvitationEmailAsync(attempt, attempt.ScheduledAt, cancellationToken: ct);
+
+        var job = await db.Jobs.AsNoTracking().SingleAsync(ct);
+        Assert.Equal(clock.Now.UtcDateTime, job.CreatedAt);
+        Assert.Equal(opening.AddDays(expectedDay), job.ExecuteAfter);
+        Assert.Equal(schedule.StartBeforeUtc, (await db.RefTests.AsNoTracking().SingleAsync(ct)).StartBeforeUtc);
     }
 
     [Fact]

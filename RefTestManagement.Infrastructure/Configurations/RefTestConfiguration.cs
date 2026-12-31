@@ -3,6 +3,7 @@ using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Configurations;
 
@@ -105,7 +106,15 @@ public class RefTestConfiguration : IEntityTypeConfiguration<RefTest>
 
         builder.HasIndex(x => x.IsAnonymized);
 
-        builder.Property(x => x.ScheduledAt);
+        // SQLite, SQL Server and MySQL can materialize UTC instants with Unspecified kind.
+        // Restore the kind without shifting the stored wall time.
+        var utc = new ValueConverter<DateTime, DateTime>(
+            value => value, value => DateTime.SpecifyKind(value, DateTimeKind.Utc));
+        builder.Property(x => x.ScheduledAt).HasConversion(utc);
+        builder.Property(x => x.StartBeforeUtc).HasConversion(utc);
+        builder.Property(x => x.InvitationAtUtc).HasConversion(utc);
+        builder.Property(x => x.ScheduledInvitationMode).HasConversion<string>().HasMaxLength(32);
+        builder.Property(x => x.ScheduleTimeZoneId).HasMaxLength(RefTestSchedule.MaxTimeZoneIdLength);
 
         builder.Property(x => x.CreatorName)
             .HasMaxLength(256)
@@ -134,6 +143,10 @@ public class RefTestConfiguration : IEntityTypeConfiguration<RefTest>
         builder
             .HasIndex(x => new { x.Status, x.IsAnonymized, x.CreatedAt })
             .HasDatabaseName("IX_RefTests_Status_IsAnonymized_CreatedAt");
+
+        builder
+            .HasIndex(x => new { x.Status, x.IsAnonymized, x.StartBeforeUtc })
+            .HasDatabaseName("IX_RefTests_Status_IsAnonymized_StartBeforeUtc");
 
         // Retention keys off whichever timestamp marks the end of the test's life, and which one
         // that is depends on the status.

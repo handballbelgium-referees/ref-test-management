@@ -25,7 +25,7 @@ internal sealed class PreparedRefTestBatch
 }
 
 /// <summary>Prepare a batch without saving, sending email or publishing any events.</summary>
-internal sealed class RefTestBatchBuilder(IIhfRulesQuestionsService questionsService, TimeProvider timeProvider)
+internal sealed class RefTestBatchBuilder(IIhfRulesQuestionsService questionsService)
 {
     /// <summary>Resolve the shared draw once. A session supplies the saved draw on subsequent submissions.</summary>
     internal async Task<IReadOnlyList<string>> ResolveSharedQuestionIdsAsync(
@@ -45,10 +45,11 @@ internal sealed class RefTestBatchBuilder(IIhfRulesQuestionsService questionsSer
         IReadOnlyList<string> sharedQuestionIds,
         IRefTestUnitOfWork unitOfWork,
         CancellationToken cancellationToken,
+        RefTestSchedule schedule,
+        DateTime nowUtc,
         bool validateIndividualDraw = false)
     {
         var batch = new PreparedRefTestBatch();
-        var now = timeProvider.GetUtcNow().UtcDateTime;
         for (var index = 0; index < command.Participants.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -65,8 +66,8 @@ internal sealed class RefTestBatchBuilder(IIhfRulesQuestionsService questionsSer
                     command.TitleId, participant.FirstName, participant.LastName, participant.Email,
                     command.NumberOfQuestions, command.MaxTimeInMinutes, ids,
                     command.SendAutomatedInvitations, command.SendAutomatedResults,
-                    requiresApproval: command.RequiresApproval, scheduledAt: command.ScheduledAt,
-                    creatorName: command.CreatorName, creatorEmail: command.CreatorEmail, now: now);
+                    requiresApproval: command.RequiresApproval, schedule: schedule,
+                    creatorName: command.CreatorName, creatorEmail: command.CreatorEmail, now: nowUtc);
                 batch.Created.Add((index, test));
             }
             catch (Exception ex) when (IsFailure(ex, cancellationToken))
@@ -107,7 +108,7 @@ internal sealed class RefTestBatchBuilder(IIhfRulesQuestionsService questionsSer
                 var discard = unitOfWork.BeginJobStaging();
                 try
                 {
-                    await unitOfWork.StageInvitationEmailAsync(row.Attempt, row.Attempt.ScheduledAt, cancellationToken);
+                    await unitOfWork.StageInvitationEmailAsync(row.Attempt, schedule.InvitationAtUtc, cancellationToken);
                 }
                 catch (Exception ex) when (IsFailure(ex, cancellationToken))
                 {

@@ -1,4 +1,4 @@
-import { Component, input } from '@angular/core';
+import { Component, input, output } from '@angular/core';
 import { TranslatePipe } from '@ngx-translate/core';
 
 @Component({
@@ -11,4 +11,6 @@ import { TranslatePipe } from '@ngx-translate/core';
 })
 export class RefTestError {
   readonly errorType = input.required<string>();
+  readonly allowRetry = input(false);
+  readonly retry = output<void>();
 }

@@ -43,6 +43,7 @@ public static class ExamSessionQueries
                 RemovedCount = group.Count(row => row.Removed),
                 ExcludedCount = group.Count(row => row.Withdrawn || row.Anonymized),
                 UncreatedCount = group.Count(row => row.Uncreated),
+                DeliveredCount = group.Count(row => row.Status != null && row.Attempt!.InvitationSentAt != null),
                 PendingApproval = group.Count(row => row.Status == RefTestStatus.PendingApproval),
                 Rejected = group.Count(row => row.Status == RefTestStatus.Rejected),
                 Pending = group.Count(row => row.Status == RefTestStatus.Pending),
@@ -77,6 +78,12 @@ public static class ExamSessionQueries
                 RetryExpiresAtUtc = row.Uncreated ? row.Entry.RetryExpiresAtUtc : null,
                 RetryBlockedUntilUtc = row.Uncreated ? row.Entry.RetryBlockedUntilUtc : null,
                 RefTestId = row.Status != null ? row.Attempt!.Id : null,
+                InvitationSent = row.Status != null ? row.Attempt!.InvitationSentAt != null : null,
+                Schedule = row.Status != null ? new AttemptScheduleRead(
+                    row.Attempt!.CreatedAt, row.Attempt.ScheduledAt, row.Attempt.StartBeforeUtc,
+                    row.Attempt.ScheduleTimeZoneId, row.Attempt.ScheduledInvitationMode,
+                    row.Attempt.InvitationAtUtc, row.Attempt.ScheduleValiditySeconds,
+                    row.Attempt.SendInvitationsAutomatically) : null,
                 Name = row.Status != null ? row.Attempt!.FirstName + " " + row.Attempt.LastName : null,
                 Email = row.Status != null ? row.Attempt!.Email : null,
                 Percentage = includeResults && row.Status == RefTestStatus.Completed ? row.Attempt!.Percentage : null,
@@ -106,6 +113,7 @@ public sealed class ExamSessionSummary
     public int RosterCount => ConfirmedCount - RemovedCount;
     public int ExcludedCount { get; init; }
     public int UncreatedCount { get; init; }
+    public int DeliveredCount { get; init; }
     public int PendingApproval { get; init; }
     public int Rejected { get; init; }
     public int Pending { get; init; }
@@ -117,6 +125,10 @@ public sealed class ExamSessionSummary
     public int? GradedCount { get; init; }
     public double? MeanPercentage { get; init; }
 }
+
+/// <summary>Scalar-only projection shared by the staff list, individual detail and session roster.</summary>
+public sealed record AttemptScheduleRead(DateTime CreatedAt, DateTime? ScheduledAt, DateTime? StartBeforeUtc,
+    string? TimeZoneId, InvitationMode? Mode, DateTime? InvitationAtUtc, long? ValiditySeconds, bool Automatic);
 
 public sealed class ExamSessionRosterEntry
 {
@@ -130,6 +142,9 @@ public sealed class ExamSessionRosterEntry
     public DateTime? RetryExpiresAtUtc { get; init; }
     public DateTime? RetryBlockedUntilUtc { get; init; }
     public Guid? RefTestId { get; init; }
+    public bool? InvitationSent { get; init; }
+    public AttemptScheduleRead? Schedule { get; init; }
+    public bool? IsScheduleOverride { get; set; }
     public string? Name { get; init; }
     public string? Email { get; init; }
     public int? QuestionScore { get; init; }

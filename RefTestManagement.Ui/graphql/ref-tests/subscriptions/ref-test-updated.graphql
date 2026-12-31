@@ -1,6 +1,9 @@
 subscription RefTestUpdated($id: ID!) {
   refTestUpdated(id: $id) {
     __typename
+    ... on RefTestRescheduled {
+      id
+    }
     ... on RefTestStarted {
       id
       status

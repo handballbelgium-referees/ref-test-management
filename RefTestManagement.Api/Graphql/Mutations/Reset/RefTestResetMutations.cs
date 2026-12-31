@@ -1,11 +1,13 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
+using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
+using IAuthorizationService = Microsoft.AspNetCore.Authorization.IAuthorizationService;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Reset;
 
@@ -25,6 +27,9 @@ public static partial class RefTestResetMutations
     /// <param name="httpContextAccessor">The HTTP context accessor for accessing the current HTTP context.</param>
     /// <param name="loggerFactory">The logger factory for creating loggers.</param>
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
+    /// <param name="timeProvider">Server clock used to check the start deadline.</param>
+    /// <param name="expiration">Legacy validity for attempts without a stored cutoff.</param>
+    /// <param name="authorization">Additional live permission check when replacing a closed window.</param>
     /// <returns></returns>
     [Authorize(Policy = "live:" + Permissions.RefTests.Reset)]
     public static async Task<ResetRefTestsResult> ResetRefTestsAsync(
@@ -35,7 +40,9 @@ public static partial class RefTestResetMutations
         [Service] IHttpContextAccessor httpContextAccessor,
         [Service] ILoggerFactory loggerFactory,
         CancellationToken cancellationToken,
-        [Service] TimeProvider? timeProvider = null)
+        [Service] TimeProvider? timeProvider = null,
+        [Service] RefTestExpirationConfiguration? expiration = null,
+        [Service] IAuthorizationService? authorization = null)
     {
         var logger = loggerFactory.CreateLogger(nameof(RefTestResetMutations));
         var correlationId = MutationErrorHandling.GetCorrelationId(httpContextAccessor);
@@ -46,9 +53,13 @@ public static partial class RefTestResetMutations
             Errors = []
         };
 
-        var outcome = await new ResetRefTestsHandler(subscriptionService, timeProvider ?? TimeProvider.System)
-            .HandleAsync(input.Ids, input.ResetType, input.RegenerateToken,
-                new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
+        var canReschedule = input.ReplacementSchedule is not null &&
+            await CanRescheduleAsync(httpContextAccessor, authorization);
+        var unitOfWork = new EfRefTestUnitOfWork(context, jobEnqueueService);
+        var outcome = await new ResetRefTestsHandler(subscriptionService, timeProvider ?? TimeProvider.System, expiration)
+            .HandleAsync(input.Ids, input.ResetType, input.RegenerateToken, unitOfWork, cancellationToken,
+                input.ReplacementSchedule?.ToRequest(), input.ExpectedVersion, canReschedule,
+                unitOfWork.GetPendingInvitationIntentAsync);
 
         var errors = new List<ResetRefTestsError>();
         foreach (var failure in outcome.Failures)
@@ -56,6 +67,7 @@ public static partial class RefTestResetMutations
             errors.Add(new ResetRefTestsError
             {
                 RefTestId = failure.RefTestId,
+                ErrorCode = MutationErrorHandling.GetErrorCode(failure.Exception),
                 ErrorMessage = MutationErrorHandling.GetUserSafeMessage(failure.Exception)
             });
             MutationErrorHandling.LogMutationFailure(
@@ -71,7 +83,7 @@ public static partial class RefTestResetMutations
         };
     }
     /// <summary>
-    /// Revive one or more expired RefTests by resetting them to Pending status with a new token and fresh expiration timer
+    /// Revive expired RefTests with a new token. A closed schedule requires a single attempt and a replacement window.
     /// </summary>
     /// <param name="ids">The IDs of the RefTests to revive.</param>
     /// <param name="context">The database context for accessing RefTests and related entities.</param>
@@ -80,6 +92,11 @@ public static partial class RefTestResetMutations
     /// <param name="httpContextAccessor">The HTTP context accessor for accessing the current HTTP context.</param>
     /// <param name="loggerFactory">The logger factory for creating loggers.</param>
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
+    /// <param name="timeProvider">Server clock used to check the start deadline.</param>
+    /// <param name="expiration">Legacy validity for attempts without a stored cutoff.</param>
+    /// <param name="authorization">Additional live permission check when replacing a closed window.</param>
+    /// <param name="replacementSchedule">The proposed replacement for a closed schedule.</param>
+    /// <param name="expectedVersion">The version of the single attempt whose schedule is changing.</param>
     /// <returns></returns>
     [Authorize(Policy = "live:" + Permissions.RefTests.Revive)]
     public static async Task<ReviveRefTestsResult> ReviveRefTestsAsync(
@@ -90,7 +107,11 @@ public static partial class RefTestResetMutations
         [Service] IHttpContextAccessor httpContextAccessor,
         [Service] ILoggerFactory loggerFactory,
         CancellationToken cancellationToken,
-        [Service] TimeProvider? timeProvider = null)
+        [Service] TimeProvider? timeProvider = null,
+        [Service] RefTestExpirationConfiguration? expiration = null,
+        [Service] IAuthorizationService? authorization = null,
+        RefTestScheduleInput? replacementSchedule = null,
+        long? expectedVersion = null)
     {
         var logger = loggerFactory.CreateLogger(nameof(RefTestResetMutations));
         var correlationId = MutationErrorHandling.GetCorrelationId(httpContextAccessor);
@@ -101,8 +122,12 @@ public static partial class RefTestResetMutations
             Errors = []
         };
 
-        var outcome = await new ReviveRefTestsHandler(subscriptionService, timeProvider ?? TimeProvider.System)
-            .HandleAsync(ids, new EfRefTestUnitOfWork(context, jobEnqueueService), cancellationToken);
+        var canReschedule = replacementSchedule is not null &&
+            await CanRescheduleAsync(httpContextAccessor, authorization);
+        var unitOfWork = new EfRefTestUnitOfWork(context, jobEnqueueService);
+        var outcome = await new ReviveRefTestsHandler(subscriptionService, timeProvider ?? TimeProvider.System, expiration)
+            .HandleAsync(ids, unitOfWork, cancellationToken, replacementSchedule?.ToRequest(), expectedVersion,
+                canReschedule, unitOfWork.GetPendingInvitationIntentAsync);
 
         var errors = new List<ReviveRefTestsError>();
         foreach (var failure in outcome.Failures)
@@ -110,6 +135,7 @@ public static partial class RefTestResetMutations
             errors.Add(new ReviveRefTestsError
             {
                 RefTestId = failure.RefTestId,
+                ErrorCode = MutationErrorHandling.GetErrorCode(failure.Exception),
                 ErrorMessage = MutationErrorHandling.GetUserSafeMessage(failure.Exception)
             });
             MutationErrorHandling.LogMutationFailure(
@@ -123,5 +149,15 @@ public static partial class RefTestResetMutations
             Failed = outcome.Failures.Count,
             Errors = errors
         };
+    }
+
+    private static async Task<bool> CanRescheduleAsync(IHttpContextAccessor accessor, IAuthorizationService? authorization)
+    {
+        var user = accessor.HttpContext?.User;
+        if (authorization is null || user?.Identity?.IsAuthenticated != true)
+            return false;
+
+        var policy = TaskAuthorizationPolicyProvider.Live(Permissions.RefTests.Reschedule);
+        return (await authorization.AuthorizeAsync(user, null, policy)).Succeeded;
     }
 }

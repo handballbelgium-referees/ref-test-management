@@ -328,7 +328,8 @@ public sealed class PersonalDataExportPdfService(
             refTest.PrivacyNoticeVersion ?? translations["notRecorded"]);
         AddField(column, translations["privacyNoticeAcceptedAt"],
             FormatDate(refTest.PrivacyNoticeAcceptedAt, culture, translations));
-        AddField(column, translations["scheduledAt"], FormatDate(refTest.ScheduledAt, culture, translations));
+        AddField(column, translations["opensAt"], refTest.Window.Format(refTest.Window.OpensAtUtc, culture.Name));
+        AddField(column, translations["startBefore"], refTest.Window.Format(refTest.Window.StartBeforeUtc, culture.Name));
     }
 
     private static void ComposeAuditEvent(

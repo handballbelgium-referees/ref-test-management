@@ -1,6 +1,7 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Lifecycle;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Subscriptions;
+using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
@@ -79,6 +80,27 @@ public sealed class RefTestSessionTokenTests
         clock.Advance(TimeSpan.FromHours(12));
 
         Assert.False(service.IsValidFor(claims, refTest));
+    }
+
+    [Theory]
+    [InlineData(-1, true)]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    public void PendingCredentialCanOnlyFollowAStartBeforeItsOriginalExpiry(int secondsFromExpiry, bool valid)
+    {
+        var refTest = NewRefTest(Guid.NewGuid());
+        var clock = new ManualTimeProvider(new DateTimeOffset(refTest.CreatedAt));
+        var service = NewSessionTokenService(clock);
+        refTest.AcceptPrivacyNotice("v1", clock.GetUtcNow().UtcDateTime);
+        Assert.True(service.TryUnprotect(service.Create(refTest), out var claims));
+        Assert.NotNull(claims);
+
+        clock.Advance(TimeSpan.FromHours(12) + TimeSpan.FromSeconds(secondsFromExpiry));
+        refTest.Start("v1", clock.GetUtcNow().UtcDateTime);
+        clock.Advance(TimeSpan.FromMinutes(1));
+
+        Assert.Equal(valid, service.IsValidFor(claims, refTest));
+        Assert.Equal(valid, service.IsValidFor(claims with { StartBy = null }, refTest));
     }
 
     [Fact]
@@ -191,6 +213,41 @@ public sealed class RefTestSessionTokenTests
                 context,
                 NewSessionTokenService(),
                 ct));
+    }
+
+    [Fact]
+    public async Task RepeatedPendingExchangeCannotExtendAccessUntilAFutureOpening()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        var refTest = NewRefTest(await SeedTitleAsync(database));
+        var invitation = refTest.GetIssuedToken();
+        var clock = new ManualTimeProvider(new DateTimeOffset(refTest.CreatedAt.Date.AddDays(1)));
+        var opening = clock.GetUtcNow().UtcDateTime.AddDays(10);
+        refTest.ReplaceSchedule(new RefTestSchedule(InvitationMode.Disabled, null, opening, opening.AddDays(7), "UTC"));
+        refTest.AcceptPrivacyNotice("v1", clock.GetUtcNow().UtcDateTime);
+        await using (var seed = database.CreateContext())
+        {
+            seed.RefTests.Add(refTest);
+            await seed.SaveChangesAsync(ct);
+        }
+
+        var service = NewSessionTokenService(clock);
+        await using var context = database.CreateContext();
+        var early = await RefTestLifecycleMutations.CreateRefTestSessionAsync(invitation, context, service, ct);
+        clock.Advance(TimeSpan.FromHours(11));
+        var exchanged = await RefTestLifecycleMutations.CreateRefTestSessionAsync(early.SessionToken, context, service, ct);
+        clock.Advance(TimeSpan.FromHours(1));
+        await Assert.ThrowsAsync<RefTestNotFoundException>(() =>
+            RefTestLifecycleMutations.CreateRefTestSessionAsync(exchanged.SessionToken, context, service, ct));
+
+        clock.Advance(TimeSpan.FromDays(10) - TimeSpan.FromHours(12));
+        var started = await RefTestLifecycleMutations.StartRefTestAsync(
+            invitation, context, new RefTestExpirationConfiguration(), new PrivacyConfiguration { NoticeVersion = "v1" },
+            service, SessionStartFixture.Subscriptions(), ct, clock);
+        Assert.Equal(opening, started.StartedAt);
+        await Assert.ThrowsAsync<RefTestNotFoundException>(() =>
+            RefTestLifecycleMutations.CreateRefTestSessionAsync(early.SessionToken, context, service, ct));
     }
 
     [Fact]

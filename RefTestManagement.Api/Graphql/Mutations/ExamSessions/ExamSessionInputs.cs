@@ -19,7 +19,8 @@ public sealed record CreateExamSessionInput(
     Guid RequestId, string Name, Title Title, int NumberOfQuestions, int MaxTimeInMinutes,
     ExamQuestionSelection Selection, List<ExamSessionRowInput> Rows,
     List<string>? SpecificQuestionNumbers = null,
-    bool SendAutomatedInvitations = false, bool SendAutomatedResults = false, DateTime? ScheduledAt = null)
+    bool SendAutomatedInvitations = false, bool SendAutomatedResults = false, DateTime? ScheduledAt = null,
+    RefTestScheduleInput? Schedule = null)
 {
     internal CreateExamSessionCommand ToCommand()
     {
@@ -36,7 +37,8 @@ public sealed record CreateExamSessionInput(
             throw Invalid();
 
         var setup = new ExamSessionSetup(Name.Trim(), Title.Id, Title.Name?.Trim(), NumberOfQuestions,
-            MaxTimeInMinutes, Selection, normalized, SendAutomatedInvitations, SendAutomatedResults, ScheduledAt);
+            MaxTimeInMinutes, Selection, normalized, SendAutomatedInvitations, SendAutomatedResults, ScheduledAt,
+            Schedule?.ToRequest());
         return new CreateExamSessionCommand(RequestId, setup, ReviewedRows(RequestId, Rows));
     }
 }

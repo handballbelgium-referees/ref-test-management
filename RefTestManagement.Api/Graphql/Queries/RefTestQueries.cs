@@ -2,9 +2,11 @@ using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Types;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
+using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
@@ -43,6 +45,7 @@ public static partial class RefTestQueries
     /// <param name="sessionTokenService">Protects and resolves participant session credentials.</param>
     /// <param name="jobEnqueueService">Service for enqueuing and canceling job notifications.</param>
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
+    /// <param name="timeProvider">Server clock shared with start and expiration processing.</param>
     /// <returns>The participant RefTest if found and valid; otherwise, throws an exception.</returns>
     /// <exception cref="RefTestNotFoundException"></exception>
     /// <exception cref="InvalidRefTestStatusException"></exception>
@@ -56,7 +59,8 @@ public static partial class RefTestQueries
         [Service] RefTestExpirationConfiguration configuration,
         [Service] IRefTestSessionTokenService sessionTokenService,
         [Service] IJobEnqueueService jobEnqueueService,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [Service] TimeProvider? timeProvider = null)
     {
         if (!RefTest.IsValidTokenFormat(token) && !RefTestSessionTokenService.HasSessionTokenFormat(token))
             throw new RefTestNotFoundException();
@@ -68,11 +72,11 @@ public static partial class RefTestQueries
         if (refTest is null)
             throw new RefTestNotFoundException();
 
-        if (refTest.IsAnonymized)
-            throw new InvalidRefTestStatusException("This RefTest's consent has been withdrawn");
+        refTest.EnsureParticipantAccess();
+        var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
-        if (!refTest.IsExpired(configuration.ExpirationIfNotStarted))
-            return refTest.ToParticipantDto();
+        if (!refTest.IsExpired(configuration.ExpirationIfNotStarted, now))
+            return refTest.ToParticipantDto(now, configuration.ExpirationIfNotStarted);
 
         // Enqueue a specific job to handle this expired test
         var action = refTest.Status == RefTestStatus.InProgress
@@ -181,4 +185,39 @@ public static partial class RefTestQueries
         [Service] IIhfRulesQuestionsService ihfRulesQuestionsService, CancellationToken cancellationToken)
         => ihfRulesQuestionsService.GetQuestionsByNumberAsync(numbers, cancellationToken);
 
+}
+
+public sealed record StaffScheduleRead(long Version, AttemptScheduleRead Schedule, RefTestStatus Status,
+    bool IndividualScope);
+
+public static class StaffScheduleReads
+{
+    /// <summary>
+    /// Coalesce schedule and editability requests across a page. An active linked attempt
+    /// only enters individual scope once the first start has frozen the shared defaults.
+    /// </summary>
+    [DataLoader]
+    public static async Task<IReadOnlyDictionary<Guid, StaffScheduleRead>> GetStaffScheduleById(
+        IReadOnlyList<Guid> ids, IDbContextFactory<RefTestManagementContext> factory,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await factory.CreateDbContextAsync(cancellationToken);
+        var rows = context.RefTests.AsNoTracking()
+            .Where(t => ids.Contains(t.Id) && !t.IsAnonymized)
+            .Select(t => new
+            {
+                t.Id,
+                t.Version,
+                t.Status,
+                Schedule = new AttemptScheduleRead(t.CreatedAt, t.ScheduledAt, t.StartBeforeUtc,
+                    t.ScheduleTimeZoneId, t.ScheduledInvitationMode, t.InvitationAtUtc,
+                    t.ScheduleValiditySeconds, t.SendInvitationsAutomatically),
+                IndividualScope = t.ExamSessionEntryId == null ||
+                    context.ExamSessionEntries.Any(e => e.Id == t.ExamSessionEntryId &&
+                        e.Disposition == ExamEntryDisposition.Active && e.Failure == null &&
+                        context.ExamSessions.Any(s => s.Id == e.SessionId && s.RosterLockedAtUtc != null))
+            });
+        return await rows.ToDictionaryAsync(row => row.Id, row => new StaffScheduleRead(
+            row.Version, row.Schedule, row.Status, row.IndividualScope), cancellationToken);
+    }
 }

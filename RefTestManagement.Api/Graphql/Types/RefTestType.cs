@@ -1,8 +1,10 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Security;
+using HotChocolate.Resolvers;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.Types;
 
@@ -27,6 +29,9 @@ public class RefTestType : ObjectType<RefTestDto>
             .IdField(x => x.Id)
             .ResolveNode((ctx, id) => ctx.DataLoader<RefTestByIdDataLoader>().LoadAsync(id, ctx.RequestAborted))
             .Description("The RefTest id");
+        // The schedule resolver needs both keys even when a projected list requests only times.
+        descriptor.Field(x => x.Id).IsProjected(true);
+        descriptor.Field(x => x.Version).IsProjected(true).Authorize(Permissions.RefTests.ViewDetail);
 
         var viewRefTests = TaskAuthorizationPolicyProvider.AnyOf(
             Permissions.RefTests.ViewList,
@@ -129,15 +134,44 @@ public class RefTestType : ObjectType<RefTestDto>
             .Description("Reason why the RefTest was rejected during approval review")
             .Authorize(viewDetails);
         descriptor.Field(x => x.ScheduledAt)
-            .Description(
-                "Date/time from which this RefTest can be started; invitation email fires at this time when automated invitations are enabled")
+            .Description("Legacy nullable opening field retained for existing filters and sorting.")
             .Authorize(viewRefTests);
+        descriptor.Field("schedule")
+            .Description("Effective invitation and start window for this attempt.")
+            .Authorize(viewRefTests)
+            .Resolve(async (ctx, ct) =>
+            {
+                var row = await ReadScheduleAsync(ctx, ct);
+                var validity = ctx.Services.GetService<RefTestExpirationConfiguration>() ?? new();
+                return row == null ? null : StaffScheduleDto.From(row.Schedule, validity.ExpirationIfNotStarted);
+            });
+        descriptor.Field("canReschedule")
+            .Description("Whether this attempt can be rescheduled individually in its current state.")
+            .Authorize(Permissions.RefTests.ViewDetail)
+            .Authorize(Permissions.RefTests.Reschedule)
+            .Resolve(async (ctx, ct) =>
+            {
+                var row = await ReadScheduleAsync(ctx, ct);
+                return row is { IndividualScope: true } && RefTestSchedulePolicy.IsEligible(row.Status);
+            });
         descriptor.Field(x => x.IsAnonymized)
             .Description("Indication of whether the RefTest has been anonymized (privacy erasure/consent withdrawal)")
             .Authorize(viewDetails);
         descriptor.Field(x => x.AnonymizedAt)
             .Description("Date/time when the RefTest was anonymized (privacy erasure/consent withdrawal)")
             .Authorize(viewDetails);
+    }
+
+    private static async Task<StaffScheduleRead?> ReadScheduleAsync(IResolverContext context, CancellationToken ct)
+    {
+        var parent = context.Parent<RefTestDto>();
+        var row = await context.DataLoader<StaffScheduleByIdDataLoader>().LoadAsync(parent.Id, ct);
+        if (row != null && row.Version != parent.Version)
+            throw new GraphQLException(ErrorBuilder.New()
+                .SetCode("REFTEST_SCHEDULE_CONFLICT")
+                .SetMessage("The RefTest changed. Refresh before reviewing its schedule.")
+                .Build());
+        return row;
     }
 
     /// <summary>

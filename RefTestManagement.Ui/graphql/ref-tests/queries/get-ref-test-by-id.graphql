@@ -1,4 +1,17 @@
-query GetRefTestById($id: ID!, $skipQuestions: Boolean! = false) {
+fragment StaffSchedule on StaffSchedule {
+  mode
+  invitationAtUtc
+  opensAtUtc
+  startBeforeUtc
+  timeZoneId
+  validitySeconds
+}
+
+query GetRefTestById(
+  $id: ID!
+  $skipQuestions: Boolean! = false
+  $includeScheduleAction: Boolean! = false
+) {
   refTest(id: $id) {
     __typename
     ... on RefTest {
@@ -19,6 +32,11 @@ query GetRefTestById($id: ID!, $skipQuestions: Boolean! = false) {
       numberOfQuestions
       maxTimeInMinutes
       scheduledAt
+      version
+      schedule {
+        ...StaffSchedule
+      }
+      canReschedule @include(if: $includeScheduleAction)
       startedAt
       completedAt
       questionScore

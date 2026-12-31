@@ -1,5 +1,25 @@
+import type { Router } from '@angular/router';
+
 export const REF_TEST_SESSION_TOKEN_STATE_KEY = 'refTestSessionToken';
 export const REF_TEST_LEGACY_TOKEN_STATE_KEY = 'refTestToken';
+
+// Navigation info is transient. A reload of /take cannot replay the participant's Start click.
+export const REF_TEST_START_INTENT = Symbol('refTestStart');
+export const REF_TEST_RECHECK = Symbol('refTestRecheck');
+
+export function hasRefTestStartIntent(router: Router): boolean {
+  const navigation = router.currentNavigation() ?? router.lastSuccessfulNavigation();
+  return navigation?.extras.info === REF_TEST_START_INTENT;
+}
+
+/** Recheck with the current credential. Never put it in a path, query or fragment. */
+export function returnToRefTestWelcome(router: Router, token: string): Promise<boolean> {
+  return router.navigate(['/ref-test/welcome'], {
+    replaceUrl: true,
+    info: REF_TEST_RECHECK,
+    state: { [REF_TEST_SESSION_TOKEN_STATE_KEY]: token },
+  });
+}
 
 const SESSION_TOKEN_PREFIX = 'rts1.';
 
@@ -16,10 +36,15 @@ function tokenFromState(state: unknown, key: string): string | null {
 
 export function refTestSessionTokenFromState(state: unknown): string | null {
   const sessionToken = tokenFromState(state, REF_TEST_SESSION_TOKEN_STATE_KEY);
-  if (sessionToken?.startsWith(SESSION_TOKEN_PREFIX)) return sessionToken;
+  if (sessionToken && isRefTestSessionToken(sessionToken)) return sessionToken;
 
   const legacyToken = tokenFromState(state, REF_TEST_LEGACY_TOKEN_STATE_KEY);
-  return legacyToken?.startsWith(SESSION_TOKEN_PREFIX) ? legacyToken : null;
+  return legacyToken && isRefTestSessionToken(legacyToken) ? legacyToken : null;
+}
+
+export function isRefTestSessionToken(value: string): boolean {
+  return value.startsWith(SESSION_TOKEN_PREFIX) &&
+    value.length > SESSION_TOKEN_PREFIX.length && !/\s/.test(value);
 }
 
 export function refTestInvitationTokenFromState(state: unknown): string | null {

@@ -63,7 +63,6 @@ public static class InfrastructureServiceCollectionExtensions
         // Privacy challenges and participant credentials. Token protection is a singleton because
         // Data Protection keys are process-wide; the request services are scoped to the DbContext.
         services.AddSingleton<IPersonalDataExportKeyProtection, PersonalDataExportKeyProtection>();
-        services.AddSingleton<IRefTestInvitationTokenProtection, RefTestInvitationTokenProtection>();
         services.AddSingleton<IRefTestSessionTokenService, RefTestSessionTokenService>();
         services.AddScoped<IPersonalDataExportRequestService, PersonalDataExportRequestService>();
         services.AddScoped<IPrivacyWithdrawalRequestService, PrivacyWithdrawalRequestService>();
@@ -77,9 +76,11 @@ public static class InfrastructureServiceCollectionExtensions
 
     internal static IServiceCollection AddExamSessionServices(this IServiceCollection services)
     {
+        services.TryAddSingleton<IRefTestInvitationTokenProtection, RefTestInvitationTokenProtection>();
         services.AddSingleton<IExamSessionRetryMatcher, ExamSessionRetryMatcher>();
         // A single GraphQL request can contain multiple submissions. Each needs its own context.
         services.AddTransient<IExamSessionUnitOfWork, EfExamSessionUnitOfWork>();
+        services.AddTransient<IRefTestScheduleUnitOfWork, EfRefTestScheduleUnitOfWork>();
         return services;
     }
 

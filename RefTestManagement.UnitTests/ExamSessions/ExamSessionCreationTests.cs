@@ -2,11 +2,13 @@ using System.Reflection;
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.ExamSessions;
+using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Privacy;
@@ -22,6 +24,108 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public sealed class ExamSessionCreationTests
 {
+    [Fact]
+    public async Task Disabled_invitations_keep_the_opening_and_snapshot_the_configured_validity_for_late_additions()
+    {
+        using var fixture = new ExamSessionFixture { Now = new DateTimeOffset(2031, 2, 1, 8, 0, 0, TimeSpan.Zero) };
+        var opening = fixture.Now.AddDays(10);
+        var request = new RefTestScheduleRequest(InvitationMode.Disabled, "UTC", opening);
+        var command = Create(2, ExamQuestionSelection.RandomPerParticipant);
+        command = command with { Setup = command.Setup with { SendAutomatedInvitations = false, Schedule = request } };
+        var created = await fixture.Handler(validity: TimeSpan.FromDays(2)).HandleAsync(command, Cancellation);
+        var expected = new RefTestSchedule(InvitationMode.Disabled, null, opening.UtcDateTime,
+            opening.AddDays(2).UtcDateTime, "UTC", 172800);
+        fixture.Now = expected.StartBeforeUtc.AddSeconds(-1);
+        var add = new AddExamSessionEntriesCommand(created.SessionId, Guid.NewGuid(), created.CommittedVersion, [Row()]);
+        var added = await fixture.Handler(validity: TimeSpan.FromDays(30)).HandleAsync(add, Cancellation);
+        Assert.Equal(1, added.Accepted);
+
+        fixture.Now = expected.StartBeforeUtc;
+        Assert.True((await fixture.Handler().HandleAsync(add, Cancellation)).Replayed);
+        await Error(ExamSessionSubmissionError.WindowClosed, () => fixture.Handler().HandleAsync(
+            add with { RequestId = Guid.NewGuid(), Rows = [Row()], ExpectedVersion = added.CommittedVersion }, Cancellation));
+        await using var read = fixture.CreateDbContext();
+        var session = await read.ExamSessions.SingleAsync(Cancellation);
+        Assert.Equal(expected, session.Settings.Schedule);
+        Assert.Equal(added.CommittedVersion, session.Version);
+        Assert.Equal(3, fixture.Draws);
+        Assert.Equal(3, fixture.Published);
+        var attempts = await read.RefTests.ToListAsync(Cancellation);
+        Assert.Equal(3, attempts.Count);
+        Assert.All(attempts, attempt => Assert.Equal(expected, attempt.Schedule));
+        Assert.Empty(await read.Jobs.ToListAsync(Cancellation));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task New_entries_for_a_legacy_sitting_inherit_its_original_opening_without_rewriting_defaults(bool scheduled)
+    {
+        using var fixture = new ExamSessionFixture { Now = new DateTimeOffset(2031, 2, 1, 8, 0, 0, TimeSpan.Zero) };
+        var created = fixture.Now.UtcDateTime;
+        var opens = scheduled ? created.AddDays(3) : created;
+        var title = RefTestTitle.Create("Legacy session");
+        var settings = new ExamSessionSettings(2, 30, ExamQuestionSelection.SharedRandom, [], ["q1", "q2"],
+            true, false, scheduled ? opens : null);
+        var legacy = ExamSession.Create(Guid.NewGuid(), "Legacy", title.Id, settings, created);
+        await using (var seed = fixture.CreateDbContext())
+        {
+            seed.AddRange(title, legacy);
+            await seed.SaveChangesAsync(Cancellation);
+        }
+
+        fixture.Now = opens.AddHours(20);
+        var add = new AddExamSessionEntriesCommand(legacy.Id, Guid.NewGuid(), legacy.Version, [Row()]);
+        var result = await fixture.Handler(validity: TimeSpan.FromDays(1)).HandleAsync(add, Cancellation);
+        Assert.Equal(1, result.Accepted);
+        await using var read = fixture.CreateDbContext();
+        var attempt = await read.RefTests.SingleAsync(Cancellation);
+        Assert.Equal(opens, attempt.ScheduledAt);
+        Assert.Equal(opens.AddDays(1), attempt.StartBeforeUtc);
+        Assert.Null((await read.ExamSessions.SingleAsync(Cancellation)).Settings.Schedule);
+        Assert.Equal(fixture.Now.UtcDateTime, (await read.Jobs.SingleAsync(Cancellation)).ExecuteAfter);
+        Assert.Equal(0, fixture.Draws);
+    }
+
+    [Fact]
+    public async Task Legacy_fractional_deadline_cannot_be_extended_by_rounding_a_new_attempt()
+    {
+        using var fixture = new ExamSessionFixture { Now = new DateTimeOffset(2031, 2, 1, 8, 0, 0, 350, TimeSpan.Zero) };
+        var title = RefTestTitle.Create("Legacy session");
+        var settings = new ExamSessionSettings(2, 30, ExamQuestionSelection.RandomPerParticipant, [], [],
+            true, false, null);
+        var session = ExamSession.Create(Guid.NewGuid(), "Legacy", title.Id, settings, fixture.Now.UtcDateTime);
+        await using var db = fixture.CreateDbContext();
+        db.AddRange(title, session);
+        await db.SaveChangesAsync(Cancellation);
+
+        fixture.Now = fixture.Now.AddDays(7);
+        var add = new AddExamSessionEntriesCommand(session.Id, Guid.NewGuid(), session.Version, [Row()]);
+        await Error(ExamSessionSubmissionError.WindowClosed, () => fixture.Handler().HandleAsync(add, Cancellation));
+        Assert.Equal(0, fixture.Draws);
+        Assert.False(await db.Jobs.AnyAsync(Cancellation));
+        Assert.False(await db.ExamSessionEntries.AnyAsync(Cancellation));
+    }
+
+    [Fact]
+    public async Task Unrepresentable_legacy_deadline_rejects_the_addition_before_any_work()
+    {
+        using var fixture = new ExamSessionFixture();
+        var title = RefTestTitle.Create("Legacy session");
+        var settings = new ExamSessionSettings(2, 30, ExamQuestionSelection.RandomPerParticipant, [], [],
+            true, false, new DateTime(9999, 12, 31, 0, 0, 0, DateTimeKind.Utc));
+        var legacy = ExamSession.Create(Guid.NewGuid(), "Legacy", title.Id, settings, fixture.Now.UtcDateTime);
+        await using var db = fixture.CreateDbContext();
+        db.AddRange(title, legacy);
+        await db.SaveChangesAsync(Cancellation);
+
+        var add = new AddExamSessionEntriesCommand(legacy.Id, Guid.NewGuid(), legacy.Version, [Row()]);
+        await Error(ExamSessionSubmissionError.InvalidSchedule, () => fixture.Handler().HandleAsync(add, Cancellation));
+        Assert.Equal(0, fixture.Draws);
+        Assert.False(await db.ExamSessionEntries.AnyAsync(Cancellation));
+        Assert.False(await db.Jobs.AnyAsync(Cancellation));
+    }
+
     [Fact]
     public async Task Middle_invitation_failure_discards_only_its_job_and_preserves_input_order()
     {
@@ -283,7 +387,7 @@ internal sealed class ExamSessionFixture : TimeProvider, IDbContextFactory<RefTe
     public RefTestManagementContext CreateDbContext() => _database.CreateContext(
         new AuditSaveChangesInterceptor(new HttpContextAccessor(), new AuditLogOptions()), new SaveHook(this));
 
-    public ExamSessionCreationHandler Handler(IDataProtectionProvider? keys = null)
+    public ExamSessionCreationHandler Handler(IDataProtectionProvider? keys = null, TimeSpan? validity = null)
     {
         var questions = DispatchProxy.Create<IIhfRulesQuestionsService, ServiceProxy>();
         ((ServiceProxy)(object)questions).Call = (method, args) =>
@@ -320,7 +424,8 @@ internal sealed class ExamSessionFixture : TimeProvider, IDbContextFactory<RefTe
             (_, _) => Authorized
                 ? Task.FromResult(new ExamSessionOrganizer("Fixture", "organizer@example.invalid", RequiresApproval))
                 : throw new UnauthorizedAccessException(),
-            () => new EfExamSessionUnitOfWork(this, proxy));
+            () => new EfExamSessionUnitOfWork(this, proxy),
+            validity.HasValue ? new RefTestExpirationConfiguration { ExpirationIfNotStarted = validity.Value } : null);
     }
 
     public async Task AssertEmptyAsync()

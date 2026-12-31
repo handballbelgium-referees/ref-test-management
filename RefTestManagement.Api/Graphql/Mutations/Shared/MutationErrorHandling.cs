@@ -1,5 +1,7 @@
+using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
+using Microsoft.EntityFrameworkCore;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 
@@ -8,8 +10,23 @@ public static class MutationErrorHandling
     public const string GenericFailure = "The request could not be completed. Please try again later.";
     public const string NotFoundFailure = "One or more requested RefTests could not be found.";
 
+    public static string GetErrorCode(Exception exception) => exception switch
+    {
+        RefTestExpiredException => "REFTEST_WINDOW_CLOSED",
+        RefTestScheduleConflictException or DbUpdateConcurrencyException => "REFTEST_SCHEDULE_STALE",
+        UnauthorizedAccessException => "REFTEST_FORBIDDEN",
+        RefTestValidationException => "REFTEST_SCHEDULE_INVALID",
+        InvalidRefTestStatusException => "REFTEST_INVALID_STATUS",
+        RefTestNotFoundException => "REFTEST_NOT_FOUND",
+        _ => "REFTEST_FAILED"
+    };
+
     public static string GetUserSafeMessage(Exception exception) => exception switch
     {
+        RefTestExpiredException => "The start window has closed. Reschedule before trying again.",
+        RefTestScheduleConflictException or DbUpdateConcurrencyException =>
+            "The RefTest changed or delivery is in progress. Refresh before trying again.",
+        UnauthorizedAccessException => "You do not have permission for this action.",
         RefTestValidationException => exception.Message,
         InvalidRefTestStatusException => exception.Message,
         ArgumentException => exception.Message,

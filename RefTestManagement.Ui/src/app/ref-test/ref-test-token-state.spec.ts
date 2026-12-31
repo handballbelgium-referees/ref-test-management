@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { Router } from '@angular/router';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  hasRefTestStartIntent,
+  REF_TEST_RECHECK,
+  REF_TEST_START_INTENT,
+  returnToRefTestWelcome,
   refTestInvitationTokenFromState,
   refTestSessionTokenFromState,
   resolveRefTestSessionToken,
@@ -7,6 +12,33 @@ import {
 } from './ref-test-token-state';
 
 describe('RefTest token state', () => {
+  it('only treats transient start navigation as a start request, including after navigation ends', () => {
+    const click = { extras: { info: REF_TEST_START_INTENT } };
+    const currentNavigation = vi.fn<() => unknown>(() => click);
+    const lastSuccessfulNavigation = vi.fn(() => click);
+    const router = { currentNavigation, lastSuccessfulNavigation } as unknown as Router;
+    expect(hasRefTestStartIntent(router)).toBe(true);
+    currentNavigation.mockReturnValue(null);
+    expect(hasRefTestStartIntent(router)).toBe(true);
+    // Restored history, a copied state field or a previous Start cannot authorize the next visit.
+    currentNavigation.mockReturnValue({ extras: { state: { info: REF_TEST_START_INTENT } } });
+    expect(hasRefTestStartIntent(router)).toBe(false);
+  });
+
+  it('returns a refused start to a clean welcome URL with only the session in history', async () => {
+    const navigate = vi.fn().mockResolvedValue(true);
+    await returnToRefTestWelcome({ navigate } as unknown as Router, 'rts1.test-session');
+    expect(navigate).toHaveBeenCalledWith(['/ref-test/welcome'], {
+      replaceUrl: true, info: REF_TEST_RECHECK, state: { refTestSessionToken: 'rts1.test-session' },
+    });
+  });
+
+  it('rejects empty or malformed session handles', () => {
+    for (const token of ['rts1.', 'rts1. bad', 'rts1.example ']) {
+      expect(refTestSessionTokenFromState({ refTestSessionToken: token })).toBeNull();
+    }
+  });
+
   it('reads a session credential from the dedicated history state key', () => {
     expect(refTestSessionTokenFromState({ refTestSessionToken: 'rts1.session-token' })).toBe(
       'rts1.session-token',

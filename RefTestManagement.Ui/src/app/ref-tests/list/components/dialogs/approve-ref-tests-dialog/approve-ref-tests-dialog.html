@@ -49,8 +49,9 @@
             {{ 'ref_tests.list.dialogs.approve.ref_tests' | translate }}
           </h3>
           <ul class="space-y-1 max-h-64 overflow-y-auto scrollbar-hide">
-            @for (refTest of refTests(); track refTest.email) {
-              <li class="text-sm text-neutral-700 flex items-center gap-2 py-1">
+            @for (refTest of rows(); track refTest.id) {
+              <li class="text-sm text-neutral-700 flex flex-wrap items-center gap-2 py-1">
+                @if (!refTest.closed) {
                 <svg
                   class="w-4 h-4 text-success-600 shrink-0"
                   fill="none"
@@ -64,8 +65,17 @@
                     d="M5 13l4 4L19 7"
                   />
                 </svg>
+                }
                 <span class="font-medium">{{ refTest.name }}</span>
                 <span class="text-neutral-500">({{ refTest.email }})</span>
+                @if (refTest.deadline) {
+                  <span>{{ 'scheduleApproval.deadline' | translate: { time: refTest.deadline } }}</span>
+                }
+                @if (refTest.closed) {
+                  <span role="alert" class="w-full font-medium text-red-800">
+                    {{ 'scheduleApproval.closed' | translate }}
+                  </span>
+                }
               </li>
             }
           </ul>
@@ -83,7 +93,7 @@
         </button>
         <button
           type="button"
-          [disabled]="loading()"
+          [disabled]="loading() || allClosed()"
           (click)="confirm.emit()"
           class="px-4 py-2 text-sm font-medium text-white bg-success-600 border border-transparent rounded-lg hover:bg-success-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-success-500 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
         >

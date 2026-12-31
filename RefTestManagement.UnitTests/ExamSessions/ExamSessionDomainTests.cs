@@ -27,6 +27,31 @@ public sealed class ExamSessionDomainTests
     }
 
     [Fact]
+    public void Rescheduling_preserves_the_draw_and_freezes_the_defaults_on_first_start()
+    {
+        var settings = new ExamSessionSettings(1, 30, ExamQuestionSelection.Fixed,
+            ["2:1"], ["q"], true, true, null);
+        var session = ExamSession.Create(Guid.NewGuid(), "Sitting", Guid.NewGuid(), settings, Now);
+        var opening = Now.AddDays(10);
+        var schedule = new RefTestSchedule(InvitationMode.Scheduled, Now, opening, opening.AddDays(7), "UTC");
+        session.ReplaceSchedule(schedule);
+        var snapshot = session.Settings;
+        session.ReplaceSchedule(schedule);
+        Assert.Same(snapshot, session.Settings);
+        Assert.Null(settings.Schedule);
+        Assert.Equal(1L, snapshot.ScheduleRevision);
+        Assert.Equal(opening, snapshot.ScheduledAt);
+        Assert.Equal(["2:1"], snapshot.SpecificQuestionNumbers);
+        Assert.Equal(["q"], snapshot.SharedQuestionIds);
+        Assert.True(snapshot.SendAutomatedResults);
+        Assert.Equal(30, snapshot.MaxTimeInMinutes);
+        session.LockRoster(opening);
+        var changed = new RefTestSchedule(InvitationMode.Disabled, null, opening, opening.AddHours(1), "UTC");
+        Assert.Throws<InvalidOperationException>(() => session.ReplaceSchedule(changed));
+        Assert.Same(snapshot, session.Settings);
+    }
+
+    [Fact]
     public void Confirmation_requires_a_result_for_each_entry_and_the_original_session()
     {
         var session = CreateSession();

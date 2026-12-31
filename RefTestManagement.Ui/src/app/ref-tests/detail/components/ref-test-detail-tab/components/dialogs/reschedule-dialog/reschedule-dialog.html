@@ -1,0 +1,99 @@
+@if (show()) {
+  <div
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-6"
+    (click)="!busy() && cancel.emit()"
+  >
+    <div
+      appDialog
+      class="max-h-[95dvh] w-full max-w-4xl overflow-y-auto rounded-xl bg-white shadow-xl"
+      (click)="$event.stopPropagation()"
+      [attr.aria-busy]="busy()"
+    >
+      <div class="space-y-4 p-4 sm:p-6">
+        <h2 #heading tabindex="-1" class="text-xl font-bold text-neutral-900">
+          {{ (session() ? 'scheduleEdit.session' : 'scheduleEdit.individual') | translate }}
+        </h2>
+        <p>{{ (session() ? 'scheduleEdit.all' : 'scheduleEdit.one') | translate }}</p>
+        @if (error()) {
+          <p #notice role="alert" tabindex="-1" class="rounded-lg bg-red-50 p-3 text-red-900">
+            {{ error() | translate }}
+          </p>
+        }
+        @if (review(); as preview) {
+          @let change = preview.change;
+          <div
+            #notice
+            tabindex="-1"
+            role="status"
+            aria-atomic="true"
+            class="rounded-lg bg-blue-50 p-4 text-blue-900"
+          >
+            <p>{{ 'scheduleEdit.counts' | translate: {
+              affected: change.affectedCount, excluded: change.excludedCount, delivered: change.deliveredCount
+            } }}</p>
+            @if (change.deliveredCount > 0) {
+              <p id="delivered-warning" class="mt-2 font-semibold">
+                {{ 'scheduleEdit.warning' | translate }}
+              </p>
+            }
+            @if (change.isOverride) {
+              <p class="mt-2">{{ 'scheduleEdit.override' | translate }}</p>
+            }
+          </div>
+          <div class="grid gap-4 sm:grid-cols-2">
+            @for (window of [change.previous, change.proposed]; track $index) {
+              @if (window) {
+                <section class="rounded-lg border border-neutral-300 p-4">
+                  <h3 class="mb-3 font-semibold text-neutral-900">
+                    {{ ($first ? 'scheduleEdit.previous' : 'scheduleEdit.proposed') | translate }}
+                  </h3>
+                  <app-schedule-summary [schedule]="window" />
+                </section>
+              }
+            }
+          </div>
+          @if (draft().immediate) {
+            <p>{{ 'examSchedule.estimate' | translate }}</p>
+          }
+          <p>{{ 'examSchedule.duration' | translate: { minutes: durationMinutes() } }} {{ 'examSchedule.finish' | translate }}</p>
+        } @else {
+          <app-exam-schedule
+            [(draft)]="draft"
+            [currentOpening]="schedule().opensAtUtc"
+            [durationMinutes]="durationMinutes()"
+            [disabled]="busy()"
+          />
+        }
+      </div>
+      <div class="flex flex-wrap justify-end gap-3 border-t border-neutral-200 p-4 sm:px-6">
+        <button
+          type="button"
+          class="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium hover:bg-neutral-50 focus-visible:ring-2"
+          [disabled]="busy()"
+          (click)="cancel.emit()"
+        >
+          {{ 'common.cancel' | translate }}
+        </button>
+        @if (review()) {
+          <button
+            type="button"
+            class="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium hover:bg-neutral-50 focus-visible:ring-2"
+            [disabled]="busy()"
+            (click)="edit()"
+          >
+            {{ 'scheduleEdit.edit' | translate }}
+          </button>
+        }
+        <button
+          type="button"
+          class="rounded-lg bg-primary-700 px-4 py-2 text-sm font-medium text-white hover:bg-primary-800 focus-visible:ring-2 focus-visible:ring-offset-2 disabled:opacity-50"
+          [disabled]="busy()"
+          [attr.aria-describedby]="review()?.change?.deliveredCount ? 'delivered-warning' : null"
+          (click)="submit()"
+        >
+          {{ (busy() ? 'common.processing' : review() ? 'common.save' : 'scheduleEdit.review') | translate }}
+        </button>
+      </div>
+    </div>
+  </div>
+}

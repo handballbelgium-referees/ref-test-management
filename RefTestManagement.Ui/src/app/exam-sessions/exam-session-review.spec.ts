@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { describe, expect, it, vi } from 'vitest';
+import { resolveSchedule, scheduleDraft, ScheduleDraft } from '../shared/components/exam-schedule/schedule-time';
 import {
   duplicateMailboxes,
   ExamSessionReview,
@@ -22,12 +23,17 @@ describe('ExamSessionReview', () => {
       { rowKey: 'b', firstName: 'First', lastName: 'Row', email: 'shared@example.test' },
       { rowKey: 'a', firstName: 'Second', lastName: 'Row', email: 'SHARED@example.test' },
     ];
+    const schedule: ScheduleDraft = {
+      ...scheduleDraft(), mode: 'AT_OPENING', immediate: false,
+      timeZoneId: 'Europe/Brussels', opensAt: '2030-03-29T11:25',
+    };
     const draft: SessionReview = {
+      schedule,
       input: {
         name: 'Evening', requestId: 'request', title: { id: 'existing' }, rows,
         selection: 'FIXED', specificQuestionNumbers: ['2.1', '1.4'], numberOfQuestions: 2,
         maxTimeInMinutes: 45, sendAutomatedInvitations: true, sendAutomatedResults: false,
-        scheduledAt: new Date(2030, 0, 3, 11, 25).toISOString(),
+        schedule: resolveSchedule(schedule),
       },
       titleName: 'Training', canConfirm: true, validSettings: true, invalidRows: [false, false],
       duplicates: duplicateMailboxes(rows),
@@ -40,11 +46,10 @@ describe('ExamSessionReview', () => {
     return { fixture, element, buttons, draft };
   }
 
-  it('displays settings in local time and flags both shared mailboxes without merging or reordering', () => {
+  it('shows the chosen zone and both DST offsets, flags shared mailboxes and preserves row order', () => {
     const { fixture, element, buttons, draft } = render();
     expect(element.querySelector('#review-heading')?.getAttribute('aria-describedby')).toBe('review-session-name');
     expect(element.querySelector('#review-session-name')?.textContent).toContain(draft.input.name);
-    expect(element.querySelector('time')?.dateTime).toBe(draft.input.scheduledAt);
     expect(element.querySelector('#review-roster')?.textContent).toContain('Participants (2)');
     expect(Array.from(buttons, (button) => button.textContent?.trim())).toEqual([
       'examReview.back', 'common.cancel', 'examReview.confirm',
@@ -54,7 +59,18 @@ describe('ExamSessionReview', () => {
     expect(rows[0].textContent).toContain('First Row');
     expect(rows[1].textContent).toContain('Second Row');
     for (const row of rows) expect(row.textContent).toContain('examReview.duplicate');
-    for (const text of ['Training', '45', '2.1, 1.4', '11:25', 'examReview.direct', 'examReview.lock']) {
+    const summary = element.querySelector('app-exam-schedule')!;
+    expect(summary.querySelector('input')).toBeNull();
+    const [invitation, opening, deadline] = summary.querySelectorAll('dd');
+    expect(invitation.textContent).toContain('examSchedule.AT_OPENING');
+    expect(invitation.querySelector('time')?.dateTime).toBe('2030-03-29T10:25:00.000Z');
+    expect(opening.querySelector('time')?.dateTime).toBe('2030-03-29T10:25:00.000Z');
+    expect(opening.textContent).toContain('11:25');
+    expect(opening.textContent).toContain('Europe/Brussels (UTC+01:00)');
+    expect(deadline.querySelector('time')?.dateTime).toBe('2030-04-05T10:25:00.000Z');
+    expect(deadline.textContent).toContain('12:25');
+    expect(deadline.textContent).toContain('Europe/Brussels (UTC+02:00)');
+    for (const text of ['Training', '45', '2.1, 1.4', 'examReview.direct', 'examReview.lock']) {
       expect(element.textContent).toContain(text);
     }
     const confirm = vi.fn();
@@ -66,6 +82,12 @@ describe('ExamSessionReview', () => {
 
   it('prevents confirmation when invalid or offline and prevents concurrent actions while saving', () => {
     const { fixture, buttons, draft, element } = render();
+    fixture.componentRef.setInput('error', 'examSchedule.invalid');
+    fixture.detectChanges();
+    expect(element.querySelector('[role=alert]')?.textContent).toContain('examSchedule.invalid');
+    expect(buttons[2].disabled).toBe(true);
+    expect(buttons[0].disabled).toBe(false);
+    fixture.componentRef.setInput('error', '');
     fixture.componentRef.setInput('offline', true);
     fixture.detectChanges();
     expect(buttons[2].disabled).toBe(true);

@@ -3,6 +3,12 @@ mutation StartRefTest($input: StartRefTestInput!) {
     participantRefTest {
       id
       startedAt
+      status
+      availability
+      serverTimeUtc
+      opensAtUtc
+      startBeforeUtc
+      timeZoneId
       maxTimeInMinutes
       currentQuestionIndex
       selectedAnswerIds
@@ -24,6 +30,9 @@ mutation StartRefTest($input: StartRefTestInput!) {
         message
       }
       ... on InvalidRefTestStatusError {
+        message
+      }
+      ... on RefTestValidationError {
         message
       }
     }

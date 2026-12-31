@@ -1,4 +1,41 @@
 {
+  "examSchedule": {
+    "heading": "Exam schedule",
+    "timeZoneId": "Time zone",
+    "automatic": "Automatic invitations",
+    "DISABLED": "No automatic invitation",
+    "AS_SOON_AS_ELIGIBLE": "As soon as eligible",
+    "AT_OPENING": "At opening",
+    "SCHEDULED": "At a scheduled time",
+    "invitationAt": "Invitation",
+    "opensAt": "Exam opens",
+    "startBefore": "Start before",
+    "immediate": "Open immediately",
+    "onDate": "Choose a date and time",
+    "relative": "Time from opening",
+    "validity": "Time to start from opening (24 hours per day)",
+    "days": "Days",
+    "hours": "Hours",
+    "minutes": "Minutes",
+    "seconds": "Seconds",
+    "offset": "UTC offset",
+    "chooseOffset": "Choose an offset",
+    "estimate": "Opening is immediate on confirmation. Times based on opening are estimates until then.",
+    "duration": "Exam duration · {{minutes}} min",
+    "finish": "Participants who start before the deadline keep their full time, including approved extensions.",
+    "invalid": "Check the time zone, invitation time, opening and start deadline, then try again.",
+    "correct": "Check the exam schedule",
+    "errors": {
+      "zone": "Select a valid time zone or UTC.",
+      "date": "Enter a valid date and time.",
+      "gap": "This local time does not exist when the clocks change. Choose another time.",
+      "fold": "This time occurs twice. Choose the UTC offset for the intended occurrence.",
+      "past": "Keep the original opening, open immediately or select a future time.",
+      "late": "Schedule the invitation at or before opening.",
+      "closed": "Choose a future deadline after opening.",
+      "interval": "Enter 1 second to 3,650 days in whole units. Use 0–23 hours and 0–59 minutes or seconds."
+    }
+  },
   "examReview": {
     "titlePending": "Select a title or wait for the title check before reviewing.",
     "subtitle": "Set the exam details and review the participant list before confirming.",
@@ -33,6 +70,30 @@
   "pwa": {
     "update_available": "A new version is available.",
     "update_now": "Update"
+  },
+  "scheduleEdit": {
+    "individual": "Reschedule this attempt",
+    "session": "Reschedule this session",
+    "all": "Change the session defaults and all eligible attempts, including those awaiting approval.",
+    "one": "Only this attempt will change. Other attempts and session defaults stay the same.",
+    "counts": "Affected attempts · {{affected}}. Excluded · {{excluded}}. Invitations already delivered · {{delivered}}.",
+    "warning": "Notify everyone who already received an invitation. Their links remain valid and no replacement email will be sent.",
+    "override": "This attempt will use different times from the session defaults.",
+    "previous": "Current schedule",
+    "proposed": "Proposed schedule",
+    "edit": "Back to editing",
+    "review": "Review changes",
+    "saved": "Schedule saved.",
+    "refreshFailed": "Schedule saved. Some views may still show the previous times. Refresh those views before making more changes.",
+    "stale": "The exam has changed. Check the latest times and review your changes again.",
+    "closed": "This schedule can no longer be changed. After the session starts, only unstarted attempts can be rescheduled individually.",
+    "forbidden": "You no longer have permission to change this schedule.",
+    "busy": "An invitation is being processed. Try again after delivery.",
+    "repair": "The invitation cannot be rescheduled. Check the invitation and its delivery settings before trying again.",
+    "unchanged": "The schedule is unchanged. Choose different times to update it.",
+    "failed": "Could not confirm the schedule. Refresh and check the current times before trying again.",
+    "replacement": "The start deadline has passed. Choose a new start window for this attempt to continue.",
+    "noReplacement": "The start deadline has passed. A staff member with permission to reschedule must set a new window as part of this action."
   },
   "common": {
     "cancel": "Cancel",
@@ -69,6 +130,17 @@
     "language": "Language",
     "select_language": "Switch to {{language}}",
     "logout": "Logout"
+  },
+  "scheduleSession": {
+    "heading": "Session schedule",
+    "change": "Reschedule session",
+    "delivered": "Invitations sent · {{count}}",
+    "sent": "Invitation sent",
+    "override": "Individual schedule",
+    "inherit": "These participants will use the session schedule.",
+    "frozen": "The first exam has started. Only individual attempts that have yet to start can be rescheduled.",
+    "closed": "The start deadline has passed. Reschedule the session before adding or retrying entries. Original retry deadlines still apply.",
+    "closedLocked": "The start deadline has passed and the first exam has already started. This session cannot reopen for failed entries. Their original retry deadlines remain unchanged."
   },
   "examDetail": {
     "backToSessions": "Back to exam sessions",
@@ -178,6 +250,13 @@
         "description": "Track RefTests through their lifecycle: pending, in progress, completed, or expired. Filter and sort by status, date, score, or user email. Send invitations and manage all RefTest actions."
       }
     }
+  },
+  "scheduleApproval": {
+    "deadline": "Start before {{time}}",
+    "closed": "The start deadline has passed. Reschedule the exam before approving it or sending an invitation.",
+    "retake": "For each closed exam, open its details and set a new start window when resetting or reviving it.",
+    "invite": "Some invitations could not be sent. Check the exam status and reschedule any closed exams before retrying.",
+    "retry": "Check the current status and start window before trying again."
   },
   "ref_tests": {
     "list": {
@@ -708,6 +787,24 @@
         "title": "Error Creating RefTests"
       }
     }
+  },
+  "examAccess": {
+    "opens": "Opens",
+    "before": "Start before",
+    "finish": "The deadline applies only to starting. Once you start, you have the full exam duration and any approved extra time.",
+    "WAITING": "Your exam is not open yet",
+    "READY": "You can start now",
+    "CLOSED": "This exam is closed",
+    "changed": "The exam times changed. Review the new times before starting.",
+    "ended": "The exam timer has ended. Check again in a moment to see if your results are available.",
+    "RUNNING": "Your exam is in progress",
+    "COMPLETED": "Your exam is complete",
+    "return": "This page will check again when the exam opens. You can also close it and reopen the original invitation later.",
+    "contact": "Contact the organizer if you need a new start window.",
+    "recheck": "We couldn’t open the exam. Check the current times and try again.",
+    "offline": "Reconnect to check when you can start.",
+    "check": "Check again",
+    "link": "We couldn’t open this exam. Reopen the original link in your invitation. If it still doesn’t work, contact the organizer."
   },
   "ref_test": {
     "page_title": "Handball RefTest",

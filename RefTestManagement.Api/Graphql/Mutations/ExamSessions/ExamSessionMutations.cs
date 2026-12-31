@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.ExamSessions;
+using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
 using HotChocolate.Resolvers;
@@ -11,7 +12,7 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.ExamSessions;
 [MutationType]
 public static partial class ExamSessionMutations
 {
-    /// <summary>Confirm a reviewed roster and its immutable session defaults.</summary>
+    /// <summary>Confirm a reviewed roster and resolve its shared invitation and start times once.</summary>
     [Authorize(Policy = "live:" + Permissions.RefTests.CreateExamSession)]
     [Authorize(Policy = "live:" + Permissions.RefTests.Create)]
     public static Task<ExamSessionReceipt> CreateExamSessionAsync(
@@ -48,7 +49,8 @@ public static partial class ExamSessionMutations
             context.Service<IExamSessionRetryMatcher>(),
             context.Service<TimeProvider>(),
             (_, ct) => RefTestCreationPolicy.ResolveForSessionAsync(user, context.Service<ILivePermissionVerifier>(), ct),
-            () => context.Service<IExamSessionUnitOfWork>());
+            () => context.Service<IExamSessionUnitOfWork>(),
+            context.Service<RefTestExpirationConfiguration>());
 
         try
         {
@@ -60,6 +62,8 @@ public static partial class ExamSessionMutations
             throw ex.Error switch
             {
                 ExamSessionSubmissionError.Invalid => Error("EXAM_SESSION_INVALID", "Check the session and roster inputs."),
+                ExamSessionSubmissionError.InvalidSchedule => Error("REFTEST_SCHEDULE_INVALID", "Check the invitation and exam dates."),
+                ExamSessionSubmissionError.WindowClosed => Error("EXAM_SESSION_WINDOW_CLOSED", "The start deadline for this session has passed."),
                 ExamSessionSubmissionError.Locked => Error("EXAM_SESSION_LOCKED", "The roster is closed to additions."),
                 ExamSessionSubmissionError.Conflict => Error("EXAM_SESSION_STALE", "Refresh the session before submitting again."),
                 ExamSessionSubmissionError.RetryUnavailable => Error("EXAM_SESSION_RETRY_UNAVAILABLE", "The selected entries cannot be retried."),

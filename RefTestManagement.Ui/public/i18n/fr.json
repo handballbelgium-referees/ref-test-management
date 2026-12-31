@@ -1,4 +1,41 @@
 {
+  "examSchedule": {
+    "heading": "Horaires de l’examen",
+    "timeZoneId": "Fuseau horaire",
+    "automatic": "Invitations automatiques",
+    "DISABLED": "Aucune invitation automatique",
+    "AS_SOON_AS_ELIGIBLE": "Dès que l’envoi est autorisé",
+    "AT_OPENING": "À l’ouverture",
+    "SCHEDULED": "À une heure programmée",
+    "invitationAt": "Invitation",
+    "opensAt": "Ouverture de l’examen",
+    "startBefore": "Commencer avant le",
+    "immediate": "Ouvrir immédiatement",
+    "onDate": "Choisir une date et une heure",
+    "relative": "Durée à partir de l’ouverture",
+    "validity": "Délai pour commencer après l’ouverture (24 heures par jour)",
+    "days": "Jours",
+    "hours": "Heures",
+    "minutes": "Minutes",
+    "seconds": "Secondes",
+    "offset": "Décalage UTC",
+    "chooseOffset": "Choisir un décalage",
+    "estimate": "L’examen ouvre à la confirmation. Les horaires liés à l’ouverture sont estimés jusque-là.",
+    "duration": "Durée de l’examen · {{minutes}} min",
+    "finish": "Toute personne qui commence à temps conserve la durée complète de l’examen, prolongations accordées comprises.",
+    "invalid": "Vérifiez le fuseau horaire, l’heure d’invitation, l’ouverture et la date limite de début, puis réessayez.",
+    "correct": "Vérifiez les horaires de l’examen",
+    "errors": {
+      "zone": "Choisissez un fuseau horaire valide ou UTC.",
+      "date": "Saisissez une date et une heure valides.",
+      "gap": "Cette heure locale n’existe pas lors du changement d’heure. Choisissez une autre heure.",
+      "fold": "Cette heure se présente deux fois. Choisissez le décalage UTC souhaité.",
+      "past": "Conservez l’ouverture initiale, ouvrez immédiatement ou choisissez une date ultérieure.",
+      "late": "Programmez l’invitation au plus tard à l’ouverture.",
+      "closed": "Choisissez une date limite à venir, après l’ouverture.",
+      "interval": "Saisissez une durée de 1 seconde à 3 650 jours en nombres entiers. Utilisez 0 à 23 heures et 0 à 59 minutes ou secondes."
+    }
+  },
   "examReview": {
     "titlePending": "Choisissez un titre ou attendez la fin de sa vérification avant de continuer.",
     "subtitle": "Configurez l’examen et vérifiez la liste des participants avant de confirmer.",
@@ -33,6 +70,30 @@
   "pwa": {
     "update_available": "Une nouvelle version est disponible.",
     "update_now": "Mettre à jour"
+  },
+  "scheduleEdit": {
+    "individual": "Replanifier cette tentative",
+    "session": "Replanifier cette session",
+    "all": "Modifiez les horaires par défaut de la session et toutes les tentatives admissibles, y compris celles en attente d’approbation.",
+    "one": "Seule cette tentative changera. Les autres tentatives et les horaires par défaut de la session restent inchangés.",
+    "counts": "Tentatives concernées · {{affected}}. Exclues · {{excluded}}. Invitations déjà reçues · {{delivered}}.",
+    "warning": "Prévenez toutes les personnes qui ont déjà reçu une invitation. Leurs liens restent valables et aucun nouvel e-mail ne sera envoyé.",
+    "override": "Les horaires de cette tentative différeront des horaires par défaut de la session.",
+    "previous": "Horaires actuels",
+    "proposed": "Horaires proposés",
+    "edit": "Revenir à la modification",
+    "review": "Vérifier les modifications",
+    "saved": "Horaires enregistrés.",
+    "refreshFailed": "Horaires enregistrés. Certaines vues peuvent encore afficher les anciens horaires. Actualisez-les avant toute autre modification.",
+    "stale": "L’examen a changé. Consultez les horaires actuels et vérifiez à nouveau vos modifications.",
+    "closed": "Ces horaires ne peuvent plus être modifiés. Une fois la session commencée, seules les tentatives non commencées peuvent être replanifiées individuellement.",
+    "forbidden": "Vous n’avez plus l’autorisation de modifier ces horaires.",
+    "busy": "Une invitation est en cours d’envoi. Réessayez après sa livraison.",
+    "repair": "Impossible de replanifier l’invitation. Vérifiez l’invitation et les paramètres d’envoi avant de réessayer.",
+    "unchanged": "Les horaires sont inchangés. Sélectionnez d’autres horaires pour les modifier.",
+    "failed": "Impossible de confirmer les horaires. Actualisez la page et vérifiez les horaires actuels avant de réessayer.",
+    "replacement": "Le délai pour commencer est dépassé. Choisissez une nouvelle période de début pour cette tentative afin de continuer.",
+    "noReplacement": "Le délai pour commencer est dépassé. Une personne autorisée à modifier les horaires doit définir une nouvelle période de début lors de cette opération."
   },
   "common": {
     "cancel": "Annuler",
@@ -69,6 +130,17 @@
     "language": "Langue",
     "select_language": "Passer à {{language}}",
     "logout": "Déconnexion"
+  },
+  "scheduleSession": {
+    "heading": "Horaires de la session",
+    "change": "Reprogrammer la session",
+    "delivered": "Invitations envoyées · {{count}}",
+    "sent": "Invitation envoyée",
+    "override": "Horaires individuels",
+    "inherit": "Les horaires de la session s’appliquent à ces participants.",
+    "frozen": "Le premier examen a commencé. Seules les tentatives individuelles qui n’ont pas encore commencé peuvent être reprogrammées.",
+    "closed": "Le délai de démarrage est dépassé. Reprogrammez la session avant d’ajouter des participants ou de réessayer les lignes en échec. Les délais de récupération initiaux restent en vigueur.",
+    "closedLocked": "Le délai de démarrage est dépassé et le premier examen a commencé. La session ne peut plus être rouverte pour les lignes en échec. Les délais de récupération initiaux restent inchangés."
   },
   "examDetail": {
     "backToSessions": "Retour aux sessions d’examen",
@@ -178,6 +250,13 @@
         "description": "Suivez les RefTests tout au long de leur cycle de vie : en attente, en cours, terminées ou expirées. Filtrez et triez par statut, date, score ou e-mail de l'utilisateur. Envoyez des invitations et gérez toutes les actions de RefTest."
       }
     }
+  },
+  "scheduleApproval": {
+    "deadline": "Commencer avant le {{time}}",
+    "closed": "Le délai pour commencer est dépassé. Reprogrammez l’examen avant de l’approuver ou d’envoyer une invitation.",
+    "retake": "Ouvrez les détails de chaque examen fermé et choisissez une nouvelle période de début lors de sa réinitialisation ou réactivation.",
+    "invite": "Certaines invitations n’ont pas pu être envoyées. Vérifiez le statut des examens et reprogrammez les examens fermés avant de réessayer.",
+    "retry": "Vérifiez le statut actuel et la période de début avant de réessayer."
   },
   "ref_tests": {
     "list": {
@@ -709,6 +788,24 @@
         "title": "Erreur lors de la Création des RefTests"
       }
     }
+  },
+  "examAccess": {
+    "opens": "Ouverture",
+    "before": "Commencez avant le",
+    "finish": "La date limite concerne uniquement le début de l’examen. Une fois l’examen commencé, vous disposez de toute la durée prévue et du temps supplémentaire accordé.",
+    "WAITING": "Votre examen n’est pas encore ouvert",
+    "READY": "Vous pouvez commencer maintenant",
+    "CLOSED": "Cet examen est fermé",
+    "changed": "Les horaires de l’examen ont changé. Vérifiez les nouveaux horaires avant de commencer.",
+    "ended": "Le temps imparti est écoulé. Vérifiez dans un instant si vos résultats sont disponibles.",
+    "RUNNING": "Votre examen est en cours",
+    "COMPLETED": "Votre examen est terminé",
+    "return": "Cette page vérifiera à nouveau la disponibilité à l’ouverture de l’examen. Vous pouvez aussi la fermer et rouvrir l’invitation d’origine plus tard.",
+    "contact": "Contactez l’organisateur si vous avez besoin d’un nouveau créneau.",
+    "recheck": "Impossible d’ouvrir l’examen. Vérifiez les horaires et réessayez.",
+    "offline": "Reconnectez-vous au réseau pour vérifier quand vous pourrez commencer.",
+    "check": "Vérifier à nouveau",
+    "link": "Impossible d’ouvrir cet examen. Rouvrez le lien de votre invitation d’origine. Si le problème persiste, contactez l’organisateur."
   },
   "ref_test": {
     "page_title": "RefTest de Handball",

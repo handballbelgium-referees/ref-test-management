@@ -1,5 +1,5 @@
 <div class="h-full bg-neutral-50 rounded-lg p-6 border border-neutral-200">
-  <div class="flex items-center justify-between mb-4">
+  <div class="flex flex-wrap gap-2 items-center justify-between mb-4">
     <h2 class="text-lg font-semibold text-neutral-900 flex items-center gap-2">
       <svg
         class="w-5 h-5 text-primary-600"
@@ -17,6 +17,16 @@
       </svg>
       {{ 'ref_tests.detail.timeline' | translate }}
     </h2>
+    @if (canReschedule()) {
+      <button
+        *hasPermission="Permissions.RefTests.Reschedule"
+        type="button"
+        (click)="reschedule.emit()"
+        class="rounded-lg border border-primary-600 px-3 py-2 text-sm font-medium text-primary-800 hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary-600"
+      >
+        {{ 'scheduleEdit.individual' | translate }}
+      </button>
+    }
     @if (!isAnonymized() && status() === 'IN_PROGRESS') {
       <button
         *hasPermission="Permissions.RefTests.ExtendTime"
@@ -37,8 +47,11 @@
       </button>
     }
   </div>
+  @if (schedule(); as window) {
+    <app-schedule-summary class="block mb-3" [schedule]="window" />
+  }
   <dl class="space-y-3">
-    @if (scheduledAt()) {
+    @if (!schedule() && scheduledAt()) {
       <div>
         <dt class="text-sm font-medium text-neutral-500">
           {{ 'ref_tests.detail.scheduled_at' | translate }}

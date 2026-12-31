@@ -3,11 +3,14 @@ using System.Security.Claims;
 using GreenDonut.Data;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Types;
+using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
+using HotChocolate.Resolvers;
 using Microsoft.EntityFrameworkCore;
 using SessionReads = Handball.Belgium.RefTestManagement.Infrastructure.Queries.ExamSessionQueries;
 
@@ -47,7 +50,7 @@ public static partial class ExamSessionQueries
     public static async Task<ExamSessionDto?> GetExamSessionAsync(
         Guid id, ExamSessionByIdDataLoader sessions, ClaimsPrincipal user,
         [Service] Microsoft.AspNetCore.Authorization.IAuthorizationService authorization,
-        CancellationToken cancellationToken)
+        IResolverContext context, CancellationToken cancellationToken)
     {
         // Resolve access before constructing projections. Aliases, fragments and directives
         // cannot cause a list-only caller to load protected scores or result aggregates.
@@ -60,11 +63,16 @@ public static partial class ExamSessionQueries
         // Settings are one immutable JSON value in storage. Only authorized callers get the
         // question lists in their DTO, and their fields have the same policy on the schema.
         var settings = session.Settings;
+        var defaults = settings.Schedule is { } stored ? StaffScheduleDto.From(stored)
+            : StaffScheduleDto.From(RefTestSchedulePolicy.Legacy(session.CreatedAtUtc, settings.ScheduledAt,
+                settings.SendAutomatedInvitations,
+                (context.Services.GetService<RefTestExpirationConfiguration>() ?? new()).ExpirationIfNotStarted));
         return new ExamSessionDto(session.Id, session.Name, session.TitleId, session.Title,
             session.CreatedAtUtc, session.RosterLockedAtUtc, session.Version,
             new ExamSessionSettingsDto(settings.NumberOfQuestions, settings.MaxTimeInMinutes,
                 settings.Selection, settings.SendAutomatedInvitations, settings.SendAutomatedResults,
-                settings.ScheduledAt, questions.Succeeded ? settings.SpecificQuestionNumbers : null,
+                settings.ScheduledAt, defaults,
+                questions.Succeeded ? settings.SpecificQuestionNumbers : null,
                 questions.Succeeded ? settings.SharedQuestionIds : null),
             results.Succeeded);
     }
@@ -73,7 +81,8 @@ public static partial class ExamSessionQueries
 public sealed record ExamSessionHeader(Guid Id, string Name, Guid TitleId, string Title,
     DateTime CreatedAtUtc, DateTime? RosterLockedAtUtc, long Version, ExamSessionSettings Settings);
 
-public readonly record struct RosterPageKey(Guid SessionId, bool IncludeResults, PagingArguments Paging);
+public readonly record struct RosterPageKey(Guid SessionId, bool IncludeResults, PagingArguments Paging,
+    StaffScheduleDto Defaults, TimeSpan LegacyValidity);
 
 public static class ExamSessionReads
 {
@@ -125,6 +134,11 @@ public static class ExamSessionReads
                 foreach (var key in group)
                 {
                     var page = await roster.ToPageAsync(key.Paging, ct);
+                    // Compare the same snapshot used for roster counts. Excluded and uncreated
+                    // entries have no visible attempt and therefore no override indicator.
+                    foreach (var row in page.Items)
+                        if (row.Schedule != null)
+                            row.IsScheduleOverride = StaffScheduleDto.From(row.Schedule, key.LegacyValidity) != key.Defaults;
                     pages[key] = new ExamSessionRosterDto(page, summary);
                 }
                 await transaction.CommitAsync(ct);

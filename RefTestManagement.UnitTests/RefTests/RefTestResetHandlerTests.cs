@@ -2,6 +2,7 @@ using System.Reflection;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.RefTests.Events;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
 
@@ -10,10 +11,17 @@ public sealed class RefTestResetHandlerTests
 {
     private static readonly DateTime Now = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
 
-    private static RefTest Completed(bool invitationSent = true)
+    private static RefTestSchedule ClosedWindow =>
+        new(InvitationMode.Disabled, null, Now.AddHours(-2), Now, "UTC");
+
+    private static RefTestScheduleRequest Replacement =>
+        new(InvitationMode.Disabled, "UTC", Validity: TimeSpan.FromDays(2));
+
+    private static RefTest Completed(bool invitationSent = true, DateTime? legacyOpening = null, RefTestSchedule? schedule = null)
     {
         var refTest = RefTest.Create(Guid.NewGuid(), "Ada", "Lovelace", $"{Guid.NewGuid():N}@example.org", 2, 30,
-            ["q1", "q2"], sendInvitationAutomatically: false, sendResultsAutomatically: false, now: Now.AddHours(-2));
+            ["q1", "q2"], sendInvitationAutomatically: false, sendResultsAutomatically: false,
+            scheduledAt: legacyOpening, now: Now.AddHours(-2), schedule: schedule);
         if (invitationSent)
             refTest.SendInvitation(Now.AddHours(-2));
         refTest.AcceptPrivacyNotice("v1", Now.AddHours(-1));
@@ -22,13 +30,14 @@ public sealed class RefTestResetHandlerTests
         return refTest;
     }
 
-    private static RefTest Expired(bool invitationSent = true)
+    private static RefTest Expired(bool invitationSent = true, RefTestSchedule? schedule = null)
     {
         var refTest = RefTest.Create(Guid.NewGuid(), "Ada", "Lovelace", $"{Guid.NewGuid():N}@example.org", 2, 30,
-            ["q1", "q2"], sendInvitationAutomatically: false, sendResultsAutomatically: false, now: Now.AddDays(-10));
+            ["q1", "q2"], sendInvitationAutomatically: false, sendResultsAutomatically: false,
+            now: Now.AddDays(-10), schedule: schedule);
         if (invitationSent)
             refTest.SendInvitation(Now.AddDays(-10));
-        refTest.Expire(Now.AddDays(-3));
+        refTest.Expire(schedule?.StartBeforeUtc ?? Now.AddDays(-3));
         return refTest;
     }
 
@@ -109,9 +118,164 @@ public sealed class RefTestResetHandlerTests
         Assert.Equal(1, counter.Count);
     }
 
+    [Fact]
+    public async Task LegacyScheduledSoftResetAtCutoffLeavesResultsTokenAndJobsAloneAndContinuesTheBatch()
+    {
+        var closed = Completed(legacyOpening: Now.AddHours(-1));
+        var other = Completed();
+        var token = closed.Token;
+        var unit = new FakeUnitOfWork(closed, other);
+        var (events, counter) = Events();
+        var config = new RefTestExpirationConfiguration { ExpirationIfNotStarted = TimeSpan.FromHours(1) };
+        var result = await new ResetRefTestsHandler(events, new FixedTime(Now), config)
+            .HandleAsync([closed.Id, other.Id], RefTestResetType.Soft, false, unit, TestContext.Current.CancellationToken);
+
+        Assert.IsType<RefTestExpiredException>(Assert.Single(result.Failures).Exception);
+        Assert.Equal(RefTestStatus.Completed, closed.Status);
+        Assert.Equal(1, closed.QuestionScore);
+        Assert.Equal(["a1"], closed.SelectedAnswerIds);
+        Assert.Equal(Now.AddMinutes(-40), closed.CompletedAt);
+        Assert.Equal(token, closed.Token);
+        Assert.Null(closed.Schedule);
+        Assert.Equal(other, Assert.Single(result.Reset).RefTest);
+        Assert.Equal([$"discard:{closed.Id}", $"cancel-results:{other.Id}", "save"], unit.Log);
+        Assert.Equal(1, counter.Count);
+    }
+
+    [Fact]
+    public async Task HardResetFreezesLegacyDeadlineBeforeChangingCreationAnchor()
+    {
+        var test = Completed(legacyOpening: Now.AddHours(-1));
+        var unit = new FakeUnitOfWork(test);
+        var (events, _) = Events();
+        var config = new RefTestExpirationConfiguration { ExpirationIfNotStarted = TimeSpan.FromHours(2) };
+        var result = await new ResetRefTestsHandler(events, new FixedTime(Now), config)
+            .HandleAsync([test.Id], RefTestResetType.Hard, true, unit, TestContext.Current.CancellationToken);
+
+        Assert.Empty(result.Failures);
+        Assert.Equal(Now, test.CreatedAt);
+        Assert.Equal(Now.AddHours(-1), test.ScheduledAt);
+        Assert.Equal(Now.AddHours(1), test.StartBeforeUtc);
+        Assert.Equal(InvitationIntent.Manual, Assert.Single(unit.Invitations).Intent);
+        Assert.Empty(test.DomainEvents.OfType<RefTestScheduleChangedEvent>());
+    }
+
+    [Theory]
+    [InlineData("forbidden", typeof(UnauthorizedAccessException))]
+    [InlineData("missing-version", typeof(RefTestValidationException))]
+    [InlineData("stale", typeof(RefTestScheduleConflictException))]
+    [InlineData("invalid", typeof(RefTestValidationException))]
+    [InlineData("bulk", typeof(RefTestValidationException))]
+    [InlineData("open", typeof(RefTestValidationException))]
+    [InlineData("missing-token", typeof(RefTestValidationException))]
+    public async Task ARejectedReplacementCannotCancelJobsOrClearAnswers(string reason, Type failure)
+    {
+        var schedule = reason == "open"
+            ? new RefTestSchedule(InvitationMode.Disabled, null, Now.AddHours(-2), Now.AddHours(1), "UTC")
+            : ClosedWindow;
+        var test = Completed(invitationSent: reason != "missing-token", schedule: schedule);
+        var token = test.Token;
+        var unit = new FakeUnitOfWork(test);
+        var (events, counter) = Events();
+        var request = reason switch
+        {
+            "invalid" => Replacement with { Validity = TimeSpan.Zero },
+            "missing-token" => Replacement with { Mode = InvitationMode.AsSoonAsEligible },
+            _ => Replacement
+        };
+        var result = await new ResetRefTestsHandler(events, new FixedTime(Now))
+            .HandleAsync(reason == "bulk" ? [test.Id, Guid.NewGuid()] : [test.Id], RefTestResetType.Soft,
+                false, unit, TestContext.Current.CancellationToken, request,
+                reason == "missing-version" ? null : test.Version + (reason == "stale" ? 1 : 0),
+                canReschedule: reason != "forbidden");
+
+        Assert.IsType(failure, result.Failures[0].Exception);
+        Assert.Empty(result.Reset);
+        Assert.Equal(RefTestStatus.Completed, test.Status);
+        Assert.Equal(["a1"], test.SelectedAnswerIds);
+        Assert.Equal(token, test.Token);
+        Assert.Equal(schedule, test.Schedule);
+        Assert.Equal([$"discard:{test.Id}"], unit.Log);
+        Assert.Equal(0, counter.Count);
+    }
+
+    [Fact]
+    public async Task AuthorizedSoftResetChangesTheClosedWindowAndPreservesTheDeliveredLink()
+    {
+        var test = Completed(schedule: ClosedWindow);
+        var token = test.Token;
+        var sent = test.InvitationSentAt;
+        var unit = new FakeUnitOfWork(test);
+        var (events, _) = Events();
+        var result = await new ResetRefTestsHandler(events, new FixedTime(Now))
+            .HandleAsync([test.Id], RefTestResetType.Soft, false, unit, TestContext.Current.CancellationToken,
+                Replacement, test.Version, canReschedule: true);
+
+        Assert.Empty(result.Failures);
+        Assert.Equal(token, test.Token);
+        Assert.Equal(sent, test.InvitationSentAt);
+        Assert.Equal(RefTestStatus.Pending, test.Status);
+        Assert.Equal(Now.AddDays(2), test.StartBeforeUtc);
+        Assert.Empty(unit.Invitations);
+        var audit = Assert.Single(test.DomainEvents.OfType<RefTestScheduleChangedEvent>());
+        Assert.Equal(ClosedWindow, audit.Previous);
+        Assert.Equal(test.Schedule, audit.Current);
+        Assert.Equal(2, audit.Revision);
+        Assert.Equal(Now, audit.OccurredAt);
+    }
+
+    [Fact]
+    public async Task ReviveRequiresAReplacementAtTheDeadlineAndUsesTheNewDispatch()
+    {
+        var test = Expired(schedule: ClosedWindow);
+        var token = test.Token;
+        var unit = new FakeUnitOfWork(test);
+        var (events, counter) = Events();
+        var handler = new ReviveRefTestsHandler(events, new FixedTime(Now));
+        var ct = TestContext.Current.CancellationToken;
+        var invalid = await handler.HandleAsync([test.Id], unit, ct);
+        Assert.IsType<RefTestExpiredException>(Assert.Single(invalid.Failures).Exception);
+        Assert.Equal(RefTestStatus.Expired, test.Status);
+        Assert.Equal(token, test.Token);
+        Assert.Equal([$"discard:{test.Id}"], unit.Log);
+
+        var request = Replacement with { Mode = InvitationMode.AtOpening, OpensAt = Now.AddDays(1) };
+        var result = await handler.HandleAsync([test.Id], unit, ct, request, test.Version, canReschedule: true);
+        Assert.Single(result.Revived);
+        Assert.Equal(RefTestStatus.Pending, test.Status);
+        Assert.NotEqual(token, test.Token);
+        Assert.Equal(Now.AddDays(3), test.StartBeforeUtc);
+        Assert.Equal(InvitationIntent.Manual, Assert.Single(unit.Invitations).Intent);
+        Assert.Equal(Now.AddDays(1), unit.Invitations[0].Dispatch);
+        Assert.Equal(1, counter.Count);
+    }
+
+    [Theory]
+    [InlineData(InvitationIntent.Manual, 1)]
+    [InlineData(InvitationIntent.Automatic, 0)]
+    public async Task DisablingAutomationOnRevivePreservesOnlyExplicitPendingRequests(InvitationIntent intent, int expected)
+    {
+        var test = Expired(invitationSent: false, schedule: ClosedWindow);
+        var unit = new FakeUnitOfWork(test);
+        var (events, _) = Events();
+        var result = await new ReviveRefTestsHandler(events, new FixedTime(Now))
+            .HandleAsync([test.Id], unit, TestContext.Current.CancellationToken, Replacement, test.Version,
+                canReschedule: true, findPending: (_, _) =>
+                    Task.FromResult<(InvitationIntent, DateTime)?>((intent, Now.AddDays(1))));
+
+        Assert.Single(result.Revived);
+        Assert.Equal(expected, unit.Invitations.Count);
+        if (expected > 0)
+        {
+            Assert.Equal(InvitationIntent.Manual, unit.Invitations[0].Intent);
+            Assert.Null(unit.Invitations[0].Dispatch);
+        }
+    }
+
     private sealed class FakeUnitOfWork(params RefTest[] stored) : IRefTestUnitOfWork
     {
         public List<string> Log { get; } = [];
+        public List<(InvitationIntent Intent, DateTime? Dispatch)> Invitations { get; } = [];
         public Guid? FailInvitationFor { get; init; }
 
         public Task<IReadOnlyList<RefTest>> GetRefTestsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) =>
@@ -141,10 +305,12 @@ public sealed class RefTestResetHandlerTests
             return Task.CompletedTask;
         }
 
-        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken)
+        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken,
+            InvitationIntent intent = InvitationIntent.Automatic)
         {
             if (refTest.Id == FailInvitationFor)
                 throw new InvalidOperationException("token protection failed");
+            Invitations.Add((intent, executeAfter));
             Log.Add($"invitation:{refTest.Id}");
             return Task.CompletedTask;
         }

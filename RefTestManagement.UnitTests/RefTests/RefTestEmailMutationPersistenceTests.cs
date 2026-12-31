@@ -1,13 +1,18 @@
 using System.Reflection;
+using System.Security.Claims;
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Email;
+using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Update;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
+using Handball.Belgium.RefTestManagement.Security;
+using HotChocolate;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -18,6 +23,160 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public sealed class RefTestEmailMutationPersistenceTests
 {
+    private sealed class FixedClock(DateTime now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    [Fact]
+    public async Task ManualInvitationsUseServerValidityAndRespectIndependentDispatchInTheSameBatch()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var db = database.CreateContext();
+        var now = new DateTime(2035, 1, 10, 9, 0, 0, DateTimeKind.Utc);
+        var clock = new FixedClock(now);
+        var title = RefTestTitle.Create("Test");
+        RefTest Attempt(RefTestSchedule? schedule) =>
+            RefTest.Create(title.Id, "Test", "Fixture", "test@example.invalid", 1, 30, ["q"],
+                schedule?.Mode == InvitationMode.Scheduled, false, now: now.AddHours(-2), schedule: schedule);
+        var closed = Attempt(null);
+        var previous = closed.Token;
+        var dispatch = now.AddHours(4);
+        var scheduled = Attempt(new RefTestSchedule(InvitationMode.Scheduled, dispatch, now.AddDays(1), now.AddDays(2), "UTC"));
+        var disabled = Attempt(new RefTestSchedule(InvitationMode.Disabled, null, now.AddDays(1), now.AddDays(2), "UTC"));
+        db.AddRange(title, closed, scheduled, disabled);
+        await db.SaveChangesAsync(ct);
+        var jobs = new JobEnqueueService(db, new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
+            NullLogger<JobEnqueueService>.Instance, clock);
+
+        var result = await RefTestEmailMutations.SendInvitationsAsync(
+            new SendInvitationsInput([scheduled.Id, closed.Id, disabled.Id]), db, jobs, NullLoggerFactory.Instance,
+            new HttpContextAccessor(), ct, clock,
+            new RefTestExpirationConfiguration { ExpirationIfNotStarted = TimeSpan.FromHours(2) });
+
+        Assert.Equal(2, result.SuccessfullySent);
+        Assert.Equal("REFTEST_WINDOW_CLOSED", Assert.Single(result.Errors).ErrorCode);
+        await using var observer = database.CreateContext();
+        var rejected = await observer.RefTests.SingleAsync(rt => rt.Id == closed.Id, ct);
+        Assert.Equal(previous, rejected.Token);
+        Assert.Null(rejected.ProtectedInvitationToken);
+        var invitations = await observer.Jobs.ToListAsync(ct);
+        Assert.Equal(2, invitations.Count);
+        Assert.Equal(dispatch, Assert.Single(invitations, j => j.RefTestId == scheduled.Id).ExecuteAfter);
+        Assert.Equal(now, Assert.Single(invitations, j => j.RefTestId == disabled.Id).ExecuteAfter);
+    }
+
+    [Fact]
+    public async Task RejectedNotificationUpdateCannotSaveItsRotatedTokenOrJobOnTheNextMutation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var db = database.CreateContext();
+        var title = RefTestTitle.Create("Test");
+        var attempt = NewRefTest(title.Id, "Test", "Fixture", "test@example.invalid");
+        var original = attempt.Token;
+        db.AddRange(title, attempt);
+        await db.SaveChangesAsync(ct);
+
+        var inner = new JobEnqueueService(db, new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
+            NullLogger<JobEnqueueService>.Instance);
+        var jobs = DispatchProxy.Create<IJobEnqueueService, CompetingRefTestUpdateJobEnqueueProxy>();
+        var competing = (CompetingRefTestUpdateJobEnqueueProxy)(object)jobs;
+        competing.Configure(inner, database, attempt.Id);
+        var accessor = new HttpContextAccessor
+        {
+            HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity("Fixture")) }
+        };
+        var error = await Assert.ThrowsAsync<GraphQLException>(() =>
+            RefTestUpdateMutations.UpdateRefTestNotificationSettingsAsync(
+                new UpdateRefTestNotificationSettingsInput(attempt.Id, true), db, jobs, ct,
+                httpContextAccessor: accessor, authorization: new SendPermission { Granted = true }));
+
+        Assert.True(competing.CompetingUpdateSaved);
+        Assert.Equal("REFTEST_SCHEDULE_STALE", Assert.Single(error.Errors).Code);
+        Assert.False(db.ChangeTracker.HasChanges());
+        db.Add(RefTestTitle.Create("Unrelated"));
+        await db.SaveChangesAsync(ct);
+        await using var observer = database.CreateContext();
+        var persisted = await observer.RefTests.SingleAsync(ct);
+        Assert.True(persisted.SendInvitationsAutomatically);
+        Assert.Equal(original, persisted.Token);
+        Assert.Null(persisted.ProtectedInvitationToken);
+        Assert.False(await observer.Jobs.AnyAsync(ct));
+    }
+
+    [Fact]
+    public async Task LiveSendGrantControlsRotationAndAPendingManualInvitationSurvivesDisablingAutomaticMail()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var db = database.CreateContext();
+        var now = new DateTime(2035, 1, 10, 9, 0, 0, DateTimeKind.Utc);
+        var dispatch = now.AddDays(1);
+        var clock = new FixedClock(now);
+        var title = RefTestTitle.Create("Test");
+        var attempt = RefTest.Create(title.Id, "Test", "Fixture", "test@example.invalid", 1, 30, ["q"],
+            true, false, now: now, schedule: new RefTestSchedule(InvitationMode.AtOpening,
+                dispatch, dispatch, now.AddDays(2), "UTC"));
+        db.AddRange(title, attempt);
+        var jobs = new JobEnqueueService(db, new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
+            NullLogger<JobEnqueueService>.Instance, clock);
+        await jobs.EnqueueInvitationEmailAsync(attempt, intent: InvitationIntent.Manual, cancellationToken: ct);
+        var oldToken = attempt.Token;
+        var accessor = new HttpContextAccessor
+        {
+            HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity("Fixture")) }
+        };
+        var permission = new SendPermission();
+
+        var failure = await Assert.ThrowsAsync<GraphQLException>(() =>
+            RefTestUpdateMutations.RegenerateRefTestTokenAsync(attempt.Id, db, jobs, ct, clock,
+                httpContextAccessor: accessor, authorization: permission));
+
+        Assert.Equal("REFTEST_FORBIDDEN", Assert.Single(failure.Errors).Code);
+        Assert.False(db.ChangeTracker.HasChanges());
+        Assert.Equal(oldToken, attempt.Token);
+        Assert.Equal(1, await db.Jobs.CountAsync(ct));
+
+        permission.Granted = true;
+        await RefTestUpdateMutations.UpdateRefTestNotificationSettingsAsync(
+            new UpdateRefTestNotificationSettingsInput(attempt.Id, false), db, jobs, ct, clock,
+            httpContextAccessor: accessor, authorization: permission);
+        Assert.Equal(oldToken, attempt.Token);
+        await RefTestUpdateMutations.RegenerateRefTestTokenAsync(attempt.Id, db, jobs, ct, clock,
+            httpContextAccessor: accessor, authorization: permission);
+        Assert.Equal(3, permission.Checks);
+        await using var observer = database.CreateContext();
+        var changed = await observer.RefTests.SingleAsync(ct);
+        Assert.NotEqual(oldToken, changed.Token);
+        Assert.False(changed.SendInvitationsAutomatically);
+        var invitations = await observer.Jobs.ToListAsync(ct);
+        var current = Assert.Single(invitations, job =>
+        {
+            var payload = JsonSerializer.Deserialize<InvitationEmailPayload>(job.Payload, JsonSerializerOptions.Web)!;
+            return payload.TokenHash == changed.Token && payload.ScheduleRevision == changed.ScheduleRevision
+                && payload.Intent == InvitationIntent.Manual;
+        });
+        Assert.Equal(dispatch, current.ExecuteAfter);
+    }
+
+    private sealed class SendPermission : IAuthorizationService
+    {
+        public bool Granted { get; set; }
+        public int Checks { get; private set; }
+
+        public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, string policyName)
+        {
+            Assert.Equal(TaskAuthorizationPolicyProvider.Live(Permissions.RefTests.SendInvitations), policyName);
+            Checks++;
+            return Task.FromResult(Granted ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+        }
+
+        public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource,
+            IEnumerable<IAuthorizationRequirement> requirements) => throw new NotSupportedException();
+    }
+
     [Fact]
     public async Task SendInvitationsAsync_PersistsManualInvitationAndContinuesAfterInvalidRefTest()
     {
@@ -71,6 +230,7 @@ public sealed class RefTestEmailMutationPersistenceTests
             Assert.Equal(JobType.InvitationEmail, queuedJob.JobType);
 
             using var payload = JsonDocument.Parse(queuedJob.Payload);
+            Assert.Equal((int)InvitationIntent.Manual, payload.RootElement.GetProperty("intent").GetInt32());
             Assert.Equal(
                 pendingRefTestId,
                 payload.RootElement.GetProperty("refTestId").GetGuid());
@@ -338,7 +498,7 @@ public sealed class RefTestEmailMutationPersistenceTests
                 {
                     var database = _database
                         ?? throw new InvalidOperationException("The job enqueue service proxy is not configured.");
-                    var cancellationToken = args.Length > 4 && args[4] is CancellationToken token
+                    var cancellationToken = args.Length > 0 && args[^1] is CancellationToken token
                         ? token
                         : default;
 
@@ -370,19 +530,23 @@ public sealed class RefTestEmailMutationPersistenceTests
         public string? SentToken { get; private set; }
         public int SentCount { get; private set; }
 
-        public Task<bool> SendRefTestInvitationAsync(
+        public async Task<bool> SendRefTestInvitationAsync(
             Guid refTestId,
             string name,
             string email,
             string token,
             int numberOfQuestions,
             int maxTimeInMinutes,
+            RefTestWindow window,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken)
         {
+            if (!await finalDeliverabilityCheck(cancellationToken))
+                return false;
             SentRefTestId = refTestId;
             SentToken = token;
             SentCount++;
-            return Task.FromResult(true);
+            return true;
         }
 
         public Task<bool> SendRefTestResultsAsync(
@@ -409,23 +573,25 @@ public sealed class RefTestEmailMutationPersistenceTests
             int refTestCount,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task SendApprovalNotificationAsync(
+        public Task<bool> SendApprovalNotificationAsync(
             string approverName,
             string approverEmail,
             string creatorName,
             string? titleValue,
-            List<(string FullName, string Email, DateTime? ScheduledAt)> refTestItems,
+            List<(string FullName, string Email, RefTestWindow Window)> refTestItems,
             string baseUrl,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task SendApprovalDecisionAsync(
+        public Task<bool> SendApprovalDecisionAsync(
             string creatorName,
             string creatorEmail,
             string approverName,
             bool isApproved,
             string? rejectionReason,
             string? titleValue,
-            List<(string FullName, string Email, DateTime? ScheduledAt)> refTestItems,
+            List<(string FullName, string Email, RefTestWindow Window)> refTestItems,
+            Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<bool> SendPersonalDataExportVerificationAsync(

@@ -104,6 +104,15 @@ export class RefTestCacheWriter {
   private readonly _filterState = inject(RefTestFilterState);
   private readonly _queryBuilder = inject(RefTestQueryBuilder);
 
+  /** An ID-only event cannot tell us which sessions, sort orders or filters changed. */
+  public evictSchedules(cache: ApolloCache): void {
+    // Drop every argument combination. The caller revalidates authorized watches explicitly.
+    for (const fieldName of ['refTest', 'refTests', 'examSession', 'examSessions']) {
+      cache.evict({ id: 'ROOT_QUERY', fieldName, broadcast: false });
+    }
+    cache.gc();
+  }
+
   public buildCountsVariables() {
     const base = this._queryBuilder.buildWhereFilter(this._filterState.filter(), {
       excludeStatus: true,

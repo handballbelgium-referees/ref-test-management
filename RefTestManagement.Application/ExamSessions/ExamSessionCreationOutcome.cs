@@ -14,7 +14,9 @@ public enum ExamSessionSubmissionError
     Invalid,
     Locked,
     Conflict,
-    RetryUnavailable
+    RetryUnavailable,
+    InvalidSchedule,
+    WindowClosed
 }
 
 /// <summary>Safe to map to a localized error code without reflecting submitted details.</summary>

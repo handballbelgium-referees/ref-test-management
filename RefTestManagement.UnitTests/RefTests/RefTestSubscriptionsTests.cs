@@ -6,7 +6,9 @@ using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate;
+using HotChocolate.Execution;
 using HotChocolate.Subscriptions;
+using HotChocolate.Types;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
@@ -152,6 +154,57 @@ public sealed class RefTestSubscriptionsTests
         Assert.Equal(4, eventSender.Messages.Count(message =>
             message.Message is RefTestSubscriptionMessage envelope &&
             envelope.EventType == nameof(RefTestStartedEvent)));
+    }
+
+    [Fact]
+    public async Task ScheduleInvalidationsOnlyCarryTheChangedIdentifierOnStaffTopics()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var sender = new RecordingTopicEventSender();
+        var service = new RefTestSubscriptionService(sender, NullLogger<RefTestSubscriptionService>.Instance);
+        var attempt = Guid.NewGuid();
+        var session = Guid.NewGuid();
+        await service.PublishRefTestRescheduledAsync(attempt, ct);
+        await service.PublishExamSessionRescheduledAsync(session, ct);
+
+        Assert.Equal(3, sender.Messages.Count);
+        foreach (var (topic, message) in sender.Messages)
+        {
+            var envelope = Assert.IsType<RefTestSubscriptionMessage>(message);
+            Assert.Single(envelope.Payload.EnumerateObject());
+            if (envelope.EventType == nameof(ExamSessionRescheduledEvent))
+            {
+                Assert.Equal(RefTestSubscriptionService.GlobalTopic, topic);
+                var change = Assert.IsType<ExamSessionRescheduled>(RefTestSubscriptions.RefTestsUpdated(envelope));
+                Assert.Equal(session, change.SessionId);
+                Assert.Throws<InvalidOperationException>(() => RefTestSubscriptions.RefTestUpdated(envelope));
+            }
+            else
+            {
+                Assert.Equal(attempt, Assert.IsType<RefTestRescheduled>(
+                    RefTestSubscriptions.RefTestUpdated(envelope)).Id);
+                Assert.Equal(attempt, Assert.IsType<RefTestRescheduled>(
+                    RefTestSubscriptions.RefTestsUpdated(envelope)).Id);
+            }
+        }
+        Assert.Equal(attempt, GetPublishedEvent<RefTestRescheduledEvent>(sender, attempt.ToString()).Id);
+        Assert.Equal(attempt, GetPublishedEvent<RefTestRescheduledEvent>(sender, RefTestSubscriptionService.GlobalTopic).Id);
+        Assert.Equal(session, GetPublishedEvent<ExamSessionRescheduledEvent>(sender, RefTestSubscriptionService.GlobalTopic).SessionId);
+    }
+
+    [Fact]
+    public async Task ScheduleSubscriptionSchemaExposesOnlyTheApplicableId()
+    {
+        await using var provider = AuthorizationSchemaTests.BuildApiSchemaProvider();
+        var executors = provider.GetRequiredService<IRequestExecutorProvider>();
+        var executor = await executors.GetExecutorAsync(Assert.Single(executors.SchemaNames),
+            TestContext.Current.CancellationToken);
+        var attempt = executor.Schema.Types.GetType<IComplexTypeDefinition>(nameof(RefTestRescheduled));
+        var session = executor.Schema.Types.GetType<IComplexTypeDefinition>(nameof(ExamSessionRescheduled));
+        Assert.Equal("id", Assert.Single(attempt.Fields, f => !f.IsIntrospectionField).Name);
+        var id = Assert.Single(session.Fields, f => !f.IsIntrospectionField);
+        Assert.Equal("sessionId", id.Name);
+        Assert.Contains(id.Directives, directive => directive.Definition.Name == "authorize");
     }
 
     [Fact]
@@ -343,14 +396,17 @@ public sealed class RefTestSubscriptionsTests
             subscriptionService.PublishRefTestDeletedAsync(Guid.NewGuid(), RefTestStatus.Pending, cancelled.Token));
     }
 
-    private sealed class FailingTopicEventSender : ITopicEventSender
+    internal sealed class FailingTopicEventSender : ITopicEventSender
     {
+        public int Calls { get; private set; }
+
         public ValueTask SendAsync<TMessage>(
             string topicName,
             TMessage message,
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            Calls++;
             throw new InvalidOperationException("Redis is unavailable");
         }
 

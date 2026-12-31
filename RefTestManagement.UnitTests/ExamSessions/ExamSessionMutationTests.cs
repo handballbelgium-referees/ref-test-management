@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
@@ -37,6 +38,49 @@ public sealed class ExamSessionMutationTests
             Assert.Single(services, service => service.ServiceType == typeof(IExamSessionRetryMatcher)).Lifetime);
         Assert.Equal(ServiceLifetime.Transient,
             Assert.Single(services, service => service.ServiceType == typeof(IExamSessionUnitOfWork)).Lifetime);
+    }
+
+    [Fact]
+    public async Task Schedule_is_validated_before_the_draw_and_replay_still_works_at_the_cutoff()
+    {
+        await using var host = await StartAsync();
+        host.Fixture.Now = new DateTimeOffset(2031, 2, 1, 8, 0, 0, TimeSpan.Zero);
+        var input = JsonSerializer.SerializeToNode(CreateInput())!.AsObject();
+        input["schedule"] = new JsonObject
+        {
+            ["mode"] = "SCHEDULED", ["timeZoneId"] = "Europe/Brussels",
+            ["invitationAt"] = "2031-02-02T09:00:00+01:00", ["opensAt"] = "2031-02-11T09:00:00+01:00",
+            ["startBefore"] = "2031-02-18T09:00:00+01:00"
+        };
+        input["scheduledAt"] = "2031-02-11T08:00:00Z";
+        await ExpectErrorAsync(host, CreateOperation, input, "REFTEST_SCHEDULE_INVALID");
+        input.Remove("scheduledAt");
+        input["schedule"]!["invitationAt"] = "2031-02-12T09:00:00+01:00";
+        await ExpectErrorAsync(host, CreateOperation, input, "REFTEST_SCHEDULE_INVALID");
+        Assert.Equal(0, host.Draws);
+        await host.Fixture.AssertEmptyAsync();
+
+        input["schedule"]!["invitationAt"] = "2031-02-02T09:00:00+01:00";
+        using var result = await host.SubmitAsync(CreateOperation, input, Permissions.RefTests.All);
+        var receipt = Receipt(result, CreateOperation);
+        var sessionId = Id(receipt, "sessionId");
+        await using var read = host.Fixture.CreateDbContext();
+        var expected = new RefTestSchedule(InvitationMode.Scheduled, host.Fixture.Now.AddDays(1).UtcDateTime,
+            host.Fixture.Now.AddDays(10).UtcDateTime, host.Fixture.Now.AddDays(17).UtcDateTime, "Europe/Brussels");
+        Assert.Equal(expected, (await read.ExamSessions.SingleAsync(Cancellation)).Settings.Schedule);
+        Assert.Equal(expected, (await read.RefTests.SingleAsync(Cancellation)).Schedule);
+        Assert.Equal(expected.InvitationAtUtc, (await read.Jobs.SingleAsync(Cancellation)).ExecuteAfter);
+
+        host.Fixture.Now = expected.StartBeforeUtc;
+        using var replayed = await host.SubmitAsync(CreateOperation, input, Permissions.RefTests.All);
+        Assert.True(Receipt(replayed, CreateOperation).GetProperty("replayed").GetBoolean());
+        await ExpectErrorAsync(host, AddOperation, new
+        {
+            sessionId, requestId = Guid.NewGuid(), expectedVersion = 1L, rows = new[] { ExamSessionMutationHost.Row() }
+        }, "EXAM_SESSION_WINDOW_CLOSED");
+        await host.Fixture.AssertSingleSubmissionAsync(1);
+        Assert.Equal(1, host.Draws);
+        Assert.Equal(1, host.Published);
     }
 
     [Fact]
@@ -391,6 +435,7 @@ internal sealed class ExamSessionMutationHost : IAsyncDisposable, ILivePermissio
         services.AddExamSessionServices();
         services.AddSingleton<ILivePermissionVerifier>(this);
         services.AddSingleton<TimeProvider>(Fixture);
+        services.AddSingleton(new RefTestExpirationConfiguration());
         services.AddSingleton<IRefTestSessionTokenService>(new RefTestSessionTokenService(protection, Fixture));
         services.AddScoped(_ => Fixture.CreateDbContext());
         services.AddScoped<IJobEnqueueService>(sp =>

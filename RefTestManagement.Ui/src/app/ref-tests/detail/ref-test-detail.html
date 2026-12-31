@@ -98,6 +98,11 @@
       <p class="text-neutral-600">{{ 'ref_tests.detail.loading' | translate }}</p>
     </div>
   } @else if (refTestData()) {
+    @if (windowClosed()) {
+      <p role="status" class="mb-4 rounded-lg bg-yellow-50 p-4 text-yellow-900">
+        {{ 'scheduleApproval.closed' | translate }}
+      </p>
+    }
     <!-- Back Button and Actions -->
     <div class="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <button
@@ -354,7 +359,7 @@
     <!-- Dialogs -->
     <app-send-invitations-dialog
       [loading]="operationManager.sendInvitationDialog.loading()"
-      [show]="operationManager.sendInvitationDialog.show()"
+      [show]="canSendInvitation() && operationManager.sendInvitationDialog.show()"
       [bannerManager]="operationManager.sendInvitationDialog.bannerManager()"
       [summary]="invitationSummary()"
       (confirm)="confirmSendInvitation()"
@@ -381,7 +386,7 @@
 
     <app-approve-ref-tests-dialog
       [loading]="operationManager.approveDialog.loading()"
-      [show]="operationManager.approveDialog.show()"
+      [show]="canApprove() && operationManager.approveDialog.show()"
       [refTests]="refTestForApproval()"
       [bannerManager]="operationManager.approveDialog.bannerManager()"
       (confirm)="confirmApprove()"

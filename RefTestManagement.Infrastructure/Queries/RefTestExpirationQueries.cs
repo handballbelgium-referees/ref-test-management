@@ -34,7 +34,8 @@ public static class RefTestExpirationQueries
         // Subtracting the window from `now` keeps this side of the comparison a constant, which
         // every provider can parameterise. Adding the window to CreatedAt instead would put date
         // arithmetic on a column for no benefit.
-        var unstartedCutoff = now - expirationIfNotStarted;
+        var canExpireLegacy = now.Ticks >= expirationIfNotStarted.Ticks;
+        var unstartedCutoff = canExpireLegacy ? now - expirationIfNotStarted : now;
         var deadlineGraceSeconds = RefTestExpirationRules.DeadlineGrace.TotalSeconds;
 
         return refTest =>
@@ -50,9 +51,13 @@ public static class RefTestExpirationQueries
                         .AddMinutes(refTest.MaxTimeInMinutes)
                         .AddSeconds(deadlineGraceSeconds) <= now)
                 || (
-                    // Never started, and out of time to start.
+                    // Stored windows are independent of later configuration changes. For legacy
+                    // rows both anchors must be old enough, equivalent to testing their maximum.
                     refTest.Status == RefTestStatus.Pending
-                    && refTest.CreatedAt <= unstartedCutoff));
+                    && (refTest.StartBeforeUtc <= now
+                        || (refTest.StartBeforeUtc == null && canExpireLegacy
+                            && refTest.CreatedAt <= unstartedCutoff
+                            && (refTest.ScheduledAt == null || refTest.ScheduledAt <= unstartedCutoff)))));
 
         // Deliberately absent, each for its own reason:
         //   Completed and Expired are terminal.

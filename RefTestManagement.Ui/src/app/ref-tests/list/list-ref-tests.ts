@@ -82,6 +82,8 @@ import { IResetOptions, RefTestNode, SortField } from './services/types';
   templateUrl: './list-ref-tests.html',
   host: {
     class: 'block',
+    '(window:focus)': 'dataService.refreshSchedules()',
+    '(window:online)': 'dataService.refreshSchedules()',
   },
 })
 export class ListRefTests {
@@ -122,7 +124,7 @@ export class ListRefTests {
       exhaustMap(() =>
         this.dataService.fetchMore().pipe(
           tap((result) => {
-            if (result.data?.refTests) {
+            if (result.data?.refTests && !this.dataService.accessLost()) {
               const baseIds = new Set(
                 (this._queryData()?.edges ?? [])
                   .map((e) => e?.node?.id)
@@ -274,8 +276,13 @@ export class ListRefTests {
     this.allLoadedRefTests(),
   );
 
-  protected readonly refTestsToApproveOrReject =
-    this.selectionManager.createRefTestsToPendingApprovalComputed(() => this.allLoadedRefTests());
+  protected readonly refTestsToApproveOrReject = computed(() => {
+    const selected = this.selectionManager.selectedIds();
+    return this.allLoadedRefTests()
+      .filter((test) => selected.has(test.id) &&
+        (test.status === 'PENDING_APPROVAL' || test.status === 'REJECTED'))
+      .map(({ id, name, email, scheduledAt, schedule }) => ({ id, name, email, scheduledAt, schedule }));
+  });
 
   // ========================================================================
   // COMPUTED VALUES - Selection State (delegated to selection manager)
@@ -351,6 +358,16 @@ export class ListRefTests {
   constructor() {
     // Subscribe to real-time updates
     this.dataService.subscribeToRefTestUpdates(this._destroyRef);
+
+    effect(() => {
+      if (this.dataService.accessLost()) {
+        this.selectionManager.clearSelection();
+        this.localStateManager.resetAllState();
+        this.operationManager.cancelDialogs();
+      } else if (!this.loading() && !this.queryError()) {
+        this.operationManager.reconcileSelection(this.allLoadedRefTests());
+      }
+    });
 
     // Set callback for filter changes to reset pagination
     this.filterActions.setOnFilterChangeCallback(() => this.handleFilterChange());

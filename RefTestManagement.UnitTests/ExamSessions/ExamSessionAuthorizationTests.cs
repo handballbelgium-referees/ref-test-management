@@ -79,10 +79,10 @@ public sealed class ExamSessionAuthorizationTests
         var operational = $$"""
             query {
               examSession(id: "{{id}}") {
-                settings { numberOfQuestions selection }
+                settings { numberOfQuestions selection schedule { mode opensAtUtc startBeforeUtc } }
                 roster(first: 3) {
-                  nodes { status excluded }
-                  summary { completed uncreatedCount excludedCount }
+                  nodes { status excluded isScheduleOverride invitationSent schedule { timeZoneId } }
+                  summary { completed uncreatedCount excludedCount deliveredCount }
                 }
               }
             }
@@ -92,6 +92,8 @@ public sealed class ExamSessionAuthorizationTests
         var roster = allowed.RootElement.GetProperty("data").GetProperty("examSession").GetProperty("roster");
         Assert.Equal(3, roster.GetProperty("nodes").GetArrayLength());
         Assert.Equal(5, roster.GetProperty("summary").GetProperty("completed").GetInt32());
+        Assert.Equal(0, roster.GetProperty("summary").GetProperty("deliveredCount").GetInt32());
+        Assert.Equal(3, reads.Commands);
         Assert.False(reads.ReadScores);
 
         foreach (var field in new[]
@@ -230,6 +232,77 @@ public sealed class ExamSessionAuthorizationTests
                 .GetProperty("canEditParticipantDetails").GetBoolean());
         }
         Assert.Single(rows.EnumerateArray(), row => row.GetProperty("id").GetString() == linked);
+    }
+
+    [Fact]
+    public async Task Staff_schedule_fields_respect_scope_and_project_keys_even_for_a_dates_only_list()
+    {
+        using var database = SqliteTestDatabase.Create();
+        var id = await SeedAsync(database, completed: false);
+        var reads = new QueryProbe();
+        await using var app = await StartApiTestServerAsync(database, reads);
+        using var client = app.GetTestClient();
+        const string dates = """
+            { refTests { nodes {
+                schedule { mode invitationAtUtc opensAtUtc startBeforeUtc timeZoneId validitySeconds }
+            } } }
+            """;
+        using var calendar = await ExecuteGraphQlAsync(client, dates, Cancellation, ViewList);
+        Assert.Empty(GraphQlErrors(calendar));
+        var attempts = calendar.RootElement.GetProperty("data").GetProperty("refTests").GetProperty("nodes");
+        Assert.Equal(2, attempts.GetArrayLength());
+        foreach (var row in attempts.EnumerateArray())
+        {
+            var window = row.GetProperty("schedule");
+            Assert.Equal("DISABLED", window.GetProperty("mode").GetString());
+            Assert.Equal("UTC", window.GetProperty("timeZoneId").GetString());
+            Assert.Equal(window.GetProperty("opensAtUtc").GetDateTimeOffset().AddDays(7),
+                window.GetProperty("startBeforeUtc").GetDateTimeOffset());
+        }
+        Assert.Equal(2, reads.Commands);
+        Assert.False(reads.ReadScores);
+
+        const string edit = "{ refTests { nodes { id version invitationSent allowed: canReschedule } } }";
+        var session = $$"""{ examSession(id: "{{id}}") { allowed: canReschedule } }""";
+        using var noIndividual = await ExecuteGraphQlAsync(client, edit, Cancellation, ViewList, ViewDetail,
+            RescheduleExamSession, UpdateConfiguration);
+        AssertDenied(noIndividual, "allowed");
+        using var noSession = await ExecuteGraphQlAsync(client, session, Cancellation, ViewList, ViewExamSession,
+            Reschedule, CreateExamSession);
+        AssertDenied(noSession, "allowed");
+
+        foreach (var locked in new[] { false, true })
+        {
+            if (locked)
+            {
+                await using var context = database.CreateContext();
+                (await context.ExamSessions.SingleAsync(Cancellation)).LockRoster(DateTime.UtcNow);
+                await context.SaveChangesAsync(Cancellation);
+            }
+            using var shared = await ExecuteGraphQlAsync(client, session, Cancellation, ViewList, ViewExamSession,
+                RescheduleExamSession);
+            Assert.Empty(GraphQlErrors(shared));
+            Assert.Equal(!locked, shared.RootElement.GetProperty("data").GetProperty("examSession")
+                .GetProperty("allowed").GetBoolean());
+            using var result = await ExecuteGraphQlAsync(client, edit, Cancellation, ViewList, ViewDetail, Reschedule);
+            Assert.Empty(GraphQlErrors(result));
+            var rows = result.RootElement.GetProperty("data").GetProperty("refTests").GetProperty("nodes");
+            Assert.Equal(locked ? 2 : 1, rows.EnumerateArray().Count(r => r.GetProperty("allowed").GetBoolean()));
+            foreach (var row in rows.EnumerateArray())
+            {
+                using var detail = await ExecuteGraphQlWithVariablesAsync(client, """
+                    query($id: ID!) { refTest(id: $id) { ... on RefTest {
+                      version invitationSent canReschedule schedule { opensAtUtc }
+                    } } }
+                    """, new { id = row.GetProperty("id").GetString() }, Cancellation, ViewDetail, Reschedule);
+                Assert.Empty(GraphQlErrors(detail));
+                var test = detail.RootElement.GetProperty("data").GetProperty("refTest");
+                Assert.True(test.GetProperty("version").GetInt64() > 0);
+                Assert.Equal(row.GetProperty("version").GetInt64(), test.GetProperty("version").GetInt64());
+                Assert.Equal(row.GetProperty("allowed").GetBoolean(), test.GetProperty("canReschedule").GetBoolean());
+                Assert.False(test.GetProperty("invitationSent").GetBoolean());
+            }
+        }
     }
 
     [Fact]
@@ -461,9 +534,12 @@ public sealed class ExamSessionAuthorizationTests
         var create = schema.Types.GetType<InputObjectType>("CreateExamSessionInput");
         var add = schema.Types.GetType<InputObjectType>("AddExamSessionEntriesInput");
         var retry = schema.Types.GetType<InputObjectType>("RetryExamSessionEntriesInput");
-        Assert.Equal(["maxTimeInMinutes", "name", "numberOfQuestions", "requestId", "rows", "scheduledAt", "selection",
+        Assert.Equal(["maxTimeInMinutes", "name", "numberOfQuestions", "requestId", "rows", "schedule", "scheduledAt", "selection",
             "sendAutomatedInvitations", "sendAutomatedResults", "specificQuestionNumbers", "title"],
             create.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
+        var schedule = Assert.IsAssignableFrom<InputObjectType>(create.Fields.Single(f => f.Name == "schedule").Type.NamedType());
+        Assert.Equal(["invitationAt", "mode", "opensAt", "startBefore", "timeZoneId", "validity"],
+            schedule.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
         Assert.Equal(["expectedVersion", "requestId", "rows", "sessionId"],
             add.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
         Assert.Equal(["requestId", "rows", "sessionId"], retry.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));

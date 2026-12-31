@@ -168,7 +168,22 @@ public sealed class RefTestQueriesTests
             await seedContext.SaveChangesAsync(ct);
         }
 
-        var expired = new RefTestExpirationConfiguration { ExpirationIfNotStarted = TimeSpan.FromDays(-1) };
+        var configuration = new RefTestExpirationConfiguration { ExpirationIfNotStarted = TimeSpan.FromDays(2) };
+        var cutoff = refTest.CreatedAt + configuration.ExpirationIfNotStarted;
+        var clock = new QueryClock(cutoff.AddSeconds(-1));
+        await using (var before = database.CreateContext())
+        {
+            var ready = await RefTestQueries.GetRefTestByTokenAsync(token, before, configuration,
+                NewSessionTokenService(), NewJobEnqueueService(before), ct, clock);
+            Assert.NotNull(ready);
+            Assert.Equal(ParticipantAvailability.Ready, ready.Availability);
+            Assert.Equal(refTest.CreatedAt, ready.OpensAtUtc);
+            Assert.Equal(cutoff, ready.StartBeforeUtc);
+            Assert.Equal("UTC", ready.TimeZoneId);
+            Assert.Empty(ready.QuestionIds);
+        }
+
+        clock.Now = cutoff;
         for (var attempt = 0; attempt < 3; attempt++)
         {
             await using var context = database.CreateContext();
@@ -176,13 +191,19 @@ public sealed class RefTestQueriesTests
                 RefTestQueries.GetRefTestByTokenAsync(
                     token,
                     context,
-                    expired,
+                    configuration,
                     NewSessionTokenService(),
                     NewJobEnqueueService(context),
-                    ct));
+                    ct, clock));
         }
 
         await using var verification = database.CreateContext();
         Assert.Equal(1, await verification.Jobs.CountAsync(job => job.RefTestId == refTest.Id, ct));
+    }
+
+    private sealed class QueryClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 }

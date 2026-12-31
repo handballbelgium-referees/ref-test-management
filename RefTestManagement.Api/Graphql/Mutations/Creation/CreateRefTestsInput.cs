@@ -12,5 +12,7 @@ public record CreateRefTestsInput(
     bool SendAutomatedInvitations = false,
     bool SendAutomatedResults = false,
     [GraphQLDescription("Optional date/time from which the ref tests can be started. When SendAutomatedInvitations is true, the invitation email is scheduled for this time.")]
-    DateTime? ScheduledAt = null
+    DateTime? ScheduledAt = null,
+    [GraphQLDescription("Exam window and delivery mode. Omit scheduledAt when using this input.")]
+    RefTestScheduleInput? Schedule = null
 );

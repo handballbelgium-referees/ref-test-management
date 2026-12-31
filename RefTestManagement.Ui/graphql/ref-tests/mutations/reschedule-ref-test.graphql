@@ -1,0 +1,24 @@
+fragment ScheduleChange on ScheduleChangePayload {
+  errorCode
+  previewFingerprint
+  previous {
+    ...StaffSchedule
+  }
+  proposed {
+    ...StaffSchedule
+  }
+  affectedCount
+  deliveredCount
+  excludedCount
+  isOverride
+  applied
+  refreshFailed
+}
+
+mutation RescheduleRefTest($input: RescheduleRefTestInput!) {
+  rescheduleRefTest(input: $input) {
+    scheduleChangePayload {
+      ...ScheduleChange
+    }
+  }
+}

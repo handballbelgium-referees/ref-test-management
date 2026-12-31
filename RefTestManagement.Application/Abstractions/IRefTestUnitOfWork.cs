@@ -35,7 +35,8 @@ public interface IRefTestUnitOfWork
     Task CancelPendingResultEmailsAsync(Guid refTestId, CancellationToken cancellationToken);
 
     /// <summary>Stages the invitation email job for <paramref name="refTest"/>; nothing is saved.</summary>
-    Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken);
+    Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken,
+        InvitationIntent intent = InvitationIntent.Automatic);
 
     /// <summary>Stages the approval notification job; nothing is saved.</summary>
     Task StageApprovalNotificationAsync(ApprovalNotificationEmailPayload payload, CancellationToken cancellationToken);

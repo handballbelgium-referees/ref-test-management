@@ -1,8 +1,10 @@
 using System.ComponentModel.DataAnnotations;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.Security;
 
 namespace Handball.Belgium.RefTestManagement.Application.ExamSessions;
@@ -17,9 +19,11 @@ public sealed class ExamSessionCreationHandler(
     IExamSessionRetryMatcher matcher,
     TimeProvider clock,
     AuthorizeExamSessionAsync authorize,
-    Func<IExamSessionUnitOfWork> openUnitOfWork)
+    Func<IExamSessionUnitOfWork> openUnitOfWork,
+    RefTestExpirationConfiguration? expiration = null)
 {
-    private readonly RefTestBatchBuilder _builder = new(questions, clock);
+    private readonly RefTestBatchBuilder _builder = new(questions);
+    private readonly TimeSpan _defaultValidity = (expiration ?? new RefTestExpirationConfiguration()).ExpirationIfNotStarted;
     private sealed record Row(Guid Key, RefTestParticipant Participant, long? ExpectedVersion = null);
 
     public Task<ExamSessionCreationOutcome> HandleAsync(CreateExamSessionCommand command, CancellationToken cancellationToken) =>
@@ -51,19 +55,23 @@ public sealed class ExamSessionCreationHandler(
         if (saved != null)
             return Replay(saved, operation, keys);
 
+        // A committed receipt survives closure. Only a new submission needs a current window.
+        var now = UtcNow;
         var participants = rows.Select(row => Validate(row.Participant)).ToArray();
         ExamSession session;
+        RefTestSchedule schedule;
         CreateRefTestsCommand batchCommand;
         ExamSessionEntry[] entries;
         if (operation == ExamSessionOperation.Create)
         {
             ValidateSetup(setup!);
+            schedule = ResolveSchedule(setup!, now);
             var title = await work.ResolveTitleAsync(setup!.TitleId, setup.TitleName?.Trim(), cancellationToken);
             batchCommand = new CreateRefTestsCommand(
                 participants, title.Id, title.Value, setup.NumberOfQuestions, setup.MaxTimeInMinutes,
                 setup.Selection == ExamQuestionSelection.RandomPerParticipant,
                 setup.Selection == ExamQuestionSelection.Fixed ? setup.SpecificQuestionNumbers.ToArray() : null,
-                setup.SendAutomatedInvitations, setup.SendAutomatedResults, setup.ScheduledAt,
+                setup.SendAutomatedInvitations, setup.SendAutomatedResults, null,
                 organizer.RequiresApproval, organizer.Name, organizer.Email);
 
             var shared = await _builder.ResolveSharedQuestionIdsAsync(batchCommand, cancellationToken);
@@ -73,28 +81,37 @@ public sealed class ExamSessionCreationHandler(
             var settings = new ExamSessionSettings(
                 setup.NumberOfQuestions, setup.MaxTimeInMinutes, setup.Selection,
                 batchCommand.SpecificQuestionNumbers ?? [], shared,
-                setup.SendAutomatedInvitations, setup.SendAutomatedResults, setup.ScheduledAt);
-            session = ExamSession.Create(requestId, setup.Name, title.Id, settings, UtcNow);
+                setup.SendAutomatedInvitations, setup.SendAutomatedResults, null, schedule);
+            session = ExamSession.Create(requestId, setup.Name, title.Id, settings, now);
             entries = AddEntries(session, requestId, keys, session.CreatedAtUtc);
         }
         else
         {
             session = await work.LoadSessionAsync(sessionId!.Value, cancellationToken)
                 ?? throw new ExamSessionSubmissionException(ExamSessionSubmissionError.Conflict);
+            var settings = session.Settings;
             try
             {
+                schedule = settings.Schedule ?? RefTestSchedulePolicy.ResolveLegacy(session.CreatedAtUtc,
+                    settings.ScheduledAt, settings.SendAutomatedInvitations, _defaultValidity);
                 if (operation == ExamSessionOperation.Add)
                 {
                     if (session.RosterLockedAtUtc.HasValue)
                         throw new ExamSessionSubmissionException(ExamSessionSubmissionError.Locked);
+                    EnsureWindowOpen(session, now);
                     if (session.Version != expectedVersion || await work.AnyRowExistsAsync(session.Id, keys, cancellationToken))
                         throw new ExamSessionSubmissionException(ExamSessionSubmissionError.Conflict);
-                    entries = AddEntries(session, requestId, keys, UtcNow);
+                    entries = AddEntries(session, requestId, keys, now);
                 }
                 else
                 {
-                    entries = await ValidateRetriesAsync(work, session.Id, rows, keys, participants, cancellationToken);
+                    entries = await ValidateRetriesAsync(work, session, rows, keys, participants, now, cancellationToken);
                 }
+            }
+            catch (RefTestValidationException)
+            {
+                // A legacy opening near the end of the supported range may not fit the configured validity.
+                throw new ExamSessionSubmissionException(ExamSessionSubmissionError.InvalidSchedule);
             }
             catch (ExamSessionSubmissionException)
             {
@@ -105,21 +122,27 @@ public sealed class ExamSessionCreationHandler(
                 throw;
             }
 
-            var settings = session.Settings;
             var title = await work.ResolveTitleAsync(session.TitleId, null, cancellationToken);
             batchCommand = new CreateRefTestsCommand(
                 participants, title.Id, title.Value, settings.NumberOfQuestions, settings.MaxTimeInMinutes,
                 settings.Selection == ExamQuestionSelection.RandomPerParticipant, null,
-                settings.SendAutomatedInvitations, settings.SendAutomatedResults, settings.ScheduledAt,
+                settings.SendAutomatedInvitations, settings.SendAutomatedResults, null,
                 organizer.RequiresApproval, organizer.Name, organizer.Email);
         }
 
         var batch = await _builder.PrepareAsync(
-            batchCommand, session.Settings.SharedQuestionIds, work.RefTests, cancellationToken, validateIndividualDraw: true);
+            batchCommand, session.Settings.SharedQuestionIds, work.RefTests, cancellationToken,
+            schedule: schedule, nowUtc: now, validateIndividualDraw: true);
         cancellationToken.ThrowIfCancellationRequested();
-        var now = UtcNow;
-        if (operation == ExamSessionOperation.Retry && entries.Any(entry => !entry.CanRetry(now)))
-            throw new ExamSessionSubmissionException(ExamSessionSubmissionError.RetryUnavailable);
+        if (operation != ExamSessionOperation.Create)
+        {
+            // A slow draw must not push an addition or recovery past either deadline.
+            // Rechecking eligibility never moves the schedule or the original retry expiry.
+            var checkedAt = UtcNow;
+            if (operation == ExamSessionOperation.Retry && entries.Any(entry => !entry.CanRetry(checkedAt)))
+                throw new ExamSessionSubmissionException(ExamSessionSubmissionError.RetryUnavailable);
+            EnsureWindowOpen(session, checkedAt);
+        }
 
         foreach (var (index, attempt) in batch.Created)
             entries[index].LinkAttempt(attempt, now);
@@ -154,6 +177,29 @@ public sealed class ExamSessionCreationHandler(
 
     private DateTime UtcNow => clock.GetUtcNow().UtcDateTime;
 
+    private RefTestSchedule ResolveSchedule(ExamSessionSetup setup, DateTime now)
+    {
+        try
+        {
+            return RefTestSchedulePolicy.ResolveCreation(setup.Schedule, setup.ScheduledAt,
+                setup.SendAutomatedInvitations, now, _defaultValidity);
+        }
+        catch (RefTestValidationException)
+        {
+            throw new ExamSessionSubmissionException(ExamSessionSubmissionError.InvalidSchedule);
+        }
+    }
+
+    private void EnsureWindowOpen(ExamSession session, DateTime now)
+    {
+        // Legacy settings can carry fractions of a second. Test the original deadline
+        // before converting those dates to the new whole-second storage precision.
+        var settings = session.Settings;
+        if (RefTestExpirationRules.IsPendingDue(session.CreatedAtUtc, _defaultValidity, now,
+                settings.ScheduledAt, settings.Schedule?.StartBeforeUtc))
+            throw new ExamSessionSubmissionException(ExamSessionSubmissionError.WindowClosed);
+    }
+
     private static ExamSessionEntry[] AddEntries(ExamSession session, Guid requestId, Guid[] keys, DateTime now) =>
         keys.Select((key, index) => session.AddEntry(requestId, key, index + 1, now)).ToArray();
 
@@ -167,14 +213,15 @@ public sealed class ExamSessionCreationHandler(
     }
 
     private async Task<ExamSessionEntry[]> ValidateRetriesAsync(
-        IExamSessionUnitOfWork work, Guid sessionId, Row[] rows, Guid[] keys,
-        RefTestParticipant[] participants, CancellationToken cancellationToken)
+        IExamSessionUnitOfWork work, ExamSession session, Row[] rows, Guid[] keys,
+        RefTestParticipant[] participants, DateTime now, CancellationToken cancellationToken)
     {
-        var found = await work.LoadEntriesAsync(sessionId, keys, cancellationToken);
-        var now = UtcNow;
+        var found = await work.LoadEntriesAsync(session.Id, keys, cancellationToken);
         if (found.Count != rows.Length || found.Values.Any(entry => !entry.CanRetry(now)))
             throw new ExamSessionSubmissionException(ExamSessionSubmissionError.RetryUnavailable);
 
+        // Reject closure before comparing participant details or spending a mismatch cooldown.
+        EnsureWindowOpen(session, now);
         var entries = keys.Select(key => found[key]).ToArray();
         if (rows.Any(row => found[row.Key].Version != row.ExpectedVersion))
             throw new ExamSessionSubmissionException(ExamSessionSubmissionError.Conflict);

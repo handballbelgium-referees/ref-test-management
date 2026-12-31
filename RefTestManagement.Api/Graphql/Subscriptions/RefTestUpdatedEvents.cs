@@ -1,5 +1,7 @@
 ﻿using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Security;
+using HotChocolate.Authorization;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.Subscriptions;
 
@@ -10,6 +12,18 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.Subscriptions;
 public interface IRefTestEvent
 {
     Guid Id { get; }
+}
+
+/// <summary>Refresh the attempt through its authorized read model.</summary>
+[ObjectType]
+public record RefTestRescheduled([property: ID<RefTestDto>] Guid Id) : IRefTestEvent;
+
+/// <summary>Session IDs are ordinary UUIDs, distinct from encoded RefTest node IDs.</summary>
+[ObjectType]
+public record ExamSessionRescheduled(
+    [property: Authorize(Policy = Permissions.RefTests.ViewExamSession)] Guid SessionId) : IRefTestEvent
+{
+    Guid IRefTestEvent.Id => SessionId;
 }
 
 [ObjectType]

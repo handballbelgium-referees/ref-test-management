@@ -1,4 +1,7 @@
+using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
@@ -17,6 +20,48 @@ public sealed class EfRefTestUnitOfWork(RefTestManagementContext context, IJobEn
         await context.RefTests.Where(refTest => ids.Contains(refTest.Id)).ToListAsync(cancellationToken);
 
     public void AddRefTests(IEnumerable<RefTest> refTests) => context.RefTests.AddRange(refTests);
+
+    /// <summary>Carry forward only an unsent request for the current link and schedule.</summary>
+    public async Task<(InvitationIntent Intent, DateTime ExecuteAfter)?> GetPendingInvitationIntentAsync(
+        RefTest attempt, CancellationToken cancellationToken)
+    {
+        if (attempt.InvitationSentAt.HasValue || attempt.ProtectedInvitationToken is null)
+            return null;
+
+        var candidates = await context.Jobs.AsNoTracking()
+            .Where(j => j.JobType == JobType.InvitationEmail &&
+                        (j.Status == JobStatus.Pending || j.Status == JobStatus.Processing) &&
+                        (j.RefTestId == attempt.Id || j.RefTestId == null))
+            .Select(j => new { j.Payload, j.Status, j.ExecuteAfter })
+            .ToListAsync(cancellationToken);
+        (InvitationIntent Intent, DateTime ExecuteAfter)? pending = null;
+        foreach (var job in candidates)
+        {
+            InvitationEmailPayload? payload;
+            try
+            {
+                payload = JsonSerializer.Deserialize<InvitationEmailPayload>(job.Payload, JsonSerializerOptions.Web);
+            }
+            catch (JsonException)
+            {
+                // Unreadable legacy jobs have no reliable binding and cannot authorize a replacement.
+                continue;
+            }
+            if (payload is null || payload.RefTestId != attempt.Id || payload.TokenHash != attempt.Token ||
+                payload.ScheduleRevision != attempt.ScheduleRevision ||
+                (payload.Intent == null && attempt.ScheduleRevision.HasValue))
+                continue;
+
+            var intent = payload.Intent ?? InvitationIntent.Automatic;
+            if (!Enum.IsDefined(intent) || (intent == InvitationIntent.Automatic && !attempt.SendInvitationsAutomatically))
+                continue;
+            if (job.Status == JobStatus.Processing)
+                throw new RefTestScheduleConflictException();
+            if (pending is null || intent == InvitationIntent.Manual)
+                pending = (intent, job.ExecuteAfter);
+        }
+        return pending;
+    }
 
     public async Task<RefTest?> RevertRefTestAsync(RefTest refTest, CancellationToken cancellationToken)
     {
@@ -89,12 +134,14 @@ public sealed class EfRefTestUnitOfWork(RefTestManagementContext context, IJobEn
             request.ClearForPrivacyErasure();
     }
 
-    public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken) =>
+    public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken,
+        InvitationIntent intent = InvitationIntent.Automatic) =>
         jobEnqueueService.EnqueueInvitationEmailAsync(
             refTest,
             executeAfter: executeAfter,
             saveChanges: false,
             unitOfWorkContext: context,
+            intent: intent,
             cancellationToken: cancellationToken);
 
     public Task StageApprovalNotificationAsync(ApprovalNotificationEmailPayload payload, CancellationToken cancellationToken) =>

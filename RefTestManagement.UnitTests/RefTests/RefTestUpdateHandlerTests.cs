@@ -10,6 +10,11 @@ public sealed class RefTestUpdateHandlerTests
 {
     private static readonly DateTime Now = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
 
+    private static InvitationUpdatePolicy Policy(bool allow = true, InvitationIntent? pending = null) =>
+        new(new FixedTime(Now), TimeSpan.FromDays(7), () => Task.FromResult(allow),
+            (_, _) => Task.FromResult<(InvitationIntent, DateTime)?>(pending is { } intent
+                ? (intent, Now.AddHours(1)) : null));
+
     private static RefTest Pending(bool invitationSent = false, bool sendInvitations = false)
     {
         var refTest = RefTest.Create(Guid.NewGuid(), "Ada", "Lovelace", "ada@example.org", 2, 30, ["q1", "q2"],
@@ -29,13 +34,97 @@ public sealed class RefTestUpdateHandlerTests
     }
 
     [Fact]
+    public async Task LegacyToggleKeepsAnExistingManualJobWithoutASecondSend()
+    {
+        var attempt = Pending(sendInvitations: true);
+        var original = attempt.Token;
+        var work = new FakeUnitOfWork(attempt);
+
+        await RefTestUpdateHandler.UpdateNotificationSettingsAsync(attempt.Id, false, null, work,
+            TestContext.Current.CancellationToken, Policy(allow: false, pending: InvitationIntent.Manual));
+
+        Assert.False(attempt.SendInvitationsAutomatically);
+        Assert.Equal(original, attempt.Token);
+        Assert.Equal(["save"], work.Log);
+    }
+
+    [Fact]
+    public async Task ChangingSettingsPreservesAnExplicitPendingRequestWithoutRotatingItsLink()
+    {
+        var attempt = Pending(sendInvitations: true);
+        attempt.ReplaceSchedule(new RefTestSchedule(InvitationMode.AtOpening,
+            Now.AddHours(1), Now.AddHours(1), Now.AddHours(2), "UTC"));
+        var oldToken = attempt.Token;
+        var work = new FakeUnitOfWork(attempt);
+
+        await RefTestUpdateHandler.UpdateNotificationSettingsAsync(attempt.Id, false, null, work,
+            TestContext.Current.CancellationToken, Policy(pending: InvitationIntent.Manual));
+
+        Assert.False(attempt.SendInvitationsAutomatically);
+        Assert.Equal(oldToken, attempt.Token);
+        Assert.Equal((InvitationIntent.Manual, Now.AddHours(1)), work.Invitation);
+        Assert.Equal([$"invitation:{attempt.Id}", "save"], work.Log);
+    }
+
+    [Theory]
+    [InlineData(InvitationIntent.Automatic)]
+    [InlineData(InvitationIntent.Manual)]
+    public async Task TokenRotationRestagesTheExistingRequestWithItsOriginalIntentAndDispatch(InvitationIntent intent)
+    {
+        var attempt = Pending(sendInvitations: intent == InvitationIntent.Automatic);
+        var token = attempt.Token;
+        var work = new FakeUnitOfWork(attempt);
+
+        await RefTestUpdateHandler.RegenerateTokenAsync(attempt.Id, work, TestContext.Current.CancellationToken,
+            Policy(pending: intent));
+
+        Assert.NotEqual(token, attempt.Token);
+        Assert.Equal((intent, Now.AddHours(1)), work.Invitation);
+        Assert.Equal([$"invitation:{attempt.Id}", "save"], work.Log);
+    }
+
+    [Theory]
+    [InlineData("details", true)]
+    [InlineData("details", false)]
+    [InlineData("enable", true)]
+    [InlineData("enable", false)]
+    [InlineData("rotate", true)]
+    [InlineData("rotate", false)]
+    public async Task RejectedUpdateLeavesCredentialsAndDetailsIntact(string operation, bool closed)
+    {
+        var attempt = Pending(invitationSent: operation != "enable");
+        if (closed)
+            attempt.ReplaceSchedule(new RefTestSchedule(InvitationMode.Disabled, null, Now.AddHours(-2), Now, "UTC"));
+        var previous = (attempt.Token, attempt.Email, attempt.InvitationSentAt, attempt.ScheduleRevision);
+        var work = new FakeUnitOfWork(attempt);
+        var policy = Policy(allow: closed);
+        var ct = TestContext.Current.CancellationToken;
+
+        Task<RefTest> Change() => operation switch
+        {
+            "details" => RefTestUpdateHandler.UpdateDetailsAsync(attempt.Id, "Test", "Changed",
+                "changed@example.invalid", true, work, ct, policy),
+            "enable" => RefTestUpdateHandler.UpdateNotificationSettingsAsync(attempt.Id, true, null, work, ct, policy),
+            _ => RefTestUpdateHandler.RegenerateTokenAsync(attempt.Id, work, ct, policy)
+        };
+        if (closed)
+            await Assert.ThrowsAsync<RefTestExpiredException>(Change);
+        else
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(Change);
+
+        Assert.Equal(previous, (attempt.Token, attempt.Email, attempt.InvitationSentAt, attempt.ScheduleRevision));
+        Assert.False(attempt.SendInvitationsAutomatically);
+        Assert.Empty(work.Log);
+    }
+
+    [Fact]
     public async Task ChangingTheEmailClearsOldExportsAndReinvitesWhenAsked()
     {
         var refTest = Pending(invitationSent: true);
         var unitOfWork = new FakeUnitOfWork(refTest);
 
         await RefTestUpdateHandler.UpdateDetailsAsync(refTest.Id, "Ada", "Byron", "new@example.org",
-            resendInvitation: true, unitOfWork, CancellationToken.None);
+            resendInvitation: true, unitOfWork, CancellationToken.None, Policy());
 
         Assert.Equal("new@example.org", refTest.Email);
         Assert.Equal(["clear-exports:ada@example.org", $"invitation:{refTest.Id}", "save"], unitOfWork.Log);
@@ -112,7 +201,7 @@ public sealed class RefTestUpdateHandlerTests
         var refTest = Pending();
         var unitOfWork = new FakeUnitOfWork(refTest);
 
-        await RefTestUpdateHandler.UpdateNotificationSettingsAsync(refTest.Id, true, null, unitOfWork, CancellationToken.None);
+        await RefTestUpdateHandler.UpdateNotificationSettingsAsync(refTest.Id, true, null, unitOfWork, CancellationToken.None, Policy());
 
         Assert.True(refTest.SendInvitationsAutomatically);
         Assert.Equal([$"invitation:{refTest.Id}", "save"], unitOfWork.Log);
@@ -136,8 +225,8 @@ public sealed class RefTestUpdateHandlerTests
         var notInvited = Pending();
         var unitOfWork = new FakeUnitOfWork(invited, notInvited);
 
-        await RefTestUpdateHandler.RegenerateTokenAsync(invited.Id, unitOfWork, CancellationToken.None);
-        await RefTestUpdateHandler.RegenerateTokenAsync(notInvited.Id, unitOfWork, CancellationToken.None);
+        await RefTestUpdateHandler.RegenerateTokenAsync(invited.Id, unitOfWork, CancellationToken.None, Policy());
+        await RefTestUpdateHandler.RegenerateTokenAsync(notInvited.Id, unitOfWork, CancellationToken.None, Policy(allow: false));
 
         Assert.Equal([$"invitation:{invited.Id}", "save", "save"], unitOfWork.Log);
     }
@@ -145,6 +234,7 @@ public sealed class RefTestUpdateHandlerTests
     private sealed class FakeUnitOfWork(params RefTest[] stored) : IRefTestUnitOfWork
     {
         public List<string> Log { get; } = [];
+        public (InvitationIntent Intent, DateTime? Dispatch)? Invitation { get; private set; }
 
         public Task<IReadOnlyList<RefTest>> GetRefTestsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<RefTest>>([.. stored.Where(refTest => ids.Contains(refTest.Id))]);
@@ -155,8 +245,10 @@ public sealed class RefTestUpdateHandlerTests
             return Task.CompletedTask;
         }
 
-        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken)
+        public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken,
+            InvitationIntent intent = InvitationIntent.Automatic)
         {
+            Invitation = (intent, executeAfter);
             Log.Add($"invitation:{refTest.Id}");
             return Task.CompletedTask;
         }

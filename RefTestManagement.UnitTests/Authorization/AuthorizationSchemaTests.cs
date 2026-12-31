@@ -126,12 +126,14 @@ public class AuthorizationSchemaTests
             [
                 "answerScore",
                 "answerTotal",
+                "availability",
                 "currentQuestionIndex",
                 "email",
                 "id",
                 "maxTimeInMinutes",
                 "name",
                 "numberOfQuestions",
+                "opensAtUtc",
                 "percentage",
                 "questionScore",
                 "questionTotal",
@@ -139,8 +141,11 @@ public class AuthorizationSchemaTests
                 "resultsSent",
                 "selectedAnswerIds",
                 "sendResultsAutomatically",
+                "serverTimeUtc",
+                "startBeforeUtc",
                 "startedAt",
-                "status"
+                "status",
+                "timeZoneId"
             ],
             AnonymousFields(participantRefTest));
         Assert.Equal(["answers", "id", "number", "phrase"], AnonymousFields(participantQuestion));

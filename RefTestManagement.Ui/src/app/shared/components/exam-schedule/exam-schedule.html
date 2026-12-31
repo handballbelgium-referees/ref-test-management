@@ -1,0 +1,119 @@
+@let value = draft();
+@let review = preview();
+@if (!readOnly()) {
+  <fieldset [disabled]="disabled()" class="min-w-0 space-y-4 text-sm">
+    <legend class="text-base font-bold">{{ 'examSchedule.heading' | translate }}</legend>
+    <div class="grid min-w-0 gap-4 sm:grid-cols-2">
+      <label class="min-w-0 font-medium">
+        {{ 'examSchedule.timeZoneId' | translate }}
+        <select #zone name="timeZoneId" (change)="setZone(zone.value)"
+          class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 focus:ring-2 focus:ring-primary-500">
+          @for (id of zones(); track id) {
+            <option [value]="id" [selected]="id === value.timeZoneId">{{ id }}</option>
+          }
+        </select>
+      </label>
+      <label class="min-w-0 font-medium">
+        {{ 'examSchedule.automatic' | translate }}
+        <select #mode name="invitationMode" (change)="setMode(mode.value)"
+          class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 focus:ring-2 focus:ring-primary-500">
+          @for (choice of modes; track choice) {
+            <option [value]="choice" [selected]="choice === value.mode">{{ 'examSchedule.' + choice | translate }}</option>
+          }
+        </select>
+      </label>
+      <label class="min-w-0 font-medium">
+        {{ 'examSchedule.opensAt' | translate }}
+        <select #opening name="opening" [value]="value.immediate ? 'now' : 'date'"
+          (change)="change({ immediate: opening.value === 'now' })"
+          class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 focus:ring-2 focus:ring-primary-500">
+          <option value="now">{{ 'examSchedule.immediate' | translate }}</option>
+          <option value="date">{{ 'examSchedule.onDate' | translate }}</option>
+        </select>
+      </label>
+      <label class="min-w-0 font-medium">
+        {{ 'examSchedule.startBefore' | translate }}
+        <select #deadline name="deadline" [value]="value.fixed ? 'fixed' : 'relative'"
+          (change)="change({ fixed: deadline.value === 'fixed' })"
+          class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 focus:ring-2 focus:ring-primary-500">
+          <option value="relative">{{ 'examSchedule.relative' | translate }}</option>
+          <option value="fixed">{{ 'examSchedule.onDate' | translate }}</option>
+        </select>
+      </label>
+      @for (field of fields(); track field) {
+        <div class="min-w-0">
+          <label class="block font-medium">
+            {{ 'examSchedule.' + field | translate }}
+            <input #time type="datetime-local" step="1" [name]="field" [value]="value[field]"
+              (input)="setTime(field, time.value)"
+              class="mt-1 w-full min-w-0 rounded-lg border border-neutral-300 bg-white px-3 py-2.5 focus:ring-2 focus:ring-primary-500" />
+          </label>
+          @if (review.offsets[field].length > 1) {
+            <label class="mt-2 block font-medium">
+              {{ 'examSchedule.' + field | translate }} · {{ 'examSchedule.offset' | translate }}
+              <select #offset [name]="field + 'Offset'" (change)="setOffset(field, offset.value)"
+                class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 focus:ring-2 focus:ring-primary-500">
+                <option value="" [selected]="!selectedOffset(field)">{{ 'examSchedule.chooseOffset' | translate }}</option>
+                @for (choice of review.offsets[field]; track choice) {
+                  <option [value]="choice" [selected]="choice === selectedOffset(field)">UTC{{ choice }}</option>
+                }
+              </select>
+            </label>
+          }
+        </div>
+      }
+    </div>
+    @if (!value.fixed) {
+      <fieldset class="min-w-0">
+        <legend class="font-medium">{{ 'examSchedule.validity' | translate }}</legend>
+        <div class="mt-1 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          @for (unit of units; track unit) {
+            <label>
+              {{ 'examSchedule.' + unit | translate }}
+              <input #amount type="number" step="1" min="0" [max]="unit === 'days' ? 3650 : unit === 'hours' ? 23 : 59"
+                [name]="unit" [value]="value[unit]" (input)="setUnit(unit, amount.valueAsNumber)"
+                class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 focus:ring-2 focus:ring-primary-500" />
+            </label>
+          }
+        </div>
+      </fieldset>
+    }
+  </fieldset>
+}
+<div aria-live="polite" aria-atomic="true" class="mt-3 text-sm wrap-anywhere">
+  @if (review.errors.length) {
+    <div class="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">
+      <p class="font-semibold">{{ 'examSchedule.correct' | translate }}</p>
+      @for (error of review.errors; track error.field) {
+        <p>{{ 'examSchedule.' + error.field | translate }} · {{ 'examSchedule.errors.' + error.reason | translate }}</p>
+      }
+    </div>
+  } @else {
+    <div class="space-y-2 rounded-lg bg-primary-50 p-4 text-primary-900">
+      @if (value.immediate) {
+        <p>{{ 'examSchedule.estimate' | translate }}</p>
+      }
+      <dl class="space-y-1">
+        <div>
+          <dt class="font-medium">{{ 'examSchedule.invitationAt' | translate }}</dt>
+          <dd>
+            {{ 'examSchedule.' + value.mode | translate }}
+            @if (review.invitation) {
+              · <time [attr.datetime]="review.invitation">{{ summary().invitation }}</time>
+            }
+          </dd>
+        </div>
+        <div>
+          <dt class="font-medium">{{ 'examSchedule.opensAt' | translate }}</dt>
+          <dd><time [attr.datetime]="review.opening">{{ summary().opening }}</time></dd>
+        </div>
+        <div>
+          <dt class="font-medium">{{ 'examSchedule.startBefore' | translate }}</dt>
+          <dd><time [attr.datetime]="review.deadline">{{ summary().deadline }}</time></dd>
+        </div>
+      </dl>
+      <p class="font-medium">{{ 'examSchedule.duration' | translate: { minutes: durationMinutes() } }}</p>
+      <p>{{ 'examSchedule.finish' | translate }}</p>
+    </div>
+  }
+</div>

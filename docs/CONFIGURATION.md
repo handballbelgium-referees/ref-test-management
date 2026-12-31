@@ -182,7 +182,7 @@ apply:
 | `EmailConfiguration`             | `ScheduledDelayMinutes` ≥ 0                                                                                                                |
 | `GraphQlLimitsConfiguration`     | `MaxFieldCost`, `MaxTypeCost`, `MaxExecutionDepth`, `RateLimitPermitLimit`, `RateLimitWindowSeconds` ≥ 1; `RateLimitQueueLimit` ≥ 0                            |
 | `ScoreConfiguration`             | `PassingPercentage` from `0` through `100`                                                                                                 |
-| `RefTestExpirationConfiguration` | `ExpirationCheckIntervalMinutes` ≥ 1; `StartupDelaySeconds` ≥ 0; `ExpirationIfNotStarted` at least one second                              |
+| `RefTestExpirationConfiguration` | `ExpirationCheckIntervalMinutes` ≥ 1, `StartupDelaySeconds` ≥ 0, `ExpirationIfNotStarted` in whole seconds from 1 second to 3650 days |
 | `ForwardedHeadersConfiguration`  | `ForwardLimit` ≥ 1                                                                                                                         |
 
 ### Hosting
@@ -417,7 +417,53 @@ provider-retention limits.
 | -------------------------------- | ----------------------------------------------------- | --------------------- |
 | `ExpirationCheckIntervalMinutes` | How often to check for expired tests                  | `5`                   |
 | `StartupDelaySeconds`            | Delay before the first check                          | `30`                  |
-| `ExpirationIfNotStarted`         | Validity period for unused invitations (`d.hh:mm:ss`) | `7.00:00:00` (7 days) |
+| `ExpirationIfNotStarted`         | Default start window from opening (`d.hh:mm:ss`)      | `7.00:00:00` (7 days) |
+
+Use whole seconds from one second through 3650 days. The [scheduling migration](#exam-scheduling-migration)
+allows each attempt to store its own deadline. The server allows a start at opening and rejects
+one at the deadline. The background check interval only affects when a worker processes due rows.
+
+| Attempt | Start deadline |
+| --- | --- |
+| Stored window | `StartBeforeUtc` stays fixed when the configured default changes. Relative validity is resolved once from opening. |
+| Legacy pending, no opening | `CreatedAt + ExpirationIfNotStarted` |
+| Legacy pending, scheduled | The later of `CreatedAt` and `ScheduledAt`, plus `ExpirationIfNotStarted`. This preserves a later approval anchor on existing rows. |
+| Awaiting approval or rejected | The pending expiry sweep ignores these states. A stored deadline still limits eligibility for approval. |
+| Already running | The participant keeps the full duration from actual start, including approved extensions and the existing 60-second server grace for finalization. |
+| Completed, expired or anonymized | No schedule migration or expiry scan reopens the attempt. |
+
+For example, an invitation on 1 February for an opening on 11 February at 09:00 UTC
+with seven days of validity permits starts until just before 18 February at 09:00 UTC.
+Seven days means 168 elapsed hours, even across a daylight-saving transition. A fixed local
+deadline instead uses the supplied zone and offset. Skipped local times are invalid. For a
+repeated hour, supply the offset for the intended occurrence.
+
+**New attempts.** The [schedule editor](../README.md#scheduling-an-exam) sends an explicit
+interval (initially seven days) or a fixed cutoff. Changing `ExpirationIfNotStarted` changes
+the fallback for callers that omit both on creation. It leaves the editor preset and stored
+deadlines unchanged. A batch resolves an immediate opening once at server confirmation,
+even when approval is outstanding. Later additions and retries inherit the session's current
+absolute dates. They do not restart validity. A schedule edit requires an explicit interval
+or fixed cutoff. See [rescheduling permissions](SECURITY.md#reftests).
+
+**Older clients and data.** Supply the legacy `scheduledAt` or the new `schedule` input,
+never both. Legacy creation treats the date as a UTC opening and, when automatic invitations
+are enabled, the dispatch time. Existing filters still refer to the original opening column.
+Reading an old attempt or session leaves it untouched. For an old session without a stored
+window, new entries use the original session creation time or scheduled opening and the
+configured interval from the later of the two.
+
+On approval, a legacy unscheduled attempt gets a fresh creation anchor. For a legacy
+scheduled attempt the server checks the original deadline and stores it before approval
+changes the creation timestamp. A late approval cannot extend a stored window. An explicit
+reschedule persists the new dates. Conversion rounds fractional legacy instants up to a
+whole second to avoid opening early.
+
+**Time zones.** Store UTC instants and the chosen IANA zone. Send each local date with
+its own valid offset. For example, in `Europe/Brussels`, seven days from 25 March 2027 at
+09:00 UTC+01:00 ends on 1 April at 10:00 UTC+02:00. A fixed 09:00 cutoff that day allows
+167 hours. From 28 October at 09:00 UTC+02:00 to 4 November at 09:00 UTC+01:00 the fixed
+interval is 169 hours. The zone's clock change never alters a running exam's duration.
 
 ### BackgroundJobConfiguration
 
@@ -432,6 +478,19 @@ provider-retention limits.
 | `CleanupIntervalHours`    | How often cleanup runs                    | `24`    |
 | `RetainCompletedJobsDays` | Days to keep completed jobs               | `7`     |
 | `RetainFailedJobsDays`    | Days to keep failed jobs                  | `30`    |
+
+**Invitation jobs.** A scheduled send can precede opening. The worker waits until both
+the job and the planned dispatch are due. An early claim is deferred without consuming a
+retry. A missed send becomes eligible after approval while the start window remains valid.
+Disabling automation still permits an explicitly authorized manual request. A manual request
+cannot bypass a future planned dispatch or the exclusive deadline.
+
+The worker reloads the attempt and checks the claim, credential, schedule revision, approval,
+delivery state and deadline before handing mail to the provider. A stale or cancelled job
+cannot authorize a send. A legacy job without explicit intent requires a legacy attempt
+with automatic invitations enabled. Review any unsent exceptions before issuing a new
+manual request. Rescheduling updates pending work, preserves manual intent and leaves
+delivered links valid. See [invitation data](PRIVACY.md#exam-schedules-and-invitations).
 
 ### AuditLogConfiguration
 
@@ -607,6 +666,24 @@ dotnet ef migrations list \
 
 # Other providers — add the same env var pair as shown above
 ```
+
+### Exam scheduling migration
+
+Apply the provider's `AddExamScheduling` after `AddExamSessions`. The migration retains
+`RefTests.ScheduledAt` as the opening and adds six nullable columns for the cutoff, invitation
+time and mode, time zone, relative validity in seconds and schedule revision. The index on
+status, anonymization and cutoff supports pending expiry. No backfill is required. Existing
+session settings JSON can omit the schedule and its revision. A schedule change replaces the
+shared settings snapshot without changing the question draw or resetting the seven-day entry
+recovery period.
+
+Use `ExamSchedulePersistenceTests` with the disposable provider setup in
+[Exam sessions migration](#exam-sessions-migration). Verify that the upgrade preserves existing
+statuses, invitation links and results. Rehearse downgrade only on a disposable copy. It drops
+the new columns. Once stored schedules exist, pause writes and dispatch and fix forward.
+Deploy the scheduling changes together with their compatible API and worker. Follow the
+[rollout and rollback checklist](DEPLOYMENT.md#exam-scheduling-rollout) before allowing
+either service to process production requests or jobs.
 
 ### Exam sessions migration
 

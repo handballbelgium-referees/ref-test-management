@@ -22,7 +22,7 @@ import { refTestGuard } from './can-deactivate-ref-test.guard';
 describe('refTestGuard', () => {
   let store: RefTestStore;
 
-  const run = (component: Partial<TakeRefTest>) =>
+  const run = (component: Pick<TakeRefTest, 'store' | 'canDeactivate'>) =>
     TestBed.runInInjectionContext(() =>
       refTestGuard(
         component as TakeRefTest,
@@ -35,10 +35,7 @@ describe('refTestGuard', () => {
   const takingComponent = (flushPendingSave: () => Observable<boolean>) => {
     const component = Object.create(TakeRefTest.prototype) as TakeRefTest;
     Object.assign(component, {
-      store: {
-        completed: () => false,
-        showLeaveDialog: signal(false),
-      } as unknown as RefTestStore,
+      store,
       _facade: { flushPendingSave },
       _leaveConfirmed: false,
       _tempLeaveHandlers: undefined,
@@ -51,22 +48,42 @@ describe('refTestGuard', () => {
   beforeEach(() => {
     TestBed.configureTestingModule({
       providers: [
-        RefTestStore,
         { provide: TranslateService, useValue: { currentLang: () => 'en' } },
       ],
     });
-    store = TestBed.inject(RefTestStore);
+    // The guard's injector has no RefTestStore. Only the component owns the current attempt.
+    store = TestBed.runInInjectionContext(() => new RefTestStore());
+  });
+
+  it('returns to welcome after a refused start without prompting or saving', () => {
+    const save = vi.fn(() => of(true));
+    const component = takingComponent(save);
+    store.startRefused.set(true);
+
+    expect(run(component)).toBe(true);
+    expect(store.showLeaveDialog()).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it.each(['timer', 'questions'])('keeps the confirmation for a live attempt with %s', (evidence) => {
+    store.startRefused.set(true);
+    if (evidence === 'timer') store.startTime.set(new Date());
+    else store.questions.set([{ id: 'q1', phrase: {}, answers: [] }]);
+    const canDeactivate = vi.fn().mockReturnValue(false);
+
+    expect(run({ store, canDeactivate })).toBe(false);
+    expect(canDeactivate).toHaveBeenCalledOnce();
   });
 
   it('asks the component when an assessment is still in progress', () => {
     const canDeactivate = vi.fn().mockReturnValue(false);
 
-    expect(run({ canDeactivate })).toBe(false);
+    expect(run({ store, canDeactivate })).toBe(false);
     expect(canDeactivate).toHaveBeenCalledOnce();
   });
 
   it('passes the component’s answer straight through', () => {
-    expect(run({ canDeactivate: () => true })).toBe(true);
+    expect(run({ store, canDeactivate: () => true })).toBe(true);
   });
 
   /**
@@ -75,7 +92,7 @@ describe('refTestGuard', () => {
    */
   it('hands back a pending confirmation rather than resolving it itself', () => {
     const pending = new Subject<boolean>();
-    expect(run({ canDeactivate: () => pending })).toBe(pending);
+    expect(run({ store, canDeactivate: () => pending })).toBe(pending);
   });
 
   it('waits for the confirmed progress flush before allowing navigation', () => {
@@ -116,7 +133,7 @@ describe('refTestGuard', () => {
     const canDeactivate = vi.fn();
     store.completed.set(true);
 
-    expect(run({ canDeactivate })).toBe(true);
+    expect(run({ store, canDeactivate })).toBe(true);
     expect(canDeactivate).not.toHaveBeenCalled();
   });
 
@@ -128,7 +145,7 @@ describe('refTestGuard', () => {
     const canDeactivate = vi.fn();
     store.withdrawalQueued.set(true);
 
-    expect(run({ canDeactivate })).toBe(true);
+    expect(run({ store, canDeactivate })).toBe(true);
     expect(canDeactivate).not.toHaveBeenCalled();
   });
 });

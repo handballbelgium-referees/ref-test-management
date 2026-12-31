@@ -10,8 +10,8 @@
         [isAnonymized]="test.isAnonymized"
         (edit)="operationManager.updateRefTestDetailsDialog.initiate(test)"
         (editUnavailable)="operationManager.updateRefTestDetailsDialog.cancel()"
-        (reset)="operationManager.resetDialog.initiate()"
-        (revive)="operationManager.reviveDialog.initiate()"
+        (reset)="beginRetake('reset')"
+        (revive)="beginRetake('revive')"
       />
 
       <!-- Test Info -->
@@ -40,6 +40,9 @@
       <!-- Timeline -->
       <app-timeline-card
         [scheduledAt]="test.scheduledAt ?? undefined"
+        [schedule]="test.schedule"
+        [canReschedule]="canReschedule()"
+        (reschedule)="rescheduling.set(true)"
         [startedAt]="test.startedAt ?? undefined"
         [completedAt]="test.completedAt ?? undefined"
         [status]="test.status"
@@ -47,6 +50,19 @@
         (extendTime)="operationManager.extendRefTestTimeDialog.initiate(test)"
       />
     </div>
+
+    @if (canReschedule() && test.schedule && rescheduling()) {
+      <app-reschedule-dialog
+        [show]="rescheduling()"
+        [targetId]="test.id"
+        [version]="test.version"
+        [schedule]="test.schedule"
+        [durationMinutes]="test.maxTimeInMinutes"
+        (cancel)="rescheduling.set(false)"
+        (saved)="refreshSchedule(true)"
+        (refresh)="refreshSchedule()"
+      />
+    }
 
     <!-- Scores Section -->
     @if (hasScore()) {
@@ -114,6 +130,7 @@
 
   <!-- Reset Ref Test Dialog -->
   <app-reset-ref-test-dialog
+    [closedWindow]="closedWindow()"
     [loading]="operationManager.resetDialog.loading()"
     [show]="operationManager.resetDialog.show()"
     [bannerManager]="operationManager.resetDialog.bannerManager()"
@@ -123,10 +140,11 @@
 
   <!-- Revive Ref Test Dialog -->
   <app-revive-ref-test-dialog
+    [closedWindow]="closedWindow()"
     [loading]="operationManager.reviveDialog.loading()"
     [show]="operationManager.reviveDialog.show()"
     [bannerManager]="operationManager.reviveDialog.bannerManager()"
-    (confirm)="confirmRevive()"
+    (confirm)="confirmRevive($event)"
     (cancel)="operationManager.reviveDialog.cancel()"
   />
 </div>

@@ -1,6 +1,8 @@
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
+using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
@@ -31,6 +33,9 @@ public static partial class RefTestCreationMutations
     /// <param name="httpContextAccessor">Accessor for the current HTTP context.</param>
     /// <param name="loggerFactory">Factory for creating loggers.</param>
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
+    /// <param name="timeProvider">Clock for a single confirmation instant across the batch.</param>
+    /// <param name="expiration">Default elapsed validity when the organizer omits the deadline.</param>
+    /// <param name="verifier">Confirms that bypassing the approval queue is still authorized.</param>
     /// <returns>The result of the RefTest creation operation.</returns>
     [Authorize(Policy = "live:" + Permissions.RefTests.Create)]
     public static async Task<CreateRefTestsResult> CreateRefTestsAsync(
@@ -42,7 +47,9 @@ public static partial class RefTestCreationMutations
         [Service] IHttpContextAccessor httpContextAccessor,
         [Service] ILoggerFactory loggerFactory,
         CancellationToken cancellationToken,
-        [Service] TimeProvider? timeProvider = null)
+        [Service] TimeProvider? timeProvider = null,
+        [Service] RefTestExpirationConfiguration? expiration = null,
+        [Service] ILivePermissionVerifier? verifier = null)
     {
         if (input.Users.Count > MaxBatchSize || input.NumberOfQuestions > MaxBatchSize)
             throw new GraphQLException(ErrorBuilder.New()
@@ -51,32 +58,35 @@ public static partial class RefTestCreationMutations
                 .Build());
 
         var logger = loggerFactory.CreateLogger(nameof(RefTestCreationMutations));
-        var creator = RefTestCreationPolicy.Resolve(httpContextAccessor.HttpContext?.User);
+        var user = httpContextAccessor.HttpContext?.User;
+        var creator = user?.Identity?.IsAuthenticated == true && verifier is not null
+            ? await RefTestCreationPolicy.ResolveForSessionAsync(user, verifier, cancellationToken)
+            : RefTestCreationPolicy.Resolve(user) with { RequiresApproval = true };
         var correlationId = MutationErrorHandling.GetCorrelationId(httpContextAccessor);
 
         var result = new CreateRefTestsResult { TotalRequested = input.Users.Count };
 
-        var (titleId, titleValue) = await ResolveTitleAsync(input.Title, context, cancellationToken);
-
         var handler = new CreateRefTestsHandler(
-            ihfRulesQuestionsService, subscriptionService, timeProvider ?? TimeProvider.System);
-        var outcome = await handler.HandleAsync(
-            new CreateRefTestsCommand(
-                [.. input.Users.Select(user => new RefTestParticipant(user.FirstName, user.LastName, user.Email))],
-                titleId,
-                titleValue,
-                input.NumberOfQuestions,
-                input.MaxTimeInMinutes,
-                input.RandomQuestionsForEachUser,
-                input.SpecificQuestionNumbers,
-                input.SendAutomatedInvitations,
-                input.SendAutomatedResults,
-                input.ScheduledAt,
-                creator.RequiresApproval,
-                creator.Name,
-                creator.Email),
-            new EfRefTestUnitOfWork(context, jobEnqueueService),
-            cancellationToken);
+            ihfRulesQuestionsService, subscriptionService, timeProvider ?? TimeProvider.System, expiration);
+        var command = new CreateRefTestsCommand(
+            [.. input.Users.Select(user => new RefTestParticipant(user.FirstName, user.LastName, user.Email))],
+            input.Title.Id ?? Guid.Empty, input.Title.Name, input.NumberOfQuestions, input.MaxTimeInMinutes,
+            input.RandomQuestionsForEachUser, input.SpecificQuestionNumbers, input.SendAutomatedInvitations,
+            input.SendAutomatedResults, input.ScheduledAt, creator.RequiresApproval, creator.Name, creator.Email,
+            input.Schedule?.ToRequest());
+        CreateRefTestsOutcome outcome;
+        try
+        {
+            outcome = await handler.HandleAsync(command, new EfRefTestUnitOfWork(context, jobEnqueueService),
+                cancellationToken, ct => ResolveTitleAsync(input.Title, context, ct));
+        }
+        catch (RefTestValidationException ex)
+        {
+            throw new GraphQLException(ErrorBuilder.New()
+                .SetCode(MutationErrorHandling.GetErrorCode(ex))
+                .SetMessage("Check the opening, invitation and start deadline.")
+                .Build());
+        }
 
         foreach (var failure in outcome.Failures)
         {

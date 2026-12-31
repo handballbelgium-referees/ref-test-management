@@ -1,4 +1,24 @@
-<div class="mb-8 space-y-4">
+<div class="mb-6 space-y-4 wrap-anywhere">
+  <dl class="grid gap-4 border-b border-neutral-200 pb-5 sm:grid-cols-2">
+    <div>
+      <dt class="text-sm font-medium text-neutral-600">{{ 'examAccess.opens' | translate }}</dt>
+      <dd class="mt-1 font-semibold text-neutral-950">
+        <time [attr.datetime]="refTest().opensAtUtc">{{ window().opening }}</time>
+      </dd>
+    </div>
+    <div>
+      <dt class="text-sm font-medium text-neutral-600">{{ 'examAccess.before' | translate }}</dt>
+      <dd class="mt-1 font-semibold text-neutral-950">
+        <time [attr.datetime]="refTest().startBeforeUtc">{{ window().deadline }}</time>
+      </dd>
+    </div>
+    @if (refTest().availability === 'WAITING' || refTest().availability === 'READY') {
+      <div class="sm:col-span-2">
+        <dt class="sr-only">{{ 'ref_test.time_limit' | translate }}</dt>
+        <dd class="text-sm text-neutral-700">{{ 'examAccess.finish' | translate }}</dd>
+      </div>
+    }
+  </dl>
   <div class="rounded-lg bg-neutral-50 p-3 border border-neutral-200">
     <p class="mb-1 text-xs font-medium text-neutral-500">
       {{ 'ref_test.participant_name' | translate }}

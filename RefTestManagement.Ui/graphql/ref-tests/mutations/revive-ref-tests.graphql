@@ -12,6 +12,7 @@ mutation ReviveRefTests($input: ReviveRefTestsInput!) {
       }
       errors {
         refTestId
+        errorCode
         errorMessage
       }
     }

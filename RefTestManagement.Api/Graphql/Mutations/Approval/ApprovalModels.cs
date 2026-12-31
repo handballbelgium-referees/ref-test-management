@@ -16,6 +16,7 @@ public record ApproveRefTestsResult
 public record ApproveRefTestsError
 {
     public Guid RefTestId { get; init; }
+    public string ErrorCode { get; init; } = string.Empty;
     public string ErrorMessage { get; init; } = string.Empty;
 }
 

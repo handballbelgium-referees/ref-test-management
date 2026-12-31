@@ -16,7 +16,6 @@ public class EmailService(
     EmailConfiguration configuration,
     LanguageConfiguration languageConfiguration,
     ScoreConfiguration scoreConfiguration,
-    RefTestExpirationConfiguration refTestExpirationConfiguration,
     IRefTestResultsPdfService pdfService,
     IEmailTemplateService templateService,
     ITranslationService translationService,
@@ -34,19 +33,22 @@ public class EmailService(
     private static readonly Regex WhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
 
     public async Task<bool> SendRefTestInvitationAsync(Guid refTestId, string name, string email, string token, int numberOfQuestions,
-        int maxTimeInMinutes, CancellationToken cancellationToken)
+        int maxTimeInMinutes, RefTestWindow window, Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
+        CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(finalDeliverabilityCheck);
         var enabledLanguages = GetEnabledLanguagesForInvitation(token);
 
         const string subject = "Referees Handball Belgium RefTest - Invitation";
         var emailBody =
             await templateService.BuildCompleteInvitationEmailAsync(enabledLanguages, name, numberOfQuestions,
-                maxTimeInMinutes);
+                maxTimeInMinutes, window);
 
         ServiceLoggerMessages.LogSendingRefTestInvitation(logger, refTestId, LogRedaction.MaskEmail(email),
             numberOfQuestions, maxTimeInMinutes);
 
-        return await SendEmailAsync(email, subject, emailBody, cancellationToken: cancellationToken);
+        return await SendEmailAsync(email, subject, emailBody, cancellationToken: cancellationToken,
+            finalDeliverabilityCheck: finalDeliverabilityCheck);
     }
 
     public async Task<bool> SendRefTestResultsAsync(Guid refTestId, string name, string email, int questionScore, int answerScore,
@@ -167,11 +169,12 @@ public class EmailService(
 
             var brevoUrl = $"{configuration.BrevoApiUrl}/smtp/email";
 
-            // Export delivery is revalidated after all message and attachment preparation, just
+            // Delivery is revalidated after all message and attachment preparation, just
             // before the provider handoff. No database transaction or lock spans the network call.
             if (finalDeliverabilityCheck is not null)
             {
                 var isStillDeliverable = await finalDeliverabilityCheck(cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
                 finalDeliverabilityCheckCompleted = true;
                 if (!isStillDeliverable)
                     return false;
@@ -189,8 +192,7 @@ public class EmailService(
             // already handed the message over. The body is only inspected, never logged.
             if (idempotencyKey is not null
                 && response.StatusCode == System.Net.HttpStatusCode.BadRequest
-                && (await response.Content.ReadAsStringAsync(cancellationToken))
-                    .Contains("duplicate_parameter", StringComparison.Ordinal))
+                && IsDuplicateDelivery(await response.Content.ReadAsStringAsync(cancellationToken)))
             {
                 ServiceLoggerMessages.LogEmailAlreadyDelivered(logger, LogRedaction.MaskEmail(toEmail));
                 return true;
@@ -240,6 +242,27 @@ public class EmailService(
         }
     }
 
+    private static bool IsDuplicateDelivery(string body)
+    {
+        // A duplicate recipient or an echo of the request is not proof of an earlier delivery.
+        try
+        {
+            using var response = JsonDocument.Parse(body);
+            var root = response.RootElement;
+            return root.ValueKind == JsonValueKind.Object
+                   && root.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String
+                   && code.ValueEquals("duplicate_parameter")
+                   && root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String
+                   && message.GetString() is { } detail
+                   && (detail.Contains("idempotencyKey", StringComparison.OrdinalIgnoreCase)
+                       || detail.Contains("idempotency key", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     public async Task SendReportEmailAsync(string recipientEmail, byte[] excelReport, byte[] pdfReport,
         string timestamp, int refTestCount, CancellationToken cancellationToken)
     {
@@ -270,19 +293,20 @@ public class EmailService(
         ServiceLoggerMessages.LogReportEmailSent(logger, LogRedaction.MaskEmail(recipientEmail));
     }
 
-    public async Task SendApprovalNotificationAsync(
+    public async Task<bool> SendApprovalNotificationAsync(
         string approverName,
         string approverEmail,
         string creatorName,
         string? titleValue,
-        List<(string FullName, string Email, DateTime? ScheduledAt)> refTestItems,
+        List<(string FullName, string Email, RefTestWindow Window)> refTestItems,
         string baseUrl,
+        Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
         CancellationToken cancellationToken)
     {
         var enabledLanguages = languageConfiguration.EnabledLanguages
             .Select(lang => new LanguageContent(
                 string.Empty,
-                translationService.GetEmailApprovalNotificationTranslations(lang)))
+                translationService.GetEmailApprovalNotificationTranslations(lang), lang))
             .ToList();
 
         var subject = translationService.GetEmailApprovalNotificationTranslations(
@@ -291,30 +315,30 @@ public class EmailService(
         var emailBody = await templateService.BuildCompleteApprovalNotificationEmailAsync(
             enabledLanguages, creatorName, titleValue, refTestItems, baseUrl);
 
-        await SendEmailAsync(
+        return await SendEmailAsync(
             approverEmail,
             subject,
             emailBody,
             cancellationToken: cancellationToken,
-            requireSuccessfulProviderResponse: true);
-
-        ServiceLoggerMessages.LogEmailSentSuccessfully(logger, LogRedaction.MaskEmail(approverEmail));
+            requireSuccessfulProviderResponse: true,
+            finalDeliverabilityCheck: finalDeliverabilityCheck);
     }
 
-    public async Task SendApprovalDecisionAsync(
+    public async Task<bool> SendApprovalDecisionAsync(
         string creatorName,
         string creatorEmail,
         string approverName,
         bool isApproved,
         string? rejectionReason,
         string? titleValue,
-        List<(string FullName, string Email, DateTime? ScheduledAt)> refTestItems,
+        List<(string FullName, string Email, RefTestWindow Window)> refTestItems,
+        Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
         CancellationToken cancellationToken)
     {
         var enabledLanguages = languageConfiguration.EnabledLanguages
             .Select(lang => new LanguageContent(
                 string.Empty,
-                translationService.GetEmailApprovalDecisionTranslations(lang, isApproved)))
+                translationService.GetEmailApprovalDecisionTranslations(lang, isApproved), lang))
             .ToList();
 
         var subject = translationService.GetEmailApprovalDecisionTranslations(
@@ -323,14 +347,13 @@ public class EmailService(
         var emailBody = await templateService.BuildCompleteApprovalDecisionEmailAsync(
             enabledLanguages, approverName, isApproved, rejectionReason, titleValue, refTestItems);
 
-        await SendEmailAsync(
+        return await SendEmailAsync(
             creatorEmail,
             subject,
             emailBody,
             cancellationToken: cancellationToken,
-            requireSuccessfulProviderResponse: true);
-
-        ServiceLoggerMessages.LogEmailSentSuccessfully(logger, LogRedaction.MaskEmail(creatorEmail));
+            requireSuccessfulProviderResponse: true,
+            finalDeliverabilityCheck: finalDeliverabilityCheck);
     }
 
     public async Task<bool> SendPersonalDataExportVerificationAsync(
@@ -357,7 +380,7 @@ public class EmailService(
 
                 var confirmationUrl =
                     $"{configuration.BaseUrl.TrimEnd('/')}/privacy/export-confirmation?lang={Uri.EscapeDataString(language)}#{Uri.EscapeDataString(challengeKey)}";
-                return new LanguageContent(confirmationUrl, translations);
+                return new LanguageContent(confirmationUrl, translations, language);
             })
             .ToList();
         var emailBody = await templateService.BuildCompletePersonalDataExportVerificationEmailAsync(
@@ -397,7 +420,7 @@ public class EmailService(
 
                 var confirmationUrl =
                     $"{configuration.BaseUrl.TrimEnd('/')}/privacy/withdrawal-confirmation?lang={Uri.EscapeDataString(language)}#{Uri.EscapeDataString(challengeKey)}";
-                return new LanguageContent(confirmationUrl, translations);
+                return new LanguageContent(confirmationUrl, translations, language);
             })
             .ToList();
         var emailBody = await templateService.BuildCompletePrivacyWithdrawalVerificationEmailAsync(
@@ -435,7 +458,7 @@ public class EmailService(
         var enabledLanguages = languageConfiguration.EnabledLanguages
             .Select(language => new LanguageContent(
                 string.Empty,
-                translationService.GetEmailPersonalDataExportDeliveryTranslations(language)))
+                translationService.GetEmailPersonalDataExportDeliveryTranslations(language), language))
             .ToList();
         var emailBody = await templateService.BuildCompletePersonalDataExportDeliveryEmailAsync(
             enabledLanguages);
@@ -456,21 +479,9 @@ public class EmailService(
     {
         var baseUrl = configuration.BaseUrl.TrimEnd('/');
         return languageConfiguration.EnabledLanguages
-            .Select(lang =>
-            {
-                var baseTranslations = translationService.GetEmailInvitationTranslations(lang);
-                // Create a NEW dictionary to avoid mutating shared singleton state
-                var translations = new Dictionary<string, string>(baseTranslations)
-                {
-                    ["validDays"] =
-                        translationService.GetValidityText(lang, refTestExpirationConfiguration.ExpirationIfNotStarted)
-                };
-
-                return new LanguageContent(
-                    $"{baseUrl}/ref-test?lang={lang}#{token}",
-                    translations
-                );
-            })
+            .Select(lang => new LanguageContent(
+                $"{baseUrl}/ref-test?lang={Uri.EscapeDataString(lang)}#{Uri.EscapeDataString(token)}",
+                translationService.GetEmailInvitationTranslations(lang), lang))
             .ToList();
     }
 
@@ -479,7 +490,7 @@ public class EmailService(
         return languageConfiguration.EnabledLanguages
             .Select(lang => new LanguageContent(
                 string.Empty,
-                translationService.GetEmailResultsTranslations(lang)
+                translationService.GetEmailResultsTranslations(lang), lang
             ))
             .ToList();
     }
@@ -489,7 +500,7 @@ public class EmailService(
         return languageConfiguration.EnabledLanguages
             .Select(lang => new LanguageContent(
                 string.Empty,
-                translationService.GetEmailReportTranslations(lang)
+                translationService.GetEmailReportTranslations(lang), lang
             ))
             .ToList();
     }

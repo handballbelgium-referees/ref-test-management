@@ -3,17 +3,22 @@ namespace Handball.Belgium.RefTestManagement.Infrastructure.Services;
 public class TranslationService : ITranslationService
 {
     // Cache translation dictionaries (allocated once)
-    private readonly Dictionary<string, Dictionary<string, string>> _emailInvitationTranslations = InitializeEmailInvitationTranslations();
+    private readonly Dictionary<string, Dictionary<string, string>> _emailInvitationTranslations =
+        WithWindowLabels(InitializeEmailInvitationTranslations());
     private readonly Dictionary<string, Dictionary<string, string>> _emailResultsTranslations = InitializeEmailResultsTranslations();
     private readonly Dictionary<string, Dictionary<string, string>> _emailReportTranslations = InitializeEmailReportTranslations();
-    private readonly Dictionary<string, Dictionary<string, string>> _emailApprovalNotificationTranslations = InitializeEmailApprovalNotificationTranslations();
-    private readonly Dictionary<string, Dictionary<string, string>> _emailApprovalApprovedTranslations = InitializeEmailApprovalApprovedTranslations();
-    private readonly Dictionary<string, Dictionary<string, string>> _emailApprovalRejectedTranslations = InitializeEmailApprovalRejectedTranslations();
+    private readonly Dictionary<string, Dictionary<string, string>> _emailApprovalNotificationTranslations =
+        WithWindowLabels(InitializeEmailApprovalNotificationTranslations());
+    private readonly Dictionary<string, Dictionary<string, string>> _emailApprovalApprovedTranslations =
+        WithWindowLabels(InitializeEmailApprovalApprovedTranslations());
+    private readonly Dictionary<string, Dictionary<string, string>> _emailApprovalRejectedTranslations =
+        WithWindowLabels(InitializeEmailApprovalRejectedTranslations());
     private readonly Dictionary<string, Dictionary<string, string>> _emailPersonalDataExportVerificationTranslations = InitializeEmailPersonalDataExportVerificationTranslations();
     private readonly Dictionary<string, Dictionary<string, string>> _emailPersonalDataExportDeliveryTranslations = InitializeEmailPersonalDataExportDeliveryTranslations();
     private readonly Dictionary<string, Dictionary<string, string>> _emailPrivacyWithdrawalVerificationTranslations = InitializeEmailPrivacyWithdrawalVerificationTranslations();
     private readonly Dictionary<string, Dictionary<string, string>> _pdfResultsTranslations = InitializePdfResultsTranslations();
-    private readonly Dictionary<string, Dictionary<string, string>> _pdfPersonalDataExportTranslations = InitializePdfPersonalDataExportTranslations();
+    private readonly Dictionary<string, Dictionary<string, string>> _pdfPersonalDataExportTranslations =
+        WithWindowLabels(InitializePdfPersonalDataExportTranslations());
     private readonly Dictionary<string, Dictionary<string, string>> _pdfReportTranslations = InitializePdfReportTranslations();
     private readonly Dictionary<string, Dictionary<string, string>> _reportColumnTranslations = InitializeReportColumnTranslations();
     private readonly Dictionary<string, string> _languageDisplayNames = InitializeLanguageDisplayNames();
@@ -142,6 +147,23 @@ public class TranslationService : ITranslationService
         };
     }
 
+    private static Dictionary<string, Dictionary<string, string>> WithWindowLabels(
+        Dictionary<string, Dictionary<string, string>> translations)
+    {
+        foreach (var (language, labels) in translations)
+        {
+            (labels["startWindow"], labels["opensAt"], labels["startBefore"]) = language switch
+            {
+                "nl" => ("Startperiode", "Opent op", "Start vóór"),
+                "fr" => ("Plage de début", "Ouverture", "Commencez avant"),
+                "de" => ("Startzeitraum", "Geöffnet ab", "Start vor"),
+                _ => ("Start window", "Opens", "Start before")
+            };
+        }
+
+        return translations;
+    }
+
     private static Dictionary<string, Dictionary<string, string>> InitializeEmailInvitationTranslations()
     {
         return new Dictionary<string, Dictionary<string, string>>
@@ -154,8 +176,9 @@ public class TranslationService : ITranslationService
                 ["timeLimit"] = "Time Limit",
                 ["minutes"] = "minutes",
                 ["greeting"] = "Hello",
-                ["inviteText"] = "You have been invited to take the RefTest. Click the button below to start your RefTest:",
-                ["startButton"] = "Start RefTest"
+                ["inviteText"] = "You’re invited to take the RefTest. Check the current start times on the welcome screen.",
+                ["finishRule"] = "Once you start, you can use your full time, including approved extensions, even after the start deadline.",
+                ["startButton"] = "Open RefTest"
             },
             ["nl"] = new()
             {
@@ -165,8 +188,9 @@ public class TranslationService : ITranslationService
                 ["timeLimit"] = "Tijdslimiet",
                 ["minutes"] = "minuten",
                 ["greeting"] = "Hallo",
-                ["inviteText"] = "Je bent uitgenodigd om deel te nemen aan de RefTest. Klik op de knop hieronder om je RefTest te starten:",
-                ["startButton"] = "RefTest Starten"
+                ["inviteText"] = "Je bent uitgenodigd voor de RefTest. Controleer de actuele starttijden op het welkomstscherm.",
+                ["finishRule"] = "Zodra je bent begonnen, krijg je de volledige tijd, inclusief goedgekeurde verlengingen, ook als de starttermijn verstrijkt.",
+                ["startButton"] = "RefTest openen"
             },
             ["fr"] = new()
             {
@@ -176,8 +200,9 @@ public class TranslationService : ITranslationService
                 ["timeLimit"] = "Limite de Temps",
                 ["minutes"] = "minutes",
                 ["greeting"] = "Bonjour",
-                ["inviteText"] = "Vous êtes invité à participer au RefTest. Cliquez sur le bouton ci-dessous pour commencer votre RefTest:",
-                ["startButton"] = "Démarrer le RefTest"
+                ["inviteText"] = "Vous êtes invité à passer le RefTest. Vérifiez les horaires sur l’écran d’accueil.",
+                ["finishRule"] = "Une fois le test commencé, vous disposez de toute la durée prévue, y compris les prolongations accordées, même après l’heure limite de début.",
+                ["startButton"] = "Ouvrir le RefTest"
             },
             ["de"] = new()
             {
@@ -187,8 +212,9 @@ public class TranslationService : ITranslationService
                 ["timeLimit"] = "Zeitlimit",
                 ["minutes"] = "Minuten",
                 ["greeting"] = "Hallo",
-                ["inviteText"] = "Sie wurden eingeladen, am RefTest teilzunehmen. Klicken Sie auf die Schaltfläche unten, um Ihren RefTest zu starten:",
-                ["startButton"] = "RefTest starten"
+                ["inviteText"] = "Sie sind zum RefTest eingeladen. Prüfen Sie die aktuellen Startzeiten auf der Begrüßungsseite.",
+                ["finishRule"] = "Nach dem Start steht Ihnen die volle Prüfungszeit einschließlich genehmigter Verlängerungen zu, auch wenn die Startfrist abläuft.",
+                ["startButton"] = "RefTest öffnen"
             }
         };
     }
@@ -320,7 +346,6 @@ public class TranslationService : ITranslationService
                 ["title"] = "Title",
                 ["tableNameHeader"] = "Name",
                 ["tableEmailHeader"] = "Email",
-                ["tableScheduledAtHeader"] = "Scheduled At",
                 ["reviewButton"] = "Review Pending Tests",
                 ["footerNote"] = "You are receiving this email because you have approval rights in RefTest Management."
             },
@@ -333,7 +358,6 @@ public class TranslationService : ITranslationService
                 ["title"] = "Titel",
                 ["tableNameHeader"] = "Naam",
                 ["tableEmailHeader"] = "E-mail",
-                ["tableScheduledAtHeader"] = "Gepland Op",
                 ["reviewButton"] = "Openstaande tests beoordelen",
                 ["footerNote"] = "U ontvangt deze e-mail omdat u goedkeuringsrechten heeft in RefTest Management."
             },
@@ -346,7 +370,6 @@ public class TranslationService : ITranslationService
                 ["title"] = "Titre",
                 ["tableNameHeader"] = "Nom",
                 ["tableEmailHeader"] = "E-mail",
-                ["tableScheduledAtHeader"] = "Planifié Le",
                 ["reviewButton"] = "Examiner les tests en attente",
                 ["footerNote"] = "Vous recevez cet e-mail car vous disposez de droits d'approbation dans RefTest Management."
             },
@@ -359,7 +382,6 @@ public class TranslationService : ITranslationService
                 ["title"] = "Titel",
                 ["tableNameHeader"] = "Name",
                 ["tableEmailHeader"] = "E-Mail",
-                ["tableScheduledAtHeader"] = "Geplant Am",
                 ["reviewButton"] = "Ausstehende Tests prüfen",
                 ["footerNote"] = "Sie erhalten diese E-Mail, weil Sie Genehmigungsrechte in RefTest Management haben."
             }
@@ -374,8 +396,9 @@ public class TranslationService : ITranslationService
             {
                 ["subject"] = "Your RefTests Have Been Approved",
                 ["heading"] = "RefTests Approved ✅",
-                ["introText"] = "Great news! The following RefTests you created have been approved and are now ready.",
+                ["introText"] = "The following RefTests you created have been approved.",
                 ["approvedBy"] = "Approved by",
+                ["title"] = "Title",
                 ["tableNameHeader"] = "Name",
                 ["tableEmailHeader"] = "Email",
                 ["footerNote"] = "You are receiving this email because you created these RefTests."
@@ -384,8 +407,9 @@ public class TranslationService : ITranslationService
             {
                 ["subject"] = "Uw RefTests zijn goedgekeurd",
                 ["heading"] = "RefTests goedgekeurd ✅",
-                ["introText"] = "Goed nieuws! De volgende RefTests die u heeft aangemaakt zijn goedgekeurd en klaar voor gebruik.",
+                ["introText"] = "De volgende RefTests die u hebt aangemaakt, zijn goedgekeurd.",
                 ["approvedBy"] = "Goedgekeurd door",
+                ["title"] = "Titel",
                 ["tableNameHeader"] = "Naam",
                 ["tableEmailHeader"] = "E-mail",
                 ["footerNote"] = "U ontvangt deze e-mail omdat u deze RefTests heeft aangemaakt."
@@ -394,8 +418,9 @@ public class TranslationService : ITranslationService
             {
                 ["subject"] = "Vos RefTests ont été approuvés",
                 ["heading"] = "RefTests approuvés ✅",
-                ["introText"] = "Bonne nouvelle ! Les RefTests suivants que vous avez créés ont été approuvés et sont maintenant prêts.",
+                ["introText"] = "Les RefTests suivants que vous avez créés ont été approuvés.",
                 ["approvedBy"] = "Approuvé par",
+                ["title"] = "Titre",
                 ["tableNameHeader"] = "Nom",
                 ["tableEmailHeader"] = "E-mail",
                 ["footerNote"] = "Vous recevez cet e-mail car vous avez créé ces RefTests."
@@ -404,8 +429,9 @@ public class TranslationService : ITranslationService
             {
                 ["subject"] = "Ihre RefTests wurden genehmigt",
                 ["heading"] = "RefTests genehmigt ✅",
-                ["introText"] = "Gute Neuigkeiten! Die folgenden RefTests, die Sie erstellt haben, wurden genehmigt und sind jetzt bereit.",
+                ["introText"] = "Die folgenden von Ihnen erstellten RefTests wurden genehmigt.",
                 ["approvedBy"] = "Genehmigt von",
+                ["title"] = "Titel",
                 ["tableNameHeader"] = "Name",
                 ["tableEmailHeader"] = "E-Mail",
                 ["footerNote"] = "Sie erhalten diese E-Mail, weil Sie diese RefTests erstellt haben."
@@ -423,6 +449,7 @@ public class TranslationService : ITranslationService
                 ["heading"] = "RefTests Rejected ❌",
                 ["introText"] = "Unfortunately, the following RefTests you created have been rejected.",
                 ["rejectedBy"] = "Rejected by",
+                ["title"] = "Title",
                 ["reason"] = "Reason",
                 ["tableNameHeader"] = "Name",
                 ["tableEmailHeader"] = "Email",
@@ -434,6 +461,7 @@ public class TranslationService : ITranslationService
                 ["heading"] = "RefTests afgewezen ❌",
                 ["introText"] = "Helaas zijn de volgende RefTests die u heeft aangemaakt afgewezen.",
                 ["rejectedBy"] = "Afgewezen door",
+                ["title"] = "Titel",
                 ["reason"] = "Reden",
                 ["tableNameHeader"] = "Naam",
                 ["tableEmailHeader"] = "E-mail",
@@ -445,6 +473,7 @@ public class TranslationService : ITranslationService
                 ["heading"] = "RefTests refusés ❌",
                 ["introText"] = "Malheureusement, les RefTests suivants que vous avez créés ont été refusés.",
                 ["rejectedBy"] = "Refusé par",
+                ["title"] = "Titre",
                 ["reason"] = "Raison",
                 ["tableNameHeader"] = "Nom",
                 ["tableEmailHeader"] = "E-mail",
@@ -456,6 +485,7 @@ public class TranslationService : ITranslationService
                 ["heading"] = "RefTests abgelehnt ❌",
                 ["introText"] = "Leider wurden die folgenden RefTests, die Sie erstellt haben, abgelehnt.",
                 ["rejectedBy"] = "Abgelehnt von",
+                ["title"] = "Titel",
                 ["reason"] = "Grund",
                 ["tableNameHeader"] = "Name",
                 ["tableEmailHeader"] = "E-Mail",

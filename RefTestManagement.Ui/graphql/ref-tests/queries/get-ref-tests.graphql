@@ -26,6 +26,9 @@ query GetRefTests(
         numberOfQuestions
         maxTimeInMinutes
         scheduledAt
+        schedule {
+          ...StaffSchedule
+        }
         startedAt
         completedAt
         questionScore

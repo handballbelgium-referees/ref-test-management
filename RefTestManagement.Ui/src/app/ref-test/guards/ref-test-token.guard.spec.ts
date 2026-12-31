@@ -120,6 +120,27 @@ describe('RefTest token route guards', () => {
     });
   });
 
+  it('prioritizes a new invitation over the previous exam’s session in history', async () => {
+    await RouterTestingHarness.create();
+    const router = TestBed.inject(Router);
+    const location = TestBed.inject(Location);
+    location.replaceState('/', '', { refTestSessionToken: 'rts1.other-session' });
+    await router.navigate(['/ref-test/take'], {
+      state: { refTestToken: 'new-invitation' }, queryParams: { lang: 'de' },
+    });
+    expect(router.url).toBe('/ref-test/welcome?lang=de');
+    expect(location.getState()).toMatchObject({ refTestToken: 'new-invitation' });
+    expect(location.getState()).not.toHaveProperty('refTestSessionToken');
+  });
+
+  it('keeps the most recent invitation on the same tokenless welcome route', async () => {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/ref-test#' + 'a'.repeat(32), RefTestDestination);
+    await harness.navigateByUrl('/ref-test#' + 'b'.repeat(32), RefTestDestination);
+    expect(TestBed.inject(Router).url).toBe('/ref-test/welcome');
+    expect(TestBed.inject(Location).getState()).toMatchObject({ refTestToken: 'b'.repeat(32) });
+  });
+
   it('redirects tokenless direct visits to the home route', async () => {
     const harness = await RouterTestingHarness.create();
 

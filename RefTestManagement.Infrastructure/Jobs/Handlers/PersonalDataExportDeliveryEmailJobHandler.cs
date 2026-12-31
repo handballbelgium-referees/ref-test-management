@@ -19,6 +19,7 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
     IPersonalDataExportPdfService pdfService,
     IEmailService emailService,
     BackgroundJobConfiguration jobConfiguration,
+    RefTestExpirationConfiguration expiration,
     ILogger<PersonalDataExportDeliveryEmailJobHandler> logger) : IJobHandler
 {
     private const int AuditStreamBatchSize = 500;
@@ -180,7 +181,9 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
                 refTest.Language,
                 refTest.PrivacyNoticeVersion,
                 refTest.PrivacyNoticeAcceptedAt,
-                refTest.ScheduledAt
+                refTest.ScheduledAt,
+                refTest.StartBeforeUtc,
+                refTest.ScheduleTimeZoneId
             })
             .ToListAsync(cancellationToken);
 
@@ -202,7 +205,8 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
             refTest.Language,
             refTest.PrivacyNoticeVersion,
             refTest.PrivacyNoticeAcceptedAt,
-            refTest.ScheduledAt)).ToList();
+            RefTestWindow.From(refTest.CreatedAt, refTest.ScheduledAt, refTest.StartBeforeUtc,
+                refTest.ScheduleTimeZoneId, expiration.ExpirationIfNotStarted))).ToList();
     }
 
     private async Task<List<PersonalDataExportAuditEventData>> LoadRetainedAuditEventsAsync(

@@ -6,7 +6,8 @@ namespace Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 
 public sealed class EfJobQueueStore(
     RefTestManagementContext context,
-    ILogger<EfJobQueueStore> logger) : IJobQueueStore
+    ILogger<EfJobQueueStore> logger,
+    TimeProvider? timeProvider = null) : IJobQueueStore
 {
     private const string ExhaustedLeaseMessage =
         "Job processing lease expired after all attempts were exhausted.";
@@ -89,7 +90,7 @@ public sealed class EfJobQueueStore(
         TimeSpan lockDuration,
         CancellationToken cancellationToken)
     {
-        var now = DateTime.UtcNow;
+        var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         var lockedUntil = now.Add(lockDuration);
 
         var claimed = await context.Jobs
@@ -124,8 +125,23 @@ public sealed class EfJobQueueStore(
         return await context.Jobs.FirstOrDefaultAsync(job => job.Id == jobId, cancellationToken);
     }
 
-    public Task SaveChangesAsync(CancellationToken cancellationToken) =>
-        context.SaveChangesWithRetryAsync(cancellationToken);
+    public async Task SaveChangesAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await context.SaveChangesWithRetryAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException ex) when (ex.Entries.Count == 1 && ex.Entries[0].Entity is Job)
+        {
+            // A cancellation or a newer lease wins over this worker's completion, failure or
+            // deferral. Only reconcile a queue-only save. Other writes must surface conflicts.
+            var stale = ex.Entries[0];
+            if (context.ChangeTracker.Entries().Any(entry => entry.Entity != stale.Entity
+                && entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted))
+                throw;
+            await stale.ReloadAsync(cancellationToken);
+        }
+    }
 
     public async Task<int> DeleteOldJobsAsync(
         DateTime completedCutoff,
