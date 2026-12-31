@@ -30,7 +30,7 @@ describe('Recorded scoring result', () => {
       .toBe(lang === 'en' ? '-12.5%' : '-12,5%');
   });
 
-  it.each(['table', 'mobile', 'roster'])('uses only the saved outcome for the static %s percentage', presentation => {
+  it.each(['table', 'mobile'])('uses only the saved outcome for the static %s percentage', presentation => {
     TestBed.configureTestingModule({ imports: [ScoringResult], providers: [provideTranslateService()] });
     const fixture = TestBed.createComponent(ScoringResult);
     fixture.componentRef.setInput('presentation', presentation);
@@ -44,6 +44,31 @@ describe('Recorded scoring result', () => {
       expect(root.querySelector('details, summary, button, svg')).toBeNull();
       expect(root.querySelector('.sr-only')).not.toBeNull();
     }
+  });
+
+  it.each(['table', 'mobile'])('shows available counts and only authorized ungraded states in %s', presentation => {
+    TestBed.configureTestingModule({ imports: [ScoringResult], providers: [provideTranslateService()] });
+    const fixture = TestBed.createComponent(ScoringResult);
+    const root: HTMLElement = fixture.nativeElement;
+    const inputs = fixture.componentRef;
+    inputs.setInput('presentation', presentation);
+    inputs.setInput('showUngraded', true);
+    const result = { percentage: -12.5, scoringOutcome: 'FAILED', questionScore: 0, answerScore: -1, answerTotal: 8 };
+    inputs.setInput('result', result);
+    fixture.detectChanges();
+    expect(root.textContent).toContain('question_score_short: 0');
+    expect(root.textContent).not.toContain('0/');
+    expect(root.textContent).toContain('answer_score_short: -1/8');
+
+    inputs.setInput('result', { ...result, scoringOutcome: 'UNGRADED' });
+    fixture.detectChanges();
+    expect(root.hidden).toBe(false);
+    expect(root.textContent?.trim()).toBe('examDetail.notGraded');
+
+    inputs.setInput('allowed', false);
+    fixture.detectChanges();
+    expect(root.hidden).toBe(presentation === 'mobile');
+    expect(root.textContent?.trim()).toBe(presentation === 'mobile' ? '' : '-');
   });
 
   it('removes all protected content immediately on grant loss', () => {

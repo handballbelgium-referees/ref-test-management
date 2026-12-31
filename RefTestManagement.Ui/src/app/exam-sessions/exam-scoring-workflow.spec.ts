@@ -158,10 +158,10 @@ describe('Exam session scoring through the creation route', () => {
     expect(requests[0].scoringOverride?.passingPercentage ?? original.passingPercentage).toBe(mark);
     expect(server.reads).toBe(1);
 
-    const result = root.querySelector('tbody app-scoring-result')!;
+    const result = root.querySelector('app-ref-test-table tbody app-scoring-result')!;
     expect(result.querySelector('details, summary, button, svg')).toBeNull();
-    expect(result.querySelector('strong')?.textContent).toContain('75%');
-    expect(result.querySelector('strong')?.classList.contains(outcome === 'PASSED' ? 'text-success-700' : 'text-error-700')).toBe(true);
+    expect(result.querySelector('.text-base')?.textContent).toContain('75%');
+    expect(result.querySelector('.text-base')?.classList.contains(outcome === 'PASSED' ? 'text-success-700' : 'text-error-700')).toBe(true);
     expect(result.querySelector('.sr-only')?.textContent).toContain(key);
     expect(result.textContent).not.toContain('scoring.passMark');
     const settings = root.querySelector('app-scoring-settings')!;

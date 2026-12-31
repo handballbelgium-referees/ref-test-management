@@ -1,7 +1,8 @@
 import { Component, input, output } from '@angular/core';
 import { TranslatePipe } from '@ngx-translate/core';
-import { IRefTestFilter, RefTestNode, SortField } from '../../services/types';
+import { IRefTestFilter, SortField } from '../../services/types';
 import { RefTestTableRow } from '../ref-test-display/ref-test-table-row/ref-test-table-row';
+import type { RefTestDisplayItem, StatusDetails } from '../ref-test-display/ref-test-display';
 
 /**
  * Desktop table view for ref tests with sortable headers.
@@ -16,13 +17,17 @@ import { RefTestTableRow } from '../ref-test-display/ref-test-table-row/ref-test
   },
 })
 export class RefTestTable {
-  readonly refTests = input.required<RefTestNode[]>();
+  readonly refTests = input.required<readonly RefTestDisplayItem[]>();
+  readonly statusDetails = input<StatusDetails | null>(null);
+  /** Disable CSS hiding when the parent mounts only one layout and transfers focus. */
+  readonly autoHide = input(true);
+  readonly labelledBy = input<string | null>(null);
   readonly visibleColumns = input.required<Set<string>>();
-  readonly filter = input.required<IRefTestFilter>();
+  readonly filter = input<IRefTestFilter>();
   readonly canViewResults = input(false);
-  readonly allSelected = input.required<boolean>();
-  readonly someSelected = input.required<boolean>();
-  readonly selectedIds = input.required<Set<string>>();
+  readonly allSelected = input(false);
+  readonly someSelected = input(false);
+  readonly selectedIds = input<ReadonlySet<string>>(new Set());
   readonly showCheckboxes = input<boolean>(false);
   readonly canNavigate = input<boolean>(true);
 
@@ -35,8 +40,9 @@ export class RefTestTable {
   }
 
   protected getAriaSort(field: SortField): string | null {
-    if (this.filter().sortField !== field) return null;
-    return this.filter().sortDirection === 'ASC' ? 'ascending' : 'descending';
+    const filter = this.filter();
+    if (filter?.sortField !== field) return null;
+    return filter.sortDirection === 'ASC' ? 'ascending' : 'descending';
   }
 
   protected isSelected(id: string): boolean {

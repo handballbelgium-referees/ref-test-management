@@ -1,7 +1,8 @@
+import { type Binding, outputBinding } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PerformanceFilters } from './components/filters/performance-filters/performance-filters';
 import { RefTestMobileList } from './components/ref-test-mobile-list/ref-test-mobile-list';
 import { RefTestTable } from './components/ref-test-table/ref-test-table';
@@ -28,18 +29,64 @@ describe('Staff scoring display', () => {
     TestBed.inject(TranslateService).use('en');
   });
 
+  function createList(mobile: boolean, bindings: Binding[] = []) {
+    const fixture = mobile
+      ? TestBed.createComponent(RefTestMobileList, { bindings })
+      : TestBed.createComponent(RefTestTable, { bindings });
+    const inputs = fixture.componentRef;
+    inputs.setInput('visibleColumns', new Set(['score']));
+    inputs.setInput('selectedIds', new Set());
+    inputs.setInput('allSelected', false);
+    inputs.setInput('someSelected', false);
+    inputs.setInput('canViewResults', true);
+    if (mobile) inputs.setInput('selectedCount', 0);
+    else inputs.setInput('filter', TestBed.inject(RefTestFilterState).filter());
+    return { fixture, inputs, root: fixture.nativeElement as HTMLElement };
+  }
+
+  it('keeps the normal participant column sortable', () => {
+    const sort = vi.fn();
+    const { fixture, inputs, root } = createList(false, [outputBinding('sortColumn', sort)]);
+    inputs.setInput('refTests', [row]);
+    inputs.setInput('visibleColumns', new Set(['participant']));
+    inputs.setInput('filter', {
+      ...TestBed.inject(RefTestFilterState).filter(), sortField: 'email', sortDirection: 'ASC',
+    });
+    fixture.detectChanges();
+    root.querySelector<HTMLButtonElement>('thead th[aria-sort="ascending"] button')!.click();
+    expect(sort).toHaveBeenCalledExactlyOnceWith('email');
+  });
+
   for (const mobile of [false, true]) {
+    it(`keeps ${mobile ? 'card' : 'row'} selection separate from authorized navigation`, () => {
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      const select = vi.fn();
+      const selectAll = vi.fn();
+      const { fixture, inputs, root } = createList(mobile, [
+        outputBinding('toggleSelection', select), outputBinding('toggleSelectAll', selectAll),
+      ]);
+      inputs.setInput('refTests', [row]);
+      inputs.setInput('showCheckboxes', true);
+      inputs.setInput('canNavigate', true);
+      fixture.detectChanges();
+      const item = () => root.querySelector<HTMLElement>(mobile ? 'app-ref-test-mobile-card' : 'tbody tr')!;
+      root.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
+      item().querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
+      expect(selectAll).toHaveBeenCalledTimes(1);
+      expect(select).toHaveBeenCalledExactlyOnceWith(row.id);
+      item().dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      expect(navigate).not.toHaveBeenCalled();
+
+      item().click();
+      expect(navigate).toHaveBeenCalledExactlyOnceWith(['/ref-tests', row.id]);
+      inputs.setInput('canNavigate', false);
+      fixture.detectChanges();
+      item().click();
+      expect(navigate).toHaveBeenCalledTimes(1);
+    });
+
     it(`renders recorded ${mobile ? 'mobile' : 'desktop'} scores and hides them immediately after grant loss`, () => {
-      const fixture = mobile ? TestBed.createComponent(RefTestMobileList) : TestBed.createComponent(RefTestTable);
-      const root = fixture.nativeElement as HTMLElement;
-      const inputs = fixture.componentRef;
-      inputs.setInput('visibleColumns', new Set(['score']));
-      inputs.setInput('selectedIds', new Set());
-      inputs.setInput('allSelected', false);
-      inputs.setInput('someSelected', false);
-      inputs.setInput('canViewResults', true);
-      if (mobile) inputs.setInput('selectedCount', 0);
-      else inputs.setInput('filter', TestBed.inject(RefTestFilterState).filter());
+      const { fixture, inputs, root } = createList(mobile);
       const render = (values: Partial<RefTestNode>) => {
         inputs.setInput('refTests', [{ ...row, ...values }]);
         fixture.detectChanges();

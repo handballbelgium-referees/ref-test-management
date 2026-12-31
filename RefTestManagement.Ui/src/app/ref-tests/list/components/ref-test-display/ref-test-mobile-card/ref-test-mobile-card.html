@@ -1,3 +1,6 @@
+@let item = refTest();
+@let submission = item.submission;
+@let attempt = destination();
 <div
   class="bg-white rounded-lg border border-neutral-200 hover:border-neutral-300 hover:shadow-md transition-all p-4"
 >
@@ -7,28 +10,47 @@
       <input
         type="checkbox"
         [checked]="selected()"
-        (change)="onToggleSelection()"
+        (change)="toggleSelection.emit(item.id)"
         (click)="$event.stopPropagation()"
-        [attr.aria-label]="'ref_tests.list.select_ref_test' | translate: { name: refTest().name }"
-        placeholder="{{ 'ref_tests.list.select_ref_test' | translate: { name: refTest().name } }}"
+        [attr.aria-label]="'ref_tests.list.select_ref_test' | translate: { name: item.name }"
+        placeholder="{{ 'ref_tests.list.select_ref_test' | translate: { name: item.name } }}"
         class="h-5 w-5 mt-0.5 text-primary-600 focus:ring-primary-500 border-neutral-300 rounded cursor-pointer"
       />
     }
-    <div class="flex-1 min-w-0">
-      <h3 class="text-sm font-semibold text-neutral-900 truncate">{{ refTest().name }}</h3>
-      <p class="text-xs text-neutral-600 truncate">{{ refTest().email }}</p>
-      @if (refTest().title && isColumnVisible('title')) {
-        <p class="text-xs text-neutral-500 mt-1 truncate">{{ refTest().title?.value }}</p>
+    <div class="flex-1 min-w-0" [attr.id]="submission ? 'entry-' + item.id : null">
+      <h3 class="text-sm font-semibold text-neutral-900" [class]="submission ? 'wrap-anywhere' : 'truncate'">
+        @if (submission && attempt) {
+          <a [id]="'attempt-' + item.id" [routerLink]="['/ref-tests', attempt]"
+            class="text-primary-700 underline underline-offset-2 rounded-sm focus-visible:ring-2 focus-visible:ring-primary-500">
+            {{ item.name }}
+          </a>
+        } @else {
+          {{ item.name }}
+        }
+      </h3>
+      @if (item.email) {
+        <p class="text-xs text-neutral-600" [class]="submission ? 'wrap-anywhere' : 'truncate'">{{ item.email }}</p>
+      }
+      @if (submission) {
+        <p class="mt-1 text-xs text-neutral-600">{{ 'examDetail.row' | translate: { number: submission.position } }}</p>
+      }
+      @if (item.title && isColumnVisible('title')) {
+        <p class="text-xs text-neutral-500 mt-1 truncate">{{ item.title.value }}</p>
       }
     </div>
-    <span
-      [class]="getStatusClass(refTest().status)"
-      class="px-2 py-1 text-xs font-medium rounded-md whitespace-nowrap"
-    >
-      {{ 'ref_tests.list.status.' + refTest().status | translate }}
-    </span>
+    @if (item.status) {
+      <span [class]="ui.getStatusClass(item.status)"
+        class="px-2 py-1 text-xs font-medium rounded-md whitespace-nowrap">
+        {{ 'ref_tests.list.status.' + item.status | translate }}
+      </span>
+    } @else if (submission?.statusKey; as label) {
+      <span class="px-2 py-1 text-xs font-medium rounded-md max-w-1/2 wrap-anywhere"
+        [class]="submission?.excluded ? 'bg-neutral-100 text-neutral-800' : 'bg-amber-100 text-amber-900'">
+        {{ label | translate }}
+      </span>
+    }
   </div>
-  @if (canViewResults() && refTest().isAnonymized) {
+  @if (canViewResults() && item.isAnonymized) {
     <div class="mb-3">
       <span
         class="px-2 py-1 inline-flex items-center gap-1 text-xs font-medium rounded-md bg-handball-black text-white"
@@ -52,7 +74,7 @@
       </span>
     </div>
   }
-  @if (canViewResults() && refTest().status === 'REJECTED' && refTest().rejectionReason) {
+  @if (canViewResults() && item.status === 'REJECTED' && item.rejectionReason) {
     <div
       class="mb-3 flex items-start gap-1.5 text-xs text-error-800 bg-error-50 border border-error-200 rounded-md px-2.5 py-2"
     >
@@ -72,19 +94,28 @@
       </svg>
       <span
         ><span class="font-semibold">{{ 'ref_tests.list.rejection_reason' | translate }}:</span>
-        {{ refTest().rejectionReason }}</span
+        {{ item.rejectionReason }}</span
       >
     </div>
   }
 
   <!-- Details Grid -->
   <div class="space-y-2 text-xs">
+    @if (submission) {
+      <div [id]="'submission-' + item.id" class="flex flex-wrap items-center justify-between gap-1 py-1.5 px-2 bg-neutral-50 rounded">
+        <span class="text-neutral-600 font-medium">{{ 'examDetail.submission' | translate }}</span>
+        <time [attr.datetime]="submission.submittedAtUtc">{{ submission.submittedAtUtc | localizedDate: 'dd/MM/yyyy, HH:mm:ss' }}</time>
+      </div>
+      @if (statusDetails()) {
+        <ng-container [ngTemplateOutlet]="statusDetails()" [ngTemplateOutletContext]="{ $implicit: submission.index }" />
+      }
+    }
     @if (isColumnVisible('questions')) {
       <div class="flex items-center justify-between py-1.5 px-2 bg-neutral-50 rounded">
         <span class="text-neutral-600 font-medium">{{
           'ref_tests.list.table.questions' | translate
         }}</span>
-        <span class="font-semibold text-neutral-900">{{ refTest().numberOfQuestions }}</span>
+        <span class="font-semibold text-neutral-900">{{ item.numberOfQuestions }}</span>
       </div>
     }
 
@@ -94,8 +125,8 @@
           'ref_tests.list.table.max_time' | translate
         }}</span>
         <span class="font-semibold text-neutral-900">
-          @if (refTest().maxTimeInMinutes) {
-            {{ refTest().maxTimeInMinutes }} {{ 'ref_tests.list.table.minutes_short' | translate }}
+          @if (item.maxTimeInMinutes) {
+            {{ item.maxTimeInMinutes }} {{ 'ref_tests.list.table.minutes_short' | translate }}
           } @else {
             <span class="text-neutral-400">-</span>
           }
@@ -109,7 +140,7 @@
           <span class="text-neutral-600 text-[11px]">{{
             'ref_tests.list.table.invitation' | translate
           }}</span>
-          @if (refTest().invitationSent) {
+          @if (item.invitationSent) {
             <svg class="h-3.5 w-3.5 text-success-600" fill="currentColor" viewBox="0 0 20 20">
               <path
                 fill-rule="evenodd"
@@ -126,7 +157,7 @@
               />
             </svg>
           }
-          @if (refTest().sendInvitationsAutomatically) {
+          @if (item.sendInvitationsAutomatically) {
             <svg
               class="h-3 w-3 text-primary-600"
               fill="none"
@@ -150,7 +181,7 @@
           <span class="text-neutral-600 text-[11px]">{{
             'ref_tests.list.table.results' | translate
           }}</span>
-          @if (refTest().resultsSent) {
+          @if (item.resultsSent) {
             <svg class="h-3.5 w-3.5 text-success-600" fill="currentColor" viewBox="0 0 20 20">
               <path
                 fill-rule="evenodd"
@@ -167,7 +198,7 @@
               />
             </svg>
           }
-          @if (refTest().sendResultsAutomatically) {
+          @if (item.sendResultsAutomatically) {
             <svg
               class="h-3 w-3 text-primary-600"
               fill="none"
@@ -188,30 +219,30 @@
       }
     </div>
 
-    @if (isColumnVisible('score')) {
-      <app-scoring-result [result]="refTest()" [allowed]="canViewResults()" presentation="mobile" />
+    @if (isColumnVisible('score') && (!submission || item.status === 'COMPLETED')) {
+      <app-scoring-result [result]="item" [allowed]="canViewResults()" [showUngraded]="!!submission" presentation="mobile" />
     }
-    @if (refTest().startedAt && isColumnVisible('started')) {
+    @if (item.startedAt && isColumnVisible('started')) {
       <div class="flex items-center justify-between py-1.5 px-2 bg-neutral-50 rounded text-[11px]">
         <span class="text-neutral-600">{{ 'ref_tests.list.table.started' | translate }}</span>
         <span class="text-neutral-900 font-medium">{{
-          refTest().startedAt | localizedDate: 'short'
+          item.startedAt | localizedDate: 'short'
         }}</span>
       </div>
     }
-    @if (refTest().completedAt && isColumnVisible('completed')) {
+    @if (item.completedAt && isColumnVisible('completed')) {
       <div class="flex items-center justify-between py-1.5 px-2 bg-neutral-50 rounded text-[11px]">
         <span class="text-neutral-600">{{ 'ref_tests.list.table.completed' | translate }}</span>
         <span class="text-neutral-900 font-medium">{{
-          refTest().completedAt | localizedDate: 'short'
+          item.completedAt | localizedDate: 'short'
         }}</span>
       </div>
     }
-    @if (refTest().scheduledAt && isColumnVisible('scheduled')) {
+    @if (item.scheduledAt && isColumnVisible('scheduled')) {
       <div class="flex items-center justify-between py-1.5 px-2 bg-orange-50 rounded text-[11px]">
         <span class="text-neutral-600">{{ 'ref_tests.list.table.scheduled' | translate }}</span>
         <span class="text-orange-800 font-medium">{{
-          refTest().scheduledAt | localizedDate: 'short'
+          item.scheduledAt | localizedDate: 'short'
         }}</span>
       </div>
     }

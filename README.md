@@ -124,7 +124,9 @@ their original meaning, and a shared title never adds an older attempt to a sess
 5. Use **Load more sessions** or **Load more participants** to see additional rows. Pull
    down to refresh the directory. On the session page, use **Refresh** and the last update
    time to check progress. The summary covers the whole roster, including rows you have
-   yet to load. Open an individual attempt for details when permitted. A roster lock
+   yet to load. The roster uses the same table and mobile cards as the RefTest list.
+   Entries stay in submission order, with the batch time and row number available for
+   retries. Open an individual attempt for details when permitted. A roster lock
    neither ends other timers nor publishes results.
 
 ### Recovering a submission

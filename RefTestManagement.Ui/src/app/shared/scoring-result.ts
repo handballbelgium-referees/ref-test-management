@@ -58,7 +58,7 @@ export function formatScorePercentage(value: number, language: string): string {
   imports: [TranslatePipe],
   host: {
     class: 'block min-w-0 wrap-anywhere',
-    '[hidden]': "presentation() === 'mobile' && view().percentage === null",
+    '[hidden]': "presentation() === 'mobile' && view().percentage === null && !ungraded()",
   },
   templateUrl: './scoring-result.html',
 })
@@ -67,9 +67,11 @@ export class ScoringResult {
   readonly allowed = input(true);
   readonly showScore = input(true);
   readonly showThreshold = input(false);
-  readonly presentation = input<'detail' | 'table' | 'mobile' | 'roster'>('detail');
+  readonly showUngraded = input(false);
+  readonly presentation = input<'detail' | 'table' | 'mobile'>('detail');
   private readonly language = inject(TranslateService).currentLang;
   protected readonly view = computed(() => scoringResult(this.result(), this.allowed()));
+  protected readonly ungraded = computed(() => this.showUngraded() && this.view().state === 'UNGRADED');
 
   protected format(value: number): string {
     return formatScorePercentage(value, this.language() || 'en');

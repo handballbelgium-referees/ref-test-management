@@ -29,39 +29,30 @@
 } @else if (score.percentage !== null && row) {
   @let color = score.passed === null ? 'text-neutral-700' : score.passed ? 'text-success-700' : 'text-error-700';
   <span class="sr-only">{{ (score.state === 'POLICY_UNKNOWN' ? 'scoring.unknownShort' : score.key) | translate }}</span>
-  @if (layout === 'roster') {
-    <strong [class]="color">{{ format(score.percentage) }}</strong>
-    @if (row.questionScore != null) {
-      <p>{{ 'examDetail.questions' | translate }} {{ row.questionScore }}</p>
+  @let mobile = layout === 'mobile';
+  <div [class]="mobile ? 'flex flex-col gap-2 py-3 px-3 bg-neutral-50 rounded' : 'space-y-1'">
+    @if (mobile) {
+      <div class="flex items-center justify-between">
+        <span class="text-neutral-600 text-sm font-medium">{{ 'ref_tests.list.table.score' | translate }}</span>
+        <span class="font-semibold text-lg" [class]="color">{{ format(score.percentage) }}</span>
+      </div>
+    } @else {
+      <div class="text-base font-semibold" [class]="color">{{ format(score.percentage) }}</div>
     }
-    @if (row.answerScore != null && row.answerTotal != null) {
-      <p>{{ 'examDetail.answers' | translate }} {{ row.answerScore }}/{{ row.answerTotal }}</p>
+    @let hasAnswers = row.answerScore != null && row.answerTotal != null;
+    @if (row.questionScore != null || hasAnswers) {
+      <div class="flex flex-wrap items-center text-xs text-neutral-500" [class]="mobile ? 'gap-4' : 'gap-3'">
+        @if (row.questionScore != null) {
+          <span>{{ 'ref_test.results.question_score_short' | translate }}: {{ row.questionScore }}{{ row.questionTotal == null ? '' : '/' + row.questionTotal }}</span>
+        }
+        @if (hasAnswers) {
+          <span>{{ 'ref_test.results.answer_score_short' | translate }}: {{ row.answerScore }}/{{ row.answerTotal }}</span>
+        }
+      </div>
     }
-  } @else {
-    @let mobile = layout === 'mobile';
-    <div [class]="mobile ? 'flex flex-col gap-2 py-3 px-3 bg-neutral-50 rounded' : 'space-y-1'">
-      @if (mobile) {
-        <div class="flex items-center justify-between">
-          <span class="text-neutral-600 text-sm font-medium">{{ 'ref_tests.list.table.score' | translate }}</span>
-          <span class="font-semibold text-lg" [class]="color">{{ format(score.percentage) }}</span>
-        </div>
-      } @else {
-        <div class="text-base font-semibold" [class]="color">{{ format(score.percentage) }}</div>
-      }
-      @if ((row.questionScore != null && row.questionTotal != null) || (row.answerScore != null && row.answerTotal != null)) {
-        <div class="flex items-center text-xs text-neutral-500" [class]="mobile ? 'gap-4' : 'gap-3'">
-          @if (row.questionScore != null && row.questionTotal != null) {
-            <span>{{ 'ref_test.results.question_score_short' | translate }}: {{ row.questionScore }}/{{ row.questionTotal }}</span>
-          }
-          @if (row.answerScore != null && row.answerTotal != null) {
-            <span>{{ 'ref_test.results.answer_score_short' | translate }}: {{ row.answerScore }}/{{ row.answerTotal }}</span>
-          }
-        </div>
-      }
-    </div>
-  }
+  </div>
+} @else if (ungraded()) {
+  <strong class="text-sm font-medium text-neutral-700">{{ 'examDetail.notGraded' | translate }}</strong>
 } @else if (layout === 'table') {
   <span class="text-neutral-400">-</span>
-} @else if (layout === 'roster') {
-  <strong>{{ 'examDetail.notGraded' | translate }}</strong>
 }

@@ -1,7 +1,9 @@
 <div
-  class="hidden md:block bg-white rounded-lg border border-neutral-200 shadow-sm overflow-hidden overflow-x-auto"
+  [class]="autoHide() ? 'hidden md:block' : ''"
+  class="bg-white rounded-lg border border-neutral-200 shadow-sm overflow-hidden overflow-x-auto"
 >
-  <table class="min-w-full">
+  <table class="min-w-full" [attr.aria-labelledby]="labelledBy()">
+    @let sort = filter();
     <thead class="bg-neutral-100 border-b border-neutral-200">
       <tr>
         @if (showCheckboxes()) {
@@ -19,72 +21,85 @@
           </th>
         }
         @if (isColumnVisible('title')) {
-          <th
+          <th scope="col"
             class="px-4 py-3 text-left text-xs font-semibold text-neutral-700 uppercase tracking-wide"
           >
             {{ 'ref_tests.list.table.title' | translate }}
           </th>
         }
         @if (isColumnVisible('participant')) {
-          <th
+          <th scope="col"
             class="px-4 py-3 text-left text-xs font-semibold text-neutral-700 uppercase tracking-wide"
             [attr.aria-sort]="getAriaSort('email')"
           >
-            <button
-              type="button"
-              (click)="sortColumn.emit('email')"
-              class="w-full text-left flex items-center gap-1 hover:bg-neutral-50 transition-colors rounded focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2"
-            >
-              {{ 'ref_tests.list.table.participant' | translate }}
-              @if (filter().sortField === 'email') {
-                @if (filter().sortDirection === 'ASC') {
-                  <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-                    <path
-                      d="M14.707 12.707a1 1 0 01-1.414 0L10 9.414l-3.293 3.293a1 1 0 01-1.414-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 010 1.414z"
-                    />
-                  </svg>
-                } @else {
-                  <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-                    <path
-                      d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"
-                    />
-                  </svg>
+            @if (sort) {
+              <button
+                type="button"
+                (click)="sortColumn.emit('email')"
+                class="w-full text-left flex items-center gap-1 hover:bg-neutral-50 transition-colors rounded focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2"
+              >
+                {{ 'ref_tests.list.table.participant' | translate }}
+                @if (sort.sortField === 'email') {
+                  @if (sort.sortDirection === 'ASC') {
+                    <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                      <path
+                        d="M14.707 12.707a1 1 0 01-1.414 0L10 9.414l-3.293 3.293a1 1 0 01-1.414-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 010 1.414z"
+                      />
+                    </svg>
+                  } @else {
+                    <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                      <path
+                        d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"
+                      />
+                    </svg>
+                  }
                 }
-              }
-            </button>
+              </button>
+            } @else {
+              {{ 'ref_tests.list.table.participant' | translate }}
+            }
+          </th>
+        }
+        @if (isColumnVisible('submission')) {
+          <th scope="col" class="px-4 py-3 text-left text-xs font-semibold text-neutral-700 uppercase tracking-wide">
+            {{ 'examDetail.submission' | translate }}
           </th>
         }
         @if (isColumnVisible('status')) {
-          <th
+          <th scope="col"
             class="px-4 py-3 text-left text-xs font-semibold text-neutral-700 uppercase tracking-wide"
             [attr.aria-sort]="getAriaSort('status')"
           >
-            <button
-              type="button"
-              (click)="sortColumn.emit('status')"
-              class="w-full text-left flex items-center gap-1 hover:bg-neutral-50 transition-colors rounded focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2"
-            >
-              {{ 'ref_tests.list.table.status' | translate }}
-              @if (filter().sortField === 'status') {
-                @if (filter().sortDirection === 'ASC') {
-                  <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-                    <path
-                      d="M14.707 12.707a1 1 0 01-1.414 0L10 9.414l-3.293 3.293a1 1 0 01-1.414-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 010 1.414z"
-                    />
-                  </svg>
-                } @else {
-                  <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-                    <path
-                      d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"
-                    />
-                  </svg>
+            @if (sort) {
+              <button
+                type="button"
+                (click)="sortColumn.emit('status')"
+                class="w-full text-left flex items-center gap-1 hover:bg-neutral-50 transition-colors rounded focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2"
+              >
+                {{ 'ref_tests.list.table.status' | translate }}
+                @if (sort.sortField === 'status') {
+                  @if (sort.sortDirection === 'ASC') {
+                    <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                      <path
+                        d="M14.707 12.707a1 1 0 01-1.414 0L10 9.414l-3.293 3.293a1 1 0 01-1.414-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 010 1.414z"
+                      />
+                    </svg>
+                  } @else {
+                    <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                      <path
+                        d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"
+                      />
+                    </svg>
+                  }
                 }
-              }
-            </button>
+              </button>
+            } @else {
+              {{ 'ref_tests.list.table.status' | translate }}
+            }
           </th>
         }
         @if (isColumnVisible('questions')) {
-          <th
+          <th scope="col"
             class="px-4 py-3 text-left text-xs font-semibold text-neutral-700 uppercase tracking-wide"
             [attr.aria-sort]="getAriaSort('numberOfQuestions')"
           >
@@ -94,8 +109,8 @@
               class="w-full text-left flex items-center gap-1 hover:bg-neutral-50 transition-colors rounded focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2"
             >
               {{ 'ref_tests.list.table.questions' | translate }}
-              @if (filter().sortField === 'numberOfQuestions') {
-                @if (filter().sortDirection === 'ASC') {
+              @if (sort?.sortField === 'numberOfQuestions') {
+                @if (sort.sortDirection === 'ASC') {
                   <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
                     <path
                       d="M14.707 12.707a1 1 0 01-1.414 0L10 9.414l-3.293 3.293a1 1 0 01-1.414-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 010 1.414z"
@@ -113,7 +128,7 @@
           </th>
         }
         @if (isColumnVisible('maxTimeInMinutes')) {
-          <th
+          <th scope="col"
             class="px-4 py-3 text-left text-xs font-semibold text-neutral-700 uppercase tracking-wide"
             [attr.aria-sort]="getAriaSort('maxTimeInMinutes')"
           >
@@ -123,8 +138,8 @@
               class="w-full text-left flex items-center gap-1 hover:bg-neutral-50 transition-colors rounded focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2"
             >
               {{ 'ref_tests.list.table.max_time' | translate }}
-              @if (filter().sortField === 'maxTimeInMinutes') {
-                @if (filter().sortDirection === 'ASC') {
+              @if (sort?.sortField === 'maxTimeInMinutes') {
+                @if (sort.sortDirection === 'ASC') {
                   <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
                     <path
                       d="M14.707 12.707a1 1 0 01-1.414 0L10 9.414l-3.293 3.293a1 1 0 01-1.414-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 010 1.414z"
@@ -142,16 +157,16 @@
           </th>
         }
         @if (isColumnVisible('score')) {
-          <th
+          <th scope="col"
             class="px-4 py-3 text-left text-xs font-semibold text-neutral-700 uppercase tracking-wide"
           >
             <div class="flex items-center gap-1">
-              {{ 'ref_tests.list.table.score' | translate }}
+              {{ (isColumnVisible('submission') ? 'ref_tests.list.table.results' : 'ref_tests.list.table.score') | translate }}
             </div>
           </th>
         }
         @if (isColumnVisible('invitation')) {
-          <th
+          <th scope="col"
             class="px-4 py-3 text-left text-xs font-semibold text-neutral-700 uppercase tracking-wide"
             [attr.aria-sort]="getAriaSort('invitationSent')"
           >
@@ -161,8 +176,8 @@
               class="w-full text-left flex items-center gap-1 hover:bg-neutral-50 transition-colors rounded focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2"
             >
               {{ 'ref_tests.list.table.invitation' | translate }}
-              @if (filter().sortField === 'invitationSent') {
-                @if (filter().sortDirection === 'ASC') {
+              @if (sort?.sortField === 'invitationSent') {
+                @if (sort.sortDirection === 'ASC') {
                   <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
                     <path
                       d="M14.707 12.707a1 1 0 01-1.414 0L10 9.414l-3.293 3.293a1 1 0 01-1.414-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 010 1.414z"
@@ -180,7 +195,7 @@
           </th>
         }
         @if (canViewResults() && isColumnVisible('results')) {
-          <th
+          <th scope="col"
             class="px-4 py-3 text-left text-xs font-semibold text-neutral-700 uppercase tracking-wide"
             [attr.aria-sort]="getAriaSort('resultsSent')"
           >
@@ -190,8 +205,8 @@
               class="w-full text-left flex items-center gap-1 hover:bg-neutral-50 transition-colors rounded focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2"
             >
               {{ 'ref_tests.list.table.results' | translate }}
-              @if (filter().sortField === 'resultsSent') {
-                @if (filter().sortDirection === 'ASC') {
+              @if (sort?.sortField === 'resultsSent') {
+                @if (sort.sortDirection === 'ASC') {
                   <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
                     <path
                       d="M14.707 12.707a1 1 0 01-1.414 0L10 9.414l-3.293 3.293a1 1 0 01-1.414-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 010 1.414z"
@@ -209,7 +224,7 @@
           </th>
         }
         @if (isColumnVisible('started')) {
-          <th
+          <th scope="col"
             class="px-4 py-3 text-left text-xs font-semibold text-neutral-700 uppercase tracking-wide"
             [attr.aria-sort]="getAriaSort('startedAt')"
           >
@@ -219,8 +234,8 @@
               class="w-full text-left flex items-center gap-1 hover:bg-neutral-50 transition-colors rounded focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2"
             >
               {{ 'ref_tests.list.table.started' | translate }}
-              @if (filter().sortField === 'startedAt') {
-                @if (filter().sortDirection === 'ASC') {
+              @if (sort?.sortField === 'startedAt') {
+                @if (sort.sortDirection === 'ASC') {
                   <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
                     <path
                       d="M14.707 12.707a1 1 0 01-1.414 0L10 9.414l-3.293 3.293a1 1 0 01-1.414-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 010 1.414z"
@@ -238,7 +253,7 @@
           </th>
         }
         @if (isColumnVisible('completed')) {
-          <th
+          <th scope="col"
             class="px-4 py-3 text-left text-xs font-semibold text-neutral-700 uppercase tracking-wide"
             [attr.aria-sort]="getAriaSort('completedAt')"
           >
@@ -248,8 +263,8 @@
               class="w-full text-left flex items-center gap-1 hover:bg-neutral-50 transition-colors rounded focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2"
             >
               {{ 'ref_tests.list.table.completed' | translate }}
-              @if (filter().sortField === 'completedAt') {
-                @if (filter().sortDirection === 'ASC') {
+              @if (sort?.sortField === 'completedAt') {
+                @if (sort.sortDirection === 'ASC') {
                   <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
                     <path
                       d="M14.707 12.707a1 1 0 01-1.414 0L10 9.414l-3.293 3.293a1 1 0 01-1.414-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 010 1.414z"
@@ -267,7 +282,7 @@
           </th>
         }
         @if (isColumnVisible('scheduled')) {
-          <th
+          <th scope="col"
             class="px-4 py-3 text-left text-xs font-semibold text-neutral-700 uppercase tracking-wide"
             [attr.aria-sort]="getAriaSort('scheduledAt')"
           >
@@ -277,8 +292,8 @@
               class="w-full text-left flex items-center gap-1 hover:bg-neutral-50 transition-colors rounded focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2"
             >
               {{ 'ref_tests.list.table.scheduled' | translate }}
-              @if (filter().sortField === 'scheduledAt') {
-                @if (filter().sortDirection === 'ASC') {
+              @if (sort?.sortField === 'scheduledAt') {
+                @if (sort.sortDirection === 'ASC') {
                   <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
                     <path
                       d="M14.707 12.707a1 1 0 01-1.414 0L10 9.414l-3.293 3.293a1 1 0 01-1.414-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 010 1.414z"
@@ -302,6 +317,7 @@
         <tr
           app-ref-test-table-row
           [refTest]="refTest"
+          [statusDetails]="statusDetails()"
           [selected]="isSelected(refTest.id)"
           [visibleColumns]="visibleColumns()"
           [canViewResults]="canViewResults()"

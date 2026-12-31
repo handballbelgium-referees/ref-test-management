@@ -1,7 +1,7 @@
 import { computed, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { firstValueFrom, of } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -82,6 +82,8 @@ const receipt = { sessionId: id, version: 6, accepted: 1, failed: 0, replayed: f
 describe('ExamSessionDetail', () => {
   let fixture: ComponentFixture<ExamSessionDetail>;
   let root: HTMLElement;
+  let viewport: EventTarget;
+  let matchMedia: ReturnType<typeof vi.fn>;
   const online = signal(true);
   const invalidated = signal(0);
   const permissions = signal<string[]>([]);
@@ -121,7 +123,14 @@ describe('ExamSessionDetail', () => {
       receipt: 'Saved {{accepted}}, failed {{failed}}',
     } });
     await firstValueFrom(translate.use('en'));
-    fixture = TestBed.createComponent(ExamSessionDetail);
+    viewport = Object.assign(new EventTarget(), { matches: false });
+    matchMedia = vi.fn(() => viewport);
+    vi.stubGlobal('matchMedia', matchMedia);
+    try {
+      fixture = TestBed.createComponent(ExamSessionDetail);
+    } finally {
+      vi.unstubAllGlobals();
+    }
     root = fixture.nativeElement;
   });
 
@@ -235,10 +244,10 @@ describe('ExamSessionDetail', () => {
     const rows = root.querySelectorAll('tbody tr');
     expect(rows).toHaveLength(40);
     expect(rows[0].textContent).toContain('0/24');
-    expect(rows[0].querySelector('app-scoring-result strong.text-error-700')?.textContent).toContain('0%');
+    expect(rows[0].querySelector('app-scoring-result .text-error-700')?.textContent).toContain('0%');
     expect(rows[20].querySelector('button')).toBe(button('examDetail.retry'));
     expect(rows[21].textContent).toContain('24/24');
-    expect(rows[21].querySelector('app-scoring-result strong.text-success-700')?.textContent).toContain('100%');
+    expect(rows[21].querySelector('app-scoring-result .text-success-700')?.textContent).toContain('100%');
     expect(root.textContent).toContain('Mean 98.81% of 84');
     expect(document.activeElement).toBe(root.querySelector('app-session-paging [role=status]'));
 
@@ -297,6 +306,81 @@ describe('ExamSessionDetail', () => {
     expect(root.querySelector('table, #results')).toBeNull();
   });
 
+  async function resize(matches: boolean) {
+    viewport.dispatchEvent(Object.assign(new Event('change'), { matches }));
+    await fixture.whenStable();
+  }
+
+  it('uses the shared rows and cards with one retry target and restores focus after resizing', async () => {
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    await fixture.whenStable();
+    const rows = root.querySelectorAll<HTMLElement>('app-ref-test-table tr[app-ref-test-table-row]');
+    expect(rows).toHaveLength(2);
+    expect(root.querySelector('thead button, tbody input, app-ref-test-mobile-list')).toBeNull();
+    rows[0].click();
+    expect(navigate).toHaveBeenCalledWith(['/ref-tests', 'ref-id']);
+    navigate.mockClear();
+    rows[1].click();
+    expect(matchMedia).toHaveBeenCalledWith('(width < 768px)');
+    rows[0].querySelector('a')!.focus();
+
+    await resize(true);
+    expect(root.querySelector('app-ref-test-table')).toBeNull();
+    const cards = root.querySelectorAll<HTMLElement>('app-ref-test-mobile-list app-ref-test-mobile-card');
+    expect(cards).toHaveLength(2);
+    expect(document.activeElement).toBe(cards[0].querySelector('a'));
+    expect(cards[0].querySelector('a')?.getAttribute('href')).toBe('/ref-tests/ref-id');
+    expect(cards[0].querySelector('app-schedule-summary')).not.toBeNull();
+    expect(cards[0].textContent).toContain('scheduleSession.sent');
+    expect(cards[0].querySelector('app-scoring-result .text-error-700')?.textContent).toContain('0%');
+    expect(cards[1].querySelector('a, input, app-scoring-result')).toBeNull();
+    expect(cards[1].querySelector('time')?.dateTime).toBe(submitted);
+    expect(root.querySelectorAll('app-ref-test-mobile-list button')).toHaveLength(1);
+    const trigger = button('examDetail.retry')!;
+    for (const id of trigger.getAttribute('aria-describedby')!.split(' ')) {
+      expect(cards[1].querySelectorAll('[id="' + id + '"]')).toHaveLength(1);
+    }
+    await click('examDetail.retry');
+    expect(navigate).not.toHaveBeenCalled();
+    await resize(false);
+    await click('common.cancel');
+    expect(document.activeElement).toBe(button('examDetail.retry'));
+    expect(detail).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps mobile failures and exclusions inert and drops mobile grades on grant loss', async () => {
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const completed = session.roster.nodes[0];
+    const nodes = [
+      { ...completed, excluded: true },
+      { ...failed, retryBlockedUntilUtc: '2099-01-05T00:00:00Z' },
+      { ...failed, id: 'expired', retryExpiresAtUtc: '2021-01-05T00:00:00Z' },
+      { ...completed, id: 'other' },
+    ];
+    detail.mockResolvedValue({ ...session, roster: { ...session.roster, nodes } });
+    await resize(true);
+    const cards = root.querySelectorAll<HTMLElement>('app-ref-test-mobile-card');
+    expect(cards[0].textContent).toContain('examDetail.excluded');
+    expect(cards[0].textContent).not.toContain('Sample');
+    expect(cards[0].querySelector('a, button, app-scoring-result, app-schedule-summary')).toBeNull();
+    expect(cards[1].textContent).toContain('examDetail.blocked');
+    expect(cards[2].textContent).toContain('examDetail.expired');
+    expect(button('examDetail.retry')).toBeUndefined();
+    cards[0].click();
+    cards[1].click();
+    expect(navigate).not.toHaveBeenCalled();
+    cards[3].click();
+    expect(navigate).toHaveBeenCalledWith(['/ref-tests', 'ref-id']);
+    expect(cards[3].textContent).toContain('0/24');
+
+    permissions.set([ref.ViewExamSession, ref.ViewList]);
+    await fixture.whenStable();
+    expect(root.querySelector('app-ref-test-mobile-list :is(a, app-scoring-result)')).toBeNull();
+    expect(root.textContent).not.toContain('0/24');
+    root.querySelectorAll<HTMLElement>('app-ref-test-mobile-card')[3].click();
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps ungraded, failed and excluded entries in order without moving scores between rows', async () => {
     const completed = session.roster.nodes[0];
     const nodes = [
@@ -328,9 +412,9 @@ describe('ExamSessionDetail', () => {
     expect(rows[3].cells[3].textContent).toContain('0%');
     expect(rows[3].cells[3].textContent).toContain('0/24');
     expect(rows[4].cells[3].textContent).toContain('75%');
-    expect(rows[3].cells[3].querySelector('strong.text-error-700')).not.toBeNull();
-    expect(rows[4].cells[3].querySelector('strong.text-success-700')).not.toBeNull();
-    expect(rows[4].cells[3].textContent).toContain('examDetail.questions 15');
+    expect(rows[3].cells[3].querySelector('.text-error-700')).not.toBeNull();
+    expect(rows[4].cells[3].querySelector('.text-success-700')).not.toBeNull();
+    expect(rows[4].cells[3].textContent).toContain('ref_test.results.question_score_short: 15');
     expect(table.querySelector('app-scoring-result :is(details, summary, button, svg)')).toBeNull();
     expect(rows[4].cells[3].textContent).toContain('18/24');
     expect(root.querySelectorAll('tbody button')).toHaveLength(1);
@@ -346,11 +430,11 @@ describe('ExamSessionDetail', () => {
     detail.mockResolvedValue({ ...session, roster: { ...session.roster, nodes } });
     await fixture.whenStable();
     const [legacy, signed] = root.querySelectorAll('tbody app-scoring-result');
-    expect(legacy.querySelector('strong.text-neutral-700')?.textContent).toContain('75%');
+    expect(legacy.querySelector('.text-neutral-700')?.textContent).toContain('75%');
     expect(legacy.querySelector('.sr-only')?.textContent).toContain('scoring.unknownShort');
     expect(legacy.textContent).not.toContain('70%');
     expect(signed.textContent).toContain('-12.5%');
-    expect(signed.querySelector('strong.text-error-700')).not.toBeNull();
+    expect(signed.querySelector('.text-error-700')).not.toBeNull();
     expect(signed.textContent).not.toMatch(/0%|scoring\.passMark/);
     expect(signed.textContent).toContain('-3/24');
   });
