@@ -29,7 +29,7 @@ const changes: Review['changes'] = [
   },
 ];
 
-async function setup(overrides: Partial<Review> = {}, entries = [score, batch], busy = false) {
+function setup(overrides: Partial<Review> = {}, entries = [score, batch], busy = false) {
   TestBed.configureTestingModule({ imports: [SettingsPreview], providers: [provideTranslateService()] });
   const fixture = TestBed.createComponent(SettingsPreview);
   const review: Review = {
@@ -43,7 +43,7 @@ async function setup(overrides: Partial<Review> = {}, entries = [score, batch], 
   const dismissed = vi.fn();
   fixture.componentInstance.confirmed.subscribe(confirmed);
   fixture.componentInstance.dismissed.subscribe(dismissed);
-  await fixture.whenStable();
+  fixture.detectChanges();
   const root = fixture.nativeElement as HTMLElement;
   const dialog = root.querySelector('dialog')!;
   const cancel = dialog.querySelector<HTMLButtonElement>('[data-action=cancel]')!;
@@ -57,8 +57,8 @@ describe('SettingsPreview', () => {
     vi.restoreAllMocks();
   });
 
-  it('groups previous and proposed values by impact, including resets, pins and roles', async () => {
-    const { dialog } = await setup();
+  it('groups previous and proposed values by impact, including resets, pins and roles', () => {
+    const { dialog } = setup();
     expect(dialog.getAttribute('aria-labelledby')).toBe(dialog.querySelector('h2')?.id);
     const sections = dialog.querySelectorAll('section');
     expect(sections).toHaveLength(2);
@@ -73,8 +73,8 @@ describe('SettingsPreview', () => {
     expect(dialog.innerHTML).not.toContain('synthetic-review');
   });
 
-  it('emits dismissal on native Escape without applying the draft', async () => {
-    const { dialog, confirmed, dismissed } = await setup();
+  it('emits dismissal on native Escape without applying the draft', () => {
+    const { dialog, confirmed, dismissed } = setup();
     const event = new Event('cancel', { cancelable: true });
     dialog.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
@@ -82,8 +82,8 @@ describe('SettingsPreview', () => {
     expect(confirmed).not.toHaveBeenCalled();
   });
 
-  it('blocks repeated activation and dismissal before the parent updates busy', async () => {
-    const { confirm, cancel, confirmed, dismissed } = await setup();
+  it('blocks repeated activation and dismissal before the parent updates busy', () => {
+    const { confirm, cancel, confirmed, dismissed } = setup();
     confirm.click();
     confirm.click();
     cancel.click();
@@ -91,26 +91,32 @@ describe('SettingsPreview', () => {
     expect(dismissed).not.toHaveBeenCalled();
   });
 
-  it('disables both buttons and blocks native dismissal while saving', async () => {
-    const { dialog, confirm, cancel, dismissed } = await setup({}, [score, batch], true);
+  it('disables both buttons and blocks native dismissal while saving', () => {
+    const { dialog, confirm, cancel, dismissed } = setup({}, [score, batch], true);
     expect(confirm.disabled && cancel.disabled).toBe(true);
     dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
     expect(dismissed).not.toHaveBeenCalled();
   });
 
-  it('announces expiry and leaves cancellation available', async () => {
+  it('announces expiry and leaves cancellation available', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-    const { dialog, confirm, fixture, cancel, dismissed } = await setup();
-    await vi.advanceTimersByTimeAsync(60_000);
-    await fixture.whenStable();
+    const { dialog, confirm, fixture, cancel, dismissed } = setup();
+    // Angular's stability scheduler can itself be waiting on the frozen timer.
+    // Render each side of the expiry boundary without waiting for wall-clock time.
+    vi.advanceTimersByTime(59_999);
+    fixture.detectChanges();
+    expect(confirm.disabled).toBe(false);
+    expect(dialog.querySelector('[role=alert]')).toBeNull();
+    vi.advanceTimersByTime(1);
+    fixture.detectChanges();
     expect(dialog.querySelector('[role=alert]')?.textContent).toContain('settingsPreview.expired');
     expect(confirm.disabled).toBe(true);
     cancel.click();
     expect(dismissed).toHaveBeenCalledOnce();
   });
 
-  it('rechecks the deadline on confirm even if a background tab delayed the expiry timer', async () => {
-    const { confirm, confirmed } = await setup();
+  it('rechecks the deadline on confirm even if a background tab delayed the expiry timer', () => {
+    const { confirm, confirmed } = setup();
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
     confirm.click();
     expect(confirmed).not.toHaveBeenCalled();
@@ -120,8 +126,8 @@ describe('SettingsPreview', () => {
     { reason: 'missing', entries: [score] },
     { reason: 'locked', entries: [score, { ...batch, source: 'LOCKED' as const }] },
     { reason: 'protected', entries: [score, { ...batch, access: 'SECRET' as const }] },
-  ])('rejects a batch with a $reason entry', async ({ entries }) => {
-    const { dialog, confirm } = await setup({}, entries);
+  ])('rejects a batch with a $reason entry', ({ entries }) => {
+    const { dialog, confirm } = setup({}, entries);
     expect(dialog.querySelector('article')).toBeNull();
     expect(confirm.disabled).toBe(true);
   });
