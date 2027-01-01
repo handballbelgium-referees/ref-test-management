@@ -50,7 +50,7 @@ describe('ListAuditLogs', () => {
         provideRouter([]),
         provideTranslateService({ fallbackLang: 'en' }),
         { provide: Auth, useValue: { user: () => ({ sub: 'staff' }) } },
-        { provide: FeatureCapabilities, useValue: { has: () => true } },
+        { provide: FeatureCapabilities, useValue: { has: (action: string) => action === 'AuditBrowser' } },
         { provide: GetAuditLogsGQL, useValue: { watch: vi.fn(() => queryRef) } },
         { provide: PermissionsService, useValue: { hasPermission: (p: string) => p === Permissions.AuditLogs.View } },
       ],
@@ -71,6 +71,13 @@ describe('ListAuditLogs', () => {
           loadMore: 'Load more',
           showing: 'Showing {{displayed}} of {{total}} event',
           showing_plural: 'Showing {{displayed}} of {{total}} events',
+          changes: { show: 'Show details', hide: 'Hide details' },
+          entityType: { RefTestTemplate: 'Template' },
+          eventType: {
+            RefTestTemplateCreated: 'Created', RefTestTemplateUpdated: 'Updated', RefTestTemplateRetired: 'Retired',
+          },
+          field: { templateFields: 'Changed fields' },
+          templateField: { Questions: 'Question selection' },
           filter: {
             title: 'Filters',
             streamIdLabel: 'Id',
@@ -90,6 +97,37 @@ describe('ListAuditLogs', () => {
   });
 
   afterEach(() => TestBed.resetTestingModule());
+
+  it('lets an audit-only viewer inspect safe template changes while the library is off', async () => {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const root: HTMLElement = fixture.nativeElement;
+    const select = root.querySelector<HTMLSelectElement>('select[title="Event type"]')!;
+    select.value = 'RefTestTemplateUpdated';
+    select.dispatchEvent(new Event('change'));
+    expect(queryRef.setVariables).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { and: [{ type: { eq: 'RefTestTemplateUpdated' } }] },
+    }));
+    const node: AuditLogEntry = {
+      seqId: 2, id: 'template-event', streamId: 'template-stream', version: 2, type: 'RefTestTemplateUpdated',
+      timestamp: '', actorName: 'System', actorEmail: '',
+      headers: JSON.stringify({ entityType: 'RefTestTemplate' }),
+      data: JSON.stringify({ templateId: 'template-stream', revision: 2, fields: ['Questions'] }),
+    };
+    results.next({
+      loading: false,
+      data: { auditLogs: { edges: [{ node }], pageInfo: { hasNextPage: false, endCursor: null }, totalCount: 1 } },
+    });
+    await fixture.whenStable();
+    const badge = root.querySelector('app-audit-log-event-badge');
+    expect(badge?.textContent).toContain('Template');
+    expect(badge?.textContent).toContain('Updated');
+    const show = Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Show details');
+    show!.click();
+    await fixture.whenStable();
+    expect(root.querySelector('app-audit-log-entry-data')?.textContent).toContain('Question selection');
+    expect(root.querySelector('app-audit-log-table a')).toBeNull();
+  });
 
   it('keeps loading, query failure, and a successful empty result distinct and retries failures', async () => {
     fixture.detectChanges();

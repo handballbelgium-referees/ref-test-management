@@ -10,7 +10,12 @@ namespace Handball.Belgium.RefTestManagement.Api.Services;
 /// <summary>Allowlisted UI hints. A new catalog entry stays private until explicitly projected.</summary>
 internal sealed record StaffCapabilities(int Version, string[] Actions, string[] ReportFormats)
 {
-    internal static async Task<StaffCapabilities> ForAsync(IReadOnlySet<string> permissions, FeatureSelection features)
+    // The browser contract is independent of the catalog version. Old clients reject any unknown action.
+    internal const int LegacyVersion = 2;
+    internal const int CurrentVersion = 3;
+
+    internal static async Task<StaffCapabilities> ForAsync(IReadOnlySet<string> permissions, FeatureSelection features,
+        int version = LegacyVersion)
     {
         // Use the ordinary task handler for wildcard semantics, with only the refreshed snapshot.
         // Mixing in stale cookie claims here could keep a revoked action visible.
@@ -37,6 +42,8 @@ internal sealed record StaffCapabilities(int Version, string[] Actions, string[]
         var sessions = Offer(FeatureCreateSessions, canPropose && Has(RefTests.CreateExamSession));
         var additions = Offer(FeatureAddSessionEntries, canPropose && canViewSession && Has(RefTests.AddExamSessionEntries));
         var creating = standalone || sessions;
+        if (version == CurrentVersion)
+            Offer(FeatureTemplates, creating && Has(Permissions.Templates.View));
         Offer(FeatureSubmitForApproval, creating || additions);
         Offer(FeaturePasteParticipants, creating || additions);
         Offer(FeatureSuggestTitles, Has(RefTests.ViewTitles));
@@ -82,6 +89,6 @@ internal sealed record StaffCapabilities(int Version, string[] Actions, string[]
             if (features.Available(FeatureReportPdf)) formats.Add("PDF");
             if (features.Available(FeatureReportExcel)) formats.Add("XLSX");
         }
-        return new(FeatureCatalog.Version, [.. actions], [.. formats]);
+        return new(version, [.. actions], [.. formats]);
     }
 }

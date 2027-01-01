@@ -804,6 +804,26 @@ dotnet ef migrations list \
 # Other providers — add the same env var pair as shown above
 ```
 
+### Shared RefTest templates migration
+
+Back up the configured database and rehearse restoring it before upgrading.
+Apply the matching provider's `AddRefTestTemplates` after
+`AddFeatureDeliveryControls`. This adds an empty `RefTestTemplates` table,
+an active name uniqueness constraint and a browsing index. No exam, roster,
+job or settings rows are copied into it. Retiring a template frees its name
+without changing any previously created exam.
+
+The [shared library](REFTEST-TEMPLATES.md) starts disabled. Leave
+`Features__Templates` unset for the upgrade. The API and Worker share the
+switch and locks. Complete the [rollout checklist](DEPLOYMENT.md#shared-template-rollout)
+before enabling the library.
+
+For [application rollback](DEPLOYMENT.md#shared-template-rollback), leave the
+additive table in place. Downgrading the database to `AddFeatureDeliveryControls`
+**drops all saved templates**,
+including retired ones. Reapplying the migration creates an empty library.
+Stop writers and restore the verified backup if those records must be recovered.
+
 ### Feature delivery controls migration
 
 Apply the configured provider's `AddFeatureDeliveryControls` after

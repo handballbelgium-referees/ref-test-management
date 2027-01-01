@@ -21,7 +21,54 @@ const entry: SettingEntry = {
 const hosts = { canEdit: true, drift: false, expected: 1, reporting: 1, workers: 1, appliedWorkers: 1,
     activeBatchSize: 10, activePollingIntervalSeconds: 5, pendingRestart: false };
 
+function templates(source: 'SAVED' | 'CODE' | 'LOCKED'): SettingEntry {
+  const active = source === 'SAVED';
+  return {
+    ...entry, key: 'Features:Templates', id: 'FEATURE_TEMPLATES', group: 'Features', impact: 'FEATURE',
+    source, inheritedSource: 'CODE', hasOverride: active, effective: { ...value, flag: active },
+    inherited: { ...value, flag: false }, feature: {
+      subgroup: 'Creation', configured: active, available: active, requires: [], blockedBy: [],
+      anyOf: ['FEATURE_CREATE_STANDALONE', 'FEATURE_CREATE_SESSIONS'], timing: 'CREATION',
+      existing: 'KEEP_POLICIES', queue: 'UNCHANGED', queueId: null,
+    },
+  };
+}
+
 describe('Settings workflow', () => {
+  it.each(['CODE', 'SAVED', 'LOCKED'] as const)('shows template provenance and editability for %s', async source => {
+    const row = templates(source);
+    const fetch = vi.fn(() => of({ data: { applicationSettings: {
+      entries: [row], revision: '1', requiredLanguage: 'en', hosts,
+    } } }));
+    TestBed.configureTestingModule({
+      imports: [Settings],
+      providers: [
+        provideRouter([]), provideTranslateService(),
+        { provide: Auth, useValue: { isAuthenticated: signal(true), user: signal({ sub: 'editor' }) } },
+        { provide: PermissionsService, useValue: {
+          permissions: signal([Permissions.Settings.View, Permissions.Settings.Edit]), hasPermission: () => true,
+        } },
+        { provide: GetApplicationSettingsGQL, useValue: { fetch } },
+        { provide: PreviewApplicationSettingsGQL, useValue: { mutate: vi.fn() } },
+        { provide: ApplyApplicationSettingsGQL, useValue: { mutate: vi.fn() } },
+      ],
+    });
+    const fixture = TestBed.createComponent(Settings);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const root: HTMLElement = fixture.nativeElement;
+    const search = root.querySelector<HTMLInputElement>('input[type=search]')!;
+    search.value = 'Features:Templates';
+    search.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    const field = root.querySelector<HTMLElement>('app-setting-field')!;
+    expect(field.textContent).toContain('settingsCatalog.source.' + source);
+    expect(field.textContent).toContain('settingsCatalog.label.Features_Templates');
+    const checkbox = field.querySelector<HTMLInputElement>('input[type=checkbox]');
+    if (source === 'LOCKED') expect(checkbox).toBeNull();
+    else expect(checkbox?.checked).toBe(source === 'SAVED');
+  });
+
   it('lets a viewer find localized fields, then clears the page immediately on revocation', async () => {
     const grants = signal<string[]>([Permissions.Settings.View]);
     const fetch = vi.fn(() => of({ data: { applicationSettings: {
@@ -60,13 +107,15 @@ describe('Settings workflow', () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it.each(['SET', 'RESET', 'PARTIAL', 'NO_CHANGE', 'EXPIRED'] as const)('checks the complete test-only toggle review via %s', async scenario => {
-    const operation = scenario === 'RESET' ? 'RESET' : 'SET';
+  it.each(['SET', 'RESET', 'PARTIAL', 'NO_CHANGE', 'EXPIRED', 'ENABLE_TEMPLATES', 'RESET_TEMPLATES'] as const)(
+    'reviews the actual setting selection before saving via %s', async scenario => {
+    const library = scenario.endsWith('_TEMPLATES');
+    const operation = scenario === 'RESET' || scenario === 'RESET_TEMPLATES' ? 'RESET' : 'SET';
     const saved = operation === 'RESET';
-    const initial = { ...entry, hasOverride: saved, source: saved ? 'SAVED' : 'ENVIRONMENT',
+    const initial = library ? templates(saved ? 'SAVED' : 'CODE') : { ...entry, hasOverride: saved, source: saved ? 'SAVED' : 'ENVIRONMENT',
       effective: { ...value, flag: !saved } };
-    const final = { ...entry, hasOverride: !saved, effective: { ...value, flag: saved } };
-    const change = { id: 'NEGATIVE_SCORE', operation, ...(saved ? {} : { flag: false }) };
+    const final = library ? templates(saved ? 'CODE' : 'SAVED') : { ...entry, hasOverride: !saved, effective: { ...value, flag: saved } };
+    const change = { id: initial.id, operation, ...(saved ? {} : { flag: library }) };
     const selection = { revision: '0', changes: [change] };
     const fetch = vi.fn().mockReturnValueOnce(of({ data: { applicationSettings: {
       entries: [initial], revision: '0', requiredLanguage: 'en', hosts,
@@ -75,10 +124,10 @@ describe('Settings workflow', () => {
     } } }));
     const preview = vi.fn(() => of({ data: { previewApplicationSettings: {
       confirmation: 'local-review', expiresAtUtc: new Date(Date.now() + 300000).toISOString(),
-      featureChanges: [], queues: null,
+      featureChanges: library ? [{ id: initial.id, direct: true, before: initial.feature, after: final.feature }] : [], queues: null,
       errorCode: scenario === 'NO_CHANGE' || scenario === 'EXPIRED' ? scenario : null,
       changes: scenario === 'PARTIAL' ? [] : [{ ...change, current: initial.effective, projected: final.effective, source: final.source,
-        impact: entry.impact, consumer: entry.consumer, pinsInheritedValue: false }],
+        impact: initial.impact, consumer: initial.consumer, pinsInheritedValue: false }],
     } } }));
     const apply = vi.fn(() => of({ data: { applyApplicationSettings: { revision: '1', errorCode: null } } }));
     TestBed.configureTestingModule({
@@ -133,6 +182,10 @@ describe('Settings workflow', () => {
       expect(notice()?.classList.contains(color)).toBe(true);
       expect(notice()?.querySelector('svg')).toBeTruthy();
       return;
+    }
+    if (library) {
+      expect(root.querySelector('dialog app-feature-impact')?.textContent).toContain('settingsFeatures.existing.KEEP_POLICIES');
+      expect(root.querySelector('dialog')?.textContent).not.toContain('settingsFeatures.freshReport');
     }
     button('cancel').click();
     await settle();

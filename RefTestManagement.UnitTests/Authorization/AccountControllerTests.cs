@@ -69,6 +69,61 @@ public sealed class AccountControllerTests
     }
 
     [Fact]
+    public async Task TemplatesNeedALiveViewGrantAndAnEligibleCreatorEvenOnTheNewContract()
+    {
+        const string view = Permissions.Templates.View;
+        const string create = Permissions.RefTests.Create;
+        var on = FeatureSelection.Defaults.With(SettingId.FeatureTemplates, true);
+        var sessionsOnly = on.With(SettingId.FeatureCreateStandalone, false);
+        static async Task<bool> Offered(FeatureSelection selection, params string[] permissions) =>
+            (await StaffCapabilities.ForAsync(permissions.ToHashSet(), selection, 3)).Actions.Contains("Templates");
+
+        Assert.False(await Offered(FeatureSelection.Defaults, Permissions.Superadmin));
+        Assert.False(await Offered(on, view));
+        Assert.False(await Offered(on, create, Permissions.Templates.Edit));
+        Assert.False(await Offered(on, Permissions.RefTests.All, Permissions.Settings.All));
+        Assert.False(await Offered(on.With(SettingId.FeatureSubmitForApproval, false), create, view));
+        Assert.False(await Offered(sessionsOnly, create, view));
+        Assert.True(await Offered(sessionsOnly, create, Permissions.RefTests.CreateExamSession, view));
+        Assert.True(await Offered(on, create, view));
+        Assert.True(await Offered(on, create, Permissions.Templates.All));
+        Assert.True(await Offered(on.With(SettingId.FeatureSubmitForApproval, false), Permissions.Superadmin));
+    }
+
+    [Theory]
+    [InlineData("?version=")]
+    [InlineData("?version=4")]
+    [InlineData("?version=other")]
+    [InlineData("?version=2&version=3")]
+    public async Task CapabilitiesRejectsUnsupportedOrAmbiguousVersions(string query)
+    {
+        var controller = Staff(new Snapshot(Permissions.Superadmin));
+        controller.Request.QueryString = new QueryString(query);
+        Assert.IsType<BadRequestResult>(await controller.GetCapabilities(Access(), CancellationToken.None));
+        Assert.Equal("private, no-store", controller.Response.Headers.CacheControl.ToString());
+    }
+
+    [Theory]
+    [InlineData("", 2)]
+    [InlineData("?version=2", 2)]
+    [InlineData("?version=3", 3)]
+    public async Task CapabilitiesAddsOnlyTemplatesAndOnlyWhenNegotiated(string query, int version)
+    {
+        var controller = Staff(new Snapshot(Permissions.Superadmin));
+        controller.Request.QueryString = new QueryString(query);
+        var response = await controller.GetCapabilities(Access(templates: true), CancellationToken.None);
+        var contract = Assert.IsType<StaffCapabilities>(Assert.IsType<OkObjectResult>(response).Value);
+        Assert.Equal("private, no-store", controller.Response.Headers.CacheControl.ToString());
+        Assert.Equal(version, contract.Version);
+        Assert.Equal(version == 3, contract.Actions.Contains("Templates"));
+        Assert.Distinct(contract.Actions);
+        var legacy = await Project(FeatureSelection.Defaults, Permissions.Superadmin);
+        Assert.Equal(legacy.Actions, contract.Actions.Where(action => action != "Templates"));
+        Assert.Contains("CreateStandalone", contract.Actions);
+        Assert.Equal(legacy.ReportFormats, contract.ReportFormats);
+    }
+
+    [Fact]
     public async Task CapabilitiesReflectsTaskGrantsPrerequisitesAndDisabledActionsAcrossCallers()
     {
         var features = FeatureSelection.Defaults.With(SettingId.FeatureReportPdf, false)
@@ -143,14 +198,15 @@ public sealed class AccountControllerTests
             }
         };
 
-    private static FeatureAccess Access(bool healthy = true) => new(new Store(), (_, _) =>
+    private static FeatureAccess Access(bool healthy = true, bool templates = false) => new(new Store(templates), (_, _) =>
         Task.FromResult(new SettingsHostStatus(healthy, !healthy, 1, 1, 1, 1, null, null, false)));
 
-    private sealed class Store : ISettingsStore
+    private sealed class Store(bool templates) : ISettingsStore
     {
         public Task<SettingsSnapshot> ReadAsync(CancellationToken ct) =>
             Task.FromResult(SettingsResolver.Resolve(SettingsBaseline.Default, 0,
-                System.Collections.Immutable.ImmutableDictionary<SettingId, SettingValue>.Empty));
+                System.Collections.Immutable.ImmutableDictionary<SettingId, SettingValue>.Empty
+                    .Add(SettingId.FeatureTemplates, new(Flag: templates))));
 
         public Task<SettingsSnapshot> CommitAsync(long expectedRevision, IReadOnlyList<SettingsChange> changes,
             CancellationToken ct) => throw new NotSupportedException();

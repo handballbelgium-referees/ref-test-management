@@ -19,6 +19,12 @@ describe('AuditLogEntryData', () => {
           },
           field: {
             failureCode: 'Failure reason',
+            templateFields: 'Changed fields',
+          },
+          templateField: {
+            Name: 'Template name', Questions: 'Question selection', Duration: 'Time limit',
+            Invitations: 'Invitation timing', Results: 'Result emails', Scoring: 'Scoring rules',
+            Publication: 'Result publication', Retirement: 'Retirement',
           },
         },
       },
@@ -30,6 +36,38 @@ describe('AuditLogEntryData', () => {
   });
 
   afterEach(() => TestBed.resetTestingModule());
+
+  it('shows only recognized template categories and translates them again on a language change', async () => {
+    const fixture = TestBed.createComponent(AuditLogEntryData);
+    fixture.componentRef.setInput('data', JSON.stringify({
+      templateId: 'already-in-stream', revision: 17, name: 'Unexpected name',
+      fields: ['Name', 'Questions', 'Duration', 'Invitations', 'Results', 'Scoring', 'Publication', 'Retirement',
+        'Unknown category', 'Duration', { old: 'Unexpected value' }],
+    }));
+    await fixture.whenStable();
+    const root: HTMLElement = fixture.nativeElement;
+    const text = () => Array.from(root.children, child => child.textContent?.trim());
+    expect(text()).toEqual(['Changed fields', 'Template name, Question selection, Time limit, Invitation timing, ' +
+      'Result emails, Scoring rules, Result publication, Retirement']);
+
+    const translate = TestBed.inject(TranslateService);
+    translate.setTranslation('nl', {
+      'audit-logs': { field: { templateFields: 'Gewijzigde velden' }, templateField: { Name: 'Sjabloonnaam' } },
+    });
+    await new Promise<void>(resolve => translate.use('nl').subscribe(() => resolve()));
+    await fixture.whenStable();
+    expect(text()[0]).toBe('Gewijzigde velden');
+    expect(text()[1]).toContain('Sjabloonnaam');
+  });
+
+  it('never falls back to generic field rendering for malformed template events', async () => {
+    const fixture = TestBed.createComponent(AuditLogEntryData);
+    for (const fields of [null, 'Name', ['Unsupported'], { old: 'Hidden', new: 'Hidden' }]) {
+      fixture.componentRef.setInput('data', JSON.stringify({ templateId: 'id', revision: 2, fields, name: 'Hidden' }));
+      await fixture.whenStable();
+      expect(fixture.nativeElement.textContent.trim()).toBe('');
+    }
+  });
 
   it('renders the old and new audit timestamps in Brussels with seconds', async () => {
     const fixture = TestBed.createComponent(AuditLogEntryData);

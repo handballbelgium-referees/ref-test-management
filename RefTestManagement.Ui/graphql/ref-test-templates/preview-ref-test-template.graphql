@@ -1,0 +1,24 @@
+query PreviewRefTestTemplate($id: UUID!, $expectedVersion: String!, $inSession: Boolean!) {
+  previewRefTestTemplate(id: $id, expectedVersion: $expectedVersion, inSession: $inSession) {
+    id
+    name
+    version
+    defaults {
+      marker
+      validitySeconds
+      scoring { passingPercentage correct inCorrect notAnswered negativeScore penalizeGuessingStrategy }
+      publication { revision score review scoreModes reviewModes }
+    }
+    selection
+    numberOfQuestions
+    specificQuestionNumbers
+    maxTimeInMinutes
+    invitationMode
+    sendAutomatedResults
+    inheritScoring
+    scoringOverride { passingPercentage inCorrect notAnswered negativeScore penalizeGuessingStrategy }
+    inheritPublication
+    publicationOverride { score review }
+    problems { field code position }
+  }
+}

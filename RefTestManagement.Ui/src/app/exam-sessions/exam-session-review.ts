@@ -55,6 +55,7 @@ export class ExamSessionReview {
   readonly requiresApproval = input.required<boolean>();
   readonly loading = input(false);
   readonly blocked = input(false);
+  readonly showFixedNumbers = input(true);
   readonly offline = input(false);
   readonly error = input('');
   readonly replayDenied = input('');

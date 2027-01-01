@@ -38,6 +38,14 @@ describe('scoring drafts', () => {
     expect(scoringInput(draft).scoringOverride).toStrictEqual(draft.override);
   });
 
+  it('detaches an imported override and discards both metadata and the reward', () => {
+    const source = { ...defaults, correct: 42, __typename: 'ScoringRules', passingPercentage: 0 };
+    const draft = newScoringDraft(defaults, source);
+    source.passingPercentage = 90;
+    expect(draft.override).toStrictEqual({ ...editableScoring(defaults), passingPercentage: 0 });
+    expect(validScoring(draft)).toBe(true);
+  });
+
   it('checks both the defaults and custom settings before review', () => {
     expect(validScoring(null)).toBe(false);
     expect(validScoringDefaults(undefined)).toBe(false);

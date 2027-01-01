@@ -1,0 +1,211 @@
+<dialog #dialog aria-labelledby="template-library-title" (cancel)="escape($event)"
+  class="m-auto w-[calc(100%-2rem)] max-w-[42rem] rounded-xl bg-white text-neutral-900 shadow-xl backdrop:bg-black/50">
+  <div class="flex max-h-[90dvh] flex-col text-sm wrap-anywhere">
+    @let old = preview();
+    @let editDraft = draft();
+    @let removal = retirement();
+    <header class="flex items-center gap-3 border-b border-neutral-200 px-4 py-4 sm:px-6">
+      <div class="rounded-lg bg-primary-50 p-2">
+        <svg class="size-5 text-primary-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+            d="M3 4h4v16H3zM7 4h4v16H7zM14 5l4-1 4 15-4 1zM4 8h2m2 8h2" />
+        </svg>
+      </div>
+      <h2 tabindex="-1" id="template-library-title" class="text-xl font-bold focus-visible:outline-primary-700">
+        {{ (removal ? 'templates.retire' : editDraft ? (old ? 'templates.update' : 'templates.new')
+          : old ? 'templates.preview' : 'templates.title') | translate }}
+      </h2>
+    </header>
+    <div role="region" aria-labelledby="template-library-title" tabindex="0"
+      class="space-y-4 overflow-y-auto px-4 py-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-700 sm:px-6">
+      <app-banner [bannerManager]="notices" />
+      @if (!online()) {
+        <p role="alert" class="font-medium text-amber-900">{{ 'templates.offline' | translate }}</p>
+      }
+      @if (saving()) {
+        <p role="status">{{ 'common.saving' | translate }}</p>
+      }
+      @if (removal) {
+        <p class="font-semibold">{{ removal.name }}</p>
+        <p>{{ 'templates.retireHelp' | translate }}</p>
+      } @else if (editDraft) {
+        <app-template-editor [(name)]="name" [source]="old" [configuration]="editDraft" [busy]="busy()"
+          [acknowledgementRequired]="!!incompatible()" [(acknowledged)]="acknowledged" />
+      } @else if (old) {
+        @if (restricted()) {
+          <p role="alert" class="text-amber-900">{{ 'templates.restrictedHelp' | translate }}</p>
+        }
+        @if (missing(); as numbers) {
+          <p role="alert" class="text-amber-900">{{ 'templates.missing' | translate }} {{ numbers }}</p>
+        }
+        @if (incompatible()) {
+          <p role="alert" class="text-amber-900">{{ 'templates.incompatible' | translate }}</p>
+        }
+        @let projected = projection();
+        @if (projected || !access()) {
+          <app-template-preview [source]="old" [setup]="configuration()" [effective]="projected" />
+        } @else {
+          <p role="alert" class="text-red-800">{{ 'templates.unreadable' | translate }}</p>
+        }
+        @if (projected && !conflict()) {
+          @if (projected.schedule?.mode === 'AT_OPENING' || projected.schedule?.mode === 'SCHEDULED') {
+            <p class="font-medium text-amber-900">
+              {{ ('templates.apply.' + projected.schedule.mode) | translate }}
+            </p>
+          }
+          @if (missing()) {
+            <p>{{ 'templates.apply.fixMissing' | translate }}</p>
+          }
+          @for (problem of choices(); track problem.field) {
+            <label class="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
+              <input type="checkbox" required class="mt-0.5 size-4 shrink-0 accent-primary-700 focus-visible:ring-2 focus-visible:ring-primary-700"
+                [attr.data-reset]="problem.field" [checked]="resets().includes(problem.field)" [disabled]="busy()"
+                (change)="choose(problem.field, $event.target.checked)" />
+              <span>
+                <span class="block font-medium">{{ ('templates.apply.reason.' + problem.code) | translate }}</span>
+                {{ ('templates.apply.reset.' + problem.field) | translate }}
+                @if (problem.field === 'publication') {
+                  @let release = old.defaults.publication;
+                  <span class="mt-1 block">{{ 'publicationPanel.score' | translate }} · {{ ('publicationPanel.mode.' + release.score) | translate }}</span>
+                  <span class="block">{{ 'publicationPanel.review' | translate }} · {{ ('publicationPanel.mode.' + release.review) | translate }}</span>
+                } @else if (problem.field === 'scoring') {
+                  @let rules = old.defaults.scoring;
+                  <span class="mt-1 block">{{ 'scoring.passMark' | translate }} · {{ rules.passingPercentage }}%</span>
+                  <span class="block">{{ 'scoring.wrong' | translate }} · {{ rules.inCorrect }}</span>
+                  <span class="block">{{ 'scoring.missed' | translate }} · {{ rules.notAnswered }}</span>
+                  <span class="block">{{ 'scoring.negative' | translate }} · {{ (rules.negativeScore ? 'common.yes' : 'common.no') | translate }}</span>
+                  <span class="block">{{ 'scoring.selectAll' | translate }} · {{ (rules.penalizeGuessingStrategy ? 'common.yes' : 'common.no') | translate }}</span>
+                }
+              </span>
+            </label>
+          }
+          <section aria-labelledby="template-replace-title" class="space-y-2 border-t border-neutral-200 pt-4">
+            <h3 id="template-replace-title" class="font-semibold">{{ 'templates.apply.title' | translate }}</h3>
+            <p id="template-replace-warning">{{ 'templates.apply.warning' | translate: { count: participants() } }}</p>
+            @if (loading()) {
+              <p role="status">{{ 'templates.apply.checking' | translate }}</p>
+            }
+            <button type="button" data-action="apply" aria-describedby="template-replace-warning"
+              [disabled]="!canApply()" (click)="apply()"
+              class="rounded-lg bg-primary-700 px-4 py-2 font-semibold text-white hover:bg-primary-800 focus-visible:ring-2 focus-visible:ring-primary-700 focus-visible:ring-offset-2 disabled:opacity-60">
+              {{ 'templates.apply.action' | translate }}
+            </button>
+          </section>
+        }
+        @if (editable() && !restricted() && (projected || !access())) {
+          @if (projected) {
+            <p class="text-neutral-700">{{ 'templates.apply.editHelp' | translate }}</p>
+          }
+          <button type="button" data-action="update" [disabled]="!online() || busy() || conflict() || !configuration() || !marker()"
+            (click)="edit()" class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+            {{ 'templates.update' | translate }}
+          </button>
+        }
+      } @else {
+        <div class="flex flex-wrap items-end gap-2">
+          <label class="min-w-0 grow basis-48 font-medium" for="template-search">
+            {{ 'templates.search' | translate }}
+            <input id="template-search" type="search" autocomplete="off" maxlength="100" [value]="search()"
+              (input)="search.set($event.target.value)" (keydown.enter)="$event.preventDefault(); load()"
+              class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 font-normal focus:border-primary-600 focus:ring-2 focus:ring-primary-200" />
+          </label>
+          <button type="button" data-action="search" (click)="load()" [disabled]="busy() || !online()"
+            class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+            {{ 'templates.find' | translate }}
+          </button>
+          @if (editable()) {
+            <button type="button" data-action="new" [disabled]="busy() || !online() || !page() || !configuration() || !marker()"
+              (click)="edit()" class="rounded-lg bg-primary-700 px-4 py-2 font-semibold text-white hover:bg-primary-800 focus-visible:ring-2 focus-visible:ring-primary-700 focus-visible:ring-offset-2 disabled:opacity-60">
+              {{ 'templates.new' | translate }}
+            </button>
+          }
+        </div>
+        @if (loading()) {
+          <p role="status">{{ 'templates.loading' | translate }}</p>
+        } @else if (page(); as result) {
+          <ul class="divide-y divide-neutral-200">
+            @for (item of result.items; track item.id) {
+              <li class="flex flex-wrap items-center justify-between gap-x-3 py-2">
+                <span class="min-w-0 grow basis-44 font-medium">{{ item.name }}</span>
+                <div class="flex flex-wrap gap-1">
+                  <button type="button" data-action="preview" [disabled]="!online()" (click)="inspect(item)"
+                    [attr.aria-label]="('templates.preview' | translate) + ' ' + item.name" class="rounded px-2 py-2 font-medium text-primary-700 hover:underline focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+                    {{ 'templates.preview' | translate }}
+                  </button>
+                  @if (editable()) {
+                    <button type="button" data-action="retire" [disabled]="!online()" (click)="retire(item)"
+                      [attr.aria-label]="('templates.retire' | translate) + ' ' + item.name"
+                      class="rounded px-2 py-2 font-medium text-red-700 hover:underline focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+                      {{ 'templates.retire' | translate }}
+                    </button>
+                  }
+                </div>
+              </li>
+            } @empty {
+              <li role="status" class="py-2 text-neutral-600">{{ 'templates.empty' | translate }}</li>
+            }
+          </ul>
+          @if (offset() || result.hasMore) {
+            <div class="flex flex-wrap justify-between gap-2">
+              <button type="button" data-action="previous" (click)="move(-1)" [disabled]="!online() || !offset()"
+                class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+                {{ 'common.previous' | translate }}
+              </button>
+              <button type="button" data-action="next" (click)="move(1)" [disabled]="!online() || !result.hasMore"
+                class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+                {{ 'common.next' | translate }}
+              </button>
+            </div>
+          }
+        }
+      }
+      @if (!editDraft && !removal && editable() && !loading() && page() && marker() && !configuration()) {
+        <p class="text-neutral-700">{{ 'templates.invalid' | translate }}</p>
+      }
+      @if (conflict()) {
+        <div class="flex flex-wrap gap-2">
+          <button type="button" data-action="reload" [disabled]="busy() || !online()" (click)="reload()"
+            class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+            {{ 'examDirectory.refresh' | translate }}
+          </button>
+          @if (editDraft && old && editable()) {
+            <button type="button" data-action="copy" [disabled]="busy() || !online()" (click)="edit(true)"
+              class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+              {{ 'templates.new' | translate }}
+            </button>
+          }
+        </div>
+      }
+    </div>
+    <footer class="flex flex-wrap justify-end gap-2 border-t border-neutral-200 px-4 py-4 sm:px-6">
+      @if (old || editDraft || removal) {
+        <button type="button" data-action="cancel" [disabled]="busy()" (click)="cancel()"
+          class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+          {{ 'common.cancel' | translate }}
+        </button>
+      } @else {
+        <button type="button" data-action="close" (click)="close()" class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+          {{ 'common.close' | translate }}
+        </button>
+      }
+      @if (editable() && !conflict()) {
+        @if (removal) {
+          <button type="button" data-action="confirm-retire" [disabled]="busy() || !online()" (click)="confirm()"
+            class="rounded-lg bg-red-700 px-4 py-2 font-semibold text-white hover:bg-red-800 focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-2 disabled:opacity-60">
+            {{ 'templates.retire' | translate }}
+          </button>
+        } @else if (editDraft && staleDefaults()) {
+          <button type="button" data-action="review-defaults" [disabled]="busy() || !online()" (click)="reviewDefaults()"
+            class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+            {{ 'examDirectory.refresh' | translate }}
+          </button>
+        } @else if (editDraft) {
+          <button type="button" data-action="confirm-save" [disabled]="!canSave()" (click)="confirm()"
+            class="rounded-lg bg-primary-700 px-4 py-2 font-semibold text-white hover:bg-primary-800 focus-visible:ring-2 focus-visible:ring-primary-700 focus-visible:ring-offset-2 disabled:opacity-60">
+            {{ (old ? 'templates.update' : 'common.save') | translate }}
+          </button>
+        }
+      }
+    </footer>
+  </div>
+</dialog>

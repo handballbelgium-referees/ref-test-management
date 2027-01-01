@@ -357,7 +357,8 @@ restore can re-expose withheld content or resend accepted mail.
 Follow the [settings runbook](APPLICATION-SETTINGS.md#rollout-and-verification)
 before enabling edits. For a clean installation, run the existing
 [migration-only command](CONFIGURATION.md#applying-migrations) once to apply
-`AddApplicationSettings` and `AddFeatureDeliveryControls`. Start matching versions with the same inherited
+`AddApplicationSettings`, `AddFeatureDeliveryControls` and `AddRefTestTemplates`.
+Start matching versions with the same inherited
 editable defaults, locks and expected role list. The API's checked-in example
 does not provision the separate Worker. Verify the Worker environment independently.
 
@@ -430,6 +431,45 @@ Remove unsupported deployment keys and locks from the older deployment. Keep the
 additive schema, pause revision, receipts, key ring and audit history. Never run a
 live down migration. If any restriction, report invalidation or outstanding
 commitment would be lost, keep compatible binaries running and repair forward.
+
+## Shared template rollout
+
+1. Agree on the shared library owner, intended editors and first review date.
+   Record the settings revision, overrides, locks, active workloads and host roles.
+   Verify a database restore in isolation. Keep participant access available and
+   withhold settings edits during the upgrade. Leave `Features__Templates` and
+   its deployment lock absent.
+2. Verify the selected provider has applied [`AddRefTestTemplates`](CONFIGURATION.md#shared-reftest-templates-migration)
+   once after `AddFeatureDeliveryControls`. Deploy compatible API, Worker and UI
+   versions. Check matching catalog version 3, expected host counts, fresh
+   observations and no drift. A clean install inherits 45 enabled switches and
+   Templates off. Verify existing overrides separately.
+3. Synchronize [template permissions](SECURITY.md#shared-reftest-templates) with
+   the active identity provider. Confirm intended view and edit assignments.
+   In rehearsal, use synthetic staff and captured mail. Confirm that a viewer
+   can apply a copy, only an editor can change a shared source and participants
+   see no library. Run the [staff example](REFTEST-TEMPLATES.md#save-and-apply-a-setup)
+   in both creators. Verify the audit trail and restore inheritance.
+4. After signoff, an operator opens **Application settings → Feature toggles →
+   Creation and participants**, reviews **Shared RefTest templates** and applies
+   the change. Verify the current version 3 staff capabilities include `Templates`
+   for eligible creators only. An unversioned request must retain version 2 and
+   ordinary creation. Check existing exams and queued commitments.
+
+## Shared template rollback
+
+Disable `Features:Templates` through a reviewed change. For emergency restriction,
+set `Features__Templates=false` and lock `Features:Templates` on all compatible
+hosts using the [deployment lock procedure](APPLICATION-SETTINGS.md#deployment-examples).
+Verify denial, retained library rows and continuing participant access. Check
+permissions, inherited values and any saved choice masked by a lock before recovery.
+
+Before deploying an older reader, remove the lock on compatible hosts while
+access is restricted. Restore the switch to inheritance, including any saved
+false value, and remove the deployment key. Verify the old reader accepts the
+settings payload and use its compatible UI. Follow the [feature rollback checks](#feature-recovery-and-rollback).
+Keep the additive table and audit history. A live down migration would delete
+all templates. If compatibility is uncertain, repair forward.
 
 ## Deployment gates
 

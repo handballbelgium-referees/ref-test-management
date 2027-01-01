@@ -28,6 +28,19 @@ public sealed class InfrastructureRegistrationTests
     }
 
     [Fact]
+    public void TemplateStoreUsesTheScopedPersistenceAdapter()
+    {
+        var useCase = Assert.Single(new ServiceCollection().AddInfrastructureServices(),
+            d => d.ServiceType == typeof(Application.RefTestTemplates.TemplateService));
+        Assert.Equal(ServiceLifetime.Scoped, useCase.Lifetime);
+        var descriptor = Assert.Single(new ServiceCollection().AddInfrastructureServices(),
+            d => d.ServiceType == typeof(IRefTestTemplateStore));
+
+        Assert.Equal(typeof(EfRefTestTemplateStore), descriptor.ImplementationType);
+        Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime);
+    }
+
+    [Fact]
     public void SettingsStoreUsesTheScopedPersistenceAdapter()
     {
         var features = Assert.Single(new ServiceCollection().AddInfrastructureServices(),

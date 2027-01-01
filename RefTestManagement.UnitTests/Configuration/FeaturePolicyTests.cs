@@ -6,6 +6,24 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public sealed class FeaturePolicyTests
 {
     [Fact]
+    public void TemplatesRequireAtLeastOneCreationDestinationAndNeverChangeExistingExamsOrQueues()
+    {
+        var on = FeatureSelection.Defaults.With(FeatureTemplates, true);
+        Assert.True(on.Available(FeatureTemplates));
+        Assert.True(on.With(FeatureCreateSessions, false).Available(FeatureTemplates));
+        Assert.True(on.With(FeatureCreateStandalone, false).Available(FeatureTemplates));
+        var inactive = on.With(FeatureCreateStandalone, false).With(FeatureCreateSessions, false);
+        Assert.True(inactive.Available(FeatureAddSessionEntries));
+        var impact = FeatureImpact.Describe(FeatureCatalog.Get(FeatureTemplates), inactive);
+        Assert.True(impact.Configured);
+        Assert.False(impact.Available);
+        Assert.Equal([FeatureCreateStandalone, FeatureCreateSessions], impact.BlockedBy);
+        Assert.Equal(ExistingExamEffect.KeepPolicies, impact.Existing);
+        Assert.Equal(QueueEffect.Unchanged, impact.Queue);
+        Assert.Null(impact.QueueId);
+    }
+
+    [Fact]
     public void DisablingParentsDoesNotEraseSavedChildChoices()
     {
         var initial = FeatureSelection.Defaults;
@@ -44,6 +62,7 @@ public sealed class FeaturePolicyTests
         var allOff = SettingsResolver.Apply(initial,
             FeatureCatalog.All.Select(f => new SettingsChange(f.Id, new(Flag: false))));
         Assert.All(FeatureCatalog.All, f => Assert.False(allOff.Values.Features.Available(f.Id)));
-        Assert.Equal(45, SettingsCommit.Differences(initial, allOff).Count);
+        // Pinning false is an auditable choice even when Templates already inherits false.
+        Assert.Equal(46, SettingsCommit.Differences(initial, allOff).Count);
     }
 }

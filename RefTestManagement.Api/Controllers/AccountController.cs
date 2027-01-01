@@ -61,6 +61,14 @@ public class AccountController(
         if (User.Identity?.IsAuthenticated != true)
             return Unauthorized();
 
+        var version = StaffCapabilities.LegacyVersion;
+        if (Request.Query.TryGetValue("version", out var requested))
+        {
+            if (requested.Count != 1 || requested[0] is not ("2" or "3"))
+                return BadRequest();
+            if (requested[0] == "3") version = StaffCapabilities.CurrentVersion;
+        }
+
         var permissions = await permissionSnapshotService.GetCurrentPermissionsAsync(User, cancellationToken);
         if (permissions is null)
             return StatusCode(StatusCodes.Status503ServiceUnavailable);
@@ -69,7 +77,7 @@ public class AccountController(
         if (snapshot is null)
             return StatusCode(StatusCodes.Status503ServiceUnavailable);
 
-        return Ok(await StaffCapabilities.ForAsync(permissions, snapshot.Values.Features));
+        return Ok(await StaffCapabilities.ForAsync(permissions, snapshot.Values.Features, version));
     }
 
     [Authorize]

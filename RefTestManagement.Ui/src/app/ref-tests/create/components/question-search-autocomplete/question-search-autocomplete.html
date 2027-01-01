@@ -128,7 +128,7 @@
   <!-- Selected Questions Table -->
   @if (selectedQuestions().length > 0) {
     <div class="border border-neutral-200 rounded-lg overflow-hidden max-h-60 overflow-y-auto">
-      <table class="w-full">
+      <table class="w-full wrap-anywhere" [class.table-fixed]="allowCorrection()">
         <thead class="bg-neutral-50 border-b border-neutral-200 sticky top-0">
           <tr>
             <th
@@ -149,12 +149,38 @@
             <tr class="hover:bg-neutral-50 transition-colors group">
               <td class="px-4 py-3">
                 <span
-                  class="inline-flex items-center justify-center px-2 py-1 bg-primary-100 text-primary-700 rounded font-bold text-sm"
+                  class="inline-block max-w-full px-2 py-1 bg-primary-100 text-primary-700 rounded font-bold text-sm"
                   >{{ question.number }}</span
                 >
               </td>
               <td class="px-4 py-3 text-sm text-neutral-900">
-                {{ question.phrase | appTranslation: currentLanguage() }}
+                @if (missing().includes(question.number)) {
+                  <span class="font-semibold text-amber-900">{{ 'templateDraft.missing' | translate }}</span>
+                } @else {
+                  {{ question.phrase | appTranslation: currentLanguage() }}
+                }
+                @if (allowCorrection()) {
+                  @if (editing() === question.number) {
+                    <label class="block">
+                      {{ 'templateDraft.newNumber' | translate }}
+                      <input #replacement type="text" maxlength="256" [value]="question.number" autocomplete="off"
+                        [disabled]="checking()" (keydown.enter)="$event.preventDefault(); replaceNumber.emit(replacement.value)"
+                        class="block w-full rounded border border-neutral-300 px-2 py-1 focus-visible:ring-2" />
+                    </label>
+                    <div class="flex flex-wrap gap-2">
+                      <button type="button" class="font-semibold text-primary-700 underline focus-visible:ring-2"
+                        [disabled]="checking()" (click)="replaceNumber.emit(replacement.value)">{{ 'templateDraft.recheck' | translate }}</button>
+                      <button type="button" class="underline focus-visible:ring-2" [disabled]="checking()"
+                        (click)="editingChange.emit('')">{{ 'common.cancel' | translate }}</button>
+                    </div>
+                  } @else {
+                    <button type="button" class="block font-semibold text-primary-700 underline focus-visible:ring-2"
+                      [attr.aria-label]="('templateDraft.replace' | translate) + ' ' + question.number"
+                      [disabled]="!!editing() || checking()" (click)="editingChange.emit(question.number)">
+                      {{ 'templateDraft.replace' | translate }}
+                    </button>
+                  }
+                }
               </td>
               <td class="px-4 py-3 text-right">
                 <button
@@ -163,6 +189,7 @@
                     'ref_tests.create.form.specific_question_numbers.remove_question' | translate
                   }}"
                   (click)="onRemoveQuestion(question.number)"
+                  [disabled]="allowCorrection() && checking()"
                   class="p-1.5 text-neutral-400 focus:text-red-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors opacity-100 sm:opacity-0 group-hover:opacity-100 focus:opacity-100"
                   [attr.aria-label]="
                     ('ref_tests.create.form.specific_question_numbers.remove_question'

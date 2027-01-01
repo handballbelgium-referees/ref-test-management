@@ -14,6 +14,8 @@ const messages: Record<string, string> = {
   'settingsCatalog.group.exams': 'Examens',
   'settingsCatalog.group.Tools': 'Outils',
   'settingsCatalog.group.features': 'Fonctionnalités',
+  'settingsFeatures.subgroup.Creation': 'Création des examens',
+  'settingsCatalog.label.Features_Templates': 'Modèles de test',
   'settingsFeatures.subgroup.Delivery': 'Envois différés',
   'settingsCatalog.label.ScoreConfiguration_PassingPercentage': 'Seuil de réussite',
   'settingsCatalog.label.Tools_Enabled': 'Outils disponibles',
@@ -34,6 +36,25 @@ const messages: Record<string, string> = {
 const t = (key: string) => messages[key] ?? key;
 
 describe('settings catalog', () => {
+  it('finds the disabled template control by creation group, translated name or stable key', () => {
+    const row: SettingEntry = {
+      ...score, key: 'Features:Templates', id: 'FEATURE_TEMPLATES', group: 'Features', kind: 'BOOLEAN',
+      minimum: null, maximum: null, unit: null, source: 'CODE', inheritedSource: 'CODE', hasOverride: false,
+      effective: { ...empty, flag: false }, inherited: { ...empty, flag: false }, impact: 'FEATURE',
+      feature: {
+        subgroup: 'Creation', timing: 'CREATION', existing: 'KEEP_POLICIES', queue: 'UNCHANGED', queueId: null,
+        configured: false, available: false, requires: [], blockedBy: [],
+        anyOf: ['FEATURE_CREATE_STANDALONE', 'FEATURE_CREATE_SESSIONS'],
+      },
+    };
+    for (const search of ['creation des examens', 'modeles', 'Features:Templates']) {
+      expect(settingGroups([score, row], search, t)).toEqual([
+        { id: 'features', label: 'Fonctionnalités', entries: [row] },
+      ]);
+    }
+    expect(settingHelp(row)).toBe('settingsCatalog.help.FEATURE_TEMPLATES');
+  });
+
   it('searches feature subgroups without indexing their configured values', () => {
     const row: SettingEntry = {
       ...score, id: 'FEATURE_DISPATCH_RESULTS', group: 'Features', key: 'Features:DispatchResults',

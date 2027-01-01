@@ -7,7 +7,7 @@ import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
 
 // Only action IDs intentionally projected by StaffCapabilities belong in the staff client.
-export const featureActions = [
+const version2Actions = [
   'CreateStandalone', 'CreateBatch', 'CreateSessions', 'AddSessionEntries', 'SubmitForApproval',
   'PasteParticipants', 'SuggestTitles', 'SearchQuestions', 'LookupQuestions', 'ChangeConfiguration',
   'ChooseQuestions', 'PasteQuestions', 'IndividualDraw', 'RedrawQuestions', 'CustomWindows',
@@ -17,6 +17,7 @@ export const featureActions = [
   'RequestInvitations', 'DispatchInvitations', 'NewAutoResults', 'RequestResults', 'DispatchResults',
   'BulkActions', 'RequestReports',
 ] as const;
+export const featureActions = [...version2Actions, 'Templates'] as const;
 export type FeatureAction = (typeof featureActions)[number];
 export type ReportFormat = 'PDF' | 'XLSX';
 export type CapabilityStatus = 'anonymous' | 'loading' | 'ready' | 'unavailable';
@@ -33,9 +34,13 @@ interface CapabilityResponse {
 }
 
 function valid(response: CapabilityResponse | null): response is CapabilityResponse {
-  return response?.version === 2 &&
-    Array.isArray(response.actions) &&
-    response.actions.every((action) => featureActions.includes(action)) &&
+  // An older API ignores the query parameter. Keep its exact allowlist while hosts roll forward.
+  if (response?.version !== 2 && response?.version !== 3) return false;
+  const allowed: readonly FeatureAction[] = response.version === 2 ? version2Actions : featureActions;
+  return Array.isArray(response.actions) &&
+    response.actions.every((action) => allowed.includes(action)) &&
+    (!response.actions.includes('Templates') ||
+      response.actions.includes('CreateStandalone') || response.actions.includes('CreateSessions')) &&
     new Set(response.actions).size === response.actions.length &&
     Array.isArray(response.reportFormats) &&
     response.reportFormats.every((format) => format === 'PDF' || format === 'XLSX') &&
@@ -135,6 +140,7 @@ export class FeatureCapabilities {
     const cancel = new Subject<void>();
     const done = firstValueFrom(
       this.http.get<CapabilityResponse>('/Account/Capabilities', {
+        params: { version: 3 },
         headers: { 'Cache-Control': 'no-store', 'ngsw-bypass': 'true' },
         timeout: 10_000,
       }).pipe(

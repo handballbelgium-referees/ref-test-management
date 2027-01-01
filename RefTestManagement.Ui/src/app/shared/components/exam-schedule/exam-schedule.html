@@ -14,8 +14,10 @@
             @switch (field) {
               @case ('opensAt') {
                 <select #opening name="opening" [value]="value.immediate ? 'now' : 'date'"
+                  [disabled]="openingRequired()"
+                  [attr.aria-describedby]="openingRequired() ? 'required-opening' : null"
                   (change)="change({ immediate: opening.value === 'now' })"
-                  class="mt-2 block w-full min-w-0 rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm font-normal text-neutral-900 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500">
+                  class="mt-2 block w-full min-w-0 rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm font-normal text-neutral-900 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-neutral-50 disabled:text-neutral-600 disabled:cursor-not-allowed">
                   <option value="now">{{ 'examSchedule.immediate' | translate }}</option>
                   <option value="date">{{ 'examSchedule.onDate' | translate }}</option>
                 </select>
@@ -39,6 +41,11 @@
               }
             }
           </label>
+          @if (field === 'opensAt' && openingRequired()) {
+            <p id="required-opening" aria-live="polite" class="text-sm text-neutral-600 wrap-anywhere">
+              {{ (value.mode === 'SCHEDULED' ? 'examSchedule.newTimes' : 'examSchedule.newOpening') | translate }}
+            </p>
+          }
           @if (field === 'startBefore' && !value.fixed) {
             <fieldset class="min-w-0">
               <legend class="text-xs font-medium text-neutral-600">{{ 'examSchedule.validity' | translate }}</legend>
@@ -59,7 +66,9 @@
             </fieldset>
           } @else if (field === 'startBefore' || (field === 'opensAt' ? !value.immediate : value.mode === 'SCHEDULED')) {
             <div role="group" [attr.aria-label]="label" [attr.aria-invalid]="!!error"
-              [attr.aria-describedby]="error ? field + '-error' : null">
+              [attr.aria-describedby]="field === 'opensAt' && openingRequired()
+                ? (error ? 'required-opening opensAt-error' : 'required-opening')
+                : error ? field + '-error' : null">
               <app-datetime-picker
                 [attr.data-field]="field"
                 [dateLabel]="label + ' · ' + ('examSchedule.date' | translate)"

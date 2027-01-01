@@ -36,6 +36,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 
 - Create multiple RefTests at once, pulling questions from an external IHF question bank
 - Group individual RefTests into an [exam session](#running-an-exam-session) with a reviewed roster and consolidated results
+- Reuse a [shared RefTest template](docs/REFTEST-TEMPLATES.md) in either creator and review the new draft before confirmation
 - Optional randomized answer order per test, configurable time limits with auto-submit
 - Scoring rules fixed at creation, with a recorded pass mark and verdict for each graded exam
 - Separate release settings for scores and correct answers
@@ -325,8 +326,13 @@ exams keep their policies. Language menus update on the next app load. Automatic
 result delays apply when planning new deliveries. Changes to polling and batch
 size need a Worker or combined host restart.
 
-Open **Feature toggles** on the same page to review 45 installation-wide controls.
-Existing features start enabled. Before confirming a change, check which other
+Open **Feature toggles** on the same page to review 46 installation-wide controls.
+The original 45 features start enabled. Shared RefTest templates start off.
+Follow the [template rollout checklist](docs/DEPLOYMENT.md#shared-template-rollout)
+to enable `Features:Templates`. Staff with the [required permissions](docs/SECURITY.md#shared-reftest-templates)
+can reuse question choices, invitation preferences and explicit rule overrides in
+either creator. Each exam still needs its own roster, schedule and confirmation.
+Before confirming a change, check which other
 actions depend on it and how queued work will be handled. For example, staff can
 stop new exam creation while leaving issued exams, approvals and release available.
 Email requests and provider delivery have separate controls. Review the
@@ -628,6 +634,7 @@ support development and do not provision cloud resources. See
 | [docs/PRIVACY.md](docs/PRIVACY.md)                                             | GDPR data flows, retention, erasure, data-subject requests |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md)                                 | Full `appsettings.json` reference                          |
 | [docs/APPLICATION-SETTINGS.md](docs/APPLICATION-SETTINGS.md)                   | Editable defaults, deployment locks and worker activation |
+| [docs/REFTEST-TEMPLATES.md](docs/REFTEST-TEMPLATES.md)                         | Save, apply, update and retire shared exam setups          |
 | [docs/FEATURE-TOGGLES.md](docs/FEATURE-TOGGLES.md)                             | Controls, protected workflows and mail recovery           |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)                                       | App Service and local deployment procedures               |
 | [docs/PROJECT-STRUCTURE.md](docs/PROJECT-STRUCTURE.md)                         | Annotated directory tree                                   |

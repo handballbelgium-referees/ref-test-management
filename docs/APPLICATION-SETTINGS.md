@@ -1,8 +1,8 @@
 # Application settings
 
 Use **Application settings** on the home page (`/settings`) to review installation-wide
-defaults. The page lists 138 keys. Editors can change 12 live defaults, two worker
-controls and 45 [feature toggles](FEATURE-TOGGLES.md) before deployment locks.
+defaults. The page lists 139 keys. Editors can change 12 live defaults, two worker
+controls and 46 [feature toggles](FEATURE-TOGGLES.md) before deployment locks.
 Participants use their invitation links as usual. Operators still manage
 credentials, infrastructure, privacy and other protected configuration.
 
@@ -31,7 +31,7 @@ credentials, infrastructure, privacy and other protected configuration.
    requires another review.
 4. Choose **Apply changes** within five minutes. The server verifies the editor again
    and checks the revision, inherited inputs, locks and full set of changes. Each of the
-   59 editable keys can appear once per request. A set needs one matching typed value.
+   60 editable keys can appear once per request. A set needs one matching typed value.
    A reset takes none. An invalid change rejects the whole batch.
 5. Check the refreshed values. For worker changes, follow [activation](#worker-activation).
    For menu changes, reload the app when convenient. An auditor with `audit-logs:view`
@@ -331,6 +331,7 @@ Numeric editor limits are inclusive whole numbers. Deployment settings use the
 | `Features:ReportPdf` | Live | Both | Boolean |
 | `Features:ReportExcel` | Live | Both | Boolean |
 | `Features:DispatchReports` | Live | Both | Boolean |
+| `Features:Templates` | Live | Both | Boolean |
 
 ### Impact and protected configuration
 
@@ -366,7 +367,8 @@ Numeric editor limits are inclusive whole numbers. Deployment settings use the
    `AddApplicationSettings` adds `ApplicationSettings`, `SettingsHostObservations`
    and a last-seen index on SQLite, SQL Server, PostgreSQL and MySQL. The clean
    rollout requires no exam imports, resets or settings adoption command. Apply
-   `AddFeatureDeliveryControls` as part of the same migration run and follow the
+   `AddFeatureDeliveryControls` and [`AddRefTestTemplates`](CONFIGURATION.md#shared-reftest-templates-migration)
+   as part of the same migration run and follow the
    [feature cutover](DEPLOYMENT.md#feature-toggle-cutover) before starting senders.
 3. Start matching API and Worker versions. Verify normal readiness, active counts
    and compatible inherited values on each direct endpoint. On first installation
@@ -425,17 +427,24 @@ rehearsal. Prefer recovery on the compatible version when in doubt.
 ## Extending the workflow
 
 **Templates ([#896](https://github.com/handballbelgium-referees/ref-test-management/issues/896)).**
+The [shared library](REFTEST-TEMPLATES.md) starts off. Enable
+`Features:Templates` under **Creation and participants** only after all hosts
+agree on catalog version 3 and the [rollout checks](DEPLOYMENT.md#shared-template-rollout) pass.
+Restoring inheritance removes the saved choice and follows `Features__Templates`
+when supplied, otherwise the library closes. Disabling it retains saved templates,
+confirmed policies and queued work.
+
 With `ref-tests:create`, query `examCreationDefaults(inSession)` for that scope.
-Use the relative validity, scoring, publication choices and marker. Preserve deliberate
-template choices separately from inherited defaults. Pass `expectedCreationMarker`
+Use current validity, scoring, publication choices and marker in the new draft.
+Store only deliberate scoring and publication overrides in the template. Pass `expectedCreationMarker`
 at confirmation. On `CREATION_DEFAULTS_STALE`, reload the defaults and review
 the draft again. Replay an interrupted session request with its original request
 ID and unchanged input. Existing session and override permissions still apply.
 Templates need no settings access or administrative metadata.
 
 **[Feature toggles](FEATURE-TOGGLES.md).**
-Register the capability in `FeatureCatalog` when its implementation ships. Existing
-features inherit `true` unless explicitly configured. Start future optional features
+Register the capability in `FeatureCatalog` when its implementation ships. The original
+45 switches inherit `true` unless explicitly configured. Start future optional features
 with `false` until an authorized editor enables them. Document and test each essential
 workflow that must remain available.
 

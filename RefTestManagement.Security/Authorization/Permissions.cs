@@ -73,6 +73,15 @@ public static class Permissions
         public const string All = "settings:*";
     }
 
+    public static class Templates
+    {
+        public const string View = "templates:view";
+        public const string Edit = "templates:edit";
+
+        /// <summary>Wildcard — grants all templates:* permissions.</summary>
+        public const string All = "templates:*";
+    }
+
     /// <summary>
     /// All individual (non-wildcard) permissions. Used to register authorization policies.
     /// </summary>
@@ -110,5 +119,7 @@ public static class Permissions
         AuditLogs.View,
         Settings.View,
         Settings.Edit,
+        Templates.View,
+        Templates.Edit,
     ];
 }

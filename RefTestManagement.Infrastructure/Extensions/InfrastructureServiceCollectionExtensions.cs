@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.Configurations;
+using Handball.Belgium.RefTestManagement.Application.RefTestTemplates;
 using Handball.Belgium.RefTestManagement.Application.Services;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure.IhfRules;
@@ -54,6 +55,8 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<IRefTestPrivacyErasureService, RefTestPrivacyErasureService>();
         services.AddScoped<IRefTestSubscriptionService, RefTestSubscriptionService>();
         services.AddScoped<IIhfRulesQuestionsService, IhfRulesQuestionsService>();
+        services.AddScoped<IRefTestTemplateStore, EfRefTestTemplateStore>();
+        services.AddScoped<TemplateService>();
         services.AddScoped<ISettingsStore, EfSettingsStore>();
         services.AddScoped<IReviewedSettingsStore>(sp => (EfSettingsStore)sp.GetRequiredService<ISettingsStore>());
         services.AddScoped<ISettingsQueueReader>(sp => (EfSettingsStore)sp.GetRequiredService<ISettingsStore>());

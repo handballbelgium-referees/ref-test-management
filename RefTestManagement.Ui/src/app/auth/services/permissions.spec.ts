@@ -87,6 +87,21 @@ describe('PermissionsService', () => {
     expect(service.hasPermission(Permissions.Settings.Edit)).toBe(edit);
   });
 
+  it.each([
+    { grant: 'templates:view', view: true, edit: false },
+    { grant: 'templates:edit', view: false, edit: true },
+    { grant: 'templates:*', view: true, edit: true },
+    { grant: 'superadmin', view: true, edit: true },
+    { grant: 'settings:*', view: false, edit: false },
+    { grant: 'ref-tests:*', view: false, edit: false },
+  ])('keeps template grants independent for $grant', async ({ grant, view, edit }) => {
+    getPermissions.mockReturnValue(of([grant]));
+    const service = TestBed.inject(PermissionsService);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(service.hasPermission(Permissions.Templates.View)).toBe(view);
+    expect(service.hasPermission(Permissions.Templates.Edit)).toBe(edit);
+  });
+
   it('clears permissions when a refresh request fails', async () => {
     getPermissions.mockReturnValue(
       defer(() => {

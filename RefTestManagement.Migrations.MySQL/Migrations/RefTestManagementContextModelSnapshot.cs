@@ -15,7 +15,7 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261231113753_AddFeatureDeliveryControls";
+    public override string LastMigrationId => "20261231161645_AddRefTestTemplates";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -570,6 +570,56 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("IX_PrivacyWithdrawalChallenges_VerifiedAt_ExpiresAt");
 
                 b.ToTable("PrivacyWithdrawalChallenges");
+            });
+
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.RefTestTemplates.RefTestTemplate", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("char(36)");
+
+                b.Property<long>("CreatedAtUtc")
+                    .HasColumnType("bigint");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("varchar(100)");
+
+                b.Property<string>("NameKey")
+                    .IsRequired()
+                    .HasMaxLength(66)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(66)");
+
+                b.Property<long?>("RetiredAtUtc")
+                    .HasColumnType("bigint");
+
+                b.Property<string>("SearchName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("varchar(100)");
+
+                b.Property<long>("UpdatedAtUtc")
+                    .HasColumnType("bigint");
+
+                b.Property<long>("Version")
+                    .IsConcurrencyToken()
+                    .HasColumnType("bigint");
+
+                b.Property<string>("_document")
+                    .IsRequired()
+                    .HasMaxLength(327680)
+                    .HasColumnType("longtext")
+                    .HasColumnName("ConfigurationJson");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NameKey")
+                    .IsUnique();
+
+                b.HasIndex("RetiredAtUtc", "SearchName", "Id");
+
+                b.ToTable("RefTestTemplates");
             });
 
         modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.RefTestTitles.RefTestTitle", b =>

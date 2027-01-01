@@ -94,7 +94,18 @@ public sealed class CreateRefTestsHandler(
         var schedule = RefTestSchedulePolicy.ResolveCreation(command.Schedule, command.ScheduledAt,
             command.SendAutomatedInvitations, now, TimeSpan.FromSeconds(effective.ValiditySeconds));
 
-        // Resolving a title by name can persist it. Validate the entire schedule first.
+        // A fixed submission must be capable of creating an exam. An empty batch cannot
+        // be used as a question lookup. Preserve per-row failures in a mixed batch.
+        if (command.SpecificQuestionNumbers is not null &&
+            (command.MaxTimeInMinutes <= 0 ||
+             (command.TitleId == Guid.Empty && string.IsNullOrWhiteSpace(command.TitleValue)) ||
+             !command.Participants.Any(p => !string.IsNullOrWhiteSpace(p.FirstName) &&
+                 !string.IsNullOrWhiteSpace(p.LastName) && !string.IsNullOrWhiteSpace(p.Email))))
+            throw new FixedQuestionSelectionException(FixedQuestionSelectionException.Invalid);
+
+        // Resolving a title by name can persist it. Finish all fixed checks before invoking it.
+        var fixedDraw = await FixedQuestionSelection.ResolveAsync(questionsService, command.NumberOfQuestions,
+            command.SpecificQuestionNumbers, command.RandomQuestionsForEachUser, cancellationToken);
         if (resolveTitle is not null)
         {
             var title = await resolveTitle(cancellationToken);
@@ -102,7 +113,7 @@ public sealed class CreateRefTestsHandler(
         }
 
         var builder = new RefTestBatchBuilder(questionsService);
-        var shared = await builder.ResolveSharedQuestionIdsAsync(command, cancellationToken);
+        var shared = await builder.ResolveSharedQuestionIdsAsync(command, fixedDraw, cancellationToken);
         var batch = await builder.PrepareAsync(command, shared, unitOfWork, cancellationToken, schedule, now,
             policy, publication, notifyApprovers: values.Features.Available(SettingId.FeatureNotifyApprovers));
         var outcome = new CreateRefTestsOutcome(

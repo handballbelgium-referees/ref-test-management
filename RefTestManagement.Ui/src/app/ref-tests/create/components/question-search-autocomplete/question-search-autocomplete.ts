@@ -38,6 +38,12 @@ export class QuestionSearchAutocomplete {
   readonly currentLanguage = input.required<string>();
   readonly selectedQuestions = input.required<IQuestion[]>();
   readonly searchAllowed = input(true);
+  readonly allowCorrection = input(false);
+  readonly checking = input(false);
+  readonly missing = input<readonly string[]>([]);
+  readonly editing = input('');
+  readonly editingChange = output<string>();
+  readonly replaceNumber = output<string>();
 
   protected readonly selectQuestion = output<IQuestion>();
   protected readonly removeQuestion = output<string>();

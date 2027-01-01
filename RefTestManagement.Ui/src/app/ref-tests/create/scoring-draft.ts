@@ -15,8 +15,11 @@ function copyDefaults(defaults: ExpectedScoringDefaultsInput): ExpectedScoringDe
   return { ...editableScoring(defaults), correct: defaults.correct };
 }
 
-export function newScoringDraft(defaults: ExpectedScoringDefaultsInput): ScoringDraft {
-  return { defaults: copyDefaults(defaults), override: null };
+export function newScoringDraft(
+  defaults: ExpectedScoringDefaultsInput,
+  override: RefTestScoringInput | null = null,
+): ScoringDraft {
+  return { defaults: copyDefaults(defaults), override: override && editableScoring(override) };
 }
 
 export function scoringErrors(rules: RefTestScoringInput) {

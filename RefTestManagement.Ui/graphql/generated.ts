@@ -109,6 +109,13 @@ export type CreateRefTestSessionInput = {
   token: string;
 };
 
+export type CreateRefTestTemplateInput = {
+  configuration: RefTestTemplateConfigurationInput;
+  expectedCreationMarker: string;
+  inSession: boolean;
+  name: string;
+};
+
 export type CreateRefTestsInput = {
   expectedCreationMarker?: string | null | undefined;
   expectedPublicationDefaults?: ExpectedPublicationDefaultsInput | null | undefined;
@@ -479,6 +486,17 @@ export type RefTestStatusOperationFilterInput = {
   nin?: Array<RefTestStatus> | null | undefined;
 };
 
+export type RefTestTemplateConfigurationInput = {
+  invitationMode: InvitationMode;
+  maxTimeInMinutes: number;
+  numberOfQuestions: number;
+  publicationOverride?: RefTestPublicationInput | null | undefined;
+  scoringOverride?: RefTestScoringInput | null | undefined;
+  selection: ExamQuestionSelection;
+  sendAutomatedResults: boolean;
+  specificQuestionNumbers?: Array<string> | null | undefined;
+};
+
 /** Filter RefTest titles based on Value */
 export type RefTestTitleFilterInput = {
   and?: Array<RefTestTitleFilterInput> | null | undefined;
@@ -539,6 +557,12 @@ export type ResetRefTestsInput = {
   reopeningFingerprint?: string | null | undefined;
   replacementSchedule?: RefTestScheduleInput | null | undefined;
   resetType: RefTestResetType;
+};
+
+export type RetireRefTestTemplateInput = {
+  expectedVersion: string;
+  id: string;
+  inSession: boolean;
 };
 
 export type RetryExamSessionEntriesInput = {
@@ -650,6 +674,7 @@ export type SettingId =
   | 'FEATURE_STAFF_QUESTION_REVIEW'
   | 'FEATURE_SUBMIT_FOR_APPROVAL'
   | 'FEATURE_SUGGEST_TITLES'
+  | 'FEATURE_TEMPLATES'
   | 'IN_CORRECT'
   | 'NEGATIVE_SCORE'
   | 'NOT_ANSWERED'
@@ -750,6 +775,15 @@ export type UpdateRefTestNotificationSettingsInput = {
   id: string | number;
   sendInvitationsAutomatically?: boolean | null | undefined;
   sendResultsAutomatically?: boolean | null | undefined;
+};
+
+export type UpdateRefTestTemplateInput = {
+  configuration: RefTestTemplateConfigurationInput;
+  expectedCreationMarker: string;
+  expectedVersion: string;
+  id: string;
+  inSession: boolean;
+  name: string;
 };
 
 export type UserInput = {
@@ -888,6 +922,46 @@ export type RetryExamSessionEntriesMutationVariables = Exact<{
 
 
 export type RetryExamSessionEntriesMutation = { retryExamSessionEntries: { examSessionReceipt: { sessionId: string, version: number, accepted: number, failed: number, replayed: boolean, rows: Array<{ rowKey: string, entryId: string, failure: ExamEntryFailure | null }> } | null } };
+
+export type CreateRefTestTemplateMutationVariables = Exact<{
+  input: CreateRefTestTemplateInput;
+}>;
+
+
+export type CreateRefTestTemplateMutation = { createRefTestTemplate: { id: string | null, version: string | null, errorCode: string | null, problems: Array<{ field: string, code: string, position: number | null }> } };
+
+export type GetRefTestTemplatesQueryVariables = Exact<{
+  inSession: boolean;
+  search?: string | null | undefined;
+  offset: number;
+  limit: number;
+}>;
+
+
+export type GetRefTestTemplatesQuery = { refTestTemplates: { hasMore: boolean, items: Array<{ id: string, name: string, version: string }> } };
+
+export type PreviewRefTestTemplateQueryVariables = Exact<{
+  id: string;
+  expectedVersion: string;
+  inSession: boolean;
+}>;
+
+
+export type PreviewRefTestTemplateQuery = { previewRefTestTemplate: { id: string, name: string, version: string, selection: ExamQuestionSelection | null, numberOfQuestions: number, specificQuestionNumbers: Array<string> | null, maxTimeInMinutes: number, invitationMode: InvitationMode | null, sendAutomatedResults: boolean | null, inheritScoring: boolean, inheritPublication: boolean, defaults: { marker: string, validitySeconds: number, scoring: { passingPercentage: number, correct: number, inCorrect: number, notAnswered: number, negativeScore: boolean, penalizeGuessingStrategy: boolean }, publication: { revision: number, score: PublicationMode, review: PublicationMode, scoreModes: Array<PublicationMode>, reviewModes: Array<PublicationMode> } }, scoringOverride: { passingPercentage: number, inCorrect: number, notAnswered: number, negativeScore: boolean, penalizeGuessingStrategy: boolean } | null, publicationOverride: { score: PublicationMode, review: PublicationMode } | null, problems: Array<{ field: string, code: string, position: number | null }> } };
+
+export type RetireRefTestTemplateMutationVariables = Exact<{
+  input: RetireRefTestTemplateInput;
+}>;
+
+
+export type RetireRefTestTemplateMutation = { retireRefTestTemplate: { id: string | null, version: string | null, errorCode: string | null, problems: Array<{ field: string, code: string, position: number | null }> } };
+
+export type UpdateRefTestTemplateMutationVariables = Exact<{
+  input: UpdateRefTestTemplateInput;
+}>;
+
+
+export type UpdateRefTestTemplateMutation = { updateRefTestTemplate: { id: string | null, version: string | null, errorCode: string | null, problems: Array<{ field: string, code: string, position: number | null }> } };
 
 export type AcceptPrivacyNoticeMutationVariables = Exact<{
   input: AcceptPrivacyNoticeInput;
@@ -1755,6 +1829,176 @@ export const RetryExamSessionEntriesDocument = gql`
   })
   export class RetryExamSessionEntriesGQL extends Apollo.Mutation<RetryExamSessionEntriesMutation, RetryExamSessionEntriesMutationVariables> {
     override document = RetryExamSessionEntriesDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const CreateRefTestTemplateDocument = gql`
+    mutation CreateRefTestTemplate($input: CreateRefTestTemplateInput!) {
+  createRefTestTemplate(input: $input) {
+    id
+    version
+    errorCode
+    problems {
+      field
+      code
+      position
+    }
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class CreateRefTestTemplateGQL extends Apollo.Mutation<CreateRefTestTemplateMutation, CreateRefTestTemplateMutationVariables> {
+    override document = CreateRefTestTemplateDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const GetRefTestTemplatesDocument = gql`
+    query GetRefTestTemplates($inSession: Boolean!, $search: String, $offset: Int!, $limit: Int!) {
+  refTestTemplates(
+    inSession: $inSession
+    search: $search
+    offset: $offset
+    limit: $limit
+  ) {
+    items {
+      id
+      name
+      version
+    }
+    hasMore
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class GetRefTestTemplatesGQL extends Apollo.Query<GetRefTestTemplatesQuery, GetRefTestTemplatesQueryVariables> {
+    override document = GetRefTestTemplatesDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const PreviewRefTestTemplateDocument = gql`
+    query PreviewRefTestTemplate($id: UUID!, $expectedVersion: String!, $inSession: Boolean!) {
+  previewRefTestTemplate(
+    id: $id
+    expectedVersion: $expectedVersion
+    inSession: $inSession
+  ) {
+    id
+    name
+    version
+    defaults {
+      marker
+      validitySeconds
+      scoring {
+        passingPercentage
+        correct
+        inCorrect
+        notAnswered
+        negativeScore
+        penalizeGuessingStrategy
+      }
+      publication {
+        revision
+        score
+        review
+        scoreModes
+        reviewModes
+      }
+    }
+    selection
+    numberOfQuestions
+    specificQuestionNumbers
+    maxTimeInMinutes
+    invitationMode
+    sendAutomatedResults
+    inheritScoring
+    scoringOverride {
+      passingPercentage
+      inCorrect
+      notAnswered
+      negativeScore
+      penalizeGuessingStrategy
+    }
+    inheritPublication
+    publicationOverride {
+      score
+      review
+    }
+    problems {
+      field
+      code
+      position
+    }
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class PreviewRefTestTemplateGQL extends Apollo.Query<PreviewRefTestTemplateQuery, PreviewRefTestTemplateQueryVariables> {
+    override document = PreviewRefTestTemplateDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const RetireRefTestTemplateDocument = gql`
+    mutation RetireRefTestTemplate($input: RetireRefTestTemplateInput!) {
+  retireRefTestTemplate(input: $input) {
+    id
+    version
+    errorCode
+    problems {
+      field
+      code
+      position
+    }
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class RetireRefTestTemplateGQL extends Apollo.Mutation<RetireRefTestTemplateMutation, RetireRefTestTemplateMutationVariables> {
+    override document = RetireRefTestTemplateDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const UpdateRefTestTemplateDocument = gql`
+    mutation UpdateRefTestTemplate($input: UpdateRefTestTemplateInput!) {
+  updateRefTestTemplate(input: $input) {
+    id
+    version
+    errorCode
+    problems {
+      field
+      code
+      position
+    }
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class UpdateRefTestTemplateGQL extends Apollo.Mutation<UpdateRefTestTemplateMutation, UpdateRefTestTemplateMutationVariables> {
+    override document = UpdateRefTestTemplateDocument;
     
     constructor(apollo: Apollo.Apollo) {
       super(apollo);

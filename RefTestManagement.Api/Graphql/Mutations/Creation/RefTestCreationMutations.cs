@@ -92,7 +92,7 @@ public static partial class RefTestCreationMutations
             outcome = await handler.HandleAsync(command, new EfRefTestUnitOfWork(context, jobEnqueueService),
                 cancellationToken, ct => ResolveTitleAsync(input.Title, context, ct));
         }
-        catch (SettingsValidationException ex)
+        catch (Exception ex) when (ex is SettingsValidationException or FixedQuestionSelectionException)
         {
             throw new GraphQLException(ErrorBuilder.New().SetCode(MutationErrorHandling.GetErrorCode(ex))
                 .SetMessage(MutationErrorHandling.GetUserSafeMessage(ex)).Build());

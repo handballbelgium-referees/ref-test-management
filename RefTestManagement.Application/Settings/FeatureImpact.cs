@@ -19,7 +19,7 @@ public sealed record FeatureImpact(bool Configured, bool Available, ImmutableArr
             blocked = blocked.Concat(definition.AnyOf);
         var existing = id switch
         {
-            FeatureCustomScoring or FeatureCustomWindows or FeatureMoveAttemptWindow or FeatureMoveSessionWindow
+            FeatureTemplates or FeatureCustomScoring or FeatureCustomWindows or FeatureMoveAttemptWindow or FeatureMoveSessionWindow
                 or FeatureGrantExtraTime or FeatureChooseQuestions or FeatureIndividualDraw => ExistingExamEffect.KeepPolicies,
             FeatureCustomPublication or FeatureNewAutoResults or FeatureRequestResults or FeatureDispatchResults
                 or FeatureStaffQuestionReview => ExistingExamEffect.KeepReleases,

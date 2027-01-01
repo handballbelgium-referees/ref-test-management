@@ -31,10 +31,16 @@ export function allowedPublication(
 export function newPublicationDraft(
   defaults: PublicationDefaults | null | undefined,
   inSession: boolean,
+  override: RefTestPublicationInput | null = null,
 ): PublicationDraft | null {
   if (!defaults || !Number.isInteger(defaults.revision) || defaults.revision < 1 ||
     !Array.isArray(defaults.scoreModes) || !Array.isArray(defaults.reviewModes)) return null;
-  const draft = { inSession, defaults, override: null };
+  const { score, review, revision, scoreModes, reviewModes } = defaults;
+  const draft = {
+    inSession,
+    defaults: { score, review, revision, scoreModes: [...scoreModes], reviewModes: [...reviewModes] },
+    override: override && { score: override.score, review: override.review },
+  };
   return allowedPublication(draft, defaults) ? draft : null;
 }
 

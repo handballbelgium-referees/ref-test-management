@@ -423,6 +423,37 @@ with the GraphQL error code `REFTEST_BATCH_TOO_LARGE` before any database or que
 so one `ref-tests:create` holder cannot tie up the API or the external IHF service with a single
 oversized batch.
 
+### Shared RefTest templates
+
+The staff library is shared across both creators and starts disabled. Every
+operation requires a signed-in staff subject, live `ref-tests:create`,
+`Features:Templates` and an available creation destination. Sessions also require
+live `ref-tests:create-exam-session`. The session creation screen additionally
+checks `ref-tests:view-list` and `ref-tests:view-exam-session`. The usual
+approval requirement applies.
+
+| Additional live grants | GraphQL operations | Purpose |
+|---|---|---|
+| `templates:view` | `refTestTemplates`, `previewRefTestTemplate` | Browse active names and review permitted values for the destination |
+| `templates:view` and `templates:edit` | `createRefTestTemplate`, `updateRefTestTemplate`, `retireRefTestTemplate` | Manage the shared library using versioned edits and retirement |
+
+Synchronize both concrete permissions through the existing Auth0 or Keycloak
+workflow. Assign them to the intended staff roles. The `templates:*` wildcard
+covers both. Neither `ref-tests:*` nor settings administration alone grants
+library access. Participant tokens have no access.
+
+The preview omits protected choices. Fixed numbers and their availability need
+`questions:view`, `ChooseQuestions` and `LookupQuestions`. Explicit scoring and
+publication need the corresponding live `ref-tests:configure-scoring` and
+`ref-tests:configure-publication` grants and their feature switches. Replacing a
+template requires access to both its current and proposed choices. Retirement
+requires management access even when the configuration cannot be read.
+Reads and writes are private and marked `no-store`. Changes record the staff
+actor, template ID, revision and categories of changed fields. Keep personal
+information out of shared names. Applying a copy confers no permissions.
+See the [operation contracts and audit events](REFTEST-TEMPLATES.md#graphql-and-audit)
+and [rollout checks](DEPLOYMENT.md#shared-template-rollout).
+
 ### Application settings
 
 | Permission | Operations | Authorization |
@@ -758,7 +789,11 @@ If either snapshot is unavailable the action returns an empty-body 503. Keep opt
 actions unavailable until a successful refresh. The existing permission endpoint and
 access to protected recovery workflows remain independent of this read.
 
-The version 2 response contains only `version`, `actions` and `reportFormats`.
+Omitting the version or requesting `?version=2` preserves the original response
+with only `version`, `actions` and `reportFormats`. With `?version=3`, an eligible
+creator with library access can also receive the `Templates` action. Editing
+requires its own permission. A client reading a version 2 response must keep
+templates unavailable.
 Action names describe the caller's available UI controls. Invitation and result requests
 are distinct from dispatch. The format list can contain `PDF` and `XLSX` only when the
 caller may request a report. The response omits administrative settings, deployment

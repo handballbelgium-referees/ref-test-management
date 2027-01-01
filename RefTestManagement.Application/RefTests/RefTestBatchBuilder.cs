@@ -27,12 +27,11 @@ internal sealed class PreparedRefTestBatch
 /// <summary>Prepare a batch without saving, sending email or publishing any events.</summary>
 internal sealed class RefTestBatchBuilder(IIhfRulesQuestionsService questionsService)
 {
-    /// <summary>Resolve the shared draw once. A session supplies the saved draw on subsequent submissions.</summary>
+    /// <summary>Use the validated fixed draw or resolve a random shared draw once, only on creation.</summary>
     internal async Task<IReadOnlyList<string>> ResolveSharedQuestionIdsAsync(
-        CreateRefTestsCommand command, CancellationToken cancellationToken)
+        CreateRefTestsCommand command, FixedQuestionSelection? fixedDraw, CancellationToken cancellationToken)
     {
-        if (command.SpecificQuestionNumbers is not null)
-            return await questionsService.GetQuestionIdsByNumberAsync([.. command.SpecificQuestionNumbers], cancellationToken);
+        if (fixedDraw is not null) return fixedDraw.Ids;
 
         if (!command.RandomQuestionsForEachUser)
             return await questionsService.GetRandomQuestionIdsAsync(command.NumberOfQuestions, cancellationToken);

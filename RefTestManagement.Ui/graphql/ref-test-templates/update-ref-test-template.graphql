@@ -1,0 +1,8 @@
+mutation UpdateRefTestTemplate($input: UpdateRefTestTemplateInput!) {
+  updateRefTestTemplate(input: $input) {
+    id
+    version
+    errorCode
+    problems { field code position }
+  }
+}

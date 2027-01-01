@@ -74,7 +74,7 @@ public static partial class ExamSessionMutations
         {
             throw Error(MutationErrorHandling.GetErrorCode(ex), "Review the scoring rules and permissions.");
         }
-        catch (Exception ex) when (ex is PublicationException or SettingsValidationException)
+        catch (Exception ex) when (ex is PublicationException or SettingsValidationException or FixedQuestionSelectionException)
         {
             throw Error(MutationErrorHandling.GetErrorCode(ex), MutationErrorHandling.GetUserSafeMessage(ex));
         }

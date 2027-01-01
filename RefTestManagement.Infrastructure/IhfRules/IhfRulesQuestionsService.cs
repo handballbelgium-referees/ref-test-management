@@ -24,16 +24,21 @@ public class IhfRulesQuestionsService(
         CancellationToken cancellationToken = default)
     {
         var result = await client.GetQuestionsByNumber.ExecuteAsync([.. numbers], cancellationToken);
-        if (result.Errors.Any())
-            throw new Exception(result.Errors[0].Message);
-        var nodes = result.Data?.QuestionsByNumber.OfType<IGetQuestionsByNumber_QuestionsByNumber_Question>();
+        if (result.Errors.Any() || result.Data?.QuestionsByNumber is not { } nodes)
+            throw InvalidLookup();
 
-        if (nodes is null)
-            return [];
-
-        // Convert nodes to dictionary for a fast lookup by number (filter out null numbers)
-        var questionDict = nodes
-            .ToDictionary(x => x.Number, x => x.Id);
+        // The list can be reordered, omit missing rows or contain null placeholders. Only
+        // actual matches are returned so creation can refuse a partial set before any write.
+        var questionDict = new Dictionary<string, string>(StringComparer.Ordinal);
+        var requested = numbers.ToHashSet(StringComparer.Ordinal);
+        foreach (var node in nodes)
+        {
+            if (node is null) continue;
+            if (node is not IGetQuestionsByNumber_QuestionsByNumber_Question question ||
+                string.IsNullOrWhiteSpace(question.Id) || !requested.Contains(question.Number) ||
+                !questionDict.TryAdd(question.Number, question.Id))
+                throw InvalidLookup();
+        }
 
         // Return question IDs in the same order as the input numbers
         return
@@ -139,22 +144,27 @@ public class IhfRulesQuestionsService(
         CancellationToken cancellationToken = default)
     {
         var result = await client.GetQuestionsByNumbers.ExecuteAsync(numbers, cancellationToken);
-        if (result.Errors.Any())
-            throw new Exception(result.Errors[0].Message);
-        var nodes = result.Data?.QuestionsByNumber.OfType<GetQuestionsByNumbers_QuestionsByNumber_Question>();
-        return nodes?.Select(x =>
+        if (result.Errors.Any() || result.Data?.QuestionsByNumber is not { } nodes)
+            throw InvalidLookup();
+        var questions = new List<Question>();
+        foreach (var node in nodes)
         {
+            if (node is null) continue;
+            if (node is not GetQuestionsByNumbers_QuestionsByNumber_Question x ||
+                string.IsNullOrWhiteSpace(x.Id) || string.IsNullOrWhiteSpace(x.Number))
+                throw InvalidLookup();
             var questionPhrases = x.Translations?.Deserialize<Dictionary<string, string>>() ??
                                   new Dictionary<string, string>();
             if (!string.IsNullOrEmpty(x.Phrase))
                 questionPhrases[languageConfiguration.DefaultPhraseLanguage] = x.Phrase;
 
-            return new Question(x.Id, questionPhrases, [])
-            {
-                Number = x.Number ?? string.Empty
-            };
-        }).ToList() ?? [];
+            questions.Add(new Question(x.Id, questionPhrases, []) { Number = x.Number });
+        }
+        return questions;
     }
+
+    private static InvalidOperationException InvalidLookup() =>
+        new("The question lookup response was incomplete or invalid.");
 
     public async Task<ScoreCalculation> CalculateScoreAsync(IReadOnlyList<string> questionIds,
         IReadOnlyList<string> selectedAnswerIds,

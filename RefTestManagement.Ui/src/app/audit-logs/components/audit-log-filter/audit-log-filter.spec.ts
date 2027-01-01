@@ -17,6 +17,9 @@ describe('AuditLogFilter', () => {
         'audit-logs': {
           eventType: {
             ApplicationSettingsChanged: 'Application settings changed',
+            RefTestTemplateCreated: 'Created',
+            RefTestTemplateUpdated: 'Updated',
+            RefTestTemplateRetired: 'Retired',
             PersonalDataExportChallengeEmailDelivered: 'Verification email sent',
             PersonalDataExportChallengeEmailDeliveryFailed: 'Verification email failed',
             PersonalDataExportRequestVerified: 'Email address verified',
@@ -28,6 +31,7 @@ describe('AuditLogFilter', () => {
             PrivacyWithdrawalBatchConfirmed: 'Withdrawal processing queued',
             PrivacyWithdrawalBatchCompleted: 'Withdrawal batch processing completed',
           },
+          entityType: { RefTestTemplate: 'Template' },
           filter: {
             streamIdLabel: 'Stream ID',
             typeLabel: 'Event type',
@@ -42,6 +46,21 @@ describe('AuditLogFilter', () => {
   });
 
   afterEach(() => TestBed.resetTestingModule());
+
+  it('filters each template action by its exact event type', async () => {
+    const fixture = TestBed.createComponent(AuditLogFilter);
+    await fixture.whenStable();
+    const select: HTMLSelectElement = fixture.nativeElement.querySelector('select[title="Event type"]');
+    let filter: unknown;
+    fixture.componentInstance.filterChange.subscribe(value => { filter = value; });
+    for (const action of ['Created', 'Updated', 'Retired']) {
+      const type = 'RefTestTemplate' + action;
+      select.value = type;
+      expect(select.selectedOptions[0].textContent?.trim()).toBe('Template · ' + action);
+      select.dispatchEvent(new Event('change'));
+      expect(filter).toEqual({ and: [{ type: { eq: type } }] });
+    }
+  });
 
   it('offers the application settings event without changing the audit permission', async () => {
     const fixture = TestBed.createComponent(AuditLogFilter);

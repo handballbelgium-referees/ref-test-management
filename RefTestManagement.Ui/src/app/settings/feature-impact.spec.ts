@@ -28,6 +28,7 @@ async function setup() {
   const i18n = TestBed.inject(TranslateService);
   i18n.setTranslation('en', {
     settingsCatalog: { label: {
+      Features_CreateStandalone: 'Standalone', Features_CreateSessions: 'Sessions',
       Features_DispatchReports: 'Send reports', Features_ReportPdf: 'PDF', Features_ReportExcel: 'Excel',
     } },
     settingsFeatures: { estimate: 'Observed {{time}}', counts: '{{pending}} pending / {{held}} held / {{processing}} active' },
@@ -43,6 +44,31 @@ async function setup() {
 }
 
 describe('FeatureImpact', () => {
+  it('explains why enabled templates are blocked until a destination returns, without a mail estimate', async () => {
+    const { fixture, root } = await setup();
+    const destinations = ['FEATURE_CREATE_STANDALONE', 'FEATURE_CREATE_SESSIONS'];
+    fixture.componentRef.setInput('entries', [
+      { ...base, key: 'Features:CreateStandalone', id: destinations[0] },
+      { ...base, key: 'Features:CreateSessions', id: destinations[1] },
+    ]);
+    const state: FeatureState = {
+      ...request, subgroup: 'Creation', requires: [], timing: 'CREATION', existing: 'KEEP_POLICIES',
+      queue: 'UNCHANGED', queueId: null, anyOf: ['FEATURE_CREATE_STANDALONE', 'FEATURE_CREATE_SESSIONS'],
+      blockedBy: ['FEATURE_CREATE_STANDALONE', 'FEATURE_CREATE_SESSIONS'],
+    };
+    fixture.componentRef.setInput('state', state);
+    fixture.componentRef.setInput('queues', queues);
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Standalone or Sessions');
+    expect(root.textContent).toContain('settingsFeatures.existing.KEEP_POLICIES');
+    expect(root.textContent).not.toContain('settingsFeatures.queue');
+    expect(root.textContent).not.toContain('pending /');
+    fixture.componentRef.setInput('before', state);
+    fixture.componentRef.setInput('state', { ...state, available: true, blockedBy: [] });
+    fixture.detectChanges();
+    expect(root.textContent).toContain('settingsFeatures.reactivated');
+  });
+
   it('names the blocked dependency and alternatives, with an explicit missing estimate', async () => {
     const { root } = await setup();
     expect(root.textContent).toContain('settingsFeatures.blockedBy');

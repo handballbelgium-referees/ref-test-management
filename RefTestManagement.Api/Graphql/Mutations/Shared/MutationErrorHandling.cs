@@ -1,3 +1,5 @@
+using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.RefTestTemplates;
 using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
@@ -31,8 +33,29 @@ public static class MutationErrorHandling
     public const string GenericFailure = "The request could not be completed. Please try again later.";
     public const string NotFoundFailure = "One or more requested RefTests could not be found.";
 
+    // Unknown write outcomes must be reconciled by reading the library before another attempt.
+    internal static string TemplateCode(Exception error, bool writing)
+    {
+        var code = error switch
+        {
+            TemplateStoreException conflict => conflict.Code,
+            TemplateException refusal => refusal.Code,
+            FixedQuestionSelectionException or SettingsValidationException => GetErrorCode(error),
+            _ => null
+        };
+        return code switch
+        {
+            "TEMPLATE_CONFLICT" or "TEMPLATE_NOT_FOUND" or "TEMPLATE_NAME_TAKEN" or "TEMPLATE_FORBIDDEN"
+                or "TEMPLATE_INVALID" or "TEMPLATE_UNREADABLE" or "FEATURE_DISABLED" or "SETTINGS_UNAVAILABLE"
+                or "CREATION_DEFAULTS_STALE" or "REFTEST_PUBLICATION_INVALID" or "REFTEST_QUESTIONS_INVALID"
+                or "REFTEST_QUESTIONS_MISSING" or "REFTEST_QUESTIONS_UNAVAILABLE" => code,
+            _ => writing ? "TEMPLATE_UNCONFIRMED" : "TEMPLATE_UNAVAILABLE"
+        };
+    }
+
     public static string GetErrorCode(Exception exception) => exception switch
     {
+        FixedQuestionSelectionException refusal => refusal.Code,
         SettingsValidationException { Code: FeatureAccess.Disabled } => FeatureAccess.Disabled,
         SettingsValidationException { Code: "CREATION_DEFAULTS_STALE" } => "CREATION_DEFAULTS_STALE",
         SettingsValidationException => "SETTINGS_UNAVAILABLE",
@@ -53,6 +76,9 @@ public static class MutationErrorHandling
 
     public static string GetUserSafeMessage(Exception exception) => exception switch
     {
+        FixedQuestionSelectionException { Code: "REFTEST_QUESTIONS_INVALID" } => "Review the selected question numbers.",
+        FixedQuestionSelectionException { Code: "REFTEST_QUESTIONS_MISSING" } => "Some selected questions are no longer available.",
+        FixedQuestionSelectionException => "The selected questions could not be verified. Try again later.",
         SettingsValidationException { Code: FeatureAccess.Disabled } => "This action is currently disabled.",
         SettingsValidationException { Code: "CREATION_DEFAULTS_STALE" } => "Review the updated exam defaults.",
         SettingsValidationException => "Exam defaults are temporarily unavailable.",

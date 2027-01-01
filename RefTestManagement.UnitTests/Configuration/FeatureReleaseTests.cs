@@ -69,6 +69,54 @@ public sealed class FeatureReleaseTests
     }
 
     [Fact]
+    public async Task TemplateActivationRequiresCurrentApprovalAndDoesNotPauseAnyDelivery()
+    {
+        using var clock = new ExamSessionFixture();
+        var hosts = new SettingsHostStore(clock, SettingsBaseline.Default, clock);
+        var store = new EfSettingsStore(clock, SettingsBaseline.Default, hosts);
+        var startup = await store.ReadAsync(Cancellation);
+        await hosts.HeartbeatAsync(hosts.ProcessId, "All", startup, Cancellation);
+        clock.Now = clock.Now.AddSeconds(30);
+        await hosts.HeartbeatAsync(hosts.ProcessId, "All", startup, Cancellation);
+        var protector = new EphemeralDataProtectionProvider().CreateProtector(nameof(FeatureReleaseTests));
+        var authorized = true;
+        ChangeSettingsHandler Editor(string actor) => new(store, clock, actor, _ => Task.FromResult(authorized),
+            protector.Protect, protector.Unprotect, hosts.StatusAsync);
+        var first = Editor("first-operator");
+        var other = Editor("second-operator");
+        SettingsChange[] changes = [new(SettingId.FeatureTemplates, new(Flag: true))];
+        var preview = await first.PreviewAsync(0, changes, Cancellation);
+        var stale = await other.PreviewAsync(0, changes, Cancellation);
+        var feature = Assert.Single(preview.FeatureChanges);
+        Assert.Equal(SettingId.FeatureTemplates, feature.Id);
+        Assert.False(feature.Before.Configured);
+        Assert.True(feature.After.Available);
+        Assert.Null(preview.Queues);
+        authorized = false;
+        var denied = await Assert.ThrowsAsync<SettingsValidationException>(() =>
+            first.ApplyAsync(0, changes, preview.Confirmation, Cancellation));
+        Assert.Equal("FORBIDDEN", denied.Code);
+        Assert.Equal(0, (await store.ReadAsync(Cancellation)).Revision);
+        authorized = true;
+        var saved = await first.ApplyAsync(0, changes, preview.Confirmation, Cancellation);
+        Assert.True(saved.Values.Features[SettingId.FeatureTemplates]);
+        Assert.Equal(startup.LastReportPauseRevision, saved.LastReportPauseRevision);
+        Assert.False((await hosts.StatusAsync(saved, Cancellation)).PendingRestart);
+        var conflict = await Assert.ThrowsAsync<SettingsValidationException>(() =>
+            other.ApplyAsync(0, changes, stale.Confirmation, Cancellation));
+        Assert.Equal("STALE", conflict.Code);
+
+        SettingsChange[] reset = [new(SettingId.FeatureTemplates, null)];
+        var review = await other.PreviewAsync(1, reset, Cancellation);
+        var restored = await other.ApplyAsync(1, reset, review.Confirmation, Cancellation);
+        Assert.Equal(startup.Values.Features, restored.Values.Features);
+        Assert.Empty(restored.Overrides);
+        await using var read = clock.CreateDbContext();
+        Assert.Equal(2, await read.AuditEvents.CountAsync(e => e.Type == "ApplicationSettingsChanged", Cancellation));
+        Assert.False(await read.Jobs.AnyAsync(Cancellation));
+    }
+
+    [Fact]
     public async Task ReviewedShutdownAndRestorePreserveExistingExamRetryAndOrdinaryOverrides()
     {
         await using var api = await ExamSessionMutationHost.StartAsync();

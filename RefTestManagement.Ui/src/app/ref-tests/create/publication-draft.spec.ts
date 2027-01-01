@@ -39,4 +39,15 @@ describe('Publication draft', () => {
     draft.override.score = 'IMMEDIATE';
     expect(input).toEqual({ expectedPublicationDefaults, publicationOverride: { score: 'MANUAL', review: 'MANUAL' } });
   });
+
+  it('detaches both mode lists and keeps a visible incompatible pair for correction', () => {
+    const source = { ...defaults, scoreModes: [...defaults.scoreModes], reviewModes: [...defaults.reviewModes] };
+    const override = { score: 'IMMEDIATE', review: 'SESSION_CLOSE', __typename: 'Rules' } as const;
+    const draft = newPublicationDraft(source, false, override)!;
+    source.scoreModes.length = 0;
+    source.reviewModes.length = 0;
+    expect(draft.defaults).toStrictEqual(defaults);
+    expect(draft.override).toStrictEqual({ score: 'IMMEDIATE', review: 'SESSION_CLOSE' });
+    expect(allowedPublication(draft, draft.override!)).toBe(false);
+  });
 });

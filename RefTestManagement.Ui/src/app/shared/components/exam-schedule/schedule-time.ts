@@ -19,12 +19,14 @@ export interface ScheduleDraft {
   seconds: number;
   /** Last creator default. Saved and manually edited windows have no default to refresh. */
   defaultValiditySeconds: number | null;
+  /** A copied timed invitation needs a new, explicit opening for this sitting. */
+  requireTimedOpening?: boolean;
 }
 
 export type ScheduleTimeField = 'opensAt' | 'startBefore' | 'invitationAt';
 type ScheduleError = {
   field: ScheduleTimeField | 'validity';
-  reason: 'date' | 'gap' | 'fold' | 'past' | 'late' | 'closed' | 'interval';
+  reason: 'date' | 'gap' | 'fold' | 'past' | 'future' | 'late' | 'closed' | 'interval';
 };
 
 const day = 86_400;
@@ -95,6 +97,24 @@ export function scheduleDraft(current?: StaffSchedule | null, defaultValiditySec
   };
 }
 
+export function isTimedInvitation(mode: ScheduleDraft['mode']): boolean {
+  return mode === 'AT_OPENING' || mode === 'SCHEDULED';
+}
+
+export function requiresExplicitOpening(draft: ScheduleDraft): boolean {
+  return !!draft.requireTimedOpening && isTimedInvitation(draft.mode);
+}
+
+/** Reuse invitation intent only. Even a previously resolved window starts with blank local dates. */
+export function freshScheduleDraft(mode: ScheduleDraft['mode'], validitySeconds: number): ScheduleDraft {
+  return {
+    ...scheduleDraft(null, validitySeconds),
+    mode,
+    immediate: !isTimedInvitation(mode),
+    requireTimedOpening: true,
+  };
+}
+
 /** Render the offset at this instant, which can differ between opening and cutoff. */
 export function formatScheduleTime(instant: string | null | undefined, locale: string): string {
   if (!instant) return '';
@@ -145,12 +165,17 @@ export function schedulePreview(draft: ScheduleDraft, currentOpening?: string | 
   }
 
   const clock = Math.floor(now / second) * second;
+  if (requiresExplicitOpening(draft) && draft.immediate) {
+    errors.push({ field: 'opensAt', reason: 'date' });
+  }
   const opensAt = draft.immediate ? undefined : resolve('opensAt');
   const chosen = draft.immediate ? clock : Date.parse(opensAt ?? '');
   const retained = opensAt && currentOpening && chosen === Math.floor(parseTimestamp(currentOpening) / second) * second;
   const fraction = retained ? fractionOf(currentOpening) : '';
   const opening = fraction ? chosen + second : chosen;
-  if (opening < clock && !retained) errors.push({ field: 'opensAt', reason: 'past' });
+  if (opening < clock && !retained) {
+    errors.push({ field: 'opensAt', reason: requiresExplicitOpening(draft) ? 'future' : 'past' });
+  }
   const invitationAt = draft.mode === 'SCHEDULED' ? resolve('invitationAt') : undefined;
   if (invitationAt && Date.parse(invitationAt) > opening) {
     errors.push({ field: 'invitationAt', reason: 'late' });

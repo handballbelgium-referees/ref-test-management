@@ -1,0 +1,6 @@
+query GetRefTestTemplates($inSession: Boolean!, $search: String, $offset: Int!, $limit: Int!) {
+  refTestTemplates(inSession: $inSession, search: $search, offset: $offset, limit: $limit) {
+    items { id name version }
+    hasMore
+  }
+}

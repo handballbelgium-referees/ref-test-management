@@ -322,6 +322,47 @@ public sealed class ExamSessionCreationTests
     }
 
     [Fact]
+    public async Task A_new_fixed_selection_checks_the_bank_before_resolving_even_an_unknown_title()
+    {
+        using var fixture = new ExamSessionFixture { FailDraw = 1 };
+        var command = Create(2, ExamQuestionSelection.Fixed);
+        var unknown = command with { Setup = command.Setup with { TitleId = Guid.NewGuid(), TitleName = null } };
+
+        var error = await Assert.ThrowsAsync<FixedQuestionSelectionException>(() =>
+            fixture.Handler().HandleAsync(unknown, Cancellation));
+        Assert.Equal("REFTEST_QUESTIONS_UNAVAILABLE", error.Code);
+        Assert.Equal(1, fixture.Draws);
+        await fixture.AssertEmptyAsync();
+    }
+
+    [Fact]
+    public async Task Committed_fixed_selections_survive_replay_and_entry_retry_when_new_choices_are_disabled()
+    {
+        using var fixture = new ExamSessionFixture { FailInvitation = 2 };
+        var command = Create(2, ExamQuestionSelection.Fixed);
+        var created = await fixture.Handler().HandleAsync(command, Cancellation);
+        Assert.Equal(ExamEntryFailure.Invitation, created.Rows[1].Failure);
+        fixture.FailInvitation = 0;
+        fixture.FailDraw = 2;
+        var restricted = new CreationSettings(SettingsBaseline.Default.Values with
+        {
+            Features = FeatureSelection.Defaults.With(SettingId.FeatureChooseQuestions, false)
+        });
+        var handler = fixture.Handler(settingsReader: restricted);
+        var replay = await handler.HandleAsync(command, Cancellation);
+        Assert.True(replay.Replayed);
+        Assert.Equal(0, restricted.Reads);
+        var recovered = await handler.HandleAsync(Retry(created, 1), Cancellation);
+        Assert.Equal(1, recovered.Accepted);
+        Assert.Equal(1, fixture.Draws);
+        await using var read = fixture.CreateDbContext();
+        var attempts = await read.RefTests.ToListAsync(Cancellation);
+        Assert.Equal(2, attempts.Count);
+        Assert.All(attempts, attempt => Assert.Equal(["fixed-1", "fixed-2"], attempt.QuestionIds));
+        Assert.Equal(2, await read.Jobs.CountAsync(Cancellation));
+    }
+
+    [Fact]
     public async Task Additions_reuse_fixed_draw_and_reauthorize_approval_but_replay_even_after_lock()
     {
         using var fixture = new ExamSessionFixture();

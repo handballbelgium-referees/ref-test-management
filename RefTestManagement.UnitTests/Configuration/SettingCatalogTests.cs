@@ -17,7 +17,7 @@ public sealed class SettingCatalogTests
         "ColumnPreferences", "NewAutoInvitations", "RequestInvitations", "DispatchInvitations",
         "NewAutoResults", "RequestResults", "DispatchResults", "NotifyApprovers", "DispatchApproverNotices",
         "NotifyDecisions", "DispatchDecisionNotices", "RequestReports", "ReportPdf", "ReportExcel",
-        "DispatchReports"
+        "DispatchReports", "Templates"
     ];
 
     [Fact]
