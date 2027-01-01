@@ -10,6 +10,14 @@ public sealed class PrivacyWithdrawalBatchTargetConfiguration : IEntityTypeConfi
     {
         builder.ToTable("PrivacyWithdrawalBatchTargets");
         builder.HasKey(target => target.Id);
+        builder.Property(t => t.Authority).HasDefaultValue(PrivacyWithdrawalAuthority.UnknownLegacy);
+        builder.Property(r => r.HeldAtUtc).HasConversion(ParticipantGroupConfiguration.UtcTicks);
+        builder.Property(r => r.PrivatelyHandledAtUtc).HasConversion(ParticipantGroupConfiguration.UtcTicks);
+        // Even a tracked dependent must keep its link until an explicit private disposition.
+        builder.HasOne<MailboxReviewRequirement>().WithMany()
+            .HasForeignKey(r => r.MailboxReviewRequirementId).OnDelete(DeleteBehavior.ClientNoAction);
+        builder.HasIndex(r => new { r.MailboxReviewRequirementId, r.HeldAtUtc, r.Id })
+            .HasDatabaseName("IX_PrivacyWithdrawalBatchTargets_MailboxReview");
 
         builder.Property(target => target.Version)
             .IsConcurrencyToken();

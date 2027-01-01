@@ -547,7 +547,7 @@ public class EmailService(
             requireSuccessfulProviderResponse: true,
             suppressFailureDetails: true,
             suppressedFailureLabel: "Personal-data export",
-            finalDeliverabilityCheck: finalDeliverabilityCheck);
+            finalDeliverabilityCheck: finalDeliverabilityCheck, reconcileAmbiguousResponse: true);
     }
 
     private List<LanguageContent> GetEnabledLanguagesForInvitation(string token, ImmutableArray<string> languages)

@@ -649,6 +649,51 @@ mixed-version bypasses, failed review or missing required evidence.
    shared keys, application storage and participant links. Repeat S1, S3, S5,
    S10 and S12 before reopening.
 
+## Shared mailbox verification cutover
+
+1. Keep the assisted privacy channel available. Check the actual deployment and review
+   known shared or reassigned addresses with the privacy owner and deputy in the
+   [restricted register](GDPR/GDPR-DSAR-PROCEDURE.md). Identify unresolved deliveries
+   and withdrawals, especially those already handed to a provider. Historical sharing
+   that was never stored cannot be recovered from the current roster.
+2. Stop new job pickup, reconcile work already in flight and restrict affected writes
+   and self-service traffic. Preserve unaffected participant access. Stop old consumers
+   and check that none can restart against the upgraded database. Take an authorized
+   recovery copy. Do not mix versions during this cutover.
+3. Apply the [mailbox migration](CONFIGURATION.md#shared-mailbox-verification-migration)
+   with the new Worker executable and `--migrate`. This exits without starting pollers.
+   Use one restricted staff-only `Hosting:Mode=Api` instance to reconcile pending work
+   and record known concerns against retained records. Keep Worker and combined
+   `All` hosts stopped throughout private reconciliation. Blocking outbound mail
+   leaves erasure and retention consumers active. Feature switches cannot stop them.
+   Combined deployments may start directly in `All` only after verifying that no
+   outstanding concerns require this private step, for example on an empty install.
+4. An interrupted scan, missing schema or missing completion receipt requires a
+   migration rerun. Resolve missing retry keys privately. Confirm the exact
+   `privacy:review-mailbox` grant for the designated operators and denial for ordinary
+   staff and broad grants. After private reconciliation, verify startup succeeds on
+   each intended host. Check that old verification links cannot restart held work,
+   a direct withdrawal affects only its exam, and unambiguous requests still require
+   a fresh verification. Then reopen with the matching client.
+5. Have an authorized operator check restricted aggregate counts of held exports,
+   held withdrawal targets and verified withdrawals interrupted before batch creation.
+   Reconcile them promptly with the [private procedure](GDPR/GDPR-DSAR-PROCEDURE.md#review-a-shared-or-disputed-mailbox)
+   and investigate uncertain provider outcomes. A new interruption can need
+   immediate attention months before its mailbox is due for review.
+6. Monitor the separate daily counts of due, overdue, purged and failed checks.
+   Investigate failures even when later pages passed. Keep the private calendar
+   and original response dates. Do not put addresses, confirmations, lookup values
+   or case evidence in operational logs or tickets.
+
+If protection is uncertain, isolate the affected automation, workers and writes again.
+Prefer a compatible corrected build. Do not downgrade a live database, discard a hold
+or restart an older consumer. After a restore, reconcile the recovery point with the
+restricted register before reconnecting services. A restored completion event cannot
+establish which decisions occurred after the backup. An older schema that still has
+a completion receipt is rejected before migration. Keep it isolated and recover a
+consistent schema and data together. Repeat the access, stale-link,
+interrupted delivery, direct withdrawal and worker restart checks before reopening.
+
 ## Deployment gates
 
 - Azure App Service: configured Web App names, runtime settings, database connectivity, and

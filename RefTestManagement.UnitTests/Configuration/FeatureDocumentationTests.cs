@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Handball.Belgium.RefTestManagement.Application.Privacy;
 using Handball.Belgium.RefTestManagement.Application.Settings;
 using static Handball.Belgium.RefTestManagement.UnitTests.SettingsCatalogDocumentationTests;
 
@@ -8,6 +9,17 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public sealed class FeatureDocumentationTests
 {
     private static readonly string[] Languages = ["en", "nl", "fr", "de"];
+
+    [Fact]
+    public void MandatoryMailboxDecisionsHaveLocalizedEffectsAndNoOptionalSwitch()
+    {
+        var actions = Enum.GetNames<MailboxReviewAction>().Select(JsonNamingPolicy.CamelCase.ConvertName);
+        var paths = actions.SelectMany(action => new[] { $"mailboxReview.actions.{action}", $"mailboxReview.effects.{action}" })
+            .Concat(["mailboxReview.privateRecord", "mailboxReview.resolved", "mailboxReview.errors.unknownOutcome"]);
+        Assert.Empty(LocalizationGaps(ReadLocales(), paths));
+        Assert.DoesNotContain(FeatureCatalog.All, item => item.Key.Contains("MailboxReview", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(ReadGuide("FEATURE-TOGGLES.md"), line => line.Contains("privacy:review-mailbox", StringComparison.Ordinal));
+    }
 
     [Fact]
     public void GuideMapsEveryDeployedKeyToItsOwnerDefaultAndActivationBoundary()

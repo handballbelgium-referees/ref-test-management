@@ -30,7 +30,9 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
     TimeProvider? timeProvider = null) : IJobHandler
 {
     private const int AuditStreamBatchSize = 500;
-    internal const string FollowUpEvent = "PersonalDataExportFollowUpRequired";
+    internal const string FollowUpEvent = MailboxPrivacyCleanup.ExportFollowUp;
+
+    private DateTime UtcNow => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
     public async Task HandleAsync(Job job, CancellationToken cancellationToken)
     {
@@ -42,9 +44,24 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
         if (request is null || request.VerifiedAt is null || string.IsNullOrEmpty(request.Email))
             return;
 
-        var now = DateTime.UtcNow;
+        var now = UtcNow;
         var leaseDuration = TimeSpan.FromMinutes(Math.Max(1, jobConfiguration.LockDurationMinutes));
-        if (!request.TryStartPersonalDataExportDelivery(now, leaseDuration, job.Attempts > 0))
+        // A prior worker that never recorded an outcome could have submitted the PDF.
+        // A completed rejection clears its lease, so known failures remain retryable.
+        if (request.LastDeliveryAttemptAt is { } prior)
+        {
+            if (prior <= now.Subtract(leaseDuration))
+                await ReconcileUnknownAsync(request, job, cancellationToken);
+            else if ((job.Reclaimed || job.Attempts > 0) && job.Status == JobStatus.Processing)
+            {
+                // The queue lease starts before the request lease. If the owner crashed, keep
+                // the reclaimed job available until its possible handoff can be reconciled.
+                job.DeferUntil(prior.Add(leaseDuration));
+                await context.SaveChangesWithRetryAsync(cancellationToken);
+            }
+            return;
+        }
+        if (!request.TryStartPersonalDataExportDelivery(now, leaseDuration, isReclaimedJob: false))
             return;
 
         try
@@ -58,20 +75,15 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
             return;
         }
 
+        var handedOff = false;
         var recipientEmail = request.Email;
         IReadOnlyList<EmailAttachment> attachments;
 
         try
         {
-            var snapshot = await ReadSnapshotAsync(request, recipientEmail, cancellationToken);
+            var snapshot = await ReadSnapshotAsync(request, job, recipientEmail, cancellationToken);
             if (snapshot is null) return;
-            if (snapshot.RequiresStaffReview)
-            {
-                await WithholdAsync(request, cancellationToken);
-                return;
-            }
-
-            var document = snapshot.Document!;
+            var document = snapshot.Document;
             if (document.RefTests.Count == 0 && document.Memberships.Count == 0)
             {
                 await RecordFailureAsync(
@@ -85,7 +97,7 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
             attachments = await pdfService.GenerateAttachmentsAsync(document);
 
             if (document.RefTests.Any(record => record.RequiresPrivacyFollowUp))
-                await FlagForFollowUpAsync(request.Id, cancellationToken);
+                await FlagForFollowUpAsync(request, cancellationToken);
 
             // Recheck the request and all fields after preparing the provider payload.
             // No transaction or row lock spans the network call.
@@ -94,13 +106,8 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
                 attachments,
                 async finalCheckCancellationToken =>
                 {
-                    var current = await ReadSnapshotAsync(request, recipientEmail, finalCheckCancellationToken);
+                    var current = await ReadSnapshotAsync(request, job, recipientEmail, finalCheckCancellationToken);
                     if (current is null) return false;
-                    if (current.RequiresStaffReview)
-                    {
-                        await WithholdAsync(request, finalCheckCancellationToken);
-                        return false;
-                    }
 
                     // Never transfer a request to the remaining owner of a shared address.
                     if (snapshot.Exams.Select(e => e.Record.Id).Except(current.Exams.Select(e => e.Record.Id)).Any() ||
@@ -111,13 +118,21 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
                     // document even when the recipient stays the same. Rebuild on retry.
                     if (!snapshot.Exams.SequenceEqual(current.Exams) ||
                         !snapshot.Members.SequenceEqual(current.Members) ||
-                        !document.AuditEvents.SequenceEqual(current.Document!.AuditEvents))
+                        !document.AuditEvents.SequenceEqual(current.Document.AuditEvents))
                         throw new PersonalDataExportDeliveryException();
+                    handedOff = true;
                     return true;
                 },
                 cancellationToken);
             if (!wasSent)
                 return;
+        }
+        catch (Exception ex) when (handedOff && ex is not EmailException { ConfirmedRejection: true })
+        {
+            // The final check ran and the transport cannot prove rejection. Do not retry a
+            // possibly accepted attachment. If interrupted here, its lease also prevents replay.
+            await ReconcileUnknownAsync(request, job, cancellationToken);
+            return;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -164,35 +179,90 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
     private sealed record MemberRow(Guid Id, long Version, Guid GroupId, long GroupVersion,
         PersonalDataExportMembership Record);
 
-    private sealed record Snapshot(bool RequiresStaffReview, List<ExportRow> Exams, List<MemberRow> Members,
-        PersonalDataExportDocumentData? Document);
+    private sealed record Snapshot(List<ExportRow> Exams, List<MemberRow> Members, PersonalDataExportDocumentData Document);
 
-    private async Task WithholdAsync(PersonalDataExportRequest request, CancellationToken ct)
+    private async Task ReconcileUnknownAsync(PersonalDataExportRequest request, Job job, CancellationToken ct)
     {
-        // A shared mailbox requires individual verification. Do not retry if the ambiguity
-        // later disappears, as the remaining person may not be the original requester.
-        request.ClearForPrivacyErasure();
-        await FlagForFollowUpAsync(request.Id, ct);
-        await context.SaveChangesWithRetryAsync(ct);
+        var ownsSave = context.Database.CurrentTransaction is null;
+        var claim = ownsSave && context.Entry(job).State == EntityState.Unchanged
+            ? context.Entry(job).CurrentValues.Clone() : null;
+        try
+        {
+            if (!request.MarkPersonalDataExportDeliveryFailed(UtcNow,
+                    PersonalDataExportDeliveryFailureCode.DeliveryOutcomeUnknown, isTerminal: true)) return;
+            await MailboxPrivacyCleanup.StageExportFollowUpAsync(context, request, ct);
+            if (job.Status == JobStatus.Processing)
+                job.MarkAsPermanentlyFailed("Export delivery requires private reconciliation.");
+            if (ownsSave)
+                await context.SaveChangesWithRetryAsync(ct);
+            else
+                await context.SaveChangesAsync(ct);
+        }
+        catch when (ownsSave)
+        {
+            RestoreClaim(job, claim);
+            throw new PersonalDataExportDeliveryException();
+        }
     }
 
-    private Task<Snapshot?> ReadSnapshotAsync(PersonalDataExportRequest request, string recipient, CancellationToken ct) =>
-        context.Database.CreateExecutionStrategy().ExecuteAsync(ct, async token =>
+    private void RestoreClaim(Job job, Microsoft.EntityFrameworkCore.ChangeTracking.PropertyValues? claim)
+    {
+        context.ChangeTracker.Clear();
+        if (claim is null) return;
+        context.Entry(job).CurrentValues.SetValues(claim);
+        context.Attach(job);
+    }
+
+    private async Task<Snapshot?> ReadSnapshotAsync(PersonalDataExportRequest request, Job job,
+        string recipient, CancellationToken ct)
+    {
+        var savingHold = false;
+        var claim = context.Entry(job).State == EntityState.Unchanged ? context.Entry(job).CurrentValues.Clone() : null;
+        try
         {
-            // Read all populations and the claim consistently. Rendering and mail provider
-            // calls run outside this transaction and the claim is rechecked at handoff.
+            return await context.Database.CreateExecutionStrategy().ExecuteAsync(ct, ReadAsync);
+        }
+        catch when (savingHold)
+        {
+            // A lost commit response must not flush a rolled-back hold or release a newer claim.
+            RestoreClaim(job, claim);
+            throw;
+        }
+
+        async Task<Snapshot?> ReadAsync(CancellationToken token)
+        {
+            if (savingHold) throw new InvalidOperationException("Export review outcome uncertain.");
+            // The request and queue lease must still belong to the same worker. Rendering and
+            // provider calls run outside this transaction and the claim is rechecked at handoff.
             await using var tx = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable, token);
             var email = await context.PersonalDataExportRequests.AsNoTracking()
-                .Where(r => r.Id == request.Id && r.VerifiedAt != null &&
+                .Where(r => r.Id == request.Id && r.Version == request.Version && r.VerifiedAt != null &&
+                    r.HeldAtUtc == null && r.PrivatelyHandledAtUtc == null && r.MailboxReviewRequirementId == null &&
                     r.DeliveryAttemptCount == request.DeliveryAttemptCount)
                 .Select(r => r.Email).SingleOrDefaultAsync(token);
-            if (email != recipient) return (Snapshot?)null;
+            if (email != recipient) return null;
+            DateTime? lockEnd = null;
+            if (job.Status == JobStatus.Processing)
+            {
+                var active = await context.Jobs.AsNoTracking()
+                    .Where(j => j.Id == job.Id && j.Version == job.Version && j.Status == JobStatus.Processing)
+                    .Select(j => new { j.LockedUntil }).SingleOrDefaultAsync(token);
+                if (active is null) return null;
+                lockEnd = active.LockedUntil ?? DateTime.MinValue;
+            }
 
             var normalized = PrivacyWithdrawalChallenge.NormalizeEmail(recipient);
+            var now = UtcNow;
+            if ((await MailboxReviewService.InspectAsync(context, normalized, token)).RequiresReview)
+            {
+                savingHold = true;
+                await MailboxReviewService.StageAsync(context, normalized, now, token);
+                if (request.HeldAtUtc is null) throw new InvalidOperationException("Missing export review hold.");
+                await context.SaveChangesAsync(token);
+                await tx.CommitAsync(token);
+                return null;
+            }
             var matches = await ParticipantGroupPrivacyQueries.MatchesAsync(context, normalized, token);
-            if (await ParticipantGroupPrivacyQueries.RequiresStaffReviewAsync(context, normalized, matches, token))
-                return new Snapshot(true, [], [], null);
-
             var groups = new Dictionary<Guid, long>();
             foreach (var page in matches.Select(m => m.GroupId).Distinct().Chunk(100))
             {
@@ -202,7 +272,6 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
             }
 
             var numbers = groups.Keys.Order().Index().ToDictionary(pair => pair.Item, pair => pair.Index + 1);
-            var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
             var members = matches.OrderBy(m => m.GroupId).ThenBy(m => m.Id).Select(m =>
                 new MemberRow(m.Id, m.Version, m.GroupId, groups[m.GroupId],
                     new PersonalDataExportMembership(numbers[m.GroupId], m.FirstName, m.LastName, m.Email,
@@ -210,10 +279,20 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
 
             var exams = await LoadCurrentRefTestsAsync(recipient, token);
             var document = await LoadDocumentAsync(exams.Select(e => e.Record).ToList(), recipient, token);
+            // The serializable read protects the row version, not the passage of time.
+            if (lockEnd.HasValue && (lockEnd <= UtcNow || request.LastDeliveryAttemptAt?.AddMinutes(
+                    Math.Max(1, jobConfiguration.LockDurationMinutes)) <= UtcNow))
+            {
+                savingHold = true;
+                await ReconcileUnknownAsync(request, job, token);
+                await tx.CommitAsync(token);
+                return null;
+            }
             await tx.CommitAsync(token);
-            return new Snapshot(false, exams, members,
+            return new Snapshot(exams, members,
                 document with { Memberships = members.Select(m => m.Record).ToArray() });
-        });
+        }
+    }
 
     private async Task<List<ExportRow>> LoadCurrentRefTestsAsync(
         string recipientEmail,
@@ -306,25 +385,10 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
     private static PublicationStamp? Stamp(DateTime? atUtc, PublicationTrigger? trigger, long? cycle) =>
         atUtc == null && trigger == null && cycle == null ? null : new(atUtc ?? default, trigger ?? default, cycle);
 
-    private async Task FlagForFollowUpAsync(Guid requestId, CancellationToken cancellationToken)
+    private async Task FlagForFollowUpAsync(PersonalDataExportRequest request, CancellationToken cancellationToken)
     {
-        // Flag once on the verified request stream before handoff. A provider retry or unknown
-        // outcome must not hide a withholding decision or enqueue another delivery.
-        var streamId = requestId.ToString();
-        var history = context.AuditEvents.Where(e => e.StreamId == streamId);
-        var version = await history.MaxAsync(e => (long?)e.Version, cancellationToken) ?? 0;
-        if (await history.AnyAsync(e => e.Type == FollowUpEvent, cancellationToken))
-            return;
-
-        var flag = new AuditEvent
-        {
-            StreamId = streamId,
-            Version = version + 1,
-            Type = FollowUpEvent,
-            ActorName = "System",
-            Data = """{"followUpRequired":true}"""
-        };
-        context.AuditEvents.Add(flag);
+        var flag = await MailboxPrivacyCleanup.StageExportFollowUpAsync(context, request, cancellationToken);
+        if (flag is null) return;
         try
         {
             await context.SaveChangesWithRetryAsync(cancellationToken);

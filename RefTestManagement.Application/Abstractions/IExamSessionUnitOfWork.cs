@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
+using Handball.Belgium.RefTestManagement.Domain.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 
 namespace Handball.Belgium.RefTestManagement.Application.Abstractions;
@@ -18,7 +19,8 @@ public interface IExamSessionUnitOfWork : IAsyncDisposable
     Task SaveRejectionsAsync(CancellationToken cancellationToken);
 
     /// <summary>Returns the durable winning receipt if a competing or ambiguous commit is recovered.</summary>
+    /// <remarks>Contacts cover the entire validated submission, including failures. Never persist them on failed entries.</remarks>
     Task<ExamSessionSubmission?> CommitAsync(
         ExamSession session, ExamSessionSubmission receipt, IReadOnlyList<ExamSessionEntry> entries,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken, IReadOnlyCollection<ParticipantContact> contacts);
 }

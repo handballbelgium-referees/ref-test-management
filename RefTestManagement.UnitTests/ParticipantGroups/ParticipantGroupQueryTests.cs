@@ -234,7 +234,20 @@ public sealed class ParticipantGroupQueryTests
         Assert.Equal("3", Receipt(shared).GetProperty("version").GetString());
         AssertPrivate(shared);
         Assert.Equal(2, await host.Database.Db.ParticipantGroupMembers.CountAsync(Ct));
-        Assert.Single(await host.Database.Db.AuditEvents.ToListAsync(Ct));
+        var events = await host.Database.Db.AuditEvents.ToListAsync(Ct);
+        Assert.Equal(2, events.Count);
+        var addition = Assert.Single(events, e => e.Type == "ParticipantGroupAdded");
+        Assert.Equal(groupId.ToString(), addition.StreamId);
+        var discovery = Assert.Single(events, e => e.Type == "MailboxReviewRaised");
+        var requirement = await host.Database.Db.MailboxReviewRequirements.SingleAsync(Ct);
+        Assert.Equal(requirement.Id.ToString(), discovery.StreamId);
+        Assert.Equal("System", discovery.ActorName);
+        Assert.Empty(discovery.ActorEmail);
+        Assert.Null(discovery.Data);
+        using var headers = JsonDocument.Parse(discovery.Headers!);
+        var header = Assert.Single(headers.RootElement.EnumerateObject());
+        Assert.Equal("entityType", header.Name);
+        Assert.Equal("MailboxReviewRequirement", header.Value.GetString());
         Assert.False(await host.Database.Db.Jobs.AnyAsync(Ct));
     }
 

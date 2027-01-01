@@ -3,6 +3,7 @@ using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Extensions;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
+using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.AspNetCore.Http;
@@ -63,6 +64,25 @@ public sealed class InfrastructureRegistrationTests
             else
                 Assert.Contains(port, registered);
         });
+    }
+
+    [Fact]
+    public void MailboxReviewUsesScopedDecisionsWithoutOptionalFeatures()
+    {
+        using var provider = new ServiceCollection().AddInfrastructureServices()
+            .AddDbContextFactory<RefTestManagementContext>(options => options.UseSqlite("Data Source=:memory:"))
+            .BuildServiceProvider(validateScopes: true);
+        using var first = provider.CreateScope();
+        using var second = provider.CreateScope();
+        var store = first.ServiceProvider.GetRequiredService<IMailboxReviewStore>();
+        Assert.IsType<EfMailboxReviewStore>(store);
+        Assert.Same(store, first.ServiceProvider.GetRequiredService<IMailboxReviewStore>());
+        Assert.NotSame(store, second.ServiceProvider.GetRequiredService<IMailboxReviewStore>());
+        Assert.NotSame(first.ServiceProvider.GetRequiredService<Application.Privacy.MailboxReviewHandler>(),
+            second.ServiceProvider.GetRequiredService<Application.Privacy.MailboxReviewHandler>());
+        var maintenance = first.ServiceProvider.GetRequiredService<MailboxReviewMaintenance>();
+        Assert.Same(maintenance, first.ServiceProvider.GetRequiredService<MailboxReviewMaintenance>());
+        Assert.NotSame(maintenance, second.ServiceProvider.GetRequiredService<MailboxReviewMaintenance>());
     }
 
     [Fact]

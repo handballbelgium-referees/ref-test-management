@@ -85,6 +85,19 @@ also confirms distinct people when adding or correcting overlapping contacts.
 Each confirmation applies to the specific rows and values reviewed. Recheck
 warnings after edits, removals or another selection.
 
+**If people share a mailbox**, confirm only what you have verified. Saving
+confirmed sharing can stop automatic privacy exports and withdrawals even if
+an exam fails to issue. Review who can safely receive invitations and results
+separately. Repeated exams for the same name alone do not trigger review.
+Report known sharing, disputed ownership or reassignment privately to the
+privacy owner or deputy, even when the names match. Keep evidence out of the
+group and roster.
+
+Removing one contact or renewing a membership cannot resolve a concern for
+others at that address. Follow the [shared mailbox guidance](PRIVACY.md#shared-mailbox-review).
+Group permissions do not authorize mailbox decisions. A participant can
+still withdraw from one exam using its own valid link.
+
 Draft corrections affect this exam only. The link to the selected membership
 remains until creation. Use the library separately to correct a reusable contact.
 Once the exam is committed, group edits, removal, expiry or retirement cannot

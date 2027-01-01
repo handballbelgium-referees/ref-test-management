@@ -317,8 +317,9 @@ public sealed class EfRefTestUnitOfWork(RefTestManagementContext context, IJobEn
             if (context.Entry(session).Property(s => s.PublicationRevision).OriginalValue == session.PublicationRevision)
                 session.TouchPublication(UtcNow);
         }
-        return _admission is null
-            ? context.SaveChangesWithRetryAsync(cancellationToken)
-            : _admission.CommitAsync(cancellationToken);
+        if (_admission is not null) return _admission.CommitAsync(cancellationToken);
+        return context.ChangeTracker.Entries<RefTest>().Any(e => e.State == EntityState.Added)
+            ? MailboxReviewService.SaveRosterAsync(context, UtcNow, cancellationToken)
+            : context.SaveChangesWithRetryAsync(cancellationToken);
     }
 }

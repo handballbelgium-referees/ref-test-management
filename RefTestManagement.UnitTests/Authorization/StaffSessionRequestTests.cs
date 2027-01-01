@@ -8,6 +8,8 @@ using Handball.Belgium.RefTestManagement.Api;
 using Handball.Belgium.RefTestManagement.Api.Controllers;
 using Handball.Belgium.RefTestManagement.Api.Identity;
 using Handball.Belgium.RefTestManagement.Api.Services;
+using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.Privacy;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
@@ -48,7 +50,8 @@ public sealed class StaffSessionRequestTests : IPermissionSnapshotService, ILive
     private const string Issuer = "https://tenant.example.test";
     private const string Audience = "fixture";
     private const string Proxy = "http://localhost:4200";
-    private static readonly string[] Grants = [ViewList, ViewDetail, UpdateDetails, SendInvitations];
+    private string[] _grants = [ViewList, ViewDetail, UpdateDetails, SendInvitations];
+    private bool _reviewRevoked;
     private static readonly object ListQuery = new { query = "{ page: refTests(first: 1) { nodes { id } } }" };
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private readonly SymmetricSecurityKey _key = new(RandomNumberGenerator.GetBytes(32));
@@ -62,6 +65,130 @@ public sealed class StaffSessionRequestTests : IPermissionSnapshotService, ILive
     private int _permissionReads;
     private bool _outage;
     private string? _actor;
+
+    private const string PreviewMailbox = """
+        mutation Preview($input: PreviewMailboxReviewInput!) {
+          previewMailboxReview(input: $input) { availableActions confirmation errorCode }
+        }
+        """;
+
+    private const string ApplyMailbox = """
+        mutation Apply($input: ApplyMailboxReviewInput!) {
+          applyMailboxReview(input: $input) { errorCode }
+        }
+        """;
+
+    [Theory]
+    [InlineData(IdentityProvider.Auth0)]
+    [InlineData(IdentityProvider.Keycloak)]
+    public async Task MailboxReviewRequiresTheSameBoundSignInAndFreshGrant(IdentityProvider provider)
+    {
+        _grants = [Permissions.Privacy.ReviewMailbox];
+        await StartAsync(provider);
+        var editor = await SignInAsync("A");
+        var email = _attempt.Email;
+        const string action = "RECORD_DISPUTE";
+        var preview = new { query = PreviewMailbox, variables = new { input = new { email, action } } };
+        var response = await SendAsync(Graph, editor, body: preview);
+        Assert.DoesNotContain(email, response.Body);
+        Assert.False(response.Json.TryGetProperty("errors", out _));
+        var reply = response.Json.GetProperty("data").GetProperty("previewMailboxReview");
+        Assert.Null(reply.GetProperty("errorCode").GetString());
+        var confirmation = reply.GetProperty("confirmation").GetString();
+        Assert.False(string.IsNullOrEmpty(confirmation));
+        var apply = new
+        {
+            query = ApplyMailbox,
+            variables = new { input = new { email, action, confirmation, privatelyRecorded = true, ambiguityResolved = false } }
+        };
+        var fresh = await SignInAsync("A");
+        await SendAsync(Graph, fresh with { Marker = editor.Marker }, HttpStatusCode.Conflict, apply);
+        var mismatch = await SendAsync(Graph, fresh, body: apply);
+        Assert.Equal("INVALID_PREVIEW", mismatch.Json.GetProperty("data").GetProperty("applyMailboxReview")
+            .GetProperty("errorCode").GetString());
+        Assert.DoesNotContain(confirmation, mismatch.Body);
+        _reviewRevoked = true;
+        var denied = await SendAsync(Graph, editor, body: apply);
+        Assert.True(denied.Json.TryGetProperty("errors", out _));
+        Assert.DoesNotContain(email, denied.Body);
+        Assert.DoesNotContain(confirmation, denied.Body);
+        _reviewRevoked = false;
+        await using var read = _database.CreateContext();
+        Assert.False(await read.MailboxReviewRequirements.AnyAsync(Ct));
+        var applied = await SendAsync(Graph, editor, body: apply);
+        Assert.Null(applied.Json.GetProperty("data").GetProperty("applyMailboxReview").GetProperty("errorCode").GetString());
+        Assert.True(await read.MailboxReviewRequirements.AnyAsync(Ct));
+    }
+
+    [Fact]
+    public async Task MailboxReviewRejectsUnboundBearerInlineInputAndMultipleLookups()
+    {
+        _grants = [Permissions.Privacy.ReviewMailbox];
+        await StartAsync();
+        var editor = await SignInAsync("A");
+        var input = new { email = _attempt.Email, action = "RECORD_DISPUTE" };
+        var variables = new { input };
+        var preview = new { query = PreviewMailbox, variables };
+        var unbound = editor with { Marker = null };
+        var anonymous = await SendAsync(Graph, unbound, body: preview);
+        Assert.True(anonymous.Json.TryGetProperty("errors", out _));
+        var bearer = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = Issuer, Audience = Audience, Expires = DateTime.UtcNow.AddMinutes(5),
+            Subject = new ClaimsIdentity([new Claim("sub", "service")]),
+            SigningCredentials = new SigningCredentials(_key, SecurityAlgorithms.HmacSha256)
+        });
+        var service = await SendAsync(Graph, unbound, body: preview, bearer: bearer);
+        Assert.Equal("FORBIDDEN", service.Json.GetProperty("data").GetProperty("previewMailboxReview")
+            .GetProperty("errorCode").GetString());
+        var inline = await SendAsync(Graph, editor, body: new
+        {
+            query = """
+                mutation {
+                  previewMailboxReview(input: { email: "original@example.invalid", action: RECORD_DISPUTE }) {
+                    errorCode confirmation
+                  }
+                }
+                """
+        });
+        Assert.DoesNotContain(input.email, inline.Body);
+        Assert.Equal("INVALID_INPUT", inline.Json.GetProperty("data").GetProperty("previewMailboxReview")
+            .GetProperty("errorCode").GetString());
+        var aliases = await SendAsync(Graph, editor, body: new
+        {
+            query = """
+                mutation Alias($input: PreviewMailboxReviewInput!) {
+                  first: previewMailboxReview(input: $input) { errorCode confirmation }
+                  second: previewMailboxReview(input: $input) { errorCode confirmation }
+                }
+                """, variables
+        });
+        var fields = aliases.Json.GetProperty("data").EnumerateObject().ToArray();
+        Assert.Equal(2, fields.Length);
+        Assert.All(fields, field =>
+        {
+            Assert.Equal("INVALID_INPUT", field.Value.GetProperty("errorCode").GetString());
+            Assert.Null(field.Value.GetProperty("confirmation").GetString());
+        });
+        var batch = await SendAsync(Graph, editor, sse: true,
+            body: new { query = PreviewMailbox, variables = new[] { variables, variables } });
+        Assert.DoesNotContain(input.email, batch.Body);
+        Assert.DoesNotContain("\"confirmation\":\"", batch.Body);
+        Assert.Contains("INVALID_INPUT", batch.Body);
+
+        using var requestBatch = new HttpRequestMessage(HttpMethod.Post, Graph)
+        {
+            Content = JsonContent.Create(new[] { preview, preview })
+        };
+        requestBatch.Headers.Add("Cookie", editor.Cookies);
+        requestBatch.Headers.Add(Header, editor.Marker);
+        requestBatch.Headers.Accept.ParseAdd("text/event-stream");
+        using var result = await _client.SendAsync(requestBatch, Ct);
+        var body = await result.Content.ReadAsStringAsync(Ct);
+        Assert.DoesNotContain(input.email, body);
+        Assert.DoesNotContain("\"confirmation\":\"", body);
+        Assert.True(result.Headers.CacheControl is { Private: true, NoStore: true });
+    }
 
     [Fact]
     public async Task PrivateAccountReadsRequireTheCurrentPairAndOneMatchingMarker()
@@ -390,6 +517,8 @@ public sealed class StaffSessionRequestTests : IPermissionSnapshotService, ILive
         services.AddSingleton<IPermissionSnapshotService>(this);
         services.AddSingleton<ILivePermissionVerifier>(this);
         services.AddSingleton<IDbContextFactory<RefTestManagementContext>>(factory);
+        services.AddScoped<IMailboxReviewStore, EfMailboxReviewStore>();
+        services.AddScoped<MailboxReviewHandler>();
         services.AddSingleton(FeatureCreationTests.Access());
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<IRefTestSessionTokenService>(new RefTestSessionTokenService(keys, TimeProvider.System));
@@ -414,7 +543,7 @@ public sealed class StaffSessionRequestTests : IPermissionSnapshotService, ILive
         _app.MapPost("/fixture/{subject}", async (HttpContext context, string subject) =>
         {
             var identity = new ClaimsIdentity([new Claim("sub", subject),
-                .. Grants.Select(grant => new Claim("permissions", grant))], CookieAuthenticationDefaults.AuthenticationScheme);
+                .. _grants.Select(grant => new Claim("permissions", grant))], CookieAuthenticationDefaults.AuthenticationScheme);
             await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
         });
         await _app.StartAsync(Ct);
@@ -483,13 +612,14 @@ public sealed class StaffSessionRequestTests : IPermissionSnapshotService, ILive
 
     public Task<bool> HasPermissionAsync(ClaimsPrincipal user, string requiredPermission,
         CancellationToken cancellationToken = default) =>
-        Task.FromResult(!_outage && user.HasClaim("permissions", requiredPermission));
+        Task.FromResult(!_outage && !(_reviewRevoked && requiredPermission == Permissions.Privacy.ReviewMailbox)
+            && user.HasClaim("permissions", requiredPermission));
 
     public Task<IReadOnlySet<string>?> GetCurrentPermissionsAsync(ClaimsPrincipal principal,
         CancellationToken cancellationToken = default)
     {
         _permissionReads++;
-        return Task.FromResult<IReadOnlySet<string>?>(_outage ? null : Grants.ToHashSet());
+        return Task.FromResult<IReadOnlySet<string>?>(_outage ? null : _grants.ToHashSet());
     }
 
     public Task<IReadOnlySet<string>?> RefreshForSubjectAsync(ClaimsPrincipal principal,

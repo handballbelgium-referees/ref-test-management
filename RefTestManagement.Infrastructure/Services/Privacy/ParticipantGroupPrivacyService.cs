@@ -63,7 +63,7 @@ public sealed class ParticipantGroupPrivacyService(IDbContextFactory<RefTestMana
         var now = clock.GetUtcNow().UtcDateTime;
         if (!group.Expire(candidate.Id, candidate.Version, now)) return false;
 
-        await db.SaveChangesAsync(ct);
+        await MailboxReviewService.SaveContactChangeAsync(db, [member.Contact.Email], now, ct);
         await MailboxPrivacyCleanup.AfterRemovalAsync(db, [member.Contact], now, ct);
         if (db.ChangeTracker.HasChanges()) await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);

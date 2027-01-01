@@ -13,7 +13,8 @@ public interface ILivePermissionVerifier
 {
     /// <summary>
     /// Returns <see langword="true"/> only when the provider confirms that the user currently holds
-    /// <paramref name="requiredPermission"/> (directly, via namespace wildcard, or via superadmin).
+    /// <paramref name="requiredPermission"/>. Mailbox review requires an explicit canonical grant,
+    /// independent of superadmin or namespace wildcards.
     /// </summary>
     Task<bool> HasPermissionAsync(
         ClaimsPrincipal user,

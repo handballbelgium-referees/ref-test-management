@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Infrastructure;
+using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
@@ -22,6 +23,7 @@ public sealed class PrivacyWithdrawalGetRequestTests
     public async Task ProductionApiSetsSecurityHeadersAndRejectsGraphQlGetMutations()
     {
         using var testEnvironment = new TestApiEnvironment();
+        await testEnvironment.InitializeAsync(TestContext.Current.CancellationToken);
         using var factory = new ProductionApiFactory(testEnvironment);
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
         {
@@ -89,6 +91,7 @@ public sealed class PrivacyWithdrawalGetRequestTests
     public async Task ProductionApiRejectsIntrospection()
     {
         using var testEnvironment = new TestApiEnvironment();
+        await testEnvironment.InitializeAsync(TestContext.Current.CancellationToken);
         using var factory = new ProductionApiFactory(testEnvironment);
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
         {
@@ -153,9 +156,6 @@ public sealed class PrivacyWithdrawalGetRequestTests
         public TestApiEnvironment()
         {
             _database.Open();
-            using var db = new RefTestManagementContext(new DbContextOptionsBuilder<RefTestManagementContext>()
-                .UseSqlite(_database).Options);
-            db.Database.EnsureCreated();
             Directory.CreateDirectory(WebRootPath);
             File.WriteAllText(
                 Path.Combine(WebRootPath, "index.html"),
@@ -172,6 +172,14 @@ public sealed class PrivacyWithdrawalGetRequestTests
             Environment.SetEnvironmentVariable("Identity__Auth0__Audience", "test-api");
             Environment.SetEnvironmentVariable("Identity__Auth0__ClientId", "test-client");
             Environment.SetEnvironmentVariable("Identity__Auth0__ClientSecret", "unused-test-placeholder");
+        }
+
+        public async Task InitializeAsync(CancellationToken ct)
+        {
+            await using var db = new RefTestManagementContext(new DbContextOptionsBuilder<RefTestManagementContext>()
+                .UseSqlite(_database).Options);
+            await db.Database.EnsureCreatedAsync(ct);
+            await MailboxReviewMaintenance.ReconcileAsync(db, DateTime.UtcNow, ct);
         }
 
         public void Dispose()

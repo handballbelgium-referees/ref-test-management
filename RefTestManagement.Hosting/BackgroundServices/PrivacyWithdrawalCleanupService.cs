@@ -1,7 +1,11 @@
+using System.Data;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Domain.Privacy;
+using Handball.Belgium.RefTestManagement.Domain.Security;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
+using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace Handball.Belgium.RefTestManagement.Hosting.BackgroundServices;
@@ -13,6 +17,8 @@ public sealed class PrivacyWithdrawalCleanupService(
     ILogger<PrivacyWithdrawalCleanupService> logger) : PollingBackgroundService
 {
     private const int BatchSize = 500;
+    private static readonly IComparer<byte[]> LookupOrder = Comparer<byte[]>.Create(
+        (left, right) => left.AsSpan().SequenceCompareTo(right));
 
     protected override TimeSpan Interval => TimeSpan.FromMinutes(configuration.CleanupIntervalMinutes);
 
@@ -81,13 +87,20 @@ public sealed class PrivacyWithdrawalCleanupService(
             if (due.Count == 0)
                 return 0;
 
+            var keys = new SortedSet<byte[]>(LookupOrder);
+            var changed = 0;
             foreach (var entry in due)
-                entry.ClearExpiredMatch(now);
+            {
+                var key = entry.EmailLookupKey;
+                if (!entry.ClearExpiredMatch(now)) continue;
+                changed++;
+                if (key is not null) keys.Add(key);
+            }
 
             try
             {
-                await context.SaveChangesWithRetryAsync(cancellationToken);
-                return due.Count;
+                if (changed > 0) await SaveExpiredPageAsync(context, keys, now, cancellationToken);
+                return changed;
             }
             catch (DbUpdateException) when (pass == 0 && !cancellationToken.IsCancellationRequested)
             {
@@ -109,17 +122,48 @@ public sealed class PrivacyWithdrawalCleanupService(
             .Take(BatchSize)
             .ToListAsync(cancellationToken);
 
+        var keys = new SortedSet<byte[]>(LookupOrder);
         var changed = 0;
         foreach (var challenge in expiredChallenges)
         {
-            if (challenge.ClearExpiredChallenge(now))
-                changed++;
+            var email = challenge.Email;
+            if (!challenge.ClearExpiredChallenge(now)) continue;
+            changed++;
+            if (!string.IsNullOrWhiteSpace(email))
+                keys.Add(TokenService.HashBytes(PrivacyWithdrawalChallenge.NormalizeEmail(email)));
         }
 
         if (changed > 0)
-            await context.SaveChangesWithRetryAsync(cancellationToken);
+            await SaveExpiredPageAsync(context, keys, now, cancellationToken);
 
         return changed;
+    }
+
+    private static async Task SaveExpiredPageAsync(RefTestManagementContext context, SortedSet<byte[]> keys,
+        DateTime now, CancellationToken cancellationToken)
+    {
+        // The selected rows carry optimistic versions. Flush them before checking for
+        // the last source, then commit both changes together or discard the whole page.
+        var started = false;
+        try
+        {
+            await context.Database.CreateExecutionStrategy().ExecuteAsync(async token =>
+            {
+                if (started) throw new InvalidOperationException("Expired privacy entries must be reselected.");
+                await using var tx = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable, token);
+                started = true;
+                await context.SaveChangesAsync(token);
+                foreach (var key in keys)
+                    await MailboxReviewMaintenance.RemoveOrphanAsync(context, key, now, token);
+                if (context.ChangeTracker.HasChanges()) await context.SaveChangesAsync(token);
+                await tx.CommitAsync(token);
+            }, cancellationToken);
+        }
+        catch
+        {
+            context.ChangeTracker.Clear();
+            throw;
+        }
     }
 
     internal static async Task<int> ClearCompletedBatchTargetsAsync(
@@ -129,7 +173,8 @@ public sealed class PrivacyWithdrawalCleanupService(
         var completedTargets = await context.PrivacyWithdrawalBatchTargets
             .Where(target => context.PrivacyWithdrawalBatches
                 .Any(batch => batch.Id == target.BatchId && batch.CompletedAt != null))
-            .Where(target => target.RetryExhaustedAt == null
+            .Where(target => target.HeldAtUtc == null && target.MailboxReviewRequirementId == null)
+            .Where(target => target.PrivatelyHandledAtUtc != null || target.RetryExhaustedAt == null
                              || context.PrivacyWithdrawalBatches.Any(batch =>
                                  batch.Id == target.BatchId
                                  && batch.LatestJobId != null

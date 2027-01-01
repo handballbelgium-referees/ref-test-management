@@ -1,0 +1,117 @@
+@if (authorized()) {
+  <header class="bg-linear-to-r from-primary-600 to-primary-700 text-white py-12 px-4 sm:px-6 lg:px-8">
+    <div class="mx-auto max-w-7xl wrap-anywhere">
+      <h1 class="mb-2 flex items-center gap-3 text-3xl font-bold md:text-4xl">
+        <svg class="size-8 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+            d="M12 3 4 6v5c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V6l-8-3Zm-3 9 2 2 4-4" />
+        </svg>
+        {{ 'mailboxReview.title' | translate }}
+      </h1>
+      <p class="text-lg text-primary-100">{{ 'mailboxReview.description' | translate }}</p>
+    </div>
+  </header>
+
+  <div class="mx-auto max-w-7xl px-4 py-8 wrap-anywhere sm:px-6 lg:px-8">
+    <a routerLink="/" class="group mb-6 -ml-3 inline-flex items-center gap-2 rounded-lg px-3 py-2 font-medium text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 focus-visible:ring-2 focus-visible:ring-primary-500">
+      <svg class="size-5 shrink-0 transition-transform group-hover:-translate-x-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+      </svg>
+      {{ 'ref_tests.create.back' | translate }}
+    </a>
+    <div class="mx-auto w-full max-w-[42rem] space-y-5 rounded-xl border border-neutral-200 bg-white p-4 text-neutral-900 shadow-sm sm:p-6">
+      <form autocomplete="off" novalidate (submit)="$event.preventDefault(); preview()" class="space-y-4">
+        <div>
+          <label for="review-email" class="block text-sm font-medium">{{ 'mailboxReview.email' | translate }}</label>
+          <input #email id="review-email" type="email" required maxlength="256" autocomplete="off"
+            autocapitalize="off" spellcheck="false" [disabled]="!!pending()" (input)="invalidate()"
+            class="mt-1 block w-full min-w-0 rounded-md border border-neutral-300 px-3 py-2 shadow-sm focus:border-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-600" />
+        </div>
+        <div>
+          <label for="review-action" class="block text-sm font-medium">{{ 'mailboxReview.action' | translate }}</label>
+          <select #choice id="review-action" [value]="action()" [disabled]="!!pending()" (change)="select(choice.value)"
+            class="mt-1 block w-full min-w-0 rounded-md border border-neutral-300 bg-white px-3 py-2 shadow-sm focus:border-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-600">
+            @for (option of options; track option) {
+              <option [value]="option">{{ 'mailboxReview.actions.' + labels[option] | translate }}</option>
+            }
+          </select>
+        </div>
+        @if (!review()) {
+          <button #previewButton type="submit" [disabled]="!!pending()"
+            class="rounded-lg bg-primary-700 px-4 py-2 font-semibold text-white hover:bg-primary-800 focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60">
+            {{ (pending() ? 'common.processing' : 'mailboxReview.preview') | translate }}
+          </button>
+        }
+      </form>
+
+      <span class="sr-only" role="status">@if (pending()) { {{ 'common.processing' | translate }} }</span>
+      <app-banner [bannerManager]="notices" />
+      @if (alternatives().length) {
+        <div class="text-sm">
+          <p class="font-semibold">{{ 'mailboxReview.availableActions' | translate }}</p>
+          <ul class="mt-1 list-inside list-disc">
+            @for (option of alternatives(); track option) {
+              <li>{{ 'mailboxReview.actions.' + labels[option] | translate }}</li>
+            }
+          </ul>
+        </div>
+      }
+
+      @if (review(); as proposal) {
+        <section aria-labelledby="review-heading" class="space-y-4 border-t border-neutral-200 pt-5 text-sm" (keydown.escape)="cancel()">
+          <h2 #reviewHeading id="review-heading" tabindex="-1" class="rounded-sm text-lg font-bold focus-visible:outline-2 focus-visible:outline-primary-600">
+            {{ 'mailboxReview.reviewHeading' | translate }}
+          </h2>
+          <p class="text-neutral-700">{{ 'mailboxReview.effects.' + labels[action()] | translate }}</p>
+          @if (proposal.raisedAtUtc || proposal.reviewDueAtUtc || proposal.interruption) {
+            <dl class="grid gap-3 rounded-lg bg-neutral-50 p-3 sm:grid-cols-2">
+              @if (proposal.raisedAtUtc) {
+                <div>
+                  <dt class="text-neutral-600">{{ 'mailboxReview.raised' | translate }}</dt>
+                  <dd class="font-medium">{{ proposal.raisedAtUtc | localizedDate }}</dd>
+                </div>
+              }
+              @if (proposal.reviewDueAtUtc) {
+                <div>
+                  <dt class="text-neutral-600">{{ 'mailboxReview.due' | translate }}</dt>
+                  <dd class="font-medium">{{ proposal.reviewDueAtUtc | localizedDate }}</dd>
+                </div>
+              }
+              @if (proposal.interruption) {
+                <div class="sm:col-span-2">
+                  <dt class="text-neutral-600">{{ 'mailboxReview.received' | translate }}</dt>
+                  <dd class="font-medium">
+                    {{ (proposal.interruption === 'EXPORT' ? 'mailboxReview.export' : 'mailboxReview.withdrawal') | translate }}
+                    · {{ proposal.receivedAtUtc | localizedDate: 'dd/MM/yyyy HH:mm:ss' }}
+                  </dd>
+                </div>
+              }
+            </dl>
+          }
+          <label class="flex items-start gap-3">
+            <input #privateRecord type="checkbox" required [checked]="recorded()" [disabled]="!!pending()"
+              (change)="recorded.set(privateRecord.checked)" class="mt-0.5 size-4 shrink-0 accent-primary-700 focus-visible:ring-2 focus-visible:ring-primary-600" />
+            {{ 'mailboxReview.privateRecord' | translate }}
+          </label>
+          @if (action() === 'CLEAR') {
+            <label class="flex items-start gap-3">
+              <input #resolution type="checkbox" required [checked]="resolved()" [disabled]="!!pending()"
+                (change)="resolved.set(resolution.checked)" class="mt-0.5 size-4 shrink-0 accent-primary-700 focus-visible:ring-2 focus-visible:ring-primary-600" />
+              {{ 'mailboxReview.resolved' | translate }}
+            </label>
+          }
+          <div class="flex flex-wrap justify-end gap-3">
+            <button type="button" [disabled]="!!pending()" (click)="cancel()"
+              class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-600 disabled:opacity-60">
+              {{ 'mailboxReview.cancel' | translate }}
+            </button>
+            <button type="button" [disabled]="!!pending() || !confirmed()" (click)="apply()"
+              class="rounded-lg bg-primary-700 px-4 py-2 font-semibold text-white hover:bg-primary-800 focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60">
+              {{ (pending() ? 'common.processing' : 'mailboxReview.apply') | translate }}
+            </button>
+          </div>
+        </section>
+      }
+    </div>
+  </div>
+}

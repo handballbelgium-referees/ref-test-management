@@ -36,7 +36,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         };
         var batch = PrivacyWithdrawalBatch.Create(DateTime.UtcNow, refTests.Length);
         var targetRows = refTests
-            .Select(refTest => PrivacyWithdrawalBatchTarget.Create(batch.Id, refTest.Id))
+            .Select(refTest => PrivacyWithdrawalBatchTarget.Create(batch.Id, refTest.Id, PrivacyWithdrawalAuthority.Mailbox))
             .ToArray();
         var job = NewBatchJob(batch);
         var payload = job.Payload;
@@ -189,7 +189,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         var titleId = await SeedTitleAsync(database);
         var refTest = NewRefTest(titleId, ParticipantEmail);
         var batch = PrivacyWithdrawalBatch.Create(DateTime.UtcNow, targetCount: 1);
-        var target = PrivacyWithdrawalBatchTarget.Create(batch.Id, refTest.Id);
+        var target = PrivacyWithdrawalBatchTarget.Create(batch.Id, refTest.Id, PrivacyWithdrawalAuthority.Mailbox);
         var attemptAt = DateTime.UtcNow;
         for (var attempt = 1; attempt <= PrivacyWithdrawalBatchTarget.MaximumAttempts; attempt++)
         {
@@ -253,7 +253,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         var titleId = await SeedTitleAsync(database);
         var refTest = NewRefTest(titleId, ParticipantEmail);
         var batch = PrivacyWithdrawalBatch.Create(DateTime.UtcNow, targetCount: 1);
-        var target = PrivacyWithdrawalBatchTarget.Create(batch.Id, refTest.Id);
+        var target = PrivacyWithdrawalBatchTarget.Create(batch.Id, refTest.Id, PrivacyWithdrawalAuthority.Mailbox);
 
         await using (var seed = database.CreateContext())
         {
@@ -316,7 +316,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         var titleId = await SeedTitleAsync(database);
         var refTest = NewRefTest(titleId, ParticipantEmail);
         var batch = PrivacyWithdrawalBatch.Create(DateTime.UtcNow, targetCount: 1);
-        var target = PrivacyWithdrawalBatchTarget.Create(batch.Id, refTest.Id);
+        var target = PrivacyWithdrawalBatchTarget.Create(batch.Id, refTest.Id, PrivacyWithdrawalAuthority.Mailbox);
 
         await using (var seed = database.CreateContext())
         {

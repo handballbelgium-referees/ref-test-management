@@ -10,6 +10,45 @@
     "checkSessions": "De toegang tot groepen is gewijzigd voordat de aanmaak kon worden bevestigd. Controleer de bestaande sessies voordat je een nieuwe start.",
     "openSessions": "Sessies controleren"
   },
+  "mailboxReview": {
+    "title": "Postvak controleren",
+    "description": "Controleer één e-mailadres bij gedeeld gebruik of twijfel over de identiteit.",
+    "email": "E-mailadres",
+    "action": "Actie",
+    "availableActions": "Beschikbare acties",
+    "preview": "Actie bekijken",
+    "reviewHeading": "Controleer voor je bevestigt",
+    "raised": "Controle vereist sinds",
+    "due": "Uiterste datum voor de volgende controle",
+    "received": "Verzoek ontvangen",
+    "export": "Gegevensexport",
+    "withdrawal": "Intrekking van toestemming",
+    "privateRecord": "Ik heb deze beslissing vastgelegd in het afgeschermde privacyregister.",
+    "resolved": "Ik heb gecontroleerd dat er geen twijfel meer is over wie dit postvak gebruikt.",
+    "apply": "Actie bevestigen",
+    "cancel": "Annuleren",
+    "success": "Beslissing vastgelegd.",
+    "actions": {
+      "recordDispute": "Betwisting registreren",
+      "retain": "Afzonderlijke controle behouden",
+      "acknowledge": "Afhandeling van één verzoek bevestigen",
+      "clear": "Afzonderlijke controle beëindigen"
+    },
+    "effects": {
+      "recordDispute": "De automatische verwerking voor dit postvak stopt tot de twijfel is weggenomen.",
+      "retain": "Laat de automatische verwerking gepauzeerd en controleer dit adres over 12 maanden opnieuw.",
+      "acknowledge": "Markeer alleen het getoonde verzoek als afzonderlijk afgehandeld. Deze actie verstuurt of wist geen gegevens.",
+      "clear": "Deelnemers moeten een nieuw verzoek indienen voor automatische verwerking. Eerdere verzoeken worden niet hervat."
+    },
+    "errors": {
+      "invalidInput": "Voer één volledig e-mailadres in.",
+      "notAvailable": "Deze actie is niet beschikbaar. Controleer het adres en de actie.",
+      "forbidden": "Je hebt geen toegang meer tot de controle van postvakken.",
+      "invalidPreview": "Het overzicht is verlopen of gewijzigd. Bekijk de actie opnieuw.",
+      "unavailable": "De controle is niet beschikbaar. Bekijk de actie later opnieuw.",
+      "unknownOutcome": "Het resultaat kon niet worden bevestigd. Bekijk de huidige status voor je verdergaat."
+    }
+  },
   "participantGroups": {
     "title": "Deelnemersgroepen",
     "subtitle": "Beheer gedeelde contactlijsten voor toekomstige examens. Bestaande examens blijven ongewijzigd.",

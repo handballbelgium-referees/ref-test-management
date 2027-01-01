@@ -56,6 +56,8 @@ const privateOperations = new Set([
   'GetApplicationSettings',
   'PreviewApplicationSettings',
   'ApplyApplicationSettings',
+  'PreviewMailboxReview',
+  'ApplyMailboxReview',
   'GetRefTestTemplates',
   'PreviewRefTestTemplate',
   'CreateRefTestTemplate',

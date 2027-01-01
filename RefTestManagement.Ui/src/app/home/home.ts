@@ -49,6 +49,9 @@ export class Home {
   protected readonly canBrowseAudit = computed(
     () => this._features.has('AuditBrowser') && this._permissions.hasPermission(Permissions.AuditLogs.View),
   );
+  protected readonly canReviewMailbox = computed(() =>
+    this._permissions.hasPermission(Permissions.Privacy.ReviewMailbox),
+  );
   protected readonly hasQuickActions = computed(
     () =>
       this.canCreateStandalone() ||
@@ -56,6 +59,7 @@ export class Home {
       this._permissions.hasPermission(Permissions.RefTests.ViewList) ||
       this.canManageGroups() ||
       this.canBrowseAudit() ||
+      this.canReviewMailbox() ||
       this._permissions.hasPermission(Permissions.Settings.View),
   );
 

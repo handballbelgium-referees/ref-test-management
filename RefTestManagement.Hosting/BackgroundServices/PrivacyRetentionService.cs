@@ -42,7 +42,29 @@ public sealed class PrivacyRetentionService(
             GroupRetentionLog.PassFailed(logger);
         }
 
-        await EraseExpiredDataAsync(cancellationToken);
+        try
+        {
+            await EraseExpiredDataAsync(cancellationToken);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogFailure(exception);
+        }
+
+        // Check for remaining sources after both retention passes. No failed tracked
+        // change from an earlier pass may be saved by this sweep.
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            using var scope = scopeFactory.CreateScope();
+            var service = scope.ServiceProvider.GetRequiredService<MailboxReviewMaintenance>();
+            var result = await service.SweepAsync(timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+            MailboxRetentionLog.Completed(logger, result.Due, result.Overdue, result.Purged, result.Failed);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            MailboxRetentionLog.PassFailed(logger);
+        }
     }
 
     // This pass reads and rewrites participant names and addresses, so an exception raised inside
@@ -156,5 +178,15 @@ internal static partial class GroupRetentionLog
     internal static partial void CandidatesFailed(ILogger logger, int count);
 
     [LoggerMessage(LogLevel.Error, "Participant group retention pass failed")]
+    internal static partial void PassFailed(ILogger logger);
+}
+
+internal static partial class MailboxRetentionLog
+{
+    [LoggerMessage(LogLevel.Information,
+        "Mailbox review retention recorded {due} due, {overdue} overdue, {purged} purged, {failed} failed")]
+    internal static partial void Completed(ILogger logger, int due, int overdue, int purged, int failed);
+
+    [LoggerMessage(LogLevel.Error, "Mailbox review retention pass failed")]
     internal static partial void PassFailed(ILogger logger);
 }

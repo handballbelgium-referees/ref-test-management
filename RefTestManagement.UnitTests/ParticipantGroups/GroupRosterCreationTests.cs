@@ -2,9 +2,18 @@ using Handball.Belgium.RefTestManagement.Application.ExamSessions;
 using Handball.Belgium.RefTestManagement.Application.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Settings;
+using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.ParticipantGroups;
+using Handball.Belgium.RefTestManagement.Domain.Privacy;
+using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
+using Handball.Belgium.RefTestManagement.Domain.Security;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
+using Handball.Belgium.RefTestManagement.Infrastructure.Services;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using static Handball.Belgium.RefTestManagement.UnitTests.ExamSessionFixture;
 using static Handball.Belgium.RefTestManagement.UnitTests.GroupRosterAdmissionTests;
 
@@ -12,6 +21,91 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public sealed class GroupRosterCreationTests
 {
+    [Theory]
+    [InlineData(true, true, 2)]
+    [InlineData(true, true, 1)]
+    [InlineData(true, true, 0)]
+    [InlineData(true, false, 0)]
+    [InlineData(false, true, 0)]
+    public async Task StandaloneCreationPersistsOnlyAcceptedMailboxEvidence(
+        bool useGroup, bool shared, int failedInvitations)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await TemplateDatabase.OpenAsync(ct);
+        var clock = new GroupStoreFixture(database);
+        var title = RefTestTitle.Create("Fixture");
+        database.Db.Add(title);
+        var first = new RefTestParticipant("First", "Fixture", "first@example.invalid");
+        var second = shared ? first with { FirstName = "Second" } : first with { Email = "other@example.invalid" };
+        GroupRosterSelection? selection = null;
+        if (useGroup)
+        {
+            // If both shared rows fail, the original group is the only retained source at this address.
+            var group = ParticipantGroup.Create("Fixture", clock.Now);
+            var source = failedInvitations == 2
+                ? ParticipantContact.Create(second.FirstName, second.LastName, second.Email)
+                : ParticipantContact.Create("Source", "Entry", "source@example.invalid");
+            var member = group.Add(1, source, true, false, clock.Now);
+            database.Db.Add(group);
+            var binding = new GroupRosterBinding(new(1), new(group.Id, group.Version), new(member.Id, member.Version));
+            var resolution = new RosterResolution(shared ? RosterValidation.SharedMailbox : RosterValidation.Namesake,
+                [new(new(0), first), new(new(1), second)]);
+            selection = new([binding], [resolution]);
+        }
+        await database.Db.SaveChangesAsync(ct);
+        var factory = database.Factory(new AuditSaveChangesInterceptor(new HttpContextAccessor(), new AuditLogOptions()));
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var jobs = new JobEnqueueService(db, new InvitationProtection(failedInvitations),
+            NullLogger<JobEnqueueService>.Instance, clock);
+        var work = new EfRefTestUnitOfWork(db, jobs, clock);
+        var (subscriptions, events) = CreateRefTestsHandlerTests.SubscriptionCounter.Create();
+        var handler = new CreateRefTestsHandler(new CreateRefTestsHandlerTests.FakeQuestions(), subscriptions, clock,
+            new CreationSettings(useGroup ? Enabled : SettingsBaseline.Default.Values),
+            authorizeGroups: _ => Task.FromResult(Creator));
+        RefTestParticipant[] rows = failedInvitations == 2
+            ? [first, second, new("Unrelated", "Entry", "other@example.invalid")] : [first, second];
+        var command = CreateRefTestsHandlerTests.Command(participants: rows) with
+        {
+            TitleId = title.Id, GroupRoster = selection
+        };
+        var result = await handler.HandleAsync(command, work, ct);
+        Assert.Equal(failedInvitations, result.Failures.Count);
+        Assert.All(result.Failures, failure => Assert.Equal(CreateRefTestsFailureStage.Invitation, failure.Stage));
+        if (failedInvitations == 1) Assert.Equal(1, result.Failures[0].InputIndex);
+        if (failedInvitations == 2) Assert.True(Assert.Single(result.Created).Email == rows[2].Email);
+        Assert.Equal(rows.Length - failedInvitations, result.Created.Count);
+        Assert.Equal(result.Created.Count, events.Created);
+        Assert.Equal(result.Created.Count, await database.Db.RefTests.CountAsync(ct));
+        Assert.Equal(result.Created.Count, await database.Db.Jobs.CountAsync(ct));
+        Assert.Equal(shared ? 1 : 0, await database.Db.AuditEvents.CountAsync(e => e.Type == "MailboxReviewRaised", ct));
+        if (!shared)
+        {
+            Assert.False(await database.Db.MailboxReviewRequirements.AnyAsync(ct));
+            return;
+        }
+        var requirement = await database.Db.MailboxReviewRequirements.SingleAsync(ct);
+        var expected = TokenService.HashBytes(PrivacyWithdrawalChallenge.NormalizeEmail(first.Email));
+        Assert.True(expected.SequenceEqual(requirement.EmailLookupKey));
+        Assert.Equal(useGroup ? MailboxReviewReason.ConfirmedSharing : MailboxReviewReason.ConflictingRecords,
+            requirement.Reason);
+    }
+
+    private sealed class InvitationProtection(int failures) : IRefTestInvitationTokenProtection
+    {
+        private readonly RefTestInvitationTokenProtection _inner = new(new EphemeralDataProtectionProvider());
+        private int _calls;
+
+        public string Protect(string token)
+        {
+            _calls++;
+            if (failures == 2 && _calls <= 2 || failures == 1 && _calls == 2)
+                throw new InvalidOperationException("Simulated invitation failure.");
+            return _inner.Protect(token);
+        }
+
+        public string Unprotect(string protectedToken) => _inner.Unprotect(protectedToken);
+    }
+
     private static async Task<GroupRosterBinding> SourceAsync(ExamSessionFixture fixture, ExamSessionRow row)
     {
         var now = fixture.Now.UtcDateTime;

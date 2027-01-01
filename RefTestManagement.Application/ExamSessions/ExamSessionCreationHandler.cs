@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Application.Models;
@@ -109,7 +108,9 @@ public sealed class ExamSessionCreationHandler(
 
         // A committed receipt survives closure. Only a new submission needs a current window.
         var now = UtcNow;
-        var participants = rows.Select(row => Validate(row.Participant)).ToArray();
+        var contacts = rows.Select(row => RosterValidation.Contact(row.Participant)
+            ?? throw new ExamSessionSubmissionException(ExamSessionSubmissionError.Invalid)).ToArray();
+        var participants = contacts.Select(c => new RefTestParticipant(c.FirstName, c.LastName, c.Email)).ToArray();
         ExamSession session;
         RefTestSchedule schedule;
         CreateRefTestsCommand batchCommand;
@@ -262,7 +263,8 @@ public sealed class ExamSessionCreationHandler(
         var receipt = session.ConfirmSubmission(requestId, operation, entries, now);
         if (operation != ExamSessionOperation.Create)
             session.TouchPublication(UtcNow);
-        var recovered = await work.CommitAsync(session, receipt, entries, cancellationToken);
+        // A failed row has no RefTest to inspect. Use its contact only while committing this receipt.
+        var recovered = await work.CommitAsync(session, receipt, entries, cancellationToken, contacts);
         if (recovered != null)
             return await ReplayAsync(recovered);
 
@@ -362,15 +364,6 @@ public sealed class ExamSessionCreationHandler(
             throw new ExamSessionSubmissionException(ExamSessionSubmissionError.RetryUnavailable);
         }
         return entries;
-    }
-
-    private static RefTestParticipant Validate(RefTestParticipant participant)
-    {
-        if (!ValidText(participant.FirstName) || !ValidText(participant.LastName) ||
-            !ValidText(participant.Email) || !new EmailAddressAttribute().IsValid(participant.Email.Trim()))
-            throw new ExamSessionSubmissionException(ExamSessionSubmissionError.Invalid);
-
-        return new RefTestParticipant(participant.FirstName.Trim(), participant.LastName.Trim(), participant.Email.Trim());
     }
 
     private static void ValidateSetup(ExamSessionSetup setup)

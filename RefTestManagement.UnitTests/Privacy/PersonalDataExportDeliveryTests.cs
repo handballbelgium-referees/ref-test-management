@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Security.Claims;
 using System.Text;
@@ -16,9 +17,12 @@ using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTests.Events;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure;
+using Handball.Belgium.RefTestManagement.Infrastructure.Privacy;
+using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using QuestPDF.Fluent;
@@ -31,6 +35,105 @@ public sealed class PersonalDataExportDeliveryTests
     private const string ParticipantEmail = "ada@example.org";
     private static readonly string ChallengeKey = new('K', 43);
     private static readonly DateTime Now = new(2026, 9, 1, 12, 0, 0, DateTimeKind.Utc);
+
+    [Theory]
+    [InlineData("lease")]
+    [InlineData("duplicate")]
+    [InlineData("conflict")]
+    public async Task TerminalCleanupRechecksTheLeaseJobsAndMailboxBeforeClearing(string change)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        var request = CreateVerifiedRequest(ParticipantEmail);
+        var failed = DeliveryJob(request.Id);
+        failed.MarkAsFailed("Delivery unavailable.", maxAttempts: 1);
+        var title = RefTestTitle.Create("Fixture");
+        var now = Now.AddMinutes(8);
+        var configuration = new BackgroundJobConfiguration { LockDurationMinutes = 10 };
+        await using (var seed = database.CreateContext())
+        {
+            seed.RefTestTitles.Add(title);
+            seed.RefTests.Add(CreateRefTest(title.Id, ParticipantEmail, "First", "Fixture"));
+            seed.PersonalDataExportRequests.Add(request);
+            seed.Jobs.Add(failed);
+            await seed.SaveChangesAsync(ct);
+        }
+
+        var hook = new BeforeTerminalCleanup(async token =>
+        {
+            await using var winner = database.CreateContext();
+            if (change == "lease")
+            {
+                var active = await winner.PersonalDataExportRequests.SingleAsync(token);
+                Assert.True(active.TryStartPersonalDataExportDelivery(
+                    now.AddMinutes(-6), TimeSpan.FromMinutes(configuration.LockDurationMinutes), false));
+            }
+            else if (change == "duplicate")
+            {
+                var duplicate = DeliveryJob(request.Id);
+                duplicate.MarkAsProcessing(TimeSpan.FromMinutes(5), now);
+                winner.Jobs.Add(duplicate);
+            }
+            else
+                winner.RefTests.Add(CreateRefTest(title.Id, ParticipantEmail, "Second", "Fixture"));
+            await winner.SaveChangesAsync(token);
+        });
+        await using (var cleanup = database.CreateContext(hook))
+        {
+            var cleared = await new EfPersonalDataExportRequestCleanup(cleanup, configuration)
+                .ClearExpiredChallengesAsync(now, ct);
+            Assert.Equal(change == "conflict" ? 1 : 0, cleared);
+        }
+
+        await using var read = database.CreateContext();
+        var again = new EfPersonalDataExportRequestCleanup(read, configuration);
+        Assert.Equal(0, await again.ClearExpiredChallengesAsync(now, ct));
+        var saved = await read.PersonalDataExportRequests.SingleAsync(ct);
+        Assert.NotNull(saved.VerifiedAt);
+        if (change == "conflict")
+        {
+            var requirement = await read.MailboxReviewRequirements.SingleAsync(ct);
+            Assert.Equal(MailboxReviewReason.ConflictingRecords, requirement.Reason);
+            Assert.Equal(requirement.Id, saved.MailboxReviewRequirementId);
+            Assert.Equal(now, saved.HeldAtUtc);
+            Assert.Empty(saved.Email);
+            Assert.False(await read.PersonalDataExportRequests
+                .AnyAsync(PersonalDataExportRequestCleanupQueries.IsDueForCleanup(now, [saved.Id]), ct));
+            return;
+        }
+
+        Assert.Equal(ParticipantEmail, saved.Email);
+        Assert.Null(saved.HeldAtUtc);
+        if (change == "lease")
+        {
+            Assert.Equal(now.AddMinutes(-6), saved.LastDeliveryAttemptAt);
+            Assert.False(await read.AuditEvents.AnyAsync(e => e.Type == PersonalDataExportDeliveryEmailJobHandler.FollowUpEvent, ct));
+            Assert.Equal(1, await again.ClearExpiredChallengesAsync(now.AddMinutes(4), ct));
+            Assert.Empty(saved.Email);
+            Assert.Equal(PersonalDataExportDeliveryFailureCode.DeliveryOutcomeUnknown,
+                Assert.Single(saved.DomainEvents.OfType<PersonalDataExportDeliveryFailedEvent>()).FailureCode);
+            Assert.Equal(0, await again.ClearExpiredChallengesAsync(now.AddMinutes(5), ct));
+            var flag = await read.AuditEvents.AsNoTracking().SingleAsync(e => e.StreamId == request.Id.ToString()
+                && e.Type == PersonalDataExportDeliveryEmailJobHandler.FollowUpEvent, ct);
+            Assert.Equal("System", flag.ActorName);
+            Assert.Empty(flag.ActorEmail);
+            Assert.Equal("""{"followUpRequired":true}""", flag.Data);
+        }
+        else
+            Assert.True(await read.Jobs.AnyAsync(j => j.Status == JobStatus.Processing, ct));
+    }
+
+    private sealed class BeforeTerminalCleanup(Func<CancellationToken, Task> winner) : DbTransactionInterceptor
+    {
+        public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+            DbConnection connection, TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result,
+            CancellationToken cancellationToken = default)
+        {
+            Assert.Equal(System.Data.IsolationLevel.Serializable, eventData.IsolationLevel);
+            await winner(cancellationToken);
+            return result;
+        }
+    }
 
     [Fact]
     public async Task DeliverySelectsAllCurrentStatusesAndRetainedEventsWithoutThirdPartyPii()
@@ -1269,7 +1372,7 @@ public sealed class PersonalDataExportDeliveryTests
 
         var emailService = new RecordingEmailService
         {
-            Failure = new InvalidOperationException($"Provider echoed {ParticipantEmail} and PDF bytes")
+            Failure = new EmailException(ParticipantEmail) { ConfirmedRejection = true }
         };
         var pdfService = new RecordingPdfService();
         var staffContext = StaffHttpContextAccessor();
@@ -1366,7 +1469,7 @@ public sealed class PersonalDataExportDeliveryTests
 
         var emailService = new RecordingEmailService
         {
-            Failure = new InvalidOperationException($"Provider error {recipientEmail}")
+            Failure = new EmailException(recipientEmail) { ConfirmedRejection = true }
         };
         var pdfService = new RecordingPdfService();
         var job = DeliveryJob(request.Id);
@@ -2178,6 +2281,35 @@ public sealed class PersonalDataExportDeliveryTests
             return Task.FromResult<IReadOnlyList<EmailAttachment>>(
                 [new EmailAttachment("PersonalDataExport.pdf", [0x25, 0x50, 0x44, 0x46])]);
         }
+    }
+
+    [Theory]
+    [InlineData(408, false)]
+    [InlineData(500, false)]
+    [InlineData(503, false)]
+    [InlineData(400, true)]
+    [InlineData(429, true)]
+    public async Task ExportTransportDistinguishesUncertainHandoffFromConfirmedRejection(int status, bool rejected)
+    {
+        using var client = new HttpClient(new ExportResponse(status));
+        var email = new EmailService(NullLogger<EmailService>.Instance, new EmailConfiguration
+        {
+            BaseUrl = "https://app.example.invalid/", BrevoApiUrl = "https://mail.example.invalid",
+            FromEmail = "sender@example.invalid", FromName = "Fixture", BrevoApiKey = "fixture"
+        }, LanguageConfiguration.CreateDefault(), null!, new EmailTemplateService(new NullLogoService()),
+            new TranslationService(), client);
+        var checkedAtHandoff = false;
+        var error = await Assert.ThrowsAsync<EmailException>(() => email.SendPersonalDataExportAsync(
+            ParticipantEmail, [new EmailAttachment("Review.pdf", [1])],
+            _ => Task.FromResult(checkedAtHandoff = true), TestContext.Current.CancellationToken));
+        Assert.True(checkedAtHandoff);
+        Assert.Equal(rejected, error.ConfirmedRejection);
+    }
+
+    private sealed class ExportResponse(int status) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage((System.Net.HttpStatusCode)status));
     }
 
     internal sealed class NullLogoService : ILogoService

@@ -90,12 +90,21 @@ public sealed class EfParticipantGroupStore(IDbContextFactory<RefTestManagementC
             default:
                 throw Invalid();
         }
-        if (group.Version != version) await SaveAsync(db, group, version, ct, affected);
+        if (group.Version != version)
+        {
+            var added = command.Change is ParticipantGroupChange.Added or ParticipantGroupChange.Corrected
+                ? command.Contact : null;
+            // The aggregate has validated the confirmation. A namesake at a different address
+            // also prompts the editor, so the checkbox alone is never evidence of sharing.
+            var sharing = added is not null && command.ConfirmDistinct && group.Members.Any(m =>
+                m.ExpiresAtUtc > now && m.Contact.MailboxKey == added.MailboxKey && m.Contact.NameKey != added.NameKey);
+            await SaveAsync(db, group, version, ct, affected, added, sharing);
+        }
         return group;
     }
 
     private async Task SaveAsync(RefTestManagementContext db, ParticipantGroup group, long? expected, CancellationToken ct,
-        ParticipantContact[]? affected = null)
+        ParticipantContact[]? affected = null, ParticipantContact? added = null, bool sharing = false)
     {
         Guid? eventId = null;
         // A failed save detaches pending events. Retain only the random event id
@@ -116,15 +125,19 @@ public sealed class EfParticipantGroupStore(IDbContextFactory<RefTestManagementC
             {
                 if (attempted) throw new ParticipantGroupException("GROUP_OUTCOME_UNKNOWN");
                 attempted = true;
-                if (affected is { Length: > 0 })
+                if (affected is { Length: > 0 } || added is not null)
                 {
                     // Version checks arbitrate competing edits. Serialize the write with
                     // mailbox challenge creation and examine remaining targets after removal.
                     await using var tx = await db.Database.BeginTransactionAsync(
                         System.Data.IsolationLevel.Serializable, token);
-                    await db.SaveChangesAsync(token);
-                    await MailboxPrivacyCleanup.AfterRemovalAsync(db, affected,
-                        timeProvider.GetUtcNow().UtcDateTime, token);
+                    var now = timeProvider.GetUtcNow().UtcDateTime;
+                    var addresses = (affected ?? []).Select(c => c.Email);
+                    if (added is not null) addresses = addresses.Append(added.Email);
+                    await MailboxReviewService.SaveContactChangeAsync(db, addresses, now, token,
+                        sharing ? added!.MailboxKey : null);
+                    if (affected is { Length: > 0 })
+                        await MailboxPrivacyCleanup.AfterRemovalAsync(db, affected, now, token);
                     if (db.ChangeTracker.HasChanges()) await db.SaveChangesAsync(token);
                     await tx.CommitAsync(token);
                     return;

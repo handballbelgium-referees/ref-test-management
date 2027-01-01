@@ -108,7 +108,8 @@ public sealed class PrivacyWithdrawalBatchJobHandler(
 
         return await context.PrivacyWithdrawalBatchTargets
             .Where(target => target.BatchId == batchId
-                             && target.CompletedAt == null
+                             && target.CompletedAt == null && target.PrivatelyHandledAtUtc == null
+                             && target.HeldAtUtc == null && target.MailboxReviewRequirementId == null
                              && target.RetryExhaustedAt == null)
             .OrderBy(target => target.RefTestId)
             .Select(target => target.RefTestId)
@@ -127,9 +128,8 @@ public sealed class PrivacyWithdrawalBatchJobHandler(
                 candidate => candidate.BatchId == batchId && candidate.RefTestId == refTestId,
                 cancellationToken);
 
-        if (target is null)
-            return TargetProcessingOutcome.NoFailure;
-        if (target.CompletedAt is not null)
+        if (target is null || target.CompletedAt is not null || target.PrivatelyHandledAtUtc is not null ||
+            target.HeldAtUtc is not null || target.MailboxReviewRequirementId is not null)
             return TargetProcessingOutcome.NoFailure;
         if (target.RetryExhaustedAt is not null)
             return TargetProcessingOutcome.RetryExhausted;
@@ -171,10 +171,11 @@ public sealed class PrivacyWithdrawalBatchJobHandler(
         if (!refTest.IsAnonymized)
         {
             var erasureService = scope.ServiceProvider.GetRequiredService<IRefTestPrivacyErasureService>();
-            await erasureService.EraseAsync(refTest, ErasureInitiator.Participant, cancellationToken);
+            if (!await erasureService.EraseWithdrawalAsync(refTest, target, cancellationToken))
+                return TargetProcessingOutcome.NoFailure;
         }
 
-        // EraseAsync owns and commits the per-record transaction. Publish only after it returns.
+        // EraseWithdrawalAsync owns and commits the per-record transaction. Publish only after it returns.
         // If a previous attempt committed erasure but failed before publishing, repeat the update.
         await subscriptionService.PublishRefTestAnonymizedAsync(
             refTest.Id,
@@ -200,7 +201,8 @@ public sealed class PrivacyWithdrawalBatchJobHandler(
                 candidate => candidate.BatchId == batchId && candidate.RefTestId == refTestId,
                 cancellationToken);
 
-        if (target is null || target.CompletedAt is not null)
+        if (target is null || target.CompletedAt is not null || target.PrivatelyHandledAtUtc is not null ||
+            target.HeldAtUtc is not null || target.MailboxReviewRequirementId is not null)
             return TargetProcessingOutcome.NoFailure;
         if (target.RetryExhaustedAt is not null)
             return TargetProcessingOutcome.RetryExhausted;
@@ -240,31 +242,25 @@ public sealed class PrivacyWithdrawalBatchJobHandler(
 
         if (batch is null)
             return null;
-        if (batch.CompletedAt is not null)
-        {
-            return await context.PrivacyWithdrawalBatchTargets
-                .CountAsync(
-                    target => target.BatchId == batchId && target.RetryExhaustedAt != null,
-                    cancellationToken);
-        }
-
-        var hasPendingTargets = await context.PrivacyWithdrawalBatchTargets
-            .AnyAsync(
-                target => target.BatchId == batchId
-                          && target.CompletedAt == null
-                          && target.RetryExhaustedAt == null,
-                cancellationToken);
-        if (hasPendingTargets)
-            return null;
-
-        var exhaustedTargetCount = await context.PrivacyWithdrawalBatchTargets
-            .CountAsync(
-                target => target.BatchId == batchId && target.RetryExhaustedAt != null,
-                cancellationToken);
-        if (batch.MarkCompleted(DateTime.UtcNow, exhaustedTargetCount))
+        // A private interruption is pending, but never a reason to run another worker job.
+        // Count terminal states on one snapshot so a concurrent disposition cannot count twice.
+        var counts = await context.PrivacyWithdrawalBatchTargets.Where(t => t.BatchId == batchId)
+            .GroupBy(t => t.BatchId)
+            .Select(g => new
+            {
+                Completed = g.Count(t => t.CompletedAt != null),
+                Private = g.Count(t => t.PrivatelyHandledAtUtc != null),
+                Exhausted = g.Count(t => t.RetryExhaustedAt != null && t.CompletedAt == null &&
+                    t.PrivatelyHandledAtUtc == null && t.HeldAtUtc == null && t.MailboxReviewRequirementId == null)
+            }).SingleOrDefaultAsync(cancellationToken);
+        var exhausted = counts?.Exhausted ?? 0;
+        if (batch.CompletedAt is not null) return exhausted;
+        var handled = counts?.Private ?? 0;
+        if ((counts?.Completed ?? 0) + handled + exhausted != batch.TargetCount) return null;
+        if (batch.MarkCompleted(DateTime.UtcNow, exhausted, handled))
             await context.SaveChangesWithRetryAsync(cancellationToken);
 
-        return exhaustedTargetCount;
+        return exhausted;
     }
 
     private enum TargetProcessingOutcome

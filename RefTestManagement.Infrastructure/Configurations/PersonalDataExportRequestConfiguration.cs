@@ -10,6 +10,13 @@ public sealed class PersonalDataExportRequestConfiguration : IEntityTypeConfigur
     {
         builder.ToTable("PersonalDataExportRequests");
         builder.HasKey(request => request.Id);
+        builder.Property(r => r.HeldAtUtc).HasConversion(ParticipantGroupConfiguration.UtcTicks);
+        builder.Property(r => r.PrivatelyHandledAtUtc).HasConversion(ParticipantGroupConfiguration.UtcTicks);
+        // Even a tracked dependent must keep its link until an explicit private disposition.
+        builder.HasOne<MailboxReviewRequirement>().WithMany()
+            .HasForeignKey(r => r.MailboxReviewRequirementId).OnDelete(DeleteBehavior.ClientNoAction);
+        builder.HasIndex(r => new { r.MailboxReviewRequirementId, r.HeldAtUtc, r.Id })
+            .HasDatabaseName("IX_PersonalDataExportRequests_MailboxReview");
 
         builder.Property(request => request.Version)
             .IsConcurrencyToken();

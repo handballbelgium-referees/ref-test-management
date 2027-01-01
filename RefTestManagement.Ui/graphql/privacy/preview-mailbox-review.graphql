@@ -1,0 +1,11 @@
+mutation PreviewMailboxReview($input: PreviewMailboxReviewInput!) {
+  previewMailboxReview(input: $input) {
+    availableActions
+    raisedAtUtc
+    reviewDueAtUtc
+    interruption
+    receivedAtUtc
+    confirmation
+    errorCode
+  }
+}

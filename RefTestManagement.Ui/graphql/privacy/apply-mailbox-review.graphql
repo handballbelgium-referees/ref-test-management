@@ -1,0 +1,5 @@
+mutation ApplyMailboxReview($input: ApplyMailboxReviewInput!) {
+  applyMailboxReview(input: $input) {
+    errorCode
+  }
+}

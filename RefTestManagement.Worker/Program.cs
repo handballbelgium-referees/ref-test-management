@@ -35,6 +35,8 @@ builder.Services.AddIhfRulesQuestionsHttpClient(builder.Configuration["RulesQues
 await hostingProvider.ConfigureRedisConnectionAsync(builder.Services);
 
 using var worker = builder.Build();
+await worker.Services.EnsureMailboxReviewReadyAsync(
+    worker.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping);
 await worker.Services.EnsureScoringReadyAsync();
 await worker.Services.EnsurePublicationReadyAsync();
 await worker.Services.GetRequiredService<SettingsStartup>().InitializeAsync(

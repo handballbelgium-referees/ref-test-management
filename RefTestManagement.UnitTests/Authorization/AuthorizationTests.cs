@@ -6,6 +6,18 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 
 public class AuthorizationTests
 {
+    [Fact]
+    public void PrivacyReviewIsRegisteredOnlyAsAnExplicitIndependentGrant()
+    {
+        const string permission = Permissions.Privacy.ReviewMailbox;
+        Assert.Equal("privacy:review-mailbox", permission);
+        Assert.Single(Permissions.All, name => name == permission);
+        Assert.DoesNotContain("privacy:*", Permissions.All);
+        Assert.False(PermissionMatcher.IsSatisfied([Permissions.Superadmin, "privacy:*"], permission.ToUpperInvariant()));
+        Assert.True(PermissionMatcher.IsSatisfied([Permissions.Superadmin, permission], permission));
+        Assert.False(PermissionMatcher.IsSatisfied([permission], Permissions.RefTests.ViewDetail));
+    }
+
     [Theory]
     [InlineData(Permissions.ParticipantGroups.View, Permissions.ParticipantGroups.Edit, "participant-groups:view")]
     [InlineData(Permissions.ParticipantGroups.Edit, Permissions.ParticipantGroups.View, "participant-groups:edit")]

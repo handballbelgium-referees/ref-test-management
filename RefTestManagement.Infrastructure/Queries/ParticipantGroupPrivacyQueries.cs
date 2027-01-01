@@ -39,10 +39,23 @@ public static class ParticipantGroupPrivacyQueries
         string normalizedEmail, IReadOnlyList<ParticipantGroupMember> matches, CancellationToken ct,
         IEnumerable<string>? priorNames = null)
     {
+        var key = TokenService.HashBytes(normalizedEmail);
+        if (await db.MailboxReviewRequirements.AnyAsync(r => r.EmailLookupKey == key, ct))
+            return (null, true);
+
+        var facts = await InspectRecordsAsync(db, normalizedEmail, matches, ct, priorNames);
+        return facts.Conflict ? (null, true) : facts;
+    }
+
+    /// <summary>Return source evidence separately so a reviewer can check for continuing conflicts.</summary>
+    internal static async Task<(string? Address, bool Conflict)> InspectRecordsAsync(RefTestManagementContext db,
+        string normalizedEmail, IReadOnlyList<ParticipantGroupMember> matches, CancellationToken ct,
+        IEnumerable<string>? priorNames = null)
+    {
         var address = matches.FirstOrDefault()?.Email;
         var names = matches.Select(m => m.Contact.NameKey).ToHashSet(StringComparer.Ordinal);
         if (priorNames is not null) names.UnionWith(priorNames);
-        if (names.Count > 1) return (null, true);
+        if (address is not null && names.Count > 1) return (address, true);
         var key = TokenService.HashBytes(normalizedEmail);
         var exams = PrivacyWithdrawalQueries.EligibleRefTests(db.RefTests).AsNoTracking()
             .Where(t => t.EmailLookupKey == key || t.EmailLookupKey == null)
@@ -58,11 +71,11 @@ public static class ParticipantGroupPrivacyQueries
             catch (ParticipantGroupException)
             {
                 // Incomplete legacy details cannot establish an unambiguous identity.
-                return (null, true);
+                return (exam.Email, true);
             }
-            if (names.Count > 1) return (null, true);
+            if (names.Count > 1) return (address, true);
         }
-        return (address, false);
+        return (address, names.Count > 1);
     }
 
     /// <summary>Stage erasure on the verified challenge transaction. The caller saves and attributes the audit.</summary>

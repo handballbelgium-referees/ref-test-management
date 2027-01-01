@@ -81,6 +81,23 @@ For example, losing `ManageParticipantGroups` closes the contact editor. Evaluat
 `ImportParticipantGroups` separately for the destination. Restoring a feature must never
 replay a pending write.
 
+### Mandatory mailbox review
+
+`previewMailboxReview` and `applyMailboxReview` require the dedicated
+[`privacy:review-mailbox` permission](SECURITY.md#private-mailbox-verification).
+There is no switch for private verification, marker retention, withdrawal authority or
+the final delivery checks. Disabling group management, group import, audit browsing,
+staff live updates or optional mail cannot release a hold or remove these protections.
+A settings outage does not grant access. Keep the private intake channel available
+when the identity provider cannot verify a reviewer.
+
+The `/mailbox-review` route has no capability dependency. Creation and roster
+switches still control new admissions. A pause of `DeleteTests` leaves mandatory
+withdrawals active. A pause of `ReportPdf` or `ReportExcel` leaves the private
+export verification and publication checks intact. Protect retained records and
+recheck held work on every retry, including when restoring an optional capability.
+Future settings and live updates (#931 and #930) must preserve this boundary.
+
 ## Before pausing email
 
 Review pending, held and processing totals and their observation time. They count

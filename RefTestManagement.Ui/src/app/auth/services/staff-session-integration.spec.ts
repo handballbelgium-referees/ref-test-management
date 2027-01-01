@@ -241,7 +241,10 @@ describe('Independent staff documents sharing one browser sign-in', () => {
     expect(second.cache.readQuery({ query })).toEqual(data(2));
   });
 
-  it.each(['UpdateRefTestDetails', 'ApplyApplicationSettings', 'sendReport'])(
+  it.each([
+    'UpdateRefTestDetails', 'ApplyApplicationSettings', 'sendReport',
+    'PreviewMailboxReview', 'ApplyMailboxReview',
+  ])(
     'isolates a late %s receipt without stopping participant work in the old tab', async operation => {
       const first = await start();
       const lock = first.run('subscription RefTestSessionLock');

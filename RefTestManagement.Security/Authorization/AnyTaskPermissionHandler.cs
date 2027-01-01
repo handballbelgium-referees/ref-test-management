@@ -5,45 +5,16 @@ namespace Handball.Belgium.RefTestManagement.Security;
 /// <summary>
 /// Handles <see cref="AnyTaskPermissionRequirement"/>: succeeds when the user holds
 /// at least one of the required permissions (OR semantics).
-/// Superadmin bypasses all checks; namespace wildcards (e.g. <c>ref-tests:*</c>) are respected.
+/// Each alternative follows the same explicit-grant rules as an individual policy.
 /// </summary>
 public sealed class AnyTaskPermissionHandler : AuthorizationHandler<AnyTaskPermissionRequirement>
 {
-    private const string PermissionClaimType = "permissions";
-
     protected override Task HandleRequirementAsync(
         AuthorizationHandlerContext context,
         AnyTaskPermissionRequirement requirement)
     {
-        var userPermissions = context.User
-            .FindAll(PermissionClaimType)
-            .Select(c => c.Value)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        if (userPermissions.Count == 0)
-            return Task.CompletedTask;
-
-        if (userPermissions.Contains(Permissions.Superadmin))
-        {
+        if (requirement.Permissions.Any(permission => PermissionMatcher.IsSatisfied(context.User, permission)))
             context.Succeed(requirement);
-            return Task.CompletedTask;
-        }
-
-        foreach (var permission in requirement.Permissions)
-        {
-            if (userPermissions.Contains(permission))
-            {
-                context.Succeed(requirement);
-                return Task.CompletedTask;
-            }
-
-            var colonIndex = permission.IndexOf(':');
-            if (colonIndex <= 0) continue;
-            var ns = permission[..colonIndex];
-            if (!userPermissions.Contains($"{ns}:*")) continue;
-            context.Succeed(requirement);
-            return Task.CompletedTask;
-        }
 
         return Task.CompletedTask;
     }

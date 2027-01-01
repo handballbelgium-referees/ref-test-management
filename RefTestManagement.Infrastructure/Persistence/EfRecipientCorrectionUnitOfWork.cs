@@ -35,8 +35,9 @@ public sealed class EfRecipientCorrectionUnitOfWork(
                     await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
                     var attempt = await db.RefTests.SingleOrDefaultAsync(t => t.Id == command.Id, ct)
                         ?? throw new RefTestNotFoundException(command.Id);
+                    var previous = attempt.Email;
                     var result = await ApplyAsync(db, attempt, command, ct);
-                    await db.SaveChangesAsync(ct);
+                    await MailboxReviewService.SaveContactChangeAsync(db, [previous, attempt.Email], Now, ct);
                     // Materialization does not recover the invitation issued by this transaction.
                     // The domain constructor initializes an unrelated transient value on reads.
                     var stored = await db.RefTests.AsNoTracking().SingleAsync(t => t.Id == command.Id, ct);

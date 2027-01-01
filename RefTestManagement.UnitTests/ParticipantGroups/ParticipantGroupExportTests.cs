@@ -225,8 +225,11 @@ public sealed class ParticipantGroupExportTests
             Assert.Empty(request.Email);
             Assert.Null(request.KeyHash);
             Assert.Null(request.ProtectedDeliveryKey);
+            Assert.Null(request.VerifiedAt);
+            Assert.Null(request.MailboxReviewRequirementId);
             Assert.False(await db.Jobs.AnyAsync(j => j.JobType == JobType.PersonalDataExportDeliveryEmail, Ct));
         }
+        Assert.False(await db.AuditEvents.AnyAsync(e => e.Type == PersonalDataExportDeliveryEmailJobHandler.FollowUpEvent, Ct));
     }
 
     [Theory]
@@ -251,6 +254,9 @@ public sealed class ParticipantGroupExportTests
         var read = database.Db;
         var request = await read.PersonalDataExportRequests.AsNoTracking().SingleAsync(Ct);
         Assert.Empty(request.Email);
+        var review = await read.MailboxReviewRequirements.AsNoTracking().SingleAsync(Ct);
+        Assert.Equal(review.Id, request.MailboxReviewRequirementId);
+        Assert.NotNull(request.HeldAtUtc);
         var flag = await read.AuditEvents.SingleAsync(e => e.StreamId == id.ToString() &&
             e.Type == PersonalDataExportDeliveryEmailJobHandler.FollowUpEvent, Ct);
         Assert.Equal("System", flag.ActorName);
@@ -258,9 +264,16 @@ public sealed class ParticipantGroupExportTests
         Assert.Equal("""{"followUpRequired":true}""", flag.Data);
         Assert.False(await read.AuditEvents.AnyAsync(e => e.Type == PersonalDataExportDeliveredEvent.EventType, Ct));
         Assert.Equal(2, await read.ParticipantGroupMembers.CountAsync(Ct));
+        var current = await read.ParticipantGroups.AsNoTracking().Include(g => g.Members).SingleAsync(Ct);
+        var second = Assert.Single(current.Members, m => m.Contact == Different);
+        await fixture.Clock.Store().ChangeAsync(new(new(current.Id, current.Version), Removed,
+            Member: new(second.Id, second.Version)), Ct);
         fixture.Mail.PrepareEmailAsync = null;
         await fixture.DeliverAsync(id);
         Assert.Empty(fixture.Mail.Recipients);
+        Assert.Equal(1, await read.ParticipantGroupMembers.CountAsync(Ct));
+        Assert.Equal(review.Id, await read.PersonalDataExportRequests.Select(r => r.MailboxReviewRequirementId).SingleAsync(Ct));
+        Assert.Equal(1, await read.AuditEvents.CountAsync(e => e.Type == PersonalDataExportDeliveryEmailJobHandler.FollowUpEvent, Ct));
     }
 
     [Theory]

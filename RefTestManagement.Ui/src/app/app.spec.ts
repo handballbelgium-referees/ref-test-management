@@ -1,5 +1,6 @@
 import { signal } from '@angular/core';
-import { PermissionsService } from './auth/services/permissions';
+import { Permissions } from './auth/models/permissions';
+import { StaffSession } from './auth/services/staff-session';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
@@ -7,6 +8,7 @@ import { of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Auth } from './auth/services/auth';
 import { App } from './app';
+import { routes } from './app.routes';
 import { CookieBanner } from './cookie-banner/cookie-banner';
 import { LanguageConfig } from './services/language-config';
 import { PwaUpdate } from './services/pwa-update';
@@ -155,15 +157,16 @@ describe('Staff view isolation', () => {
   let router: Router;
   let root: HTMLElement;
   const retry = vi.fn();
-  const allowed = signal(true);
+  const grants = signal<string[]>([]);
   const marker = 'data-staff-private';
 
   beforeEach(async () => {
-    allowed.set(true);
+    grants.set([Permissions.Settings.View]);
     phase.set('ready');
     retry.mockClear();
     const session = {
-      phase, viewer: () => phase() === 'retired' ? null : {}, notice: signal(null),
+      phase, viewer: () => phase() === 'retired' ? null : { grants: grants() }, notice: signal(null),
+      verify: async () => phase() === 'ready',
       locked: () => phase() !== 'ready', fresh: () => phase() === 'ready',
       onShield: (callback: typeof shield) => { shield = callback; return () => {}; },
       onRetire: (callback: typeof retire) => { retire = callback; return () => {}; },
@@ -174,16 +177,20 @@ describe('Staff view isolation', () => {
         provideRouter([
           { path: '', children: [] },
           { path: 'settings', data: { staffAccess: { permissions: ['settings:view'] } }, children: [] },
+          {
+            ...routes.find(route => route.path === 'mailbox-review')!,
+            loadComponent: async () => CookieBanner,
+          },
           { path: 'privacy/export-request', component: CookieBanner },
           { path: 'ref-test/take', component: CookieBanner, canDeactivate: [() => false] },
         ]),
         provideTranslateService({ fallbackLang: 'en' }),
         { provide: Auth, useValue: {
-          session, isAuthenticated: () => phase() !== 'retired',
+          session, isAuthenticated: () => phase() !== 'retired', authenticationState$: of({ status: 'authenticated' }),
           user: () => phase() === 'retired' ? null : { name: 'Synthetic' },
           signingOut: () => false, logoutFailed: () => false, retryAuthenticationCheck: retry,
         } },
-        { provide: PermissionsService, useValue: { hasPermission: () => allowed() } },
+        { provide: StaffSession, useValue: session },
         { provide: LanguageConfig, useValue: {
           initialLanguage: 'en', getAvailableLanguages: () => of([{ code: 'en', name: 'English' }]),
         } },
@@ -245,10 +252,28 @@ describe('Staff view isolation', () => {
 
   it('drops the protected route on verified access loss', async () => {
     const view = root.querySelector<HTMLElement>('main [' + marker + ']')!;
-    allowed.set(false);
+    grants.set([]);
     await fixture.whenStable();
     expect(router.url).toBe('/');
     expect(view.isConnected).toBe(false);
+  });
+
+  it('checks the explicit mailbox grant on direct navigation and destroys the mounted view on revocation', async () => {
+    grants.set([Permissions.Superadmin, 'privacy:*']);
+    await router.navigateByUrl('/mailbox-review');
+    await fixture.whenStable();
+    expect(router.url).toBe('/');
+
+    grants.set([Permissions.Privacy.ReviewMailbox]);
+    await router.navigateByUrl('/mailbox-review');
+    await fixture.whenStable();
+    expect(router.url).toBe('/mailbox-review');
+    const view = root.querySelector<HTMLElement>('main [' + marker + ']')!;
+    expect(view.hidden || view.inert).toBe(false);
+    grants.set([Permissions.Superadmin]);
+    await fixture.whenStable();
+    expect(view.isConnected).toBe(false);
+    expect(router.url).toBe('/');
   });
 
   it('blocks stale private input synchronously before rendering the shield', () => {

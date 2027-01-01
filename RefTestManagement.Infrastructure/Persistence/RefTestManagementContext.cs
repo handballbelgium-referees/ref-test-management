@@ -32,6 +32,7 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
     public DbSet<SettingsHostObservation> SettingsHostObservations { get; set; } = null!;
     public DbSet<Job> Jobs { get; set; } = null!;
     public DbSet<MailDispatchReceipt> MailDispatchReceipts { get; set; } = null!;
+    public DbSet<MailboxReviewRequirement> MailboxReviewRequirements { get; set; } = null!;
     public DbSet<PersonalDataExportRequest> PersonalDataExportRequests { get; set; } = null!;
     public DbSet<PrivacyWithdrawalChallenge> PrivacyWithdrawalChallenges { get; set; } = null!;
     public DbSet<PrivacyWithdrawalBatch> PrivacyWithdrawalBatches { get; set; } = null!;
@@ -56,6 +57,7 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
         modelBuilder.ApplyConfiguration(new SettingsHostObservationConfiguration());
         modelBuilder.ApplyConfiguration(new JobConfiguration());
         modelBuilder.ApplyConfiguration(new MailDispatchReceiptConfiguration());
+        modelBuilder.ApplyConfiguration(new MailboxReviewRequirementConfiguration());
         modelBuilder.ApplyConfiguration(new PersonalDataExportRequestConfiguration());
         modelBuilder.ApplyConfiguration(new PrivacyWithdrawalChallengeConfiguration());
         modelBuilder.ApplyConfiguration(new PrivacyWithdrawalBatchConfiguration());

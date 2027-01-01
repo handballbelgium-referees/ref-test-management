@@ -2,6 +2,7 @@
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace Handball.Belgium.RefTestManagement.Hosting;
@@ -42,14 +43,25 @@ public static class DatabaseMigrationExtensions
             .GetRequiredService<IDbContextFactory<RefTestManagementContext>>()
             .CreateDbContextAsync(cancellationToken);
 
+        await MailboxReviewMaintenance.CheckUpgradeAsync(context, cancellationToken);
         await context.Database.MigrateAsync(cancellationToken);
+        var clock = scope.ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
+        await MailboxReviewMaintenance.ReconcileAsync(context, clock.GetUtcNow().UtcDateTime, cancellationToken);
         if (initializeScoring is not null)
             await ScoringPolicyUpgrade.InitializeAsync(context, initializeScoring, cancellationToken);
         if (initializePublication)
-        {
-            var clock = scope.ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
             await PublicationUpgrade.InitializeAsync(context, clock.GetUtcNow().UtcDateTime, cancellationToken);
-        }
+    }
+
+    /// <summary>Check the privacy schema and completed reconciliation before serving requests or jobs.</summary>
+    public static async Task EnsureMailboxReviewReadyAsync(this IServiceProvider serviceProvider,
+        CancellationToken cancellationToken = default)
+    {
+        using var scope = serviceProvider.CreateScope();
+        await using var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<RefTestManagementContext>>()
+            .CreateDbContextAsync(cancellationToken);
+        await MailboxReviewMaintenance.EnsureReadyAsync(context, cancellationToken);
     }
 
     public static async Task EnsureScoringReadyAsync(this IServiceProvider serviceProvider,

@@ -6,7 +6,7 @@ import { of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
-import { PermissionsService } from '../auth/services/permissions';
+import { StaffSession } from '../auth/services/staff-session';
 import { Banner as BannerService } from '../services/banner';
 import { FeatureCapabilities } from '../services/feature-capabilities';
 import { LanguageConfig } from '../services/language-config';
@@ -55,12 +55,8 @@ describe('Home', () => {
           useValue: { authenticationState, retryAuthenticationCheck, login },
         },
         {
-          provide: PermissionsService,
-          useValue: {
-            permissions: grants,
-            hasPermission: (grant: string) =>
-              grants().includes(Permissions.Superadmin) || grants().includes(grant),
-          },
+          provide: StaffSession,
+          useValue: { viewer: () => ({ grants: grants() }) },
         },
         {
           provide: BannerService,
@@ -80,6 +76,7 @@ describe('Home', () => {
         common: { retry: 'Retry' },
         examDirectory: { create: 'Create session', browse: 'Browse sessions' },
         settings: { title: 'Application settings', shortcut: 'Check the current defaults' },
+        mailboxReview: { title: 'Mailbox review', description: 'Review one address' },
         home: {
           hero: { login: 'Login' },
           about: { description: '{{count}} languages · {{languages}}' },
@@ -149,6 +146,25 @@ describe('Home', () => {
     }
     expect(button('Login')).toBeUndefined();
     expect(root.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('keeps mailbox review available with its explicit grant alone and removes it when revoked', async () => {
+    const root = fixture.nativeElement as HTMLElement;
+    authenticationState.set({ status: 'authenticated' });
+    disabled.set(['CreateStandalone', 'CreateSessions', 'ManageParticipantGroups', 'AuditBrowser']);
+    grants.set([Permissions.Privacy.ReviewMailbox]);
+    await fixture.whenStable();
+    const card = root.querySelector<HTMLAnchorElement>('a[href="/mailbox-review"]');
+    expect(root.querySelectorAll('a')).toHaveLength(1);
+    expect(card?.tabIndex).toBe(0);
+    expect(card?.querySelector('h3')?.textContent?.trim()).toBe('Mailbox review');
+    expect(card?.querySelector('p')?.textContent?.trim()).toBe('Review one address');
+    expect(card?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+
+    grants.set(['privacy:*']);
+    await fixture.whenStable();
+    expect(card?.isConnected).toBe(false);
+    expect(root.textContent).not.toContain('Quick Actions');
   });
 
   it('shows group maintenance only with both grants and the management action', async () => {

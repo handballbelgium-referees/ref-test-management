@@ -10,6 +10,45 @@
     "checkSessions": "Group access changed before creation could be confirmed. Check existing sessions before starting a new one.",
     "openSessions": "Check sessions"
   },
+  "mailboxReview": {
+    "title": "Mailbox review",
+    "description": "Check one email address for shared use or doubts about identity.",
+    "email": "Email address",
+    "action": "Action",
+    "availableActions": "Available actions",
+    "preview": "Preview action",
+    "reviewHeading": "Review before confirming",
+    "raised": "Review required since",
+    "due": "Next review due",
+    "received": "Request received",
+    "export": "Data export",
+    "withdrawal": "Withdrawal of consent",
+    "privateRecord": "I recorded this decision in the restricted privacy register.",
+    "resolved": "I verified that the concern about this mailbox has been resolved.",
+    "apply": "Confirm action",
+    "cancel": "Cancel",
+    "success": "Decision recorded.",
+    "actions": {
+      "recordDispute": "Record a dispute",
+      "retain": "Keep private review in place",
+      "acknowledge": "Confirm one request was handled",
+      "clear": "End private review"
+    },
+    "effects": {
+      "recordDispute": "Automatic processing for this mailbox will stop until the concern is resolved.",
+      "retain": "Keep automatic processing on hold and review this address again in 12 months.",
+      "acknowledge": "Mark only the request shown as handled privately. This action sends or erases no data.",
+      "clear": "Participants must submit a new request for automatic processing. Earlier requests will not resume."
+    },
+    "errors": {
+      "invalidInput": "Enter one complete email address.",
+      "notAvailable": "This action is unavailable. Check the address and action.",
+      "forbidden": "You no longer have permission to review mailboxes.",
+      "invalidPreview": "The preview has expired or changed. Preview the action again.",
+      "unavailable": "Mailbox review is unavailable. Preview the action again later.",
+      "unknownOutcome": "We couldn’t confirm the outcome. Preview again to check the current status before taking further action."
+    }
+  },
   "participantGroups": {
     "title": "Participant groups",
     "subtitle": "Manage shared contact lists for future exams. Changes leave existing exams untouched.",

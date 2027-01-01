@@ -3,6 +3,7 @@ using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
+using Handball.Belgium.RefTestManagement.Domain.Security;
 using Handball.Belgium.RefTestManagement.Hosting.BackgroundServices;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
@@ -172,10 +173,17 @@ public sealed class ParticipantGroupRetentionTests
         var logger = new RetentionLogger();
         var fail = false;
         var examPasses = 0;
+        var marker = MailboxReviewRequirement.Raise(TokenService.HashBytes(member.Contact.MailboxKey),
+            MailboxReviewReason.Dispute, clock.Now.AddMonths(-12));
+        database.Db.MailboxReviewRequirements.Add(marker);
+        await database.Db.SaveChangesAsync(ct);
+        database.Db.ChangeTracker.Clear();
         await using var services = new ServiceCollection()
             .AddSingleton(database.Db)
             .AddScoped<ParticipantGroupPrivacyService>(_ =>
                 fail ? throw new InvalidOperationException(member.Email) : Service(database, clock))
+            .AddScoped<MailboxReviewMaintenance>(_ =>
+                fail ? throw new InvalidOperationException(member.Email) : new(database.Factory()))
             .AddScoped<IRefTestPrivacyErasureService>(_ =>
             {
                 examPasses++;
@@ -186,10 +194,13 @@ public sealed class ParticipantGroupRetentionTests
             logger, new PrivacyConfiguration { RetentionYears = 3 }, clock);
         await worker.RunDailyPassAsync(ct);
         Assert.False(await database.Db.ParticipantGroupMembers.AnyAsync(ct));
+        Assert.False(await database.Db.MailboxReviewRequirements.AnyAsync(ct));
+        Assert.Contains(logger.Messages, entry => entry.Contains("Mailbox review retention recorded", StringComparison.Ordinal));
         fail = true;
         await worker.RunDailyPassAsync(ct);
         Assert.Equal(2, examPasses);
         Assert.Contains(logger.Messages, entry => entry.Contains("pass failed", StringComparison.Ordinal));
+        Assert.Contains(logger.Messages, entry => entry.Contains("Mailbox review retention pass failed", StringComparison.Ordinal));
         Assert.All(logger.Messages, entry => Assert.DoesNotContain(member.Email, entry, StringComparison.Ordinal));
     }
 }

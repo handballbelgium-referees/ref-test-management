@@ -1,6 +1,7 @@
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -55,23 +56,37 @@ public sealed class PrivacyWithdrawalChallengeEmailJobHandler(
 
         var recipientEmail = challenge.Email;
         var expiresAt = challenge.ExpiresAt;
+        var version = challenge.Version;
+        var keyHash = challenge.KeyHash;
+        var checkingMailbox = false;
+
+        async Task<bool> CanDispatchAsync(CancellationToken ct)
+        {
+            // EmailService masks both database and provider failures. A failed gate must
+            // leave the protected key and provider-attempt count intact for retry.
+            checkingMailbox = true;
+            var allowed = await MailboxReviewService.CanDispatchChallengeAsync(context, recipientEmail,
+                token => context.PrivacyWithdrawalChallenges.AsNoTracking().AnyAsync(
+                    candidate => candidate.Id == payload.ChallengeId
+                                 && candidate.Version == version
+                                 && candidate.VerifiedAt == null
+                                 && candidate.ExpiresAt > DateTime.UtcNow
+                                 && candidate.Email == recipientEmail
+                                 && candidate.KeyHash != null && candidate.KeyHash == keyHash
+                                 && candidate.ProtectedDeliveryKey == protectedKey
+                                 && candidate.ChallengeEmailSentAt == null, token),
+                () => challenge.ClearForPrivacyErasure(), job, ct, withdrawal: true);
+            checkingMailbox = false;
+            return allowed;
+        }
+
         try
         {
             var wasSent = await emailService.SendPrivacyWithdrawalVerificationAsync(
                 recipientEmail,
                 key,
                 expiresAt,
-                finalCheckCancellationToken => context.PrivacyWithdrawalChallenges
-                    .AsNoTracking()
-                    .AnyAsync(
-                        candidate => candidate.Id == payload.ChallengeId
-                                     && candidate.VerifiedAt == null
-                                     && candidate.ExpiresAt > DateTime.UtcNow
-                                     && candidate.Email == recipientEmail
-                                     && candidate.KeyHash != null
-                                     && candidate.ProtectedDeliveryKey == protectedKey
-                                     && candidate.ChallengeEmailSentAt == null,
-                        finalCheckCancellationToken),
+                CanDispatchAsync,
                 cancellationToken);
             if (!wasSent)
                 return;
@@ -85,7 +100,7 @@ public sealed class PrivacyWithdrawalChallengeEmailJobHandler(
             // ProcessJobAsync applies MarkAsFailed after this handler throws, so this run is
             // job.Attempts + 1. Keep the current key for retries, but expire it on the final run.
             var isFinalAttempt = job.Attempts + 1 >= jobConfiguration.MaxAttempts;
-            if (challenge.MarkChallengeEmailDeliveryFailed(DateTime.UtcNow, isFinalAttempt))
+            if (!checkingMailbox && challenge.MarkChallengeEmailDeliveryFailed(DateTime.UtcNow, isFinalAttempt))
                 await context.SaveChangesWithRetryAsync(cancellationToken);
 
             // Provider failures can echo the recipient or the one-time key, so only this fixed

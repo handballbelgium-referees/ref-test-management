@@ -39,11 +39,16 @@ public sealed class PersonalDataExportRequestService(
                 if (attemptedId is Guid id && await context.PersonalDataExportRequests.AnyAsync(r => r.Id == id, ct))
                     return;
 
-                var storedEmail = await EligibleAddressAsync(candidateEmail, ct);
-                if (storedEmail is null)
-                    return;
-
                 var now = DateTime.UtcNow;
+                var decision = await MailboxReviewService.StageAsync(context, candidateEmail, now, ct);
+                if (decision.RequiresReview)
+                {
+                    if (context.ChangeTracker.HasChanges()) await context.SaveChangesAsync(ct);
+                    await transaction.CommitAsync(ct);
+                    return;
+                }
+                var storedEmail = await EligibleAddressAsync(candidateEmail, ct);
+                if (storedEmail is null) return;
                 var key = TokenService.GenerateBase64Url(32);
                 var request = PersonalDataExportRequest.Create(
                     storedEmail,
@@ -65,10 +70,12 @@ public sealed class PersonalDataExportRequestService(
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            context.ChangeTracker.Clear();
             throw;
         }
         catch (Exception)
         {
+            context.ChangeTracker.Clear();
             // This public operation must not turn a matching address into a distinguishable
             // GraphQL error. The static message contains no participant data or challenge key.
             logger.LogError("Personal-data export request could not be processed.");
@@ -103,7 +110,18 @@ public sealed class PersonalDataExportRequestService(
                     return false;
                 }
 
-                // Contact details may have been corrected or another person added since issuance.
+                // Authenticate before recording a private interruption. An invalid or expired key
+                // can never turn an abandoned challenge into an outstanding verified request.
+                var decision = await MailboxReviewService.InspectAsync(context, request.Email, ct);
+                if (decision.RequiresReview)
+                {
+                    if (!request.TryConfirm(key, now)) return false;
+                    await MailboxReviewService.StageAsync(context, request.Email, now, ct);
+                    if (request.HeldAtUtc is null) throw new InvalidOperationException();
+                    await context.SaveChangesAsync(ct);
+                    await transaction.CommitAsync(ct);
+                    return false;
+                }
                 if (await EligibleAddressAsync(request.Email, ct) is null)
                 {
                     request.ClearForPrivacyErasure();
@@ -129,16 +147,19 @@ public sealed class PersonalDataExportRequestService(
         }
         catch (DbUpdateConcurrencyException)
         {
+            context.ChangeTracker.Clear();
             // Another confirmation consumed the challenge first. It is single-use even under
             // concurrent POSTs, and the public response does not identify which request won.
             return false;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            context.ChangeTracker.Clear();
             throw;
         }
         catch (Exception)
         {
+            context.ChangeTracker.Clear();
             logger.LogError("Personal-data export confirmation could not be processed.");
             return false;
         }
@@ -148,8 +169,8 @@ public sealed class PersonalDataExportRequestService(
     {
         var normalized = PrivacyWithdrawalChallenge.NormalizeEmail(email);
         var matches = await ParticipantGroupPrivacyQueries.MatchesAsync(context, normalized, ct);
-        var (address, review) = await ParticipantGroupPrivacyQueries.InspectMailboxAsync(context, normalized, matches, ct);
-        return review ? null : address;
+        var evidence = await ParticipantGroupPrivacyQueries.InspectRecordsAsync(context, normalized, matches, ct);
+        return evidence.Conflict ? null : evidence.Address;
     }
 
     private static bool IsValidChallengeKey(string? key) =>

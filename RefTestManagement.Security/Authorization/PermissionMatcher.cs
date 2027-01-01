@@ -1,17 +1,29 @@
+using System.Security.Claims;
+
 namespace Handball.Belgium.RefTestManagement.Security;
 
 /// <summary>
 /// Decides whether a set of granted permissions satisfies a required permission.
 ///
-/// Resolution order:
-/// 1. <c>superadmin</c> permission → unconditional success.
-/// 2. Exact match on the required permission.
-/// 3. Namespace wildcard match: e.g. <c>ref-tests:*</c> satisfies <c>ref-tests:create</c>.
+/// Mailbox review requires the explicit canonical grant. Ordinary permissions also accept
+/// <c>superadmin</c> and a matching namespace wildcard.
 /// </summary>
 internal static class PermissionMatcher
 {
+    internal static bool IsSatisfied(ClaimsPrincipal user, string requiredPermission)
+    {
+        if (string.Equals(requiredPermission, Permissions.Privacy.ReviewMailbox, StringComparison.OrdinalIgnoreCase))
+            return user.Identity is ClaimsIdentity { IsAuthenticated: true } identity &&
+                identity.HasClaim(TaskPermissionHandler.PermissionClaimType, Permissions.Privacy.ReviewMailbox);
+
+        return IsSatisfied(user.FindAll(TaskPermissionHandler.PermissionClaimType).Select(c => c.Value), requiredPermission);
+    }
+
     internal static bool IsSatisfied(IEnumerable<string> grantedPermissions, string requiredPermission)
     {
+        if (string.Equals(requiredPermission, Permissions.Privacy.ReviewMailbox, StringComparison.OrdinalIgnoreCase))
+            return grantedPermissions.Contains(Permissions.Privacy.ReviewMailbox, StringComparer.Ordinal);
+
         var permissions = grantedPermissions as ISet<string>
             ?? grantedPermissions.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
