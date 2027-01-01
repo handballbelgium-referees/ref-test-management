@@ -42,6 +42,7 @@ const paths: Record<string, RoutePolicy> = {
   '/participant-groups': { guards: 4, action: 'ManageParticipantGroups' },
   '/audit-logs': { guards: 3, action: 'AuditBrowser' },
   '/settings': { guards: 2, reason: 'Authorized operators must be able to restore a disabled capability' },
+  '/mailbox-review': { guards: 2, reason: 'Mandatory privacy review remains available during a settings outage' },
   '/**': { guards: 0, reason: 'Unknown routes return home' },
 };
 
@@ -89,6 +90,7 @@ const actions: Record<string, ActionPolicy> = {
   [Permissions.Settings.All]: { reason: 'Wildcard for operator grants only' },
   [Permissions.Settings.View]: { reason: 'Authorized operator visibility' },
   [Permissions.Settings.Edit]: { reason: 'Recovery from disabled options' },
+  [Permissions.Privacy.ReviewMailbox]: { reason: 'Only explicitly designated staff may review a mailbox' },
   [Permissions.Templates.All]: { reason: 'Wildcard for the template library only' },
   [Permissions.Templates.View]: { actions: ['Templates'] },
   [Permissions.Templates.Edit]: { actions: ['Templates'] },
@@ -171,6 +173,7 @@ describe('Staff feature coverage', () => {
       '/participant-groups': [Permissions.ParticipantGroups.View, Permissions.ParticipantGroups.Edit],
       '/audit-logs': [Permissions.AuditLogs.View],
       '/settings': [Permissions.Settings.View],
+      '/mailbox-review': [Permissions.Privacy.ReviewMailbox],
     };
     for (const [path, route] of routeEntries(routes)) {
       const policy = paths[path];
@@ -191,7 +194,8 @@ describe('Staff feature coverage', () => {
   });
 
   it('classifies each generated operation exactly once and keeps only public flows unbound', () => {
-    expect(documents).toHaveLength(75);
+    expect(documents).toHaveLength(77);
+    expect(staffOperations['mutation']).toHaveLength(36);
     verifyOperations(documents);
     exactKeys(Object.values(publicOperations).flat(), [
       'GetEnabledLanguages', 'GetIdentityProvider', 'GetScoreConfiguration', 'getResultsEmailDelayMinutes',

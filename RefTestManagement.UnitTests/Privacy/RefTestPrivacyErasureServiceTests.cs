@@ -4,6 +4,7 @@ using Handball.Belgium.RefTestManagement.Hosting.BackgroundServices;
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure;
@@ -208,6 +209,132 @@ public class RefTestPrivacyErasureServiceTests
 
         await new RefTestPrivacyErasureService(context)
             .EraseAsync(refTest, initiator, TestContext.Current.CancellationToken);
+    }
+
+    [Theory]
+    [InlineData("authority")]
+    [InlineData("batch")]
+    [InlineData("version")]
+    [InlineData("hold")]
+    public async Task AWithdrawalWorkerCannotAdoptAChangedClaimOrAnUnrelatedExam(string change)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (database, titleId) = await SeedTitleAsync();
+        using var _ = database;
+        var now = DateTime.UtcNow;
+        await using var worker = database.CreateContext();
+        var exam = NewRefTest(titleId);
+        var other = NewRefTest(titleId);
+        var batch = PrivacyWithdrawalBatch.Create(now, 1);
+        var target = PrivacyWithdrawalBatchTarget.Create(batch.Id, exam.Id, PrivacyWithdrawalAuthority.Mailbox);
+        Assert.True(target.TryStartAttempt(now));
+        Assert.True(target.MarkErasureStarted(now));
+        worker.RefTests.AddRange(exam, other);
+        worker.PrivacyWithdrawalBatches.Add(batch);
+        worker.PrivacyWithdrawalBatchTargets.Add(target);
+        await worker.SaveChangesAsync(ct);
+
+        var service = new RefTestPrivacyErasureService(worker);
+        Assert.False(await service.EraseWithdrawalAsync(other, target, ct));
+        await using (var winner = database.CreateContext())
+        {
+            if (change == "hold")
+            {
+                await using var tx = await winner.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+                await MailboxReviewService.StageAsync(winner, ParticipantEmail, now, ct, MailboxReviewReason.Dispute);
+                await winner.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+            }
+            else if (change == "version")
+                await winner.PrivacyWithdrawalBatchTargets.ExecuteUpdateAsync(
+                    update => update.SetProperty(t => t.Version, t => t.Version + 1), ct);
+            else
+            {
+                if (change == "authority")
+                    Assert.True((await winner.PrivacyWithdrawalBatchTargets.SingleAsync(ct)).AuthorizeSingleExam());
+                else
+                    Assert.True((await winner.PrivacyWithdrawalBatches.SingleAsync(ct)).MarkCompleted(now));
+                await winner.SaveChangesAsync(ct);
+            }
+        }
+
+        Assert.False(await service.EraseWithdrawalAsync(exam, target, ct));
+        await using var read = database.CreateContext();
+        Assert.False(await read.RefTests.AnyAsync(t => t.IsAnonymized, ct));
+        var saved = await read.PrivacyWithdrawalBatchTargets.SingleAsync(ct);
+        Assert.Null(saved.CompletedAt);
+        if (change is "hold" or "authority")
+        {
+            Assert.Equal(0, saved.AttemptCount);
+            Assert.Null(saved.ErasureStartedAt);
+            if (change == "hold")
+                Assert.NotNull(saved.MailboxReviewRequirementId);
+            else
+            {
+                Assert.Equal(PrivacyWithdrawalAuthority.SingleExam, saved.Authority);
+                Assert.True(saved.TryStartAttempt(now));
+                Assert.True(saved.MarkErasureStarted(now));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task RetryingARolledBackLegacyHoldReturnsOnlyTheCurrentAttempt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (database, titleId) = await SeedTitleAsync();
+        using var _ = database;
+        var now = DateTime.UtcNow;
+        var exam = NewRefTest(titleId);
+        var batch = PrivacyWithdrawalBatch.Create(now.AddMinutes(-3), 1);
+        var target = PrivacyWithdrawalBatchTarget.Create(batch.Id, exam.Id, PrivacyWithdrawalAuthority.UnknownLegacy);
+        Assert.True(target.TryStartAttempt(now.AddMinutes(-2)));
+        Assert.True(target.MarkErasureStarted(now.AddMinutes(-2)));
+        Assert.True(target.RecordProcessingFailure(now.AddMinutes(-2)));
+        Assert.True(target.TryStartAttempt(now));
+        await using (var seed = database.CreateContext())
+        {
+            seed.RefTests.Add(exam);
+            seed.PrivacyWithdrawalBatches.Add(batch);
+            seed.PrivacyWithdrawalBatchTargets.Add(target);
+            await seed.SaveChangesAsync(ct);
+        }
+
+        var race = new RejectFirstHold();
+        await using (var worker = database.CreateContext(race))
+        {
+            var service = new RefTestPrivacyErasureService(worker);
+            Assert.False(await service.EraseWithdrawalAsync(await worker.RefTests.SingleAsync(ct),
+                await worker.PrivacyWithdrawalBatchTargets.SingleAsync(ct), ct));
+            Assert.True(race.Fired);
+        }
+
+        await using var read = database.CreateContext();
+        Assert.False((await read.RefTests.SingleAsync(ct)).IsAnonymized);
+        var saved = await read.PrivacyWithdrawalBatchTargets.SingleAsync(ct);
+        Assert.Equal((await read.MailboxReviewRequirements.SingleAsync(ct)).Id, saved.MailboxReviewRequirementId);
+        Assert.Equal(1, saved.AttemptCount);
+        Assert.Null(saved.CompletedAt);
+        Assert.False(saved.TryStartAttempt(now.AddHours(1)));
+        Assert.True(saved.AuthorizeSingleExam());
+        Assert.Equal(1, saved.AttemptCount);
+        Assert.Null(saved.ErasureStartedAt);
+    }
+
+    private sealed class RejectFirstHold : SaveChangesInterceptor
+    {
+        public bool Fired { get; private set; }
+
+        public override ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!Fired && eventData.Context!.Set<PrivacyWithdrawalBatchTarget>().Local.Any(t => t.HeldAtUtc != null))
+            {
+                Fired = true;
+                throw new DbUpdateConcurrencyException("Injected conflict after the hold was written.");
+            }
+            return ValueTask.FromResult(result);
+        }
     }
 
     [Fact]

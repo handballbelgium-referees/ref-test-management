@@ -89,6 +89,53 @@ Distinguish these scopes.
   no job to check. Verify the actual outcome. A failed-entry match cannot establish identity.
 - A group contact may never have taken an exam. Accept the request without a RefTest identifier.
 
+### Review a shared or disputed mailbox
+
+Only the designated owner or authorized deputy may use **Mailbox review**. Each needs
+the explicit `privacy:review-mailbox` grant, even with superadmin or wildcard access.
+Check register access and authority to handle the underlying records separately.
+No feature switch disables this safeguard.
+
+1. **Protect the person.** Record the original receipt time, scope and deadline privately.
+   If sharing, reassignment or a dispute comes to light, check for work already accepted
+   by a provider or committed by a worker. Escalate possible disclosure immediately.
+   Do not send proof, results or a list of matches to the disputed address.
+2. **Preview one action.** From Home open **Mailbox review**. Enter one complete address,
+   choose the narrowest applicable **Action** below and select **Preview action**. Read the effect and any
+   dates shown. Check **Available actions** if the choice is unavailable. Recheck old
+   and new addresses separately after a correction. Keep case notes outside the application.
+3. **Record and confirm.** Document the decision in the restricted register.
+   Tick the box confirming that you recorded it. For clearance, also confirm that
+   the underlying concern is resolved. Select **Confirm action** once. Check the outcome
+   and update the register. A preview alone changes nothing.
+4. **Recheck any uncertainty.** A preview lasts at most five minutes and can become stale
+   sooner. After a change, interruption or lost response, preview again and reconcile
+   the current state privately before acting. Never repeat a decision just because the
+   response was lost. Escalate a denied or unavailable check and keep the case open.
+
+| Action | When to use it |
+| --- | --- |
+| **Record a dispute** | Report a privately established concern for an address with relevant records or pending delivery. Where no action is available, retain the concern privately and check any work in progress. |
+| **Keep private review in place** | After reviewing a continuing concern, set the next review for 12 calendar months from this decision. Keep the original request deadline. |
+| **Confirm one request was handled** | Only after verifying and documenting the private outcome of the specific interruption shown. This records one disposition. It sends nothing and erases no participant records. |
+| **End private review** | Only when the ambiguity itself is resolved and all interruptions and conflicts are settled. Verifying one person is insufficient while others share the address. Any later self-service request needs fresh verification. |
+
+**Match each interruption before confirming.** Compare the kind and **Request received**
+time with the restricted record and independently verified scope. The screen presents one
+interruption at a time. Several withdrawal targets can show the same batch creation time.
+Keep the original receipt time in the register for the response deadline.
+Time, display order or an unchanged preview cannot identify a person or prove which item
+was handled. If the mapping is uncertain, leave it **unresolved** and escalate privately.
+After each confirmed disposition, preview again for any remaining work. An ended job,
+removed contact or opened case cannot close a request.
+
+**Reconcile gaps promptly.** The screen cannot find an unknown requester. Review aggregate
+counts, [export follow-up](../SECURITY.md#export-follow-up) and known private cases
+with authorized operators. Investigate unknown legacy authority, missed contact and uncertain
+delivery through the private route. Record outstanding scope and a next check even if no
+application record remains. Keep assignments, reminders and deadlines in the register
+pending the case-tracking work in #942. The annual review never postpones a response.
+
 ## 3. Assign tasks and check their outcomes
 
 Keep each task **assigned** to an authorized operator with a review date. Check relevant
@@ -146,8 +193,12 @@ Use these fictional situations for a second operator's review. Keep any sign-off
   the deadline, verify privately and escalate the unavailable check. Keep it unresolved until
   an authorized route is available. A manager with permission then checks each relevant group
   and renews storage authority before correction. No exam is needed.
-- **Shared address.** Two people have the same name and mailbox. One match later disappears.
-  Keep verification open, agree a private return channel and act only on verified records.
+- **Shared address.** Two people have the same name and mailbox. Record a dispute, then
+  remove one synthetic match. Verify that private review continues. Handle one verified
+  request privately and acknowledge only its corresponding interruption. Leave two
+  indistinguishable withdrawal targets unresolved. Once each outcome is independently
+  established and sharing has ended, end review. Check that an old link still fails
+  and that a new request requires verification.
 - **Processor referral.** A processor acknowledges an erasure request. A previous report
   recipient may also need notice. Track the two outcomes separately and escalate any delay
   before the response deadline. An acknowledgement alone leaves the task open.

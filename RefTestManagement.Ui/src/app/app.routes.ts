@@ -157,6 +157,11 @@ export const routes: Routes = [
     ...staff({ permissions: [Permissions.Settings.View] }),
   },
   {
+    path: 'mailbox-review',
+    loadComponent: () => import('./mailbox-review/mailbox-review').then((m) => m.MailboxReview),
+    ...staff({ permissions: [Permissions.Privacy.ReviewMailbox] }),
+  },
+  {
     path: 'ref-test',
     pathMatch: 'full',
     canActivate: [refTestInvitationFragmentGuard],

@@ -10,6 +10,45 @@
     "checkSessions": "L’accès aux groupes a changé avant la confirmation de la création. Vérifiez les sessions existantes avant d’en créer une autre.",
     "openSessions": "Vérifier les sessions"
   },
+  "mailboxReview": {
+    "title": "Vérification d’une adresse e-mail",
+    "description": "Vérifiez une adresse e-mail en cas d’utilisation partagée ou de doute sur l’identité.",
+    "email": "Adresse e-mail",
+    "action": "Action",
+    "availableActions": "Actions disponibles",
+    "preview": "Vérifier l’action",
+    "reviewHeading": "Vérifiez avant de confirmer",
+    "raised": "Vérification requise depuis le",
+    "due": "Prochaine vérification au plus tard le",
+    "received": "Demande reçue le",
+    "export": "Export de données",
+    "withdrawal": "Retrait du consentement",
+    "privateRecord": "J’ai consigné cette décision dans le registre à accès restreint des demandes relatives à la vie privée.",
+    "resolved": "J’ai vérifié qu’il ne subsiste aucun doute sur les utilisateurs de cette boîte mail.",
+    "apply": "Confirmer l’action",
+    "cancel": "Annuler",
+    "success": "Décision enregistrée.",
+    "actions": {
+      "recordDispute": "Signaler une contestation",
+      "retain": "Maintenir la vérification confidentielle",
+      "acknowledge": "Confirmer le traitement d’une demande",
+      "clear": "Lever la vérification confidentielle"
+    },
+    "effects": {
+      "recordDispute": "Le traitement automatique des demandes liées à cette adresse sera suspendu jusqu’à la résolution du problème.",
+      "retain": "Maintenez la suspension du traitement automatique et vérifiez à nouveau cette adresse dans 12 mois.",
+      "acknowledge": "Seule la demande affichée sera marquée comme traitée de manière confidentielle. Aucune donnée ne sera envoyée ni effacée.",
+      "clear": "Les participants devront introduire une nouvelle demande pour bénéficier du traitement automatique. Les demandes antérieures ne seront pas relancées."
+    },
+    "errors": {
+      "invalidInput": "Saisissez une seule adresse e-mail complète.",
+      "notAvailable": "Cette action est indisponible. Vérifiez l’adresse et l’action.",
+      "forbidden": "Vous n’avez plus le droit de vérifier les adresses e-mail.",
+      "invalidPreview": "L’aperçu a expiré ou a changé. Vérifiez à nouveau l’action.",
+      "unavailable": "La vérification est indisponible. Vérifiez à nouveau l’action plus tard.",
+      "unknownOutcome": "Impossible de confirmer le résultat. Vérifiez à nouveau l’état actuel avant toute autre action."
+    }
+  },
   "participantGroups": {
     "title": "Groupes de participants",
     "subtitle": "Gérez les listes de contacts partagées pour les prochains examens. Les examens existants restent inchangés.",

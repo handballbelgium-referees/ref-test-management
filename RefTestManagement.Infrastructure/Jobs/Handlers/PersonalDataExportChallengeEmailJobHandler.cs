@@ -1,5 +1,6 @@
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -53,23 +54,37 @@ public sealed class PersonalDataExportChallengeEmailJobHandler(
 
         var recipientEmail = request.Email;
         var expiresAt = request.ExpiresAt;
+        var version = request.Version;
+        var keyHash = request.KeyHash;
+        var checkingMailbox = false;
+
+        async Task<bool> CanDispatchAsync(CancellationToken ct)
+        {
+            // EmailService masks both database and provider failures. A failed gate must
+            // leave the protected key and provider-attempt count intact for retry.
+            checkingMailbox = true;
+            var allowed = await MailboxReviewService.CanDispatchChallengeAsync(context, recipientEmail,
+                token => context.PersonalDataExportRequests.AsNoTracking().AnyAsync(
+                    candidate => candidate.Id == payload.RequestId
+                                 && candidate.Version == version
+                                 && candidate.VerifiedAt == null
+                                 && candidate.ExpiresAt > DateTime.UtcNow
+                                 && candidate.Email == recipientEmail
+                                 && candidate.KeyHash != null && candidate.KeyHash == keyHash
+                                 && candidate.ProtectedDeliveryKey == protectedKey
+                                 && candidate.ChallengeEmailSentAt == null, token),
+                () => request.ClearForPrivacyErasure(), job, ct, withdrawal: false);
+            checkingMailbox = false;
+            return allowed;
+        }
+
         try
         {
             var wasSent = await emailService.SendPersonalDataExportVerificationAsync(
                 recipientEmail,
                 key,
                 expiresAt,
-                finalCheckCancellationToken => context.PersonalDataExportRequests
-                    .AsNoTracking()
-                    .AnyAsync(
-                        candidate => candidate.Id == payload.RequestId
-                                     && candidate.VerifiedAt == null
-                                     && candidate.ExpiresAt > DateTime.UtcNow
-                                     && candidate.Email == recipientEmail
-                                     && candidate.KeyHash != null
-                                     && candidate.ProtectedDeliveryKey == protectedKey
-                                     && candidate.ChallengeEmailSentAt == null,
-                        finalCheckCancellationToken),
+                CanDispatchAsync,
                 cancellationToken);
             if (!wasSent)
                 return;
@@ -80,7 +95,7 @@ public sealed class PersonalDataExportChallengeEmailJobHandler(
         }
         catch (Exception)
         {
-            if (request.MarkChallengeEmailDeliveryFailed(DateTime.UtcNow))
+            if (!checkingMailbox && request.MarkChallengeEmailDeliveryFailed(DateTime.UtcNow))
                 await context.SaveChangesWithRetryAsync(cancellationToken);
 
             // Provider exceptions may include request content. The job queue persists exception

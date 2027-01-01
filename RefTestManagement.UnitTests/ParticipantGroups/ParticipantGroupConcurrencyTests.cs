@@ -44,7 +44,7 @@ public sealed class ParticipantGroupConcurrencyTests
         }
     }
 
-    // Changes which invalidate mail run inside a serializable transaction. Interleave
+    // All membership changes, including additions, run inside a serializable transaction. Interleave
     // after reading the reviewed revision but before SQLite acquires its writer lock.
     private sealed class BeforeCleanupTransaction(Func<CancellationToken, Task> competingWrite) : DbTransactionInterceptor
     {
@@ -121,9 +121,7 @@ public sealed class ParticipantGroupConcurrencyTests
             _ => new(revision, change, Member: member, Contact: contact, StorageAuthorized: true)
         };
         Task Compete(CancellationToken token) => winner.ChangeAsync(Command(committed, accepted), token);
-        var loser = rejected == Added
-            ? fixture.Store(new BeforeWrite(Compete))
-            : fixture.Store(new BeforeCleanupTransaction(Compete));
+        var loser = fixture.Store(new BeforeCleanupTransaction(Compete));
         var attempt = Command(rejected, rejected == Added ? accepted : alternative);
         var conflict = await Assert.ThrowsAsync<ParticipantGroupException>(() => loser.ChangeAsync(attempt, ct));
         Assert.Equal("GROUP_STALE", conflict.Code);

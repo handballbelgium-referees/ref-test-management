@@ -49,18 +49,23 @@ public sealed record PrivacyWithdrawalBatchConfirmedEvent(int TargetCount) : Dom
     public override object GetChanges() => new { targetCount = TargetCount };
 }
 
-/// <summary>Records completed and retry-exhausted targets in a terminal withdrawal batch.</summary>
+/// <summary>Separates automated successes, exhausted retries and privately handled targets.</summary>
 public sealed record PrivacyWithdrawalBatchCompletedEvent(
     int CompletedTargetCount,
-    int ExhaustedTargetCount) : DomainEventBase
+    int ExhaustedTargetCount,
+    int PrivatelyHandledTargetCount = 0) : DomainEventBase
 {
     public const string EventType = "PrivacyWithdrawalBatchCompleted";
 
     public override string ActionName => EventType;
 
-    public override object GetChanges() => new
-    {
-        completedTargetCount = CompletedTargetCount,
-        exhaustedTargetCount = ExhaustedTargetCount
-    };
+    // Preserve the established two-count contract for ordinary batches.
+    public override object GetChanges() => PrivatelyHandledTargetCount == 0
+        ? new { completedTargetCount = CompletedTargetCount, exhaustedTargetCount = ExhaustedTargetCount }
+        : new
+        {
+            completedTargetCount = CompletedTargetCount,
+            exhaustedTargetCount = ExhaustedTargetCount,
+            privatelyHandledTargetCount = PrivatelyHandledTargetCount
+        };
 }

@@ -1,7 +1,9 @@
 using System.Data;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
@@ -18,6 +20,61 @@ internal static class MailboxPrivacyCleanup
     private static readonly JsonSerializerOptions JobPayloadOptions = new(JsonSerializerDefaults.Web);
     private const string ErasureReason = "Participant personal data was erased";
     private const string CorrectionReason = "Participant contact corrected";
+    private const string IneligibleReason = "Delivery no longer eligible";
+
+    /// <summary>
+    /// Retire the existing credentials and jobs in the caller's transaction. Only verified
+    /// exports leave an interruption for the private reviewer. A later clearance cannot
+    /// re-enable an earlier challenge or delivery.
+    /// </summary>
+    internal static async Task HoldAsync(RefTestManagementContext context, string normalizedEmail,
+        Guid requirementId, DateTime nowUtc, CancellationToken ct)
+    {
+        var addresses = new HashSet<string>(StringComparer.Ordinal) { normalizedEmail };
+        var requests = await MatchingExportsAsync(context, addresses, ct);
+        foreach (var request in requests)
+            if (request.HoldForReview(requirementId, nowUtc))
+                await StageExportFollowUpAsync(context, request, ct);
+
+        await ClearExportRequestsAsync(context, requests, nowUtc, IneligibleReason, ct);
+        await ClearWithdrawalChallengesAsync(context, addresses, nowUtc, IneligibleReason, ct);
+    }
+
+    internal const string ExportFollowUp = "PersonalDataExportFollowUpRequired";
+
+    /// <summary>Use the existing sanitized signal once, even when discovery precedes the delivery worker.</summary>
+    internal static async Task<AuditEvent?> StageExportFollowUpAsync(RefTestManagementContext context,
+        PersonalDataExportRequest request, CancellationToken ct)
+    {
+        var stream = request.Id.ToString();
+        var history = context.AuditEvents.Where(e => e.StreamId == stream);
+        if (context.AuditEvents.Local.Any(e => e.StreamId == stream && e.Type == ExportFollowUp) ||
+            await history.AnyAsync(e => e.Type == ExportFollowUp, ct)) return null;
+
+        // A valid confirmation or an uncertain-outcome event may be staged in this same save.
+        // Leave the interceptor its next consecutive versions on this request's stream.
+        var version = await history.MaxAsync(e => (long?)e.Version, ct) ?? 0;
+        var flag = new AuditEvent
+        {
+            StreamId = stream,
+            Version = version + request.DomainEvents.Count + 1,
+            Type = ExportFollowUp,
+            ActorName = "System",
+            Data = """{"followUpRequired":true}"""
+        };
+        context.AuditEvents.Add(flag);
+        return flag;
+    }
+
+    /// <summary>Only a verified commitment can independently justify keeping a requirement.</summary>
+    internal static async Task<bool> HasPendingExportAsync(RefTestManagementContext context,
+        string normalizedEmail, CancellationToken ct)
+    {
+        var addresses = new HashSet<string>(StringComparer.Ordinal) { normalizedEmail };
+        await foreach (var _ in MatchingExportIdsAsync(context, addresses, ct, verifiedOnly: true))
+            return true;
+        return false;
+    }
 
     /// <summary>
     /// An address change invalidates both mailboxes' pending challenges. A verified obligation
@@ -29,17 +86,35 @@ internal static class MailboxPrivacyCleanup
         if (context.Database.CurrentTransaction?.GetDbTransaction().IsolationLevel != IsolationLevel.Serializable)
             throw new InvalidOperationException("Recipient correction requires a serializable transaction.");
 
-        var addresses = new HashSet<string>(StringComparer.Ordinal)
-        {
-            PrivacyWithdrawalChallenge.NormalizeEmail(oldEmail),
-            PrivacyWithdrawalChallenge.NormalizeEmail(newEmail)
-        };
-        if (addresses.Count == 1) return;
+        var previous = PrivacyWithdrawalChallenge.NormalizeEmail(oldEmail);
+        var proposed = PrivacyWithdrawalChallenge.NormalizeEmail(newEmail);
+        if (previous == proposed) return;
+        var addresses = new HashSet<string>(StringComparer.Ordinal) { previous, proposed };
 
         // A batch can be terminal while individual exhausted targets still need review.
         if (await context.PrivacyWithdrawalBatchTargets.AnyAsync(
-                t => t.RefTestId == attemptId && t.CompletedAt == null, ct))
+                t => t.RefTestId == attemptId && t.CompletedAt == null && t.PrivatelyHandledAtUtc == null, ct))
             throw new RecipientCorrectionException(RecipientCorrectionException.Review);
+
+        // A held export no longer has a recipient. Only its linked obligation blocks the
+        // correction, not the mere existence of a review requirement on either mailbox.
+        var previousKey = TokenService.HashBytes(previous);
+        var proposedKey = TokenService.HashBytes(proposed);
+        if (await context.MailboxReviewRequirements.AnyAsync(
+                review => (review.EmailLookupKey == previousKey || review.EmailLookupKey == proposedKey)
+                          && context.PersonalDataExportRequests.Any(request =>
+                              request.MailboxReviewRequirementId == review.Id &&
+                              request.VerifiedAt != null && request.PrivatelyHandledAtUtc == null), ct))
+            throw new RecipientCorrectionException(RecipientCorrectionException.Review);
+
+        var sourceReview = await context.MailboxReviewRequirements.AsNoTracking()
+            .Where(r => r.EmailLookupKey == previousKey).Select(r => (Guid?)r.Id).SingleOrDefaultAsync(ct);
+        if (sourceReview is Guid id)
+        {
+            var held = PrivacyWithdrawalChallenge.HeldLookup(id);
+            if (await context.PrivacyWithdrawalChallenges.AnyAsync(c => c.NormalizedEmailHash == held, ct))
+                throw new RecipientCorrectionException(RecipientCorrectionException.Review);
+        }
 
         var requests = await MatchingExportsAsync(context, addresses, ct);
         if (requests.Any(r => r.VerifiedAt.HasValue))
@@ -96,19 +171,26 @@ internal static class MailboxPrivacyCleanup
         await ClearExportRequestsAsync(context, requests, nowUtc, ErasureReason, ct);
     }
 
-    private static async Task<List<PersonalDataExportRequest>> MatchingExportsAsync(
-        RefTestManagementContext context, IEnumerable<string> addresses, CancellationToken ct)
+    private static async IAsyncEnumerable<Guid> MatchingExportIdsAsync(RefTestManagementContext context,
+        HashSet<string> addresses, [EnumeratorCancellation] CancellationToken ct, bool verifiedOnly = false)
     {
         // Request addresses have no indexed normalized key. Compare in managed code so e.g.
         // an accent-insensitive collation cannot erase a different mailbox's pending request.
-        var keys = addresses.ToHashSet(StringComparer.Ordinal);
-        var ids = new List<Guid>();
         await foreach (var row in context.PersonalDataExportRequests.AsNoTracking()
-            .Where(r => r.Email != string.Empty).OrderBy(r => r.Id).Select(r => new { r.Id, r.Email })
+            .Where(r => r.Email != string.Empty && (!verifiedOnly || r.VerifiedAt != null))
+            .OrderBy(r => r.Id).Select(r => new { r.Id, r.Email })
             .AsAsyncEnumerable().WithCancellation(ct))
         {
-            if (keys.Contains(PrivacyWithdrawalChallenge.NormalizeEmail(row.Email))) ids.Add(row.Id);
+            if (addresses.Contains(PrivacyWithdrawalChallenge.NormalizeEmail(row.Email))) yield return row.Id;
         }
+    }
+
+    private static async Task<List<PersonalDataExportRequest>> MatchingExportsAsync(
+        RefTestManagementContext context, IEnumerable<string> addresses, CancellationToken ct)
+    {
+        var keys = addresses.ToHashSet(StringComparer.Ordinal);
+        var ids = new List<Guid>();
+        await foreach (var id in MatchingExportIdsAsync(context, keys, ct)) ids.Add(id);
         var requests = new List<PersonalDataExportRequest>();
         foreach (var page in ids.Chunk(100))
             requests.AddRange(await context.PersonalDataExportRequests.Where(r => page.Contains(r.Id))
@@ -181,6 +263,15 @@ internal static class MailboxPrivacyCleanup
         foreach (var challenge in challenges)
             challenge.ClearForPrivacyErasure();
 
+        await CancelWithdrawalJobsAsync(context, challengeIds, nowUtc, reason, ct);
+    }
+
+    internal static Task CancelWithdrawalJobAsync(RefTestManagementContext context, Guid id, DateTime now, CancellationToken ct) =>
+        CancelWithdrawalJobsAsync(context, [id], now, IneligibleReason, ct);
+
+    private static async Task CancelWithdrawalJobsAsync(RefTestManagementContext context, HashSet<Guid> challengeIds,
+        DateTime nowUtc, string reason, CancellationToken ct)
+    {
         // Withdrawal challenge jobs carry only the challenge ID. A confirmed batch has already
         // cleared its address and is intentionally not selected here, so erasing its first target
         // cannot clear the remaining durable targets or cancel the batch job.

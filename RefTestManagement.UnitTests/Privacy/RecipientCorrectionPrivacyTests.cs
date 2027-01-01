@@ -5,6 +5,7 @@ using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Domain.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.Privacy.Events;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
@@ -100,6 +101,56 @@ public sealed class RecipientCorrectionPrivacyTests
     private static Job Mail(JobType type, IJobPayload payload) =>
         Job.Create(type, JsonSerializer.Serialize(payload, payload.GetType(), JsonSerializerOptions.Web));
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CorrectionObservesOldAndNewMailboxesIndependentlyEvenWithoutAPrivacyRequest(bool priorConflict)
+    {
+        await using var database = await TemplateDatabase.OpenAsync(Ct);
+        var attempt = await SeedAsync(database);
+        var affected = priorConflict ? Original : Corrected;
+        var unrelated = priorConflict ? Corrected : Original;
+        var group = ParticipantGroup.Create("Fixture", _now);
+        group.Add(1, ParticipantContact.Create("Other", "Entry", affected), true, false, _now);
+        database.Db.Add(group);
+        await database.Db.SaveChangesAsync(Ct);
+        Assert.False(await database.Db.MailboxReviewRequirements.AnyAsync(Ct));
+
+        var saved = await CorrectAsync(database, attempt);
+        Assert.Equal(RecipientCorrectionOutcome.Revoked, saved.Outcome);
+        Assert.True(saved.Attempt.Token != attempt.Token);
+        var disputed = await MailboxReviewService.InspectAsync(database.Db, affected, Ct);
+        Assert.NotNull(disputed.RequirementId);
+        Assert.Equal(!priorConflict, disputed.Conflict);
+        Assert.False((await MailboxReviewService.InspectAsync(database.Db, unrelated, Ct)).RequiresReview);
+        Assert.Equal(1, await database.Db.AuditEvents.CountAsync(e => e.Type == "MailboxReviewRaised", Ct));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SameAddressNameEditOnlyCreatesReviewWhenAnotherRetainedIdentityConflicts(bool secondRecord)
+    {
+        await using var database = await TemplateDatabase.OpenAsync(Ct);
+        var attempt = await SeedAsync(database);
+        if (secondRecord)
+        {
+            var group = ParticipantGroup.Create("Fixture", _now);
+            group.Add(1, ParticipantContact.Create(attempt.FirstName, attempt.LastName, Original), true, false, _now);
+            database.Db.Add(group);
+            await database.Db.SaveChangesAsync(Ct);
+        }
+        var work = new EfRecipientCorrectionUnitOfWork(Audited(database), new RefTestInvitationTokenProtection(_keys),
+            _keys, TimeProvider.System, new(), new());
+        var saved = await work.ExecuteAsync(new(attempt.Id, "Changed", attempt.LastName, Original,
+            attempt.Version, false, false), Ct);
+        Assert.Equal(RecipientCorrectionOutcome.Unchanged, saved.Outcome);
+        Assert.True(saved.Attempt.Token == attempt.Token);
+        var decision = await MailboxReviewService.InspectAsync(database.Db, Original, Ct);
+        Assert.Equal(secondRecord, decision.Conflict);
+        Assert.Equal(secondRecord, decision.RequirementId.HasValue);
+    }
+
     [Fact]
     public async Task CorrectionRetiresOnlyUnverifiedChallengesAndTheirExactJobsOnBothMailboxes()
     {
@@ -184,6 +235,54 @@ public sealed class RecipientCorrectionPrivacyTests
         Assert.Equal(lease, owed.LastDeliveryAttemptAt.HasValue);
         Assert.Equal(delivery.Status, (await check.Jobs.SingleAsync(Ct)).Status);
         Assert.True((await check.PrivacyWithdrawalChallenges.SingleAsync(Ct)).IsPendingAt(_now));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task PrivateObligationStillBlocksCorrectionAfterItsRecipientIsCleared(bool original, bool withdrawal)
+    {
+        await using var database = await TemplateDatabase.OpenAsync(Ct);
+        var attempt = await SeedAsync(database);
+        var address = original ? Original : Corrected;
+        var review = MailboxReviewRequirement.Raise(TokenService.HashBytes(
+            PrivacyWithdrawalChallenge.NormalizeEmail(address)), MailboxReviewReason.Dispute, _now);
+        var db = database.Db;
+        db.Add(review);
+        if (withdrawal)
+        {
+            var challenge = Withdrawal(address, verified: true);
+            challenge.HoldVerifiedRequest(review.Id);
+            db.Add(challenge);
+        }
+        else
+        {
+            var request = Export(address, verified: true);
+            Assert.True(request.HoldForReview(review.Id, _now));
+            db.Add(request);
+        }
+        await db.SaveChangesAsync(Ct);
+        db.ChangeTracker.Clear();
+        await AssertPrivateConflictAsync(database, attempt);
+        if (withdrawal)
+        {
+            var pending = await db.PrivacyWithdrawalChallenges.SingleAsync(Ct);
+            Assert.Empty(pending.Email);
+            Assert.True(pending.MarkPrivatelyHandled(review.Id));
+        }
+        else
+        {
+            var pending = await db.PersonalDataExportRequests.SingleAsync(Ct);
+            Assert.Empty(pending.Email);
+            Assert.Equal(review.Id, pending.MailboxReviewRequirementId);
+            Assert.True(pending.MarkPrivatelyHandled(_now));
+        }
+        await db.SaveChangesAsync(Ct);
+        // A review requirement alone must not obstruct the ordinary staff correction.
+        Assert.True(await db.MailboxReviewRequirements.AnyAsync(Ct));
+        var corrected = await CorrectAsync(database, attempt);
+        Assert.True(corrected.Attempt.Email == Corrected);
     }
 
     [Theory]

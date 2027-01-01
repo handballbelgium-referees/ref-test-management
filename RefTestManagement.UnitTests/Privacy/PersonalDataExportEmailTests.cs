@@ -1,11 +1,19 @@
+using System.Data.Common;
 using System.Net;
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Services;
+using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
+using Handball.Belgium.RefTestManagement.Infrastructure.Privacy;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -139,6 +147,153 @@ public sealed class PersonalDataExportEmailTests
 
         Assert.Equal(2, finalCheckCount);
         Assert.Null(handler.RequestBody);
+    }
+
+    [Theory]
+    [InlineData(true, "conflict")]
+    [InlineData(false, "conflict")]
+    [InlineData(true, "version")]
+    [InlineData(false, "version")]
+    [InlineData(true, "unavailable")]
+    [InlineData(false, "unavailable")]
+    [InlineData(true, "unavailable", 2)]
+    [InlineData(false, "unavailable", 2)]
+    public async Task ChallengeHandoffRechecksTheRenderedVersionAndMailboxBeforeCallingTheProvider(
+        bool withdrawal, string change, int maxAttempts = 1)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        var protection = new PersonalDataExportKeyProtection(new EphemeralDataProtectionProvider());
+        var title = RefTestTitle.Create("Fixture");
+        RefTest Exam(string firstName) => RefTest.Create(title.Id, firstName, "Fixture", ParticipantEmail,
+            1, 15, ["q1"], false, false);
+        var now = DateTime.UtcNow;
+        var protectedKey = protection.Protect(ChallengeKey);
+        Job job;
+        await using (var seed = database.CreateContext())
+        {
+            seed.RefTestTitles.Add(title);
+            seed.RefTests.Add(Exam("First"));
+            if (withdrawal)
+            {
+                var challenge = PrivacyWithdrawalChallenge.Create(ParticipantEmail,
+                    PrivacyWithdrawalChallenge.HashNormalizedEmail(PrivacyWithdrawalChallenge.NormalizeEmail(ParticipantEmail)),
+                    ChallengeKey, protectedKey, now, now.AddHours(1), 1);
+                seed.PrivacyWithdrawalChallenges.Add(challenge);
+                job = Job.Create(JobType.PrivacyWithdrawalChallengeEmail,
+                    JsonSerializer.Serialize(new PrivacyWithdrawalChallengeEmailPayload(challenge.Id), JsonSerializerOptions.Web));
+            }
+            else
+            {
+                var request = PersonalDataExportRequest.Create(ParticipantEmail, ChallengeKey, protectedKey, now, now.AddHours(1));
+                seed.PersonalDataExportRequests.Add(request);
+                job = Job.Create(JobType.PersonalDataExportChallengeEmail,
+                    JsonSerializer.Serialize(new PersonalDataExportChallengeEmailPayload(request.Id), JsonSerializerOptions.Web));
+            }
+            if (change == "unavailable")
+                job.MarkAsProcessing(TimeSpan.FromMinutes(5), now);
+            seed.Jobs.Add(job);
+            await seed.SaveChangesAsync(ct);
+        }
+
+        var provider = new RecordingHttpMessageHandler(HttpStatusCode.Accepted);
+        using var client = new HttpClient(provider);
+        var service = CreateService(client, NullLogger<EmailService>.Instance);
+        async Task DispatchAsync(params IInterceptor[] interceptors)
+        {
+            await using var db = database.CreateContext(interceptors);
+            IJobHandler handler = withdrawal
+                ? new PrivacyWithdrawalChallengeEmailJobHandler(db, service, protection,
+                    new BackgroundJobConfiguration { MaxAttempts = maxAttempts }, NullLogger<PrivacyWithdrawalChallengeEmailJobHandler>.Instance)
+                : new PersonalDataExportChallengeEmailJobHandler(db, service, protection,
+                    NullLogger<PersonalDataExportChallengeEmailJobHandler>.Instance);
+            var active = await db.Jobs.SingleAsync(ct);
+            if (change == "unavailable" && interceptors.Length != 0)
+            {
+                Assert.Equal(JobStatus.Processing, active.Status);
+                if (withdrawal)
+                    await Assert.ThrowsAsync<PrivacyWithdrawalEmailDeliveryException>(() => handler.HandleAsync(active, ct));
+                else
+                    await Assert.ThrowsAsync<PersonalDataExportEmailDeliveryException>(() => handler.HandleAsync(active, ct));
+
+                // The worker still owns this tracked instance after the gate rolls back.
+                active.MarkAsFailed("Challenge check unavailable.", maxAttempts);
+                await db.SaveChangesAsync(ct);
+                return;
+            }
+            await handler.HandleAsync(active, ct);
+        }
+
+        var hook = new BeforeChallengeCheck(async token =>
+        {
+            if (change == "unavailable") throw new InvalidOperationException("Check failed.");
+            await using var other = database.CreateContext();
+            if (change == "conflict")
+            {
+                other.RefTests.Add(Exam("Second"));
+                await other.SaveChangesAsync(token);
+            }
+            else if (withdrawal)
+                await other.PrivacyWithdrawalChallenges.ExecuteUpdateAsync(
+                    update => update.SetProperty(r => r.Version, r => r.Version + 1), token);
+            else
+                await other.PersonalDataExportRequests.ExecuteUpdateAsync(
+                    update => update.SetProperty(r => r.Version, r => r.Version + 1), token);
+        });
+        await DispatchAsync(hook);
+
+        Assert.Equal(0, provider.Calls);
+        await using var read = database.CreateContext();
+        var state = withdrawal
+            ? await read.PrivacyWithdrawalChallenges.Select(c =>
+                new { c.Email, c.KeyHash, c.ProtectedDeliveryKey, c.DeliveryAttemptCount }).SingleAsync(ct)
+            : await read.PersonalDataExportRequests.Select(c =>
+                new { c.Email, c.KeyHash, c.ProtectedDeliveryKey, c.DeliveryAttemptCount }).SingleAsync(ct);
+        Assert.Equal(0, state.DeliveryAttemptCount);
+        if (change == "conflict")
+        {
+            Assert.Empty(state.Email);
+            Assert.Null(state.KeyHash);
+            Assert.Null(state.ProtectedDeliveryKey);
+            Assert.Equal(JobStatus.Cancelled, (await read.Jobs.SingleAsync(ct)).Status);
+            Assert.Equal(MailboxReviewReason.ConflictingRecords, (await read.MailboxReviewRequirements.SingleAsync(ct)).Reason);
+            return;
+        }
+
+        Assert.False(await read.MailboxReviewRequirements.AnyAsync(ct));
+        Assert.NotNull(state.KeyHash);
+        Assert.Equal(protectedKey, state.ProtectedDeliveryKey);
+        if (change == "unavailable")
+        {
+            var failed = await read.Jobs.SingleAsync(ct);
+            Assert.Equal(1, failed.Attempts);
+            Assert.Null(failed.LockedUntil);
+            Assert.Equal(maxAttempts == 1 ? JobStatus.Failed : JobStatus.Pending, failed.Status);
+            Assert.Equal(job.Payload, failed.Payload);
+            if (maxAttempts == 1) return;
+            failed.MarkAsProcessing(TimeSpan.FromMinutes(5));
+            await read.SaveChangesAsync(ct);
+        }
+        await DispatchAsync();
+        await DispatchAsync();
+        Assert.Equal(1, provider.Calls);
+    }
+
+    private sealed class BeforeChallengeCheck(Func<CancellationToken, Task> change) : DbTransactionInterceptor
+    {
+        private bool _fired;
+
+        public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+            DbConnection connection, TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!_fired)
+            {
+                _fired = true;
+                await change(cancellationToken);
+            }
+            return result;
+        }
     }
 
     [Fact]
@@ -958,11 +1113,13 @@ public sealed class PersonalDataExportEmailTests
         Exception? exception = null) : HttpMessageHandler
     {
         public string? RequestBody { get; private set; }
+        public int Calls { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
+            Calls++;
             RequestBody = await request.Content!.ReadAsStringAsync(cancellationToken);
             if (exception is not null)
                 throw exception;

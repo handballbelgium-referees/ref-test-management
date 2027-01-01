@@ -2,6 +2,7 @@ using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.ExamSessions;
 using Handball.Belgium.RefTestManagement.Application.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
+using Handball.Belgium.RefTestManagement.Domain.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
@@ -97,8 +98,12 @@ public sealed class EfExamSessionUnitOfWork : IExamSessionUnitOfWork, IGroupRost
 
     public async Task<ExamSessionSubmission?> CommitAsync(
         ExamSession session, ExamSessionSubmission receipt, IReadOnlyList<ExamSessionEntry> entries,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, IReadOnlyCollection<ParticipantContact>? contacts = null)
     {
+        // Linked attempts supply their own evidence. A failed slot has no such fallback.
+        if (entries.Any(entry => entry.Failure.HasValue) && contacts?.Count != entries.Count)
+            throw new InvalidOperationException("Failed slots require the validated roster.");
+
         var creating = receipt.Operation == ExamSessionOperation.Create;
         if (creating)
             _context.ExamSessions.Add(session);
@@ -109,9 +114,9 @@ public sealed class EfExamSessionUnitOfWork : IExamSessionUnitOfWork, IGroupRost
         try
         {
             if (_admission is null)
-                await _context.SaveChangesWithRetryAsync(cancellationToken);
+                await MailboxReviewService.SaveRosterAsync(_context, _clock.GetUtcNow().UtcDateTime, cancellationToken, contacts);
             else
-                await _admission.CommitAsync(cancellationToken);
+                await _admission.CommitAsync(cancellationToken, contacts);
             return null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException && !cancellationToken.IsCancellationRequested)

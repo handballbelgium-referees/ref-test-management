@@ -127,8 +127,8 @@ names, contact details, member IDs and mailbox lookup values. The audit log cann
 reconstruct a deleted contact or demonstrate that someone received a notice.
 
 For an unambiguous mailbox, verified withdrawal removes matching memberships across groups,
-including any awaiting the daily sweep. If matching records show different names, stop
-automatic processing and use [staff verification](#staff-assisted-requests-correction-erasure-and-export-support).
+including any awaiting the daily sweep. Known sharing, conflicting records or a dispute
+require [private review](#shared-mailbox-review), even if only one membership remains.
 The invitation-token flow, exam deletion and ordinary exam retention stay specific
 to that exam. These privacy operations
 and the daily sweep continue even if group management and selection are both disabled. A stale
@@ -232,11 +232,12 @@ The public form gives the same acknowledgement in every case. Only an unambiguou
 triggers an email to the stored address. The form requires no login. A single-use key proves
 access to the mailbox but cannot establish personal identity.
 
-If different names share an address or a record cannot be verified automatically, contact the
+If sharing is possible or automatic verification fails, contact the
 [privacy contact](#staff-assisted-requests-correction-erasure-and-export-support). The application
 also checks for ambiguity at confirmation, when assembling the document and just before delivery.
 It withholds the entire export on ambiguity. A verified delivery stopped for this reason gets a
-non-identifying follow-up flag. Submitting the form does not create a staff support ticket.
+follow-up flag and remains open for [private handling](#shared-mailbox-review).
+Submitting the public form does not create a staff support ticket.
 
 The PDF shows each matching membership with its first name, last name, email, confirmation and
 expiry dates and status. Numbers identify groups only within this document. It omits group names,
@@ -249,9 +250,26 @@ After confirmation, the application builds the export from the data available at
 
 The export is sent to the verified address as PDF email attachment(s); each PDF contains a section in every enabled language, following the layout used by RefTest report PDFs. Larger exports may be split into numbered PDF parts, with every part containing all enabled languages. If a part exceeds the email provider's size limit, delivery fails rather than sending a truncated or partial export. Acceptance by the email provider does not prove that the recipient received or opened the message.
 
-Challenge and delivery events are recorded on a separate audit stream with non-sensitive lifecycle details such as attempts, verification, attachment count, and safe failure codes. These events do not contain the recipient address, raw key, or provider error text and follow the normal audit-log retention and cleanup policy. Challenge-email handlers recheck that the persisted challenge remains valid immediately before provider submission. Once the provider accepts the challenge email, its protected retry copy of the key is cleared. Confirmation clears the challenge state; successful delivery or terminal failure also clears the request's recipient details. If a final-attempt export job loses its worker lease or otherwise becomes terminal without clearing its request, the job is failed and background cleanup clears the request's recipient details. When provider acceptance cannot be determined, the audit records an unknown outcome rather than claiming the message was not accepted. An expired, unverified request is cleaned up by a background service every 15 minutes by default: it clears the email, key hash, protected key, and challenge state. The request row remains as non-identifying lifecycle metadata; this cleanup does not change global audit retention.
+Challenge and delivery audits record attempts, verification, attachment counts and safe
+failure codes without recipient addresses, raw keys or provider error text. Provider
+acceptance clears the protected retry copy of a challenge key. Confirmation clears
+challenge state. Successful delivery and terminal failure clear recipient details.
+Background cleanup handles expired unverified challenges every 15 minutes by default.
+It clears the address, key material and challenge state. The remaining lifecycle
+metadata follows the normal retention rules.
 
-If any RefTest or membership for the matching email is erased before an export is complete, the application clears all uncleared export requests for that address and cancels their pending or in-flight challenge and delivery jobs, even if other records for the same address remain. After preparing the email payload, challenge and delivery workers recheck immediately before provider handoff that the request/challenge is still valid and its persisted recipient and protected key still match. A change to the set of contacts, revisions or expiry status invalidates the prepared PDF. A retry builds a fresh document only while the request remains valid. This prevents handoff when erasure has completed before the final check, but an erasure concurrent with or after that check can still race with handoff; no database transaction or row lock is held across network I/O. Once an email has been accepted by the provider, the application cannot recall it or its PDF attachments.
+If a final delivery attempt loses its worker lease, cleanup checks for a hold before
+clearing recipient data. A verified interruption remains available for private review.
+If acceptance is unknown, reconcile the [follow-up flag](SECURITY.md#export-follow-up)
+privately before taking further action. Never assume a lost response means delivery failed.
+
+Erasure of a matching RefTest or membership cancels outstanding export work for that
+address, even if other records remain. It does not settle a held obligation. Challenge
+and delivery workers recheck eligibility and recipient details immediately before
+handoff. Changed records, revisions or expiry invalidate a prepared PDF. A permitted
+retry builds a fresh document. No database lock spans the call to the provider.
+Changes after the final check can still race with delivery. The application cannot
+recall an accepted message or its attachments.
 
 ### Self-service email-verified withdrawal of consent
 
@@ -270,24 +288,23 @@ temporary challenge. Challenge audits separately count matching RefTests, failed
 Challenge and batch audit data omit the recipient address and raw one-time key.
 
 Matching uses a nullable indexed 32-byte SHA-256 key of the UTF-8 form produced by the canonical
-`Trim().ToUpperInvariant()` email normalizer. The key is derived/pseudonymous personal data, not
-anonymization or confidentiality; it is maintained with every RefTest email change and cleared
-during erasure. The schema migration only adds the column and index: the API backfills existing
-non-anonymized rows in bounded batches using the same application helper and optimistic concurrency
-token before each indexed lookup. The lookup does not proceed until no eligible row has a missing
-key. For RefTests and stored memberships the application also checks the full
+`Trim().ToUpperInvariant()` email normalizer. Treat this key as pseudonymous personal data.
+The application updates it with every RefTest email change and clears it during erasure.
+Before indexed withdrawal matching, the API backfills missing keys on non-anonymized
+RefTests in bounded batches with optimistic concurrency checks. If backfill fails, automatic
+withdrawal cannot proceed. For RefTests and stored memberships the application checks the full
 normalized email after the digest lookup. Matching names are used only to detect
 possible sharing among contacts at that exact address. Failed entries have only
 the lookup digest for mailbox matching and cannot establish identity. Control
 of the mailbox must still be verified.
 
-For rollout, stop old application instances and other writers that do not maintain this key before
-applying the provider migration and deploying the new application. Keep account-free withdrawal
-traffic paused until the new version is active; its first valid request or confirmation performs
-the idempotent batch backfill before matching. If backfill cannot complete, matching/challenge
-creation is not attempted and confirmation is not accepted. Do not bypass the application backfill
-with provider-specific SQL normalization or enable a legacy application writer after backfill; if a
-legacy writer cannot be drained, keep the flow disabled until it is.
+Before rollout or reopening after a restore, follow the
+[shared mailbox cutover](DEPLOYMENT.md#shared-mailbox-verification-cutover).
+Stop old writers and consumers, run the application migration and reconcile historical
+concerns with the restricted register before resuming automation. A scan of current data
+cannot reconstruct earlier sharing once evidence disappears. Keep unresolved legacy
+withdrawals on the private path, even if a batch contains only one exam. Use the
+application normalizer throughout. Keep private intake open if readiness checks fail.
 
 Each enabled-language section of the verification email links to
 `/privacy/withdrawal-confirmation?lang=<language>#<key>`. Opening the link only renders a
@@ -298,14 +315,18 @@ the request. The UI makes no participant lookup and does not reveal whether the 
 matched a record.
 
 The server accepts an unexpired, unused key only once. In one serializable transaction it checks
-all three populations again. If new ambiguity appears, it consumes the key without deleting data
-or queueing a withdrawal. Otherwise it erases matching memberships, withdraws live failed entries, clears any expired checks
+all three populations again. If ambiguity appears during confirmation, it consumes the
+valid key and preserves the interruption for private handling without erasing records.
+Otherwise it erases matching memberships, withdraws live failed entries, clears any expired checks
 and queues work only for actual RefTests. If a retry already created a RefTest, that attempt
 falls under the normal withdrawal process. Confirmation without matching exams needs no batch or job.
 The transaction commits before the server returns
 `privacyWithdrawalConfirmationResult.accepted: true`. If no matching records remain, the key is
-durably consumed without new work. That acknowledgement means processing is queued when there is
-work to do, not that anonymization is complete. Invalid, expired, reused, and rate-limited attempts
+durably consumed without new work. The acknowledgement alone cannot prove that
+anonymization finished. The worker checks authority and
+mailbox evidence again for each exam before erasure. New ambiguity stops further
+mailbox-based erasure and preserves completed outcomes. Held work stays open without
+consuming retries. Invalid, expired, reused, and rate-limited attempts
 are not accepted. Request and confirmation attempts are separately rate-limited per client address
 (default five requests and ten confirmations per 60 seconds); the shared settings are documented in
 [Security](SECURITY.md#public-consent-withdrawal-verification) and
@@ -314,9 +335,54 @@ are not accepted. Request and confirmation attempts are separately rate-limited 
 ### Self-service invitation-token withdrawal (any status, including completed)
 
 An invitation or session credential covers only its own RefTest. It leaves other
-attempts, group memberships and failed entries at the same mailbox intact.
+attempts, group memberships and failed entries at the same mailbox intact. A valid
+direct withdrawal may proceed for that exam during private review. It can take over
+that exam's held withdrawal without releasing the rest of the batch.
 
-A participant can request withdrawal of consent using only their invitation link, via the explicitly confirmed "withdraw consent" action on the welcome, in-progress, and results pages. The server verifies the invitation-token hash and atomically commits a one-RefTest withdrawal target and its durable worker job; no second email or mailbox check is involved. The page then acknowledges that processing is queued, not that anonymization has finished. an unfinished target suppresses duplicate work while a batch job is processable or its retry is waiting for backoff. If a job is missing or terminal and a target is due, either participant request flow or scheduled privacy cleanup reconciles the same batch and commits at most one replacement job; active leases and completed batches are left alone. Target failures use durable increasing backoff and stop after five attempts, with only a sanitized failure category retained for operational follow-up. Once every target is complete or exhausted, the batch is terminal; an exhausted target also fails the batch job through the existing job-queue failure/monitoring path. Completed target IDs are removed after that terminal failure is durable. The worker uses the same erasure path as bulk withdrawal and publishes the anonymization update only after the erasure transaction commits. The action is available regardless of RefTest status, including `Completed`, because anonymizing no longer destroys the record or its audit trail outright — the completion timestamp, score, and the fact that the RefTest happened remain visible to staff (with the name/email redacted); only a subsequent, separate request permanently deletes the row. A participant or controller may request permanent deletion of an already-anonymized RefTest at any time via the standard erasure process; since it no longer holds personal data, no further identity verification is needed for that step.
+On the welcome, in-progress or results page, the participant explicitly confirms
+withdrawal. The server verifies the credential and commits the withdrawal target
+and worker job together. The acknowledgement confirms queueing. Check the actual
+outcome separately. A job that disappears or ends before processing can be replaced
+when work is due. Active leases and retry delays prevent duplicate processing.
+After five failed attempts, escalate the exhausted target through job monitoring.
+Distinguish exhausted and privately handled targets from successful automatic erasure.
+
+The worker publishes the anonymization update after committing the erasure. Even
+for a completed exam, staff can still see the completion time, score and fact that
+the exam took place, with the participant's name and email redacted. Permanent
+deletion requires a separate request through the standard erasure process.
+
+### Shared mailbox review
+
+Confirmed sharing, conflicting contact records or a privately reported dispute stop
+automatic mailbox exports and withdrawals. This protection applies even when optional
+features are off. Repeat exams for the same name alone do not trigger it. Equal names,
+one remaining contact or control of a mailbox cannot settle an existing concern.
+A single uncontested failed roster entry still permits verified withdrawal. Retry
+material never appears in an export.
+
+**Refer the request privately** to the designated privacy owner or authorized
+deputy. Agree a safe return channel and verify only the requester's scope. Keep evidence,
+disposition and original deadlines in the restricted register. Report possible sharing
+even if both people have identical names. Check work already sent or completed separately.
+The public form does not open a support case. Never treat an invalid link as verified work.
+
+**The owner or deputy** uses the explicit `privacy:review-mailbox` grant and the
+[mailbox review procedure](GDPR/GDPR-DSAR-PROCEDURE.md#review-a-shared-or-disputed-mailbox).
+Review one exact address and one interruption at a time. Never use a matching timestamp
+alone to decide which request was handled. Resolve a verified person's request privately
+while sharing continues. End review only when the concern itself is resolved. Earlier
+verification links and interrupted work never restart. A fresh request needs a new check.
+
+The application keeps a pseudonymous address lookup, random identifier, reason category,
+review dates and revision. Treat the lookup as personal data. Private evidence stays
+outside the application. Schedule review **12 calendar months** from the UTC creation
+time or the last documented decision to retain the requirement. Viewing, reuse, a new
+signal, a public request and membership renewal never extend that period. Overdue review
+keeps automation blocked. The application removes the lookup when affected records and
+pending work are both gone. A daily sweep rechecks remaining requirements and reports
+aggregate counts. Escalate failures and overdue work privately. Keep the case evidence
+schedule, request deadlines and the separate exam, membership and retry periods intact.
 
 ### Staff-assisted requests (correction, erasure, and export support)
 

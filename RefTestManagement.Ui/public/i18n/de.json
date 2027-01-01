@@ -10,6 +10,45 @@
     "checkSessions": "Der Gruppenzugriff hat sich ge\u00e4ndert, bevor die Erstellung best\u00e4tigt werden konnte. Pr\u00fcfen Sie die bestehenden Sitzungen, bevor Sie eine neue erstellen.",
     "openSessions": "Sitzungen pr\u00fcfen"
   },
+  "mailboxReview": {
+    "title": "Postfach pr\u00fcfen",
+    "description": "Pr\u00fcfen Sie eine E-Mail-Adresse bei gemeinsamer Nutzung oder Zweifeln an der Identit\u00e4t.",
+    "email": "E-Mail-Adresse",
+    "action": "Aktion",
+    "availableActions": "Verf\u00fcgbare Aktionen",
+    "preview": "Aktion pr\u00fcfen",
+    "reviewHeading": "Vor der Best\u00e4tigung pr\u00fcfen",
+    "raised": "Pr\u00fcfung erforderlich seit",
+    "due": "N\u00e4chste Pr\u00fcfung sp\u00e4testens am",
+    "received": "Anfrage eingegangen am",
+    "export": "Datenexport",
+    "withdrawal": "Widerruf der Einwilligung",
+    "privateRecord": "Ich habe diese Entscheidung im zugriffsbeschr\u00e4nkten Datenschutzregister dokumentiert.",
+    "resolved": "Ich habe gepr\u00fcft, dass keine Unklarheit mehr dar\u00fcber besteht, wer dieses Postfach nutzt.",
+    "apply": "Aktion best\u00e4tigen",
+    "cancel": "Abbrechen",
+    "success": "Entscheidung gespeichert.",
+    "actions": {
+      "recordDispute": "Unklarheit melden",
+      "retain": "Vertrauliche Pr\u00fcfung beibehalten",
+      "acknowledge": "Bearbeitung einer Anfrage best\u00e4tigen",
+      "clear": "Vertrauliche Pr\u00fcfung aufheben"
+    },
+    "effects": {
+      "recordDispute": "Die automatische Bearbeitung f\u00fcr dieses Postfach wird ausgesetzt, bis die Unklarheit behoben ist.",
+      "retain": "Die automatische Bearbeitung bleibt ausgesetzt. Pr\u00fcfen Sie die Adresse in 12 Monaten erneut.",
+      "acknowledge": "Nur die angezeigte Anfrage wird als vertraulich bearbeitet markiert. Es werden keine Daten gesendet oder gel\u00f6scht.",
+      "clear": "F\u00fcr die automatische Bearbeitung m\u00fcssen Teilnehmende eine neue Anfrage stellen. Fr\u00fchere Anfragen werden nicht fortgesetzt."
+    },
+    "errors": {
+      "invalidInput": "Geben Sie genau eine vollst\u00e4ndige E-Mail-Adresse ein.",
+      "notAvailable": "Diese Aktion ist nicht verf\u00fcgbar. Pr\u00fcfen Sie die Adresse und die Aktion.",
+      "forbidden": "Sie sind nicht mehr berechtigt, Postf\u00e4cher zu pr\u00fcfen.",
+      "invalidPreview": "Die Vorschau ist abgelaufen oder hat sich ge\u00e4ndert. Pr\u00fcfen Sie die Aktion erneut.",
+      "unavailable": "Die Postfachpr\u00fcfung ist nicht verf\u00fcgbar. Pr\u00fcfen Sie die Aktion sp\u00e4ter erneut.",
+      "unknownOutcome": "Das Ergebnis konnte nicht best\u00e4tigt werden. Pr\u00fcfen Sie den aktuellen Stand, bevor Sie fortfahren."
+    }
+  },
   "participantGroups": {
     "title": "Teilnehmergruppen",
     "subtitle": "Verwalten Sie gemeinsame Kontaktlisten f\u00fcr k\u00fcnftige Pr\u00fcfungen. Bestehende Pr\u00fcfungen bleiben unver\u00e4ndert.",

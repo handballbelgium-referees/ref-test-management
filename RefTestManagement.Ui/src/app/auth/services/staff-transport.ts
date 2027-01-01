@@ -36,10 +36,10 @@ export const staffOperations: Readonly<Record<string, readonly string[]>> = {
   ],
   mutation: [
     'AddExamSessionEntries', 'AddParticipantGroupMember', 'ApplyApplicationSettings',
-    'ApproveRefTests', 'CorrectParticipantGroupMember', 'CreateExamSession',
+    'ApplyMailboxReview', 'ApproveRefTests', 'CorrectParticipantGroupMember', 'CreateExamSession',
     'CreateParticipantGroup', 'CreateRefTestTemplate', 'CreateRefTests',
     'CreateRefTestsFromGroups', 'DeleteRefTests', 'ExtendRefTestTime',
-    'PreviewApplicationSettings', 'PublishExamSessionResults', 'PublishRefTestResults',
+    'PreviewApplicationSettings', 'PreviewMailboxReview', 'PublishExamSessionResults', 'PublishRefTestResults',
     'RegenerateRefTestToken', 'RejectRefTests', 'RemoveParticipantGroupMember',
     'RenameParticipantGroup', 'RenewParticipantGroupMember', 'RescheduleExamSession',
     'RescheduleRefTest', 'ResetRefTests', 'RetireParticipantGroup',

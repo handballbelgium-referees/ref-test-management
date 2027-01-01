@@ -405,6 +405,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         var target = await verification.PrivacyWithdrawalBatchTargets
             .SingleAsync(TestContext.Current.CancellationToken);
         Assert.Equal(participant.Id, target.RefTestId);
+        Assert.Equal(PrivacyWithdrawalAuthority.SingleExam, target.Authority);
 
         var job = await verification.Jobs.SingleAsync(TestContext.Current.CancellationToken);
         Assert.Equal(JobType.PrivacyWithdrawalBatch, job.JobType);
@@ -532,8 +533,8 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         await using var verification = database.CreateContext();
         Assert.Single(await verification.PrivacyWithdrawalBatches
             .ToListAsync(TestContext.Current.CancellationToken));
-        Assert.Single(await verification.PrivacyWithdrawalBatchTargets
-            .ToListAsync(TestContext.Current.CancellationToken));
+        var active = await verification.PrivacyWithdrawalBatchTargets.SingleAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(PrivacyWithdrawalAuthority.SingleExam, active.Authority);
         var job = await verification.Jobs.SingleAsync(TestContext.Current.CancellationToken);
         Assert.Equal(JobType.PrivacyWithdrawalBatch, job.JobType);
     }
@@ -965,6 +966,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
     public async Task ChallengeEmailRetryKeepsProtectedKeyUntilDeliveryThenClearsIt()
     {
         using var database = SqliteTestDatabase.Create();
+        var titleId = await SeedTitleAsync(database);
         var now = DateTime.UtcNow;
         var protectedKey = $"protected:{ChallengeKey}";
         var challenge = PrivacyWithdrawalChallenge.Create(
@@ -982,6 +984,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         var job = Job.Create(JobType.PrivacyWithdrawalChallengeEmail, payload);
         await using (var seed = database.CreateContext())
         {
+            seed.RefTests.Add(NewRefTest(titleId, ParticipantEmail));
             seed.PrivacyWithdrawalChallenges.Add(challenge);
             await seed.SaveChangesAsync(TestContext.Current.CancellationToken);
         }

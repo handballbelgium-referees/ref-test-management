@@ -141,6 +141,7 @@ var app = builder.Build();
 
 if (hostingMode == HostingMode.All)
     await app.Services.MigrateRefTestManagementDatabase();
+await app.Services.EnsureMailboxReviewReadyAsync(app.Lifetime.ApplicationStopping);
 await app.Services.EnsureScoringReadyAsync();
 await app.Services.EnsurePublicationReadyAsync();
 await app.Services.GetRequiredService<SettingsStartup>().InitializeAsync(app.Lifetime.ApplicationStopping);

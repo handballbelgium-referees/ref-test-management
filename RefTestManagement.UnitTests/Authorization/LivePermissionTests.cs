@@ -16,6 +16,19 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public class LivePermissionTests
 {
     [Theory]
+    [InlineData(Permissions.Privacy.ReviewMailbox, true)]
+    [InlineData("PRIVACY:REVIEW-MAILBOX", false)]
+    [InlineData(Permissions.Superadmin, false)]
+    [InlineData("privacy:*", false)]
+    [InlineData(Permissions.Settings.All, false)]
+    public async Task LiveReviewChecksTheExactGrantReturnedByTheProvider(string grant, bool allowed)
+    {
+        var verifier = CreateVerifier(new FakeSync(granted: [grant]), "2");
+        Assert.Equal(allowed, await verifier.HasPermissionAsync(UserWithSub("reviewer"),
+            Permissions.Privacy.ReviewMailbox, TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
     [InlineData(Permissions.Settings.View, Permissions.Settings.Edit)]
     [InlineData(Permissions.Settings.Edit, Permissions.Settings.View)]
     public async Task CachedSuperadminStillNeedsEachCurrentSettingsGrant(string required, string other)

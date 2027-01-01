@@ -182,7 +182,12 @@ public sealed class ParticipantGroupWithdrawalTests
         Assert.False(await db.Jobs.AnyAsync(ct));
         Assert.Equal(groupCount, await db.ParticipantGroupMembers.CountAsync(ct));
         Assert.Equal(2 - groupCount, await db.RefTests.CountAsync(ct));
-        Assert.False(await db.AuditEvents.AnyAsync(ct));
+        var review = await db.MailboxReviewRequirements.SingleAsync(ct);
+        Assert.Equal(MailboxReviewReason.ConflictingRecords, review.Reason);
+        var discovery = await db.AuditEvents.SingleAsync(ct);
+        Assert.Equal("MailboxReviewRaised", discovery.Type);
+        Assert.Equal(review.Id.ToString(), discovery.StreamId);
+        Assert.Null(discovery.Data);
     }
 
     [Theory]
@@ -289,10 +294,17 @@ public sealed class ParticipantGroupWithdrawalTests
             Assert.Null(challenge.KeyHash);
             Assert.Null(challenge.ProtectedDeliveryKey);
             Assert.Empty(challenge.Email);
+            Assert.Null(challenge.VerifiedAt);
+            var review = await database.Db.MailboxReviewRequirements.AsNoTracking().SingleAsync(ct);
+            Assert.Equal(MailboxReviewReason.ConfirmedSharing, review.Reason);
             var second = Assert.Single(saved.Members, m => m.FirstName == shared.FirstName);
             await fixture.Clock.Store().ChangeAsync(new(new(group.Id, 3), Removed,
                 Member: new(second.Id, second.Version)), ct);
             Assert.False(await service.ConfirmAsync(key, ct));
+            await service.RequestAsync(Contact.Email, ct);
+            Assert.Equal(review.Id, await database.Db.MailboxReviewRequirements.Select(r => r.Id).SingleAsync(ct));
+            Assert.False(await database.Db.PrivacyWithdrawalChallenges.AnyAsync(c => c.KeyHash != null, ct));
+            Assert.False(await database.Db.Jobs.AnyAsync(j => j.Status == JobStatus.Pending, ct));
             Assert.True(await database.Db.ParticipantGroupMembers.AnyAsync(ct));
             return;
         }
@@ -303,7 +315,9 @@ public sealed class ParticipantGroupWithdrawalTests
         Assert.Equal(ExamEntryDisposition.Withdrawn, entry.Disposition);
         Assert.Null(entry.ProtectedMatch);
         Assert.Null(entry.EmailLookupKey);
-        Assert.Equal(exam.Id, (await database.Db.PrivacyWithdrawalBatchTargets.SingleAsync(ct)).RefTestId);
+        var target = await database.Db.PrivacyWithdrawalBatchTargets.SingleAsync(ct);
+        Assert.Equal(exam.Id, target.RefTestId);
+        Assert.Equal(PrivacyWithdrawalAuthority.Mailbox, target.Authority);
         var batch = await database.Db.PrivacyWithdrawalBatches.SingleAsync(ct);
         var job = await database.Db.Jobs.SingleAsync(j => j.JobType == JobType.PrivacyWithdrawalBatch, ct);
         using var payload = JsonDocument.Parse(job.Payload);
@@ -332,7 +346,9 @@ public sealed class ParticipantGroupWithdrawalTests
         var service = fixture.Service(db);
         if (pendingMailboxRequest) await service.RequestAsync(Contact.Email, ct);
         Assert.True(await service.RequestForParticipantAsync(token, ct));
-        Assert.Equal(exam.Id, (await database.Db.PrivacyWithdrawalBatchTargets.SingleAsync(ct)).RefTestId);
+        var target = await database.Db.PrivacyWithdrawalBatchTargets.SingleAsync(ct);
+        Assert.Equal(exam.Id, target.RefTestId);
+        Assert.Equal(PrivacyWithdrawalAuthority.SingleExam, target.Authority);
         Assert.Equal(member.Id, (await database.Db.ParticipantGroupMembers.SingleAsync(ct)).Id);
         var attempt = await db.RefTests.SingleAsync(ct);
         await new RefTestPrivacyErasureService(db, fixture.Clock)

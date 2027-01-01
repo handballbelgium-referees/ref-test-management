@@ -51,6 +51,9 @@ public sealed class PersonalDataExportRequest : IHasDomainEvents, IHasVerifiedPa
     public DateTime? LastDeliveryAttemptAt { get; private set; }
     public int DeliveryAttemptCount { get; private set; }
     public DateTime? VerifiedAt { get; private set; }
+    public Guid? MailboxReviewRequirementId { get; private set; }
+    public DateTime? HeldAtUtc { get; private set; }
+    public DateTime? PrivatelyHandledAtUtc { get; private set; }
 
     /// <inheritdoc />
     public bool IsVerifiedParticipantActor => VerifiedAt is not null;
@@ -139,7 +142,7 @@ public sealed class PersonalDataExportRequest : IHasDomainEvents, IHasVerifiedPa
         TimeSpan leaseDuration,
         bool isReclaimedJob)
     {
-        if (VerifiedAt is null || string.IsNullOrEmpty(Email))
+        if (!HasPendingDelivery)
             return false;
 
         if (!isReclaimedJob
@@ -155,7 +158,7 @@ public sealed class PersonalDataExportRequest : IHasDomainEvents, IHasVerifiedPa
     /// <summary>Records successful attachment delivery and clears request PII.</summary>
     public bool MarkPersonalDataExportDelivered(DateTime deliveredAt, int attachmentCount)
     {
-        if (VerifiedAt is null || string.IsNullOrEmpty(Email))
+        if (!HasPendingDelivery)
             return false;
         if (attachmentCount <= 0)
             throw new ArgumentOutOfRangeException(nameof(attachmentCount));
@@ -179,7 +182,7 @@ public sealed class PersonalDataExportRequest : IHasDomainEvents, IHasVerifiedPa
         PersonalDataExportDeliveryFailureCode failureCode,
         bool isTerminal)
     {
-        if (VerifiedAt is null || string.IsNullOrEmpty(Email))
+        if (!HasPendingDelivery)
             return false;
 
         _domainEvents.Add(new PersonalDataExportDeliveryFailedEvent(
@@ -236,6 +239,38 @@ public sealed class PersonalDataExportRequest : IHasDomainEvents, IHasVerifiedPa
 
     /// <summary>Removes recipient and challenge data when the source participant record is erased.</summary>
     public bool ClearForPrivacyErasure() => ClearChallengeData(clearEmail: true);
+
+    private bool HasPendingDelivery => VerifiedAt is not null && Email.Length > 0
+        && HeldAtUtc is null && MailboxReviewRequirementId is null && PrivatelyHandledAtUtc is null;
+
+    /// <summary>
+    /// Retire the verified delivery before clearing its recipient. An abandoned challenge
+    /// is never a verified obligation. The requirement owns the private decision audit.
+    /// </summary>
+    public bool HoldForReview(Guid requirementId, DateTime now)
+    {
+        if (requirementId == Guid.Empty)
+            throw new ArgumentException("A review requirement is required.", nameof(requirementId));
+        if (!HasPendingDelivery)
+            return false;
+
+        MailboxReviewRequirementId = requirementId;
+        HeldAtUtc = now;
+        ClearChallengeData(clearEmail: true);
+        return true;
+    }
+
+    /// <summary>Sever the link after private disposition without implying a successful email.</summary>
+    public bool MarkPrivatelyHandled(DateTime now)
+    {
+        if (MailboxReviewRequirementId is null || HeldAtUtc is not { } held || now < held)
+            return false;
+
+        PrivatelyHandledAtUtc = now;
+        MailboxReviewRequirementId = null;
+        HeldAtUtc = null;
+        return true;
+    }
 
     public void ClearDomainEvents() => _domainEvents.Clear();
 

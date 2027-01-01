@@ -1,6 +1,7 @@
 using System.Reflection;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
@@ -53,6 +54,9 @@ public sealed class RefTestDeletionHandlerTests
 
         public Task EraseAsync(RefTest refTest, ErasureInitiator initiator, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+
+        public Task<bool> EraseWithdrawalAsync(RefTest refTest, PrivacyWithdrawalBatchTarget target,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<bool> EraseIfDueForRetentionAsync(Guid refTestId, DateTime cutoff, CancellationToken cancellationToken) =>
             throw new NotSupportedException();

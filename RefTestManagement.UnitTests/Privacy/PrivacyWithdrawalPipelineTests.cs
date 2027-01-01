@@ -46,7 +46,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
 
     private static PrivacyWithdrawalBatchTarget ExhaustedTarget(Guid batchId)
     {
-        var target = PrivacyWithdrawalBatchTarget.Create(batchId, Guid.NewGuid());
+        var target = PrivacyWithdrawalBatchTarget.Create(batchId, Guid.NewGuid(), PrivacyWithdrawalAuthority.Mailbox);
         var attemptAt = Now;
         for (var attempt = 1; attempt <= PrivacyWithdrawalBatchTarget.MaximumAttempts; attempt++)
         {
@@ -159,7 +159,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         var batch = PrivacyWithdrawalBatch.Create(confirmedAt, targetCount: 1);
         context.PrivacyWithdrawalBatches.Add(batch);
         context.PrivacyWithdrawalBatchTargets.Add(
-            PrivacyWithdrawalBatchTarget.Create(batch.Id, refTestId));
+            PrivacyWithdrawalBatchTarget.Create(batch.Id, refTestId, PrivacyWithdrawalAuthority.Mailbox));
         context.Jobs.Add(NewBatchJob(batch));
     }
 
@@ -268,14 +268,17 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         RefTestManagementContext context,
         ConcurrentRefTestEditState editState) : IRefTestPrivacyErasureService
     {
-        public async Task EraseAsync(
+        public async Task<bool> EraseWithdrawalAsync(
             RefTest refTest,
-            ErasureInitiator initiator,
+            PrivacyWithdrawalBatchTarget target,
             CancellationToken cancellationToken = default)
         {
             await editState.EditBeforeErasureAsync(refTest.Id, cancellationToken);
-            await new RefTestPrivacyErasureService(context).EraseAsync(refTest, initiator, cancellationToken);
+            return await new RefTestPrivacyErasureService(context).EraseWithdrawalAsync(refTest, target, cancellationToken);
         }
+
+        public Task EraseAsync(RefTest refTest, ErasureInitiator initiator, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
 
         public Task<bool> EraseIfDueForRetentionAsync(
             Guid refTestId,
@@ -300,17 +303,20 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         RefTestManagementContext context,
         WorkerFailureState failureState) : IRefTestPrivacyErasureService
     {
-        public async Task EraseAsync(
+        public async Task<bool> EraseWithdrawalAsync(
             RefTest refTest,
-            ErasureInitiator initiator,
+            PrivacyWithdrawalBatchTarget target,
             CancellationToken cancellationToken = default)
         {
             failureState.ErasureContextIds.Add(context.ContextId.InstanceId);
             if (failureState.ShouldFailOnce(refTest.Id))
                 throw new InvalidOperationException(failureState.SensitiveFailure);
 
-            await new RefTestPrivacyErasureService(context).EraseAsync(refTest, initiator, cancellationToken);
+            return await new RefTestPrivacyErasureService(context).EraseWithdrawalAsync(refTest, target, cancellationToken);
         }
+
+        public Task EraseAsync(RefTest refTest, ErasureInitiator initiator, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
 
         public Task<bool> EraseIfDueForRetentionAsync(
             Guid refTestId,

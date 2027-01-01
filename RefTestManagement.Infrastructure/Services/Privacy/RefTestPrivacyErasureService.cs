@@ -69,6 +69,15 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
         CancellationToken cancellationToken = default) =>
         EraseInTransactionAsync(refTest.Id, initiator, cancellationToken, refTest);
 
+    public Task<bool> EraseWithdrawalAsync(
+        RefTest refTest,
+        PrivacyWithdrawalBatchTarget target,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return EraseInTransactionAsync(refTest.Id, ErasureInitiator.Participant, cancellationToken, refTest, withdrawal: target);
+    }
+
     public Task<bool> EraseIfDueForRetentionAsync(
         Guid refTestId,
         DateTime cutoff,
@@ -77,8 +86,13 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
 
     private async Task<bool> EraseInTransactionAsync(
         Guid id, ErasureInitiator initiator, CancellationToken cancellationToken,
-        RefTest? supplied = null, bool deleting = false, DateTime? cutoff = null)
+        RefTest? supplied = null, bool deleting = false, DateTime? cutoff = null,
+        PrivacyWithdrawalBatchTarget? withdrawal = null)
     {
+        // Never adopt a newer claim or stronger authority during a retry of the original transaction.
+        var claimVersion = withdrawal?.Version;
+        var authority = withdrawal?.Authority;
+        var batchId = withdrawal?.BatchId;
         var strategy = context.Database.CreateExecutionStrategy();
         try
         {
@@ -99,7 +113,25 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
             {
                 // Erasure and optional deletion commit together. A failed delete must never
                 // leave an anonymized test whose original participant cannot be identified.
-                await using var transaction = await context.Database.BeginTransactionAsync(ct);
+                await using var transaction = await context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+                if (withdrawal != null)
+                {
+                    if (withdrawal.RefTestId != id || !await context.PrivacyWithdrawalBatches.AsNoTracking()
+                            .AnyAsync(b => b.Id == batchId && b.CompletedAt == null, ct))
+                        return false;
+
+                    // This also discards a rolled-back hold if a concurrency error forced a retry.
+                    await context.Entry(withdrawal).ReloadAsync(ct);
+                    if (context.Entry(withdrawal).State == EntityState.Detached ||
+                        withdrawal.BatchId != batchId || withdrawal.RefTestId != id ||
+                        withdrawal.Version != claimVersion || withdrawal.Authority != authority ||
+                        withdrawal.CompletedAt != null || withdrawal.PrivatelyHandledAtUtc != null ||
+                        withdrawal.HeldAtUtc != null || withdrawal.MailboxReviewRequirementId != null ||
+                        withdrawal.RetryExhaustedAt != null || withdrawal.NextAttemptAt != null ||
+                        withdrawal.ErasureStartedAt == null || withdrawal.AttemptCount == 0)
+                        return false;
+                }
+
                 var session = await ExamSessionLifecycle.LoadGuardAsync(context, context.RefTests.Where(t => t.Id == id), ct);
                 var refTest = supplied ?? await context.RefTests.SingleOrDefaultAsync(t => t.Id == id, ct);
                 if (refTest is null)
@@ -112,12 +144,24 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
                 {
                     // A worker must never publish an unmodified caller snapshot as anonymized
                     // when another writer has deleted the test since it was loaded.
-                    if (supplied != null)
+                    if (supplied != null && withdrawal is null)
                         throw new RefTestNotFoundException(id);
                     return false;
                 }
                 if (cutoff.HasValue && !PrivacyRetentionQueries.IsDueForErasure(cutoff.Value).Compile()(refTest))
                     return false;
+
+                if (withdrawal != null)
+                {
+                    // An earlier attempt may have committed before the worker could publish.
+                    if (refTest.IsAnonymized) return true;
+                    if (!await CanEraseWithdrawalAsync(refTest, withdrawal, ct))
+                    {
+                        await context.SaveChangesAsync(ct);
+                        await transaction.CommitAsync(ct);
+                        return false;
+                    }
+                }
 
                 if (refTest.ExamSessionEntryId.HasValue && session is null)
                     throw new RefTestNotFoundException(id);
@@ -139,11 +183,36 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
                     e.Entity is RefTest test && test.Id == id ||
                     e.Entity is ExamSession or ExamSessionEntry or ResultDeliveryIntent or Job or MailDispatchReceipt
                         or AuditEvent or PersonalDataExportRequest
-                        or PrivacyWithdrawalChallenge).ToArray())
+                        or PrivacyWithdrawalChallenge or MailboxReviewRequirement
+                        or PrivacyWithdrawalBatchTarget { HeldAtUtc: not null }).ToArray())
                     entry.State = EntityState.Detached;
                 throw;
             }
         }
+    }
+
+    private async Task<bool> CanEraseWithdrawalAsync(
+        RefTest refTest, PrivacyWithdrawalBatchTarget target, CancellationToken ct)
+    {
+        if (target.Authority == PrivacyWithdrawalAuthority.SingleExam)
+            return true;
+
+        // A legacy target's origin cannot be inferred from its batch size. Preserve it for
+        // private handling even if only one name remains on this mailbox.
+        var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        var mailbox = target.Authority == PrivacyWithdrawalAuthority.Mailbox;
+        var decision = await MailboxReviewService.StageAsync(context, refTest.Email, now, ct,
+            mailbox ? null : MailboxReviewReason.ConflictingRecords);
+        if (mailbox && decision.HasRecords && !decision.RequiresReview) return true;
+
+        if (decision.RequirementId is not { } requirementId)
+            throw new InvalidOperationException("Withdrawal authority could not be established.");
+        // Discovery normally interrupts this claim along with every other affected target.
+        // Also bind this exact claim if a legacy record could not be narrowed by its lookup key.
+        if (target.MailboxReviewRequirementId != requirementId &&
+            !target.HoldForReview(requirementId, now, returnCurrentAttempt: true))
+            throw new InvalidOperationException("Withdrawal review could not be recorded.");
+        return false;
     }
 
     /// <summary>
@@ -222,7 +291,10 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
         }
 
         refTest.Anonymize(now);
-        await context.SaveChangesAsync(ct);
+        if (wasAlreadyAnonymized)
+            await context.SaveChangesAsync(ct);
+        else
+            await MailboxReviewService.SaveContactChangeAsync(context, [erasedParticipantEmail], now, ct);
         await EraseDispatchBindingsAsync(refTest.Id, cancellableJobs, ct);
 
         // An already-anonymized row no longer has the participant's real address with which to

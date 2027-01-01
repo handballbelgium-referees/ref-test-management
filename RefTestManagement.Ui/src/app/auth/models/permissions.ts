@@ -1,5 +1,8 @@
 export const Permissions = {
   Superadmin: 'superadmin',
+  Privacy: {
+    ReviewMailbox: 'privacy:review-mailbox',
+  },
   RefTests: {
     Create: 'ref-tests:create',
     ConfigureScoring: 'ref-tests:configure-scoring',

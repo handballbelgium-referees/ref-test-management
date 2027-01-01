@@ -29,7 +29,13 @@ public sealed class PublicationUpgradeTests
         await using var host = services.BuildServiceProvider();
         await host.EnsurePublicationReadyAsync(Cancellation);
         await host.MigrateRefTestManagementDatabase(Cancellation, initializePublication: true);
-        Assert.Empty(await db.AuditEvents.ToListAsync(Cancellation));
+        var completion = Assert.Single(await db.AuditEvents.ToListAsync(Cancellation));
+        Assert.Equal("MailboxReviewReconciled", completion.Type);
+        Assert.Equal("mailbox-review-initialization", completion.StreamId);
+        Assert.Equal("System", completion.ActorName);
+        Assert.Empty(completion.ActorEmail);
+        Assert.Null(completion.Data);
+        Assert.Null(completion.Headers);
 
         var title = RefTestTitle.Create("Migration");
         var pending = Attempt(title, legacy: true);

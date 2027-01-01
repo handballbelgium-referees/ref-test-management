@@ -807,6 +807,40 @@ dotnet ef migrations list \
 # Other providers — add the same env var pair as shown above
 ```
 
+### Shared mailbox verification migration
+
+`AddMailboxReviewRequirements` is required on SQL Server, PostgreSQL, SQLite and MySQL.
+It adds a unique binary lookup for each active review, a reason, UTC review dates and
+a concurrency version. Existing export requests and withdrawal targets can retain a
+private interruption. A withdrawal now distinguishes a directly authorized exam from
+mailbox authority. Pre-upgrade targets have unknown authority.
+
+**Use the application migration path even after applying the schema.** In split hosting,
+run the [Worker migration command](#applying-migrations) while old consumers are stopped.
+The `All` host runs the same initialization followed by background processing. Use
+the one-shot command and an API-only review window first whenever outstanding
+concerns need private reconciliation, even for an eventual combined deployment.
+A direct EF database update alone leaves startup blocked. No additional application
+setting, key, scheduled job or feature switch is required.
+
+Reconciliation reads bounded pages of retained records, including legacy exams without
+lookup keys. It uses application normalization to compare addresses. It holds conflicts,
+unknown active withdrawal origins and unresolved combinations involving protected retry
+entries. A single uncontested retry stays eligible for verified withdrawal during its
+original window. A retained retry with no usable key requires private investigation.
+The migration leaves one system audit event named `MailboxReviewReconciled` after the
+last page, including for an empty database. It contains no mailbox data. The API and
+Worker check that receipt and the mapped schema before accepting traffic or work.
+If interrupted, fix the cause and repeat the migration with writers stopped. Never
+insert a receipt manually. Check the [cutover procedure](DEPLOYMENT.md#shared-mailbox-verification-cutover)
+before opening self-service.
+
+The daily retention service reports how many active requirements reached their review
+instant, how many are overdue, how many it removed and how many checks failed. The
+deadline is 12 calendar months after creation or a documented renewal, in UTC.
+It is independent of challenge expiry, retry cleanup, membership expiry and exam
+retention. A failed or overdue check keeps protection in place.
+
 ### Participant groups migration
 
 Back up the configured database and rehearse a restore in isolation. Apply

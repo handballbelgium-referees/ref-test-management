@@ -42,6 +42,14 @@ export type ApplyApplicationSettingsInput = {
   revision: string;
 };
 
+export type ApplyMailboxReviewInput = {
+  action: MailboxReviewAction;
+  ambiguityResolved: boolean;
+  confirmation: string;
+  email: string;
+  privatelyRecorded: boolean;
+};
+
 export type ApproveRefTestsInput = {
   ids: Array<string | number>;
 };
@@ -307,6 +315,16 @@ export type LongOperationFilterInput = {
   nlte?: number | null | undefined;
 };
 
+export type MailboxInterruptionKind =
+  | 'EXPORT'
+  | 'WITHDRAWAL';
+
+export type MailboxReviewAction =
+  | 'ACKNOWLEDGE'
+  | 'CLEAR'
+  | 'RECORD_DISPUTE'
+  | 'RETAIN';
+
 export type ParticipantAvailability =
   | 'CLOSED'
   | 'COMPLETED'
@@ -331,6 +349,11 @@ export type PersonalDataExportRequestInput = {
 export type PreviewApplicationSettingsInput = {
   changes: Array<ApplicationSettingChangeInput>;
   revision: string;
+};
+
+export type PreviewMailboxReviewInput = {
+  action: MailboxReviewAction;
+  email: string;
 };
 
 export type PrivacyWithdrawalRequestInput = {
@@ -1098,6 +1121,20 @@ export type RetireParticipantGroupMutationVariables = Exact<{
 
 
 export type RetireParticipantGroupMutation = { retireParticipantGroup: { id: string | null, version: string | null, errorCode: string | null } };
+
+export type ApplyMailboxReviewMutationVariables = Exact<{
+  input: ApplyMailboxReviewInput;
+}>;
+
+
+export type ApplyMailboxReviewMutation = { applyMailboxReview: { errorCode: string | null } };
+
+export type PreviewMailboxReviewMutationVariables = Exact<{
+  input: PreviewMailboxReviewInput;
+}>;
+
+
+export type PreviewMailboxReviewMutation = { previewMailboxReview: { availableActions: Array<MailboxReviewAction>, raisedAtUtc: string | null, reviewDueAtUtc: string | null, interruption: MailboxInterruptionKind | null, receivedAtUtc: string | null, confirmation: string | null, errorCode: string | null } };
 
 export type CreateRefTestTemplateMutationVariables = Exact<{
   input: CreateRefTestTemplateInput;
@@ -2227,6 +2264,48 @@ export const RetireParticipantGroupDocument = gql`
   })
   export class RetireParticipantGroupGQL extends Apollo.Mutation<RetireParticipantGroupMutation, RetireParticipantGroupMutationVariables> {
     override document = RetireParticipantGroupDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const ApplyMailboxReviewDocument = gql`
+    mutation ApplyMailboxReview($input: ApplyMailboxReviewInput!) {
+  applyMailboxReview(input: $input) {
+    errorCode
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class ApplyMailboxReviewGQL extends Apollo.Mutation<ApplyMailboxReviewMutation, ApplyMailboxReviewMutationVariables> {
+    override document = ApplyMailboxReviewDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const PreviewMailboxReviewDocument = gql`
+    mutation PreviewMailboxReview($input: PreviewMailboxReviewInput!) {
+  previewMailboxReview(input: $input) {
+    availableActions
+    raisedAtUtc
+    reviewDueAtUtc
+    interruption
+    receivedAtUtc
+    confirmation
+    errorCode
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class PreviewMailboxReviewGQL extends Apollo.Mutation<PreviewMailboxReviewMutation, PreviewMailboxReviewMutationVariables> {
+    override document = PreviewMailboxReviewDocument;
     
     constructor(apollo: Apollo.Apollo) {
       super(apollo);

@@ -4,7 +4,7 @@ using Handball.Belgium.RefTestManagement.Domain.Privacy.Events;
 namespace Handball.Belgium.RefTestManagement.Domain.Privacy;
 
 /// <summary>
-/// Durable work record for one mailbox-verified bulk consent withdrawal.
+/// Durable work record for a consent withdrawal. Each target records its own authority.
 /// </summary>
 /// <remarks>
 /// The batch stores only lifecycle metadata and counts. Its RefTest IDs live in separate target
@@ -64,18 +64,21 @@ public sealed class PrivacyWithdrawalBatch : IHasDomainEvents, IHasVerifiedParti
         return true;
     }
 
-    /// <summary>Marks the batch terminal after all targets completed or exhausted their retries.</summary>
-    public bool MarkCompleted(DateTime completedAt, int exhaustedTargetCount = 0)
+    /// <summary>Terminal counts exclude private dispositions and exhausted retries from automated successes.</summary>
+    public bool MarkCompleted(DateTime completedAt, int exhaustedTargetCount = 0, int privatelyHandledTargetCount = 0)
     {
         if (exhaustedTargetCount < 0 || exhaustedTargetCount > TargetCount)
             throw new ArgumentOutOfRangeException(nameof(exhaustedTargetCount));
+        if (privatelyHandledTargetCount < 0 || privatelyHandledTargetCount > TargetCount - exhaustedTargetCount)
+            throw new ArgumentOutOfRangeException(nameof(privatelyHandledTargetCount));
         if (CompletedAt is not null)
             return false;
 
         CompletedAt = completedAt;
         _domainEvents.Add(new PrivacyWithdrawalBatchCompletedEvent(
-            TargetCount - exhaustedTargetCount,
-            exhaustedTargetCount)
+            TargetCount - exhaustedTargetCount - privatelyHandledTargetCount,
+            exhaustedTargetCount,
+            privatelyHandledTargetCount)
         {
             OccurredAt = completedAt
         });

@@ -2,13 +2,19 @@ namespace Handball.Belgium.RefTestManagement.Security;
 
 /// <summary>
 /// Task-based permission constants for protected operations and conditional grants.
-/// Wildcards (e.g. <see cref="RefTests.All"/>) grant all permissions in the namespace.
-/// <see cref="Superadmin"/> bypasses all permission checks.
+/// Namespace wildcards and <see cref="Superadmin"/> cover ordinary permissions.
+/// <see cref="Privacy.ReviewMailbox"/> always requires its own explicit grant.
 /// </summary>
 public static class Permissions
 {
-    /// <summary>Grants unrestricted access to all operations, bypassing all permission checks.</summary>
+    /// <summary>Grants ordinary permissions, excluding private mailbox review.</summary>
     public const string Superadmin = "superadmin";
+
+    public static class Privacy
+    {
+        /// <summary>Reserved for the designated privacy owner or authorized deputy.</summary>
+        public const string ReviewMailbox = "privacy:review-mailbox";
+    }
 
     public static class RefTests
     {
@@ -133,5 +139,6 @@ public static class Permissions
         Templates.Edit,
         ParticipantGroups.View,
         ParticipantGroups.Edit,
+        Privacy.ReviewMailbox,
     ];
 }

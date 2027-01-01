@@ -201,6 +201,29 @@ public sealed class PrivacyWithdrawalChallenge : IHasDomainEvents, IHasVerifiedP
         return true;
     }
 
+    /// <summary>
+    /// A valid key can encounter new ambiguity before a batch exists (including group-only requests).
+    /// Use the retired challenge's unique slot to reference the random review stream, never the address.
+    /// No new challenge for this mailbox can be issued until the review has been resolved.
+    /// </summary>
+    public static string HeldLookup(Guid requirementId) =>
+        requirementId != Guid.Empty ? $"held-{requirementId:N}" : throw new ArgumentException(nameof(requirementId));
+
+    public void HoldVerifiedRequest(Guid requirementId)
+    {
+        if (VerifiedAt is null || KeyHash is not null || NormalizedEmailHash != InactiveEmailHash())
+            throw new InvalidOperationException("Only a consumed withdrawal challenge can enter review.");
+        NormalizedEmailHash = HeldLookup(requirementId);
+    }
+
+    /// <summary>Remove the temporary linkage once the verified request was handled privately.</summary>
+    public bool MarkPrivatelyHandled(Guid requirementId)
+    {
+        if (VerifiedAt is null || NormalizedEmailHash != HeldLookup(requirementId)) return false;
+        NormalizedEmailHash = InactiveEmailHash();
+        return true;
+    }
+
     /// <summary>Clears the recipient and key material when an unverified challenge expires.</summary>
     public bool ClearExpiredChallenge(DateTime now)
     {
@@ -211,7 +234,7 @@ public sealed class PrivacyWithdrawalChallenge : IHasDomainEvents, IHasVerifiedP
     }
 
     /// <summary>Invalidates a pending challenge when an associated RefTest is erased.</summary>
-    public bool ClearForPrivacyErasure() => ClearChallengeData();
+    public bool ClearForPrivacyErasure() => VerifiedAt is null && ClearChallengeData();
 
     /// <inheritdoc />
     public void ClearDomainEvents() => _domainEvents.Clear();

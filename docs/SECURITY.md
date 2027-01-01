@@ -108,7 +108,7 @@ unauthorized.
 
 | Permission   | Description                                                                    |
 | ------------ | ------------------------------------------------------------------------------ |
-| `superadmin` | Bypasses all permission checks — grants unrestricted access to every operation |
+| `superadmin` | Grants ordinary permission checks. Private mailbox review requires its own explicit permission. |
 
 ### RefTests
 
@@ -563,6 +563,44 @@ information out of shared names. Applying a copy confers no permissions.
 See the [operation contracts and audit events](REFTEST-TEMPLATES.md#graphql-and-audit)
 and [rollout checks](DEPLOYMENT.md#shared-template-rollout).
 
+### Private mailbox verification
+
+| Permission | Operations | Authorization |
+|---|---|---|
+| `privacy:review-mailbox` | `previewMailboxReview`, `applyMailboxReview` | Exact staff claim and fresh live grant, valid bound staff browser session, POST only |
+
+Assign this permission only to the designated privacy owner and authorized deputy.
+The registration sync creates no assignments. Check effective Auth0 permissions or
+Keycloak client roles and composite membership before enabling access. Verify that
+`superadmin`, `privacy:*`, settings and ordinary group grants alone are denied.
+Participants continue using the public privacy routes and individual exam credentials.
+
+The two mutations operate on one exact address at a time. Never include a mailbox
+in the URL or in an inline GraphQL literal. Use the private variable-based transport.
+A five-minute protected preview binds the action, staff identity, sign-in and current
+source revisions. Applying a change checks the grant again. A new review is required
+after a version conflict, lost response or permission outage. The input must attest
+to private documentation. Clearance also requires explicit resolution of the underlying
+ambiguity, no pending interruption and no current conflict. The audit records the
+reviewer, time and action on a random stream. Evidence stays in the restricted register.
+
+[Private handling](PRIVACY.md) remains mandatory during feature pauses. A disputed
+or shared mailbox cannot authorize combined export or erasure. A direct, verified
+exam credential can authorize its own exam only. Clearing a requirement never
+reactivates a retired link or an interrupted job.
+
+The staff page at `/mailbox-review` never offers a directory or returns a recipient.
+Both operations require a single input variable and a current staff cookie binding.
+An explicit live denial withdraws this action locally even if the cached permission
+list has yet to catch up. The server independently checks every decision. The client
+does not retry, cache or report errors for either operation. After an uncertain outcome
+the reviewer checks the private record and requests a fresh preview.
+
+The lookup is derived from the normalized address. Treat it as personal data.
+Do not place it in logs, general audit details, public responses, future subscriptions
+or the private register. Use the [cutover and recovery procedure](DEPLOYMENT.md#shared-mailbox-verification-cutover)
+before connecting an upgraded or restored instance.
+
 ### Application settings
 
 | Permission | Operations | Authorization |
@@ -665,10 +703,11 @@ queued.
 The request mutation returns the same acknowledgement for matching and nonmatching addresses.
 An address must match a stored group membership or non-anonymized RefTest exactly after
 normalization. A database collation match alone never qualifies. Eligibility, challenge persistence
-and ID-only job enqueue share a serializable transaction. Issuance, confirmation, document assembly
-and final PDF handoff check for conflicting names or incomplete identity information and withhold
-automatic access when staff verification is needed. A generic verification link already queued
-can still arrive if another person is added. That link alone cannot release an ambiguous export.
+and ID-only job enqueue share a serializable transaction. Issuance, challenge dispatch,
+confirmation, document assembly and final PDF handoff check for known sharing, a dispute,
+conflicting records or incomplete identity. Discovery retires previous challenges and
+stops pending mail. A provider may already have accepted a message before discovery.
+A retired verification link cannot release an export.
 The delivery worker checks the request, member and group revisions, expiry status and permitted
 exam and audit fields again before handing over the message. An ambiguous verified delivery
 is flagged for [staff follow-up](PRIVACY.md#staff-assisted-requests-correction-erasure-and-export-support)
@@ -712,11 +751,19 @@ For an updated copy after release, the participant submits a new request at
 `/privacy/export-request` and confirms the fresh mailbox challenge. There is no automatic
 resend, alternate recipient or staff bypass.
 
+An export provider timeout, HTTP 408 or 5xx response after handoff can leave delivery
+uncertain. Reconcile this privately before sending anything else. A definite rejection
+can follow the bounded retry rules while the request remains eligible. Future expanded
+or portable exports (#947 and #950) must repeat the mailbox and publication checks at
+selection, rendering and handoff, including on retry. Eligibility for each format
+requires its own decision.
+
 ## Public Consent-Withdrawal Verification
 
 The `requestPrivacyWithdrawal` and `confirmPrivacyWithdrawal` fields are public GraphQL mutations.
-They intentionally have no `[Authorize]` policy or permission constant: participants do not need
-an account or Auth0 permission, and control of the matching mailbox is the verification method.
+Participants need no account or Auth0 permission. A one-time challenge verifies control
+of the mailbox. It authorizes automatic processing only while the mailbox remains
+uncontested and eligible.
 
 `requestPrivacyWithdrawal` returns a payload containing only
 `privacyWithdrawalRequestAcknowledgement.acknowledged: true`, including for unmatched, duplicate,
@@ -725,8 +772,12 @@ object with the email. A retained membership alone can qualify, as can a
 non-anonymized RefTest or a live failed-entry retry. The response never identifies
 which records match. Conflicting names or incomplete identity details among matching
 memberships and exams require [staff verification](PRIVACY.md#staff-assisted-requests-correction-erasure-and-export-support).
-The service checks again at confirmation. If the address has become ambiguous,
-it consumes the key, returns false and leaves the records untouched.
+A known dispute or sharing requirement persists after one record disappears.
+The service rechecks at challenge dispatch, confirmation and in the final erasure transaction.
+When verification first uncovers ambiguity, it consumes the valid key, returns false,
+preserves the private request and leaves the participant records untouched.
+A held mailbox target cannot resume automatically. The direct credential for an individual
+exam can authorize only that target. Unresolved legacy claims stay on the private path.
 
 The confirmation input wrapper carries the one-time key.
 `confirmPrivacyWithdrawal` returns a payload containing only
@@ -759,7 +810,7 @@ key. The key is consumed once by the server and is never returned by either muta
 
 The `TaskPermissionHandler` resolves permissions in the following order:
 
-1. **Superadmin**: if the user holds the `superadmin` permission, all checks succeed immediately
+1. **Superadmin** covers all ordinary permission checks. For `privacy:review-mailbox`, only an exact canonical grant qualifies and neither shortcut applies.
 2. **Exact match**: `ref-tests:create` matches only `ref-tests:create`
 3. **Namespace wildcard**: `ref-tests:*` matches any `ref-tests:…` permission
 

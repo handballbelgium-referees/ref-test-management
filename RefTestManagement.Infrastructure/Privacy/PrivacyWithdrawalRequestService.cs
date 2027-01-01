@@ -86,10 +86,10 @@ public sealed class PrivacyWithdrawalRequestService(
                     var recovery = await EnsureProcessableTargetsAsync(
                         [refTest.Id],
                         now,
-                        retryToken);
+                        retryToken, singleExam: true);
 
                     if (!recovery.ClaimedTargetIds.Contains(refTest.Id))
-                        await QueueBatchAsync([refTest.Id], now, retryToken);
+                        await QueueBatchAsync([refTest.Id], now, PrivacyWithdrawalAuthority.SingleExam, retryToken);
 
                     // The target snapshot and ID-only worker job commit together. Do not report
                     // acceptance until this transaction commits successfully.
@@ -169,9 +169,13 @@ public sealed class PrivacyWithdrawalRequestService(
                 .Where(entry => entry.RetryExpiresAtUtc > now)
                 .Select(entry => entry.Id)
                 .ToListAsync(retryToken);
-            var (matchingRefTests, memberships, requiresReview) = await FindMailboxMatchesAsync(
-                normalizedEmail, retryToken);
-            if (requiresReview) return;
+            var decision = await MailboxReviewService.StageAsync(context, normalizedEmail, now, retryToken);
+            if (decision.RequiresReview)
+            {
+                if (context.ChangeTracker.HasChanges()) await context.SaveChangesAsync(retryToken);
+                return;
+            }
+            var (matchingRefTests, memberships) = await FindMailboxMatchesAsync(normalizedEmail, retryToken);
             // If a retry landed between reads, count it only as a RefTest in the challenge audit.
             var retryCount = retryIds.Except(matchingRefTests.Select(t => t.EntryId.GetValueOrDefault())).Count();
             if (matchingRefTests.Count == 0 && retryCount == 0 && memberships.Count == 0)
@@ -249,7 +253,8 @@ public sealed class PrivacyWithdrawalRequestService(
 
                     var now = DateTime.UtcNow;
                     var dueTargetIds = await context.PrivacyWithdrawalBatchTargets
-                        .Where(target => target.CompletedAt == null
+                        .Where(target => target.CompletedAt == null && target.PrivatelyHandledAtUtc == null
+                                         && target.HeldAtUtc == null && target.MailboxReviewRequirementId == null
                                          && target.RetryExhaustedAt == null
                                          && (target.AttemptCount >= PrivacyWithdrawalBatchTarget.MaximumAttempts
                                              || target.NextAttemptAt == null
@@ -351,16 +356,18 @@ public sealed class PrivacyWithdrawalRequestService(
 
                 // Recheck the whole mailbox before staging any erasure. A newly shared address
                 // invalidates automated processing even if it was unambiguous at issuance.
-                var (matchingRefTests, memberships, requiresReview) = await FindMailboxMatchesAsync(
-                    normalizedEmail, retryToken);
-                if (requiresReview)
+                var decision = await MailboxReviewService.StageAsync(context, normalizedEmail, now, retryToken);
+                if (decision.RequiresReview)
                 {
-                    // Burn the verified key. A later correction must not make it usable again.
+                    // Preserve a verified request even when it concerns only memberships or retry slots.
+                    challenge.HoldVerifiedRequest(decision.RequirementId ?? throw new InvalidOperationException());
+                    await MailboxPrivacyCleanup.CancelWithdrawalJobAsync(context, challenge.Id, now, retryToken);
                     await context.SaveChangesAsync(retryToken);
                     await transaction.CommitAsync(retryToken);
                     return false;
                 }
 
+                var (matchingRefTests, memberships) = await FindMailboxMatchesAsync(normalizedEmail, retryToken);
                 recheckMatches |= memberships.Count > 0;
                 foreach (var entry in matchingEntries)
                 {
@@ -385,7 +392,7 @@ public sealed class PrivacyWithdrawalRequestService(
                 if (matchingRefTests.Count > 0)
                     await QueueBatchAsync(
                         matchingRefTests.Select(refTest => refTest.Id).ToArray(),
-                        now,
+                        now, PrivacyWithdrawalAuthority.Mailbox,
                         retryToken);
 
                 // Entry and membership erasure, the consumed challenge and any real targets and
@@ -435,7 +442,7 @@ public sealed class PrivacyWithdrawalRequestService(
 
     private async Task QueueBatchAsync(
         IReadOnlyCollection<Guid> refTestIds,
-        DateTime createdAt,
+        DateTime createdAt, PrivacyWithdrawalAuthority authority,
         CancellationToken cancellationToken)
     {
         if (refTestIds.Count == 0)
@@ -446,7 +453,7 @@ public sealed class PrivacyWithdrawalRequestService(
 
         foreach (var refTestId in refTestIds)
             context.PrivacyWithdrawalBatchTargets.Add(
-                PrivacyWithdrawalBatchTarget.Create(batch.Id, refTestId));
+                PrivacyWithdrawalBatchTarget.Create(batch.Id, refTestId, authority));
 
         var jobId = await EnqueueBatchJobAsync(batch.Id, cancellationToken);
         batch.MarkJobEnqueued(jobId);
@@ -455,14 +462,17 @@ public sealed class PrivacyWithdrawalRequestService(
     private async Task<BatchRecoveryResult> EnsureProcessableTargetsAsync(
         IReadOnlyCollection<Guid> requestedRefTestIds,
         DateTime now,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool singleExam = false)
     {
         if (requestedRefTestIds.Count == 0)
             return new([], 0);
 
         var requestedIds = requestedRefTestIds.ToList();
         var targets = await context.PrivacyWithdrawalBatchTargets
-            .Where(target => requestedIds.Contains(target.RefTestId)
+            // An exhausted hold still belongs to private review. A fresh exam credential
+            // may create a separate claim without resetting or unlinking that obligation.
+            .Where(target => requestedIds.Contains(target.RefTestId) && target.PrivatelyHandledAtUtc == null
+                            && !(singleExam && target.HeldAtUtc != null && target.RetryExhaustedAt != null)
                             && context.PrivacyWithdrawalBatches.Any(
                                 batch => batch.Id == target.BatchId && batch.CompletedAt == null))
             .Select(target => new { target.BatchId, target.RefTestId })
@@ -474,7 +484,17 @@ public sealed class PrivacyWithdrawalRequestService(
         var pendingBatchTargets = await context.PrivacyWithdrawalBatchTargets
             .Where(target => batchIds.Contains(target.BatchId) && target.CompletedAt == null)
             .ToListAsync(cancellationToken);
+        // Only the independently verified credential may supersede its own outstanding hold.
+        // A mailbox request can share the claim but can never downgrade a direct withdrawal.
+        if (singleExam)
+        {
+            var id = requestedIds.Single();
+            foreach (var target in pendingBatchTargets.Where(t => t.RefTestId == id &&
+                         t.RetryExhaustedAt == null && t.PrivatelyHandledAtUtc == null))
+                target.AuthorizeSingleExam();
+        }
         var targetsByBatch = pendingBatchTargets
+            .Where(t => t.HeldAtUtc == null && t.MailboxReviewRequirementId == null && t.PrivatelyHandledAtUtc == null)
             .GroupBy(target => target.BatchId)
             .ToDictionary(group => group.Key, group => group.ToList());
 
@@ -528,6 +548,7 @@ public sealed class PrivacyWithdrawalRequestService(
                 if (target.MarkRetryLimitReached(now))
                     exhaustedCount++;
                 else if (target.AttemptCount > 0
+                         && (target.Authority != PrivacyWithdrawalAuthority.SingleExam || target.ErasureStartedAt != null)
                          && target.NextAttemptAt is null
                          && target.RetryExhaustedAt is null
                          && target.RecordProcessingFailure(now)
@@ -587,11 +608,9 @@ public sealed class PrivacyWithdrawalRequestService(
             .Where(batch => batch.CompletedAt == null
                             && batch.TargetCount == context.PrivacyWithdrawalBatchTargets.Count(
                                 target => target.BatchId == batch.Id
-                                          && (target.CompletedAt != null || target.RetryExhaustedAt != null))
-                            && !context.PrivacyWithdrawalBatchTargets.Any(
-                                target => target.BatchId == batch.Id
-                                          && target.CompletedAt == null
-                                          && target.RetryExhaustedAt == null))
+                                          && target.HeldAtUtc == null && target.MailboxReviewRequirementId == null
+                                          && (target.CompletedAt != null || target.PrivatelyHandledAtUtc != null ||
+                                              target.RetryExhaustedAt != null)))
             .OrderBy(batch => batch.CreatedAt)
             .Take(ReconciliationBatchSize)
             .ToListAsync(cancellationToken);
@@ -600,16 +619,22 @@ public sealed class PrivacyWithdrawalRequestService(
             return;
 
         var terminalBatchIds = terminalBatches.Select(batch => batch.Id).ToArray();
-        var exhaustedTargetCounts = await context.PrivacyWithdrawalBatchTargets
-            .Where(target => terminalBatchIds.Contains(target.BatchId)
-                             && target.CompletedAt == null
-                             && target.RetryExhaustedAt != null)
-            .GroupBy(target => target.BatchId)
-            .Select(group => new { BatchId = group.Key, Count = group.Count() })
-            .ToDictionaryAsync(group => group.BatchId, group => group.Count, cancellationToken);
+        var outcomes = await context.PrivacyWithdrawalBatchTargets
+            .Where(t => terminalBatchIds.Contains(t.BatchId))
+            .GroupBy(t => t.BatchId)
+            .Select(g => new
+            {
+                BatchId = g.Key,
+                Private = g.Count(t => t.PrivatelyHandledAtUtc != null),
+                Exhausted = g.Count(t => t.CompletedAt == null && t.PrivatelyHandledAtUtc == null &&
+                    t.RetryExhaustedAt != null)
+            }).ToDictionaryAsync(c => c.BatchId, cancellationToken);
 
         foreach (var batch in terminalBatches)
-            batch.MarkCompleted(completedAt, exhaustedTargetCounts.GetValueOrDefault(batch.Id));
+        {
+            var counts = outcomes.GetValueOrDefault(batch.Id);
+            batch.MarkCompleted(completedAt, counts?.Exhausted ?? 0, counts?.Private ?? 0);
+        }
     }
 
     private bool HasProcessableBatchWork(Job job, DateTime now)
@@ -674,14 +699,12 @@ public sealed class PrivacyWithdrawalRequestService(
         }
     }
 
-    private async Task<(List<MatchingRefTest> RefTests, List<ParticipantGroupMember> Memberships, bool RequiresReview)>
+    private async Task<(List<MatchingRefTest> RefTests, List<ParticipantGroupMember> Memberships)>
         FindMailboxMatchesAsync(string normalizedEmail, CancellationToken ct)
     {
         var exams = await FindMatchingRefTestsAsync(context, normalizedEmail, ct);
         var memberships = await ParticipantGroupPrivacyQueries.MatchesAsync(context, normalizedEmail, ct);
-        var requiresReview = await ParticipantGroupPrivacyQueries.RequiresStaffReviewAsync(
-            context, normalizedEmail, memberships, ct);
-        return (exams, memberships, requiresReview);
+        return (exams, memberships);
     }
 
     // The indexed digest narrows database candidates. Verify the complete normalized

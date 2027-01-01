@@ -99,7 +99,7 @@ describe('Staff transport', () => {
     expect(observer.error).toHaveBeenCalledWith(expect.any(StaffRequestInterrupted));
   });
 
-  it.each(['sendReport', 'CreateRefTests', 'PreviewApplicationSettings'])(
+  it.each(['sendReport', 'CreateRefTests', 'PreviewApplicationSettings', 'PreviewMailboxReview', 'ApplyMailboxReview'])(
     'checks %s afresh and sends it once with the verified header', async name => {
       configure();
       const observer = start('mutation ' + name + ' { __typename }');

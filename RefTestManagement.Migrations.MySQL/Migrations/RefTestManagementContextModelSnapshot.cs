@@ -15,7 +15,7 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20270101132240_AddParticipantGroups";
+    public override string LastMigrationId => "20270101210820_AddMailboxReviewRequirements";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -474,6 +474,39 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.ToTable("ParticipantGroupMembers");
             });
 
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.Privacy.MailboxReviewRequirement", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("char(36)");
+
+                b.Property<byte[]>("EmailLookupKey")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("varbinary(32)");
+
+                b.Property<long>("RaisedAtUtc")
+                    .HasColumnType("bigint");
+
+                b.Property<int>("Reason")
+                    .HasColumnType("int");
+
+                b.Property<long>("ReviewDueAtUtc")
+                    .HasColumnType("bigint");
+
+                b.Property<long>("Version")
+                    .IsConcurrencyToken()
+                    .HasColumnType("bigint");
+
+                b.HasKey("Id");
+
+                b.HasIndex("EmailLookupKey")
+                    .IsUnique();
+
+                b.HasIndex("ReviewDueAtUtc", "Id");
+
+                b.ToTable("MailboxReviewRequirements");
+            });
+
         modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.Privacy.PersonalDataExportRequest", b =>
             {
                 b.Property<Guid>("Id")
@@ -497,12 +530,21 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime>("ExpiresAt")
                     .HasColumnType("datetime(6)");
 
+                b.Property<long?>("HeldAtUtc")
+                    .HasColumnType("bigint");
+
                 b.Property<string>("KeyHash")
                     .HasMaxLength(64)
                     .HasColumnType("varchar(64)");
 
                 b.Property<DateTime?>("LastDeliveryAttemptAt")
                     .HasColumnType("datetime(6)");
+
+                b.Property<Guid?>("MailboxReviewRequirementId")
+                    .HasColumnType("char(36)");
+
+                b.Property<long?>("PrivatelyHandledAtUtc")
+                    .HasColumnType("bigint");
 
                 b.Property<string>("ProtectedDeliveryKey")
                     .HasMaxLength(2048)
@@ -522,6 +564,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("VerifiedAt", "ExpiresAt")
                     .HasDatabaseName("IX_PersonalDataExportRequests_VerifiedAt_ExpiresAt");
+
+                b.HasIndex("MailboxReviewRequirementId", "HeldAtUtc", "Id")
+                    .HasDatabaseName("IX_PersonalDataExportRequests_MailboxReview");
 
                 b.ToTable("PersonalDataExportRequests");
             });
@@ -567,6 +612,11 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .HasColumnType("int")
                     .HasDefaultValue(0);
 
+                b.Property<int>("Authority")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int")
+                    .HasDefaultValue(0);
+
                 b.Property<Guid>("BatchId")
                     .HasColumnType("char(36)");
 
@@ -579,8 +629,17 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<int?>("FailureCode")
                     .HasColumnType("int");
 
+                b.Property<long?>("HeldAtUtc")
+                    .HasColumnType("bigint");
+
+                b.Property<Guid?>("MailboxReviewRequirementId")
+                    .HasColumnType("char(36)");
+
                 b.Property<DateTime?>("NextAttemptAt")
                     .HasColumnType("datetime(6)");
+
+                b.Property<long?>("PrivatelyHandledAtUtc")
+                    .HasColumnType("bigint");
 
                 b.Property<Guid>("RefTestId")
                     .HasColumnType("char(36)");
@@ -600,6 +659,9 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.HasIndex("BatchId", "RefTestId")
                     .IsUnique()
                     .HasDatabaseName("IX_PrivacyWithdrawalBatchTargets_BatchId_RefTestId");
+
+                b.HasIndex("MailboxReviewRequirementId", "HeldAtUtc", "Id")
+                    .HasDatabaseName("IX_PrivacyWithdrawalBatchTargets_MailboxReview");
 
                 b.ToTable("PrivacyWithdrawalBatchTargets");
             });
@@ -1226,6 +1288,14 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .IsRequired();
             });
 
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.Privacy.PersonalDataExportRequest", b =>
+            {
+                b.HasOne("Handball.Belgium.RefTestManagement.Domain.Privacy.MailboxReviewRequirement", null)
+                    .WithMany()
+                    .HasForeignKey("MailboxReviewRequirementId")
+                    .OnDelete(DeleteBehavior.ClientNoAction);
+            });
+
         modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.Privacy.PrivacyWithdrawalBatchTarget", b =>
             {
                 b.HasOne("Handball.Belgium.RefTestManagement.Domain.Privacy.PrivacyWithdrawalBatch", null)
@@ -1233,6 +1303,11 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("BatchId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
+
+                b.HasOne("Handball.Belgium.RefTestManagement.Domain.Privacy.MailboxReviewRequirement", null)
+                    .WithMany()
+                    .HasForeignKey("MailboxReviewRequirementId")
+                    .OnDelete(DeleteBehavior.ClientNoAction);
             });
 
         modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.RefTests.RefTest", b =>

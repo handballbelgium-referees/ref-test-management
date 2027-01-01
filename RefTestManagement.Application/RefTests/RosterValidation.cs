@@ -99,6 +99,11 @@ public static class RosterValidation
         return [.. problems, .. conflicts];
     }
 
+    /// <summary>Only consume resolutions after successful roster review and source revalidation.</summary>
+    public static IReadOnlySet<string> ConfirmedMailboxes(IEnumerable<RosterResolution> resolutions) =>
+        resolutions.Where(r => r.Code == SharedMailbox)
+            .Select(r => Contact(r.Rows[0].Participant)!.MailboxKey).ToHashSet(StringComparer.Ordinal);
+
     private static bool Resolve(RosterResolution? resolution, int count, IReadOnlyList<Guid>? rowKeys,
         Dictionary<int, ParticipantContact> contacts, List<RosterProblem> conflicts)
     {
@@ -121,7 +126,7 @@ public static class RosterValidation
         return true;
     }
 
-    private static ParticipantContact? Contact(RefTestParticipant? row)
+    internal static ParticipantContact? Contact(RefTestParticipant? row)
     {
         if (row is null) return null;
         try

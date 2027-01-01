@@ -20,6 +20,41 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public sealed partial class PrivacyWithdrawalPipelineTests
 {
     [Fact]
+    public async Task ExpiringTheLastRetryRemovesOnlyTheMarkerWithoutASeparatePrivateObligation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await TemplateDatabase.OpenAsync(ct);
+        var db = database.Db;
+        const string first = "retry-only@example.invalid";
+        const string second = "retry-held@example.invalid";
+        var retry = MailboxReviewUpgradeTests.AddRetry(db, first, Now);
+        MailboxReviewUpgradeTests.AddRetry(db, second, Now);
+        var removable = MailboxReviewRequirement.Raise(MailboxReviewUpgradeTests.Key(first),
+            MailboxReviewReason.Dispute, Now);
+        var held = MailboxReviewRequirement.Raise(MailboxReviewUpgradeTests.Key(second),
+            MailboxReviewReason.Dispute, Now);
+        var request = PersonalDataExportRequest.Create(second, "export", "protected", Now, Now.AddHours(1));
+        Assert.True(request.TryConfirm("export", Now));
+        Assert.True(request.HoldForReview(held.Id, Now));
+        db.AddRange(removable, held, request);
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+
+        var expires = Assert.IsType<DateTime>(retry.RetryExpiresAtUtc);
+        await using var worker = await MailboxReviewUpgradeTests.Audited(database).CreateDbContextAsync(ct);
+        Assert.Equal(0, await PrivacyWithdrawalCleanupService.ClearExpiredExamSessionMatchesAsync(
+            worker, expires.AddSeconds(-1), ct));
+        Assert.Equal(2, await db.MailboxReviewRequirements.CountAsync(ct));
+        Assert.Equal(2, await PrivacyWithdrawalCleanupService.ClearExpiredExamSessionMatchesAsync(worker, expires, ct));
+        Assert.Equal(0, await PrivacyWithdrawalCleanupService.ClearExpiredExamSessionMatchesAsync(worker, expires, ct));
+        Assert.False(await db.ExamSessionEntries.AnyAsync(e => e.ProtectedMatch != null || e.EmailLookupKey != null, ct));
+        Assert.Equal(held.Id, await db.MailboxReviewRequirements.Select(m => m.Id).SingleAsync(ct));
+        Assert.Equal(held.Id, (await db.PersonalDataExportRequests.SingleAsync(ct)).MailboxReviewRequirementId);
+        var cleared = await db.AuditEvents.SingleAsync(e => e.Type == "MailboxReviewCleared", ct);
+        Assert.Equal(removable.Id.ToString(), cleared.StreamId);
+    }
+
+    [Fact]
     public async Task CleanupClearsExpiredChallengesAndOnlyDeletesTargetsOfCompletedBatches()
     {
         using var database = SqliteTestDatabase.Create();
@@ -125,6 +160,32 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         Assert.Contains(exhaustedTargetWithPendingJob.Id, remainingTargets);
         Assert.Contains(exhaustedTargetWithActiveReplacement.Id, remainingTargets);
         Assert.DoesNotContain(exhaustedTargetWithFailedJob.Id, remainingTargets);
+    }
+
+    [Fact]
+    public async Task TerminalJobAndCompletedBatchCannotPurgeAnUnresolvedPrivateTarget()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var db = database.CreateContext();
+        var batch = PrivacyWithdrawalBatch.Create(Now, 1);
+        var target = ExhaustedTarget(batch.Id);
+        var job = NewBatchJob(batch);
+        job.MarkAsPermanentlyFailed("Simulated terminal job.");
+        batch.MarkCompleted(Now.AddDays(1), exhaustedTargetCount: 1);
+        var review = MailboxReviewRequirement.Raise(new byte[32], MailboxReviewReason.Dispute, Now.AddDays(2));
+        Assert.True(target.HoldForReview(review.Id, Now.AddDays(2)));
+        db.AddRange(batch, target, job, review);
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+
+        Assert.Equal(0, await PrivacyWithdrawalCleanupService.ClearCompletedBatchTargetsAsync(db, ct));
+        var held = await db.PrivacyWithdrawalBatchTargets.SingleAsync(ct);
+        Assert.NotNull(held.RetryExhaustedAt);
+        Assert.Equal(review.Id, held.MailboxReviewRequirementId);
+        Assert.True(held.MarkPrivatelyHandled(Now.AddDays(3)));
+        await db.SaveChangesAsync(ct);
+        Assert.Equal(1, await PrivacyWithdrawalCleanupService.ClearCompletedBatchTargetsAsync(db, ct));
     }
 
     [Fact]

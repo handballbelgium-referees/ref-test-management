@@ -1,6 +1,8 @@
 using System.Data;
 using Handball.Belgium.RefTestManagement.Application.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.ParticipantGroups;
+using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
@@ -20,7 +22,7 @@ internal sealed class EfGroupRosterAdmission(RefTestManagementContext db, TimePr
         _reauthorize = reauthorize;
     }
 
-    internal async Task CommitAsync(CancellationToken ct)
+    internal async Task CommitAsync(CancellationToken ct, IReadOnlyCollection<ParticipantContact>? contacts = null)
     {
         var saveStarted = false;
         var commitStarted = false;
@@ -40,7 +42,8 @@ internal sealed class EfGroupRosterAdmission(RefTestManagementContext db, TimePr
                 await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, token);
                 var expiresAt = await ValidateAsync(selection, token);
                 saveStarted = true;
-                await db.SaveChangesAsync(token);
+                var shared = RosterValidation.ConfirmedMailboxes(selection.Resolutions);
+                await MailboxReviewService.WriteRosterAsync(db, clock.GetUtcNow().UtcDateTime, token, contacts, shared);
                 // A slow save can cross the expiry boundary even while versions are locked.
                 EnsureActive(expiresAt);
                 commitStarted = true;

@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { appConfig, createSseLink, lazySseLink } from './app.config';
 import { StaffSession } from './auth/services/staff-session';
 import { staffOperations, StaffRequestInterrupted } from './auth/services/staff-transport';
+import { MailboxReviewData } from './mailbox-review/mailbox-review-data';
 import { ErrorReporter } from './services/error-reporter';
 import { FeatureCapabilities } from './services/feature-capabilities';
 import { LanguageConfig } from './services/language-config';
@@ -188,6 +189,7 @@ describe('private GraphQL transport', () => {
       providers: [
         ...appConfig.providers,
         provideHttpClientTesting(),
+        MailboxReviewData,
         { provide: StaffSession, useValue: session },
         { provide: FeatureCapabilities, useValue: { refresh } },
         { provide: ErrorReporter, useValue: { report } },
@@ -228,7 +230,7 @@ describe('private GraphQL transport', () => {
       await expect(firstValueFrom(request), name).rejects.toBeInstanceOf(StaffRequestInterrupted);
       http.expectNone('/graphql');
     }
-    expect(session.beforeWrite).toHaveBeenCalledTimes(34);
+    expect(session.beforeWrite).toHaveBeenCalledTimes(36);
     expect(report).not.toHaveBeenCalled();
     http.verify();
   });
@@ -298,7 +300,10 @@ describe('private GraphQL transport', () => {
     },
   );
 
-  it.each(['CreateRefTests', 'CreateRefTestsFromGroups', 'CreateExamSession', 'AddParticipantGroupMember', 'sendReport'])(
+  it.each([
+    'CreateRefTests', 'CreateRefTestsFromGroups', 'CreateExamSession', 'AddParticipantGroupMember', 'sendReport',
+    'PreviewMailboxReview', 'ApplyMailboxReview',
+  ])(
     'surfaces a dropped %s response once without replaying the submission', async name => {
       const { request, error, report, http, session } = await startOperation(`mutation ${name} { __typename }`);
       expect(request.request.headers.get('Cache-Control')).toBe('no-store');
@@ -310,6 +315,44 @@ describe('private GraphQL transport', () => {
       http.verify();
     },
   );
+
+  it('preflights the private mailbox lookup and decision separately and never replays a lost decision', async () => {
+    const { http, report, session, refresh } = privateTransport();
+    const data = TestBed.inject(MailboxReviewData);
+    const cache = TestBed.inject(Apollo).client.cache;
+    const before = cache.extract();
+    const email = 'synthetic@example.invalid';
+    const request = async (name: string) => {
+      const post = await vi.waitFor(() => http.expectOne({ method: 'POST', url: '/graphql' }));
+      expect(post.request.body.operationName).toBe(name);
+      expect(post.request.body.variables.input.email).toBe(email);
+      expect(post.request.body.query).not.toContain(email);
+      expect(post.request.headers.getAll('X-RTM-Staff-Session')).toHaveLength(1);
+      expect(post.request.headers.get('Cache-Control')).toBe('no-store');
+      expect(post.request.headers.get('ngsw-bypass')).toBe('true');
+      expect(post.request.withCredentials).toBe(true);
+      return post;
+    };
+
+    const preview = data.preview(email, 'RETAIN');
+    const lookup = await request('PreviewMailboxReview');
+    expect(session.beforeWrite).toHaveBeenCalledOnce();
+    lookup.flush({ data: { previewMailboxReview: {
+      availableActions: ['RETAIN'], raisedAtUtc: null, reviewDueAtUtc: null,
+      interruption: null, receivedAtUtc: null, confirmation: 'opaque', errorCode: null,
+    } } });
+    expect((await preview).confirmation).toBe('opaque');
+    expect(cache.extract()).toEqual(before);
+    const decision = data.apply(email, 'RETAIN', 'opaque', true, false);
+    const submission = await request('ApplyMailboxReview');
+    expect(session.beforeWrite).toHaveBeenCalledTimes(2);
+    submission.error(new ProgressEvent('error'));
+    expect(await decision).toBe('UNKNOWN_OUTCOME');
+    expect(cache.extract()).toEqual(before);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+    http.verify();
+  });
 
   it.each(['received', 'dropped'])('sends one private participant edit when the response is %s', async outcome => {
     const { http, report, session } = privateTransport();
@@ -479,6 +522,8 @@ describe('private GraphQL transport', () => {
     'query GetApplicationSettings',
     'mutation PreviewApplicationSettings',
     'mutation ApplyApplicationSettings',
+    'mutation PreviewMailboxReview',
+    'mutation ApplyMailboxReview',
     'query GetRefTestTemplates',
     'query PreviewRefTestTemplate',
     'mutation CreateRefTestTemplate',
@@ -509,7 +554,8 @@ describe('private GraphQL transport', () => {
 
   it.each(['query GetApplicationSettings', 'query PreviewRefTestTemplate', 'mutation UpdateRefTestTemplate',
     'query GetParticipantGroupMembers', 'mutation AddParticipantGroupMember', 'mutation CreateRefTestsFromGroups',
-    'mutation CreateExamSession', 'mutation UpdateRefTestDetails'])(
+    'mutation CreateExamSession', 'mutation UpdateRefTestDetails', 'mutation PreviewMailboxReview',
+    'mutation ApplyMailboxReview'])(
     'keeps %s error details private while retaining unrelated reporting', async (operation) => {
       const { request, report, http } = await startOperation(`${operation} { __typename }`);
       const failure = { errors: [{ message: 'Synthetic validation error' }] };

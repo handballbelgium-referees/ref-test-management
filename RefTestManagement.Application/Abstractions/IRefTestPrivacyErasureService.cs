@@ -1,3 +1,4 @@
+using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
 namespace Handball.Belgium.RefTestManagement.Application.Abstractions;
@@ -47,6 +48,16 @@ public interface IRefTestPrivacyErasureService
     Task EraseAsync(
         RefTest refTest,
         ErasureInitiator initiator,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Rechecks the exact saved withdrawal attempt and its authority in the erasure transaction.
+    /// Only a committed erasure or its outstanding publication returns true. A stale claim or
+    /// private review must never result in an anonymization notification.
+    /// </summary>
+    Task<bool> EraseWithdrawalAsync(
+        RefTest refTest,
+        PrivacyWithdrawalBatchTarget target,
         CancellationToken cancellationToken = default);
 
     /// <summary>

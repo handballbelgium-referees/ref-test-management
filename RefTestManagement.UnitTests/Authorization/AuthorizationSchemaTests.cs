@@ -176,6 +176,38 @@ public class AuthorizationSchemaTests
     }
 
     [Fact]
+    public async Task MailboxReviewsArePrivateLiveMutationsWithNoContactProjection()
+    {
+        await using var provider = BuildApiSchemaProvider();
+        var executors = provider.GetRequiredService<IRequestExecutorProvider>();
+        var schema = (await executors.GetExecutorAsync(Assert.Single(executors.SchemaNames),
+            TestContext.Current.CancellationToken)).Schema;
+        var mutations = Assert.IsAssignableFrom<IComplexTypeDefinition>(schema.MutationType);
+        foreach (var verb in new[] { "Preview", "Apply" })
+        {
+            var stem = verb + "MailboxReview";
+            var name = verb.ToLowerInvariant() + "MailboxReview";
+            var method = typeof(MailboxReviewMutations).GetMethod(stem + "Async")!;
+            var authorization = Assert.Single(method.GetCustomAttributes<AuthorizeAttribute>());
+            Assert.Equal("live:" + Permissions.Privacy.ReviewMailbox, authorization.Policy);
+            Assert.DoesNotContain(schema.QueryType.Fields, field => field.Name == name);
+            Assert.DoesNotContain(name, AnonymousFields(mutations));
+            var mutation = Assert.Single(mutations.Fields, field => field.Name == name);
+            var input = Assert.IsAssignableFrom<InputObjectType>(Assert.Single(mutation.Arguments).Type.NamedType());
+            Assert.Equal(stem + "Input", input.Name);
+            string[] expected = verb == "Preview" ? ["action", "email"] :
+                ["action", "ambiguityResolved", "confirmation", "email", "privatelyRecorded"];
+            Assert.Equal(expected, input.Fields.Select(f => f.Name).Order());
+            var payload = Assert.IsAssignableFrom<IComplexTypeDefinition>(mutation.Type.NamedType());
+            Assert.Equal(stem + "Payload", payload.Name);
+            Assert.Equal(["availableActions", "confirmation", "errorCode", "interruption", "raisedAtUtc",
+                "receivedAtUtc", "reviewDueAtUtc"], AnonymousFields(payload));
+            Assert.Equal("MailboxReviewAction", payload.Fields["availableActions"].Type.NamedType().Name);
+            Assert.Equal("MailboxInterruptionKind", payload.Fields["interruption"].Type.NamedType().Name);
+        }
+    }
+
+    [Fact]
     public async Task SettingsOperationsStayProtectedAndWritesAreOnlyAvailableOnMutation()
     {
         await using var provider = BuildApiSchemaProvider();

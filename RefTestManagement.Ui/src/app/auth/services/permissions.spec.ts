@@ -44,6 +44,50 @@ describe('PermissionsService', () => {
     await vi.advanceTimersByTimeAsync(0);
   }
 
+  it.each([
+    { grants: ['privacy:review-mailbox'], allowed: true },
+    { grants: ['superadmin', 'privacy:review-mailbox'], allowed: true },
+    { grants: ['superadmin'], allowed: false },
+    { grants: ['privacy:*'], allowed: false },
+    { grants: ['PRIVACY:REVIEW-MAILBOX'], allowed: false },
+    { grants: ['settings:*'], allowed: false },
+  ])('requires the exact mailbox review grant for $grants', async ({ grants, allowed }) => {
+    await loadGrants(grants);
+    expect(service.hasPermission(Permissions.Privacy.ReviewMailbox)).toBe(allowed);
+    expect(service.hasPermission(Permissions.Privacy.ReviewMailbox.toUpperCase())).toBe(allowed);
+  });
+
+  it('honors a live mailbox denial immediately and through an unchanged grant refresh', async () => {
+    const review = Permissions.Privacy.ReviewMailbox;
+    const grants = [review, Permissions.Superadmin, 'privacy:*'];
+    await loadGrants(grants);
+    expect(service.hasPermission(review)).toBe(true);
+
+    service.denyMailboxReview();
+    expect(service.hasPermission(review)).toBe(false);
+    expect(service.permissions()).toEqual([Permissions.Superadmin, 'privacy:*']);
+    await loadGrants([...grants]);
+    expect(auth.session.locked()).toBe(false);
+    expect(service.hasPermission(review)).toBe(false);
+    expect(service.hasPermission(Permissions.Settings.Edit)).toBe(true);
+  });
+
+  it('restores a denied mailbox grant only after verified absence and explicit regrant', async () => {
+    const review = Permissions.Privacy.ReviewMailbox;
+    await loadGrants([review]);
+    service.denyMailboxReview();
+    await loadGrants([Permissions.Settings.View, review]);
+    expect(service.hasPermission(review)).toBe(false);
+    expect(service.hasPermission(Permissions.Settings.View)).toBe(true);
+
+    service.refresh();
+    await loadGrants([Permissions.Superadmin]);
+    expect(service.hasPermission(review)).toBe(false);
+    service.refresh();
+    await loadGrants([Permissions.Superadmin, review]);
+    expect(service.hasPermission(review)).toBe(true);
+  });
+
   it('updates only revoked permissions on the shared minute check without clearing mounted grants', async () => {
     const initial = ['settings:view', 'settings:edit'];
     await loadGrants(initial);

@@ -561,6 +561,9 @@ public sealed class PersonalDataExportRequestTests
                 createdAt.AddHours(24),
                 key: ChallengeKey,
                 protectedKey: $"protected:{ChallengeKey}");
+            var title = RefTestTitle.Create("Challenge retry");
+            seed.AddRange(title, RefTest.Create(title.Id, "Synthetic", "Entry", request.Email,
+                1, 15, ["q"], false, false));
             seed.PersonalDataExportRequests.Add(request);
             await seed.SaveChangesAsync(TestContext.Current.CancellationToken);
             requestId = request.Id;
