@@ -10,7 +10,6 @@ using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
 using HotChocolate.Subscriptions;
-using Microsoft.EntityFrameworkCore;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.Subscriptions;
 
@@ -53,17 +52,22 @@ public static partial class RefTestSubscriptions
             yield break;
         }
 
-        var refTest = await context.RefTests
-            .AsNoTracking()
-            .FindByParticipantCredentialAsync(token, sessionTokenService, cancellationToken);
-        if (refTest is null || refTest.IsAnonymized)
+        var refTest = await context.RefTests.ReadParticipantAccessAsync(token, sessionTokenService, cancellationToken);
+        if (refTest is null)
             yield break;
 
         var topic = RefTestSubscriptionService.TimeExtendedTopic.Replace("{id}", refTest.Id.ToString());
         await using var source = await topicEventReceiver.SubscribeAsync<RefTestTimeExtendedEvent>(
             topic, cancellationToken);
         await foreach (var message in source.ReadEventsAsync().WithCancellation(cancellationToken))
+        {
+            // The topic outlives the invitation. Do not forward even a buffered event after revocation.
+            if (message.Id != refTest.Id ||
+                await context.RefTests.ReadParticipantAccessAsync(token, sessionTokenService, cancellationToken)
+                    is not { } current || current.Id != refTest.Id)
+                yield break;
             yield return message;
+        }
     }
 
     /// <summary>
@@ -388,25 +392,35 @@ public static partial class RefTestSubscriptions
             yield break;
         }
 
-        var refTest = await context.RefTests
-            .AsNoTracking()
-            .FindByParticipantCredentialAsync(token, sessionTokenService, cancellationToken);
-        if (refTest is null || refTest.IsAnonymized)
+        var refTest = await context.RefTests.ReadParticipantAccessAsync(token, sessionTokenService, cancellationToken);
+        if (refTest is null)
         {
             yield return new RefTestSessionEvent(RefTestSessionStatus.Blocked);
             yield break;
         }
 
-        var lockKey = refTest.Id.ToString("N");
+        var lockKey = refTest.ParticipantLeaseKey();
         var lockStatus = refTest.Status;
+        async Task<bool> StillAuthorizedAsync()
+        {
+            var current = await context.RefTests.ReadParticipantAccessAsync(token, sessionTokenService, cancellationToken);
+            if (current is null || current.Id != refTest.Id) return false;
+            if (current.Status == lockStatus) return true;
+            if (lockStatus != RefTestStatus.Pending || current.Status != RefTestStatus.InProgress)
+                return false;
+            lockStatus = RefTestStatus.InProgress;
+            return true;
+        }
+
         if (!await sessionService.TryAcquireSessionAsync(lockKey, sessionId, cancellationToken))
         {
             // Grace period: on browser refresh the old SSE connection drops within ~100ms.
             // Waiting here allows the existing session to release before we give up.
             // A genuine second tab will still hold its connection throughout the wait → BLOCKED.
-            await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken);
+            await Task.Delay(TimeSpan.FromSeconds(3), timeProvider, cancellationToken);
 
-            if (!await sessionService.TryAcquireSessionAsync(lockKey, sessionId, cancellationToken))
+            if (!await StillAuthorizedAsync() ||
+                !await sessionService.TryAcquireSessionAsync(lockKey, sessionId, cancellationToken))
             {
                 yield return new RefTestSessionEvent(RefTestSessionStatus.Blocked);
                 yield break;
@@ -415,30 +429,19 @@ public static partial class RefTestSubscriptions
 
         try
         {
+            if (!await StillAuthorizedAsync())
+            {
+                yield return new RefTestSessionEvent(RefTestSessionStatus.Blocked);
+                yield break;
+            }
             using var timer = new PeriodicTimer(SessionLockRevalidationInterval, timeProvider);
             yield return new RefTestSessionEvent(RefTestSessionStatus.Acquired);
             while (await timer.WaitForNextTickAsync(cancellationToken))
             {
                 // A lost lease means another tab took over after this one stopped renewing.
-                if (!await sessionService.RenewSessionAsync(lockKey, sessionId, cancellationToken))
+                if (!await StillAuthorizedAsync() ||
+                    !await sessionService.RenewSessionAsync(lockKey, sessionId, cancellationToken))
                     yield break;
-
-                var currentRefTest = await context.RefTests
-                    .AsNoTracking()
-                    .FindByParticipantCredentialAsync(token, sessionTokenService, cancellationToken);
-                if (currentRefTest is null || currentRefTest.IsAnonymized)
-                    yield break;
-
-                if (currentRefTest.Status != lockStatus)
-                {
-                    if (lockStatus != RefTestStatus.Pending
-                        || currentRefTest.Status != RefTestStatus.InProgress)
-                    {
-                        yield break;
-                    }
-
-                    lockStatus = RefTestStatus.InProgress;
-                }
             }
         }
         finally

@@ -235,6 +235,38 @@ describe('RefTestFacade', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it('distinguishes a credential retired during lock acquisition from a competing tab', () => {
+    startRequested = true;
+    getRefTestByTokenFetch.mockReturnValueOnce(read(ready))
+      .mockReturnValueOnce(read({ __typename: 'RefTestNotFoundError' }));
+    facade.acquireSessionAndStart(sessionToken);
+    lockEvents.next(blocked);
+    lockEvents.complete();
+    expectRetryOnWelcome();
+    expect(store.error()).toBeNull();
+    expect(startMutation).not.toHaveBeenCalled();
+    expect(sessionLock).toHaveBeenCalledOnce();
+    expect(navigate).toHaveBeenCalledOnce();
+  });
+
+  it('cancels the blocked credential recheck when a new session opens in the same tab', () => {
+    const pending = new Subject<unknown>();
+    const newLock = new Subject<unknown>();
+    getRefTestByTokenFetch.mockReturnValueOnce(read(running)).mockReturnValueOnce(pending);
+    facade.acquireSessionAndStart(sessionToken);
+    lockEvents.next(blocked);
+    lockEvents.complete();
+    expect(pending.observed).toBe(true);
+
+    sessionLock.mockReturnValueOnce(newLock);
+    facade.acquireSessionAndStart('rts1.replacement');
+    expect(pending.observed).toBe(false);
+    newLock.next(acquired);
+    expect(store.questions()).toHaveLength(1);
+    expect(store.startRefused()).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it('resumes with no saved answer after cutoff and applies extensions to the original timer', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2029-01-01T10:00:00Z'));
@@ -406,6 +438,18 @@ describe('RefTestFacade', () => {
     lockEvents.complete();
     expectRetryOnWelcome();
     expect(sessionLock).toHaveBeenCalledOnce();
+  });
+
+  it('discards the previous identity on definitive access denial after a hidden tab loses its lease', () => {
+    startAndSelectAnswer();
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    getRefTestByTokenFetch.mockReturnValueOnce(throwError(() => ({ status: 403 })));
+    lockEvents.complete();
+    expectRetryOnWelcome();
+    expect(store.getSelectedAnswerIds()).toEqual([]);
+    expect(extensionEvents.observed).toBe(false);
+    expect(sessionLock).toHaveBeenCalledOnce();
+    expect(completeMutation).not.toHaveBeenCalled();
   });
 
   it('reacquires a lost lease for the same running attempt without starting again', () => {

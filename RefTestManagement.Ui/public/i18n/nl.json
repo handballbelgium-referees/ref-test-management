@@ -1323,6 +1323,21 @@
       "name": "Naam",
       "email": "E-mail",
       "edit_participant": {
+        "revoke": "Bij het opslaan vervalt de oude link en stopt elke open sessie. De deelnemer moet de privacyverklaring opnieuw aanvaarden.",
+        "queued": "Een geldige uitnodiging in de wachtrij behoudt het geplande tijdstip en gebruikt het nieuwe adres. Je hoeft geen nieuwe aan te vragen.",
+        "confirm": "Ik heb gecontroleerd dat dit dezelfde deelnemer is. Een gedeeld e-mailadres volstaat niet.",
+        "request": "Een vervangende uitnodiging voor het nieuwe adres aanvragen",
+        "unavailable": "De vervangende uitnodiging is niet beschikbaar. Er is niets opgeslagen. Kies of je zonder nieuwe uitnodiging wilt doorgaan.",
+        "defer": "Doorgaan zonder nieuwe uitnodiging",
+        "revoked": "Adres opgeslagen. De oude link is ongeldig. Er is geen nieuwe uitnodiging aangevraagd. Gebruik Verzenden wanneer je klaar bent.",
+        "requested": "Adres opgeslagen. De vervangende uitnodiging staat in de wachtrij.",
+        "carried": "Adres opgeslagen. De uitnodiging blijft gepland op het oorspronkelijke tijdstip. Een nieuwe aanvraag is niet nodig.",
+        "approval": "Adres opgeslagen. De uitnodiging kan pas na goedkeuring worden verzonden.",
+        "closed": "Adres opgeslagen. De starttermijn is verstreken. Controleer de examenperiode voordat je een uitnodiging verstuurt.",
+        "reconcile": "Adres opgeslagen. De eerdere bezorging is onzeker. Laat de privacyverantwoordelijke dit eerst controleren.",
+        "stale": "Dit examen is gewijzigd. Controleer de bijgewerkte gegevens voordat je opnieuw bewerkt.",
+        "unknown": "We konden het opslaan niet bevestigen. Controleer de bijgewerkte gegevens en de uitnodigingsstatus voordat je het opnieuw probeert.",
+        "review": "Er is niets opgeslagen. De oude link werkt mogelijk nog. Neem vertrouwelijk contact op met de privacyverantwoordelijke.",
         "title": "Deelnemer Bewerken",
         "subtitle": "Werk naam en e-mailadres van deelnemer bij",
         "edit_button": "Deelnemer gegevens bewerken",
@@ -1597,7 +1612,7 @@
     "recheck": "We konden het examen niet openen. Controleer de huidige tijden en probeer het opnieuw.",
     "offline": "Maak opnieuw verbinding om te controleren wanneer je kunt starten.",
     "check": "Opnieuw controleren",
-    "link": "We konden dit examen niet openen. Open de oorspronkelijke link in je uitnodiging opnieuw. Lukt het nog steeds niet, neem dan contact op met de organisator."
+    "link": "We konden dit examen niet openen. Gebruik de link in je recentste uitnodiging of neem contact op met de organisator."
   },
   "participantPublication": {
     "completed": "Test afgerond",

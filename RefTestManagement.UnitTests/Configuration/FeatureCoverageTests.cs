@@ -128,6 +128,7 @@ public sealed class FeatureCoverageTests
         new("Subscription", "refTestsUpdated refTestUpdated", null, FeatureStaffLiveUpdates),
         new("Subscription", "refTestTimeExtended refTestSessionLock", "Participant timing and session ownership must stay current"),
         new("RefTest", "questions selectedAnswerIds wrongQuestionIds wrongAnswerIds", null, FeatureStaffQuestionReview),
+        new("RefTest", "recipientCorrectionOutcome", "Authorized staff need confirmation of mandatory access renewal even when mail is disabled"),
         new("RefTest", "id version title firstName lastName name email canEditParticipantDetails invitationSent " +
             "sendInvitationsAutomatically maxTimeInMinutes numberOfQuestions createdAt startedAt completedAt scoringPolicy " +
             "scoringOutcome publication percentage questionScore answerScore questionTotal answerTotal resultsSent " +

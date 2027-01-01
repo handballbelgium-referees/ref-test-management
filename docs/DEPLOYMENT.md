@@ -424,6 +424,7 @@ Keep intake closed until this is proven. A short environment change can escape
 observation. Only a committed settings transition records the durable pause revision.
 
 **Before returning to an older binary**, pause optional intake and handoff.
+Keep the [recipient correction safeguards](#recipient-correction-cutover) in place.
 Check the [participant group rollback conditions](#participant-group-rollback)
 before removing any privacy or retention support.
 Reconcile accepted, uncertain and partial sends. Settle incompatible queued work,
@@ -545,6 +546,43 @@ deployment keys and locks, then [check reader compatibility](#feature-recovery-a
 Keep the additive schema. A downgrade to `AddRefTestTemplates` drops both group
 tables. Rehearse that loss only on a disposable copy. Never restore withdrawn
 contacts from a backup, an old exam or a stale draft.
+
+## Recipient correction cutover
+
+This change protects future [mailbox corrections](PRIVACY.md#correcting-a-standalone-exam-address).
+It needs no database migration, new permission or feature switch. Confirm the
+following conditions for each installation before reopening edits.
+
+1. **Assess earlier edits privately.** Ask the controller and authorized staff to
+   check restricted evidence for prior changes where old credentials might still
+   work. Arrange targeted renewal or containment and use the
+   [privacy request procedure](GDPR/GDPR-DSAR-PROCEDURE.md) for suspected exposure
+   or unresolved obligations. Avoid blanket rotation. Keep mailbox inventories
+   and case details out of source control and release evidence.
+2. **Rehearse on isolated replicas.** Use synthetic attempts and a recording mail
+   sink. Confirm a correction invalidates the old invitation and exchanged session
+   on every replica. Verify a new session can acquire the lock immediately and a
+   late disconnect cannot evict it. Test a held invitation, an outstanding provider
+   reservation and a lost save response. Verify privacy intake and unrelated
+   active exams continue.
+3. **Drain old versions.** Withhold edits and drain old writers, invitation workers
+   (including combined hosts), participant lock streams and outstanding reservations.
+   [Reconcile uncertain handoffs](FEATURE-TOGGLES.md#resolve-a-partial-or-uncertain-send)
+   privately. Pausing mail alone leaves old writers active. Choose a quiet window
+   if draining would interrupt a running exam. Keep privacy intake available.
+4. **Deploy compatible API, worker and UI versions together.** Check every replica
+   and verify no old writer, worker or lock stream remains. Never mix lock formats.
+   Check the fresh editor against the deployed schema and verify stale clients
+   cannot write without the displayed version and required confirmation. Stop if
+   compatibility or safe handoff is unverified. After reopening, monitor sanitized
+   aggregate errors, conflicts, holds and unresolved deliveries.
+
+**Recovery.** Stop affected edits and pause optional invitation dispatch through
+approved operational controls. Preserve participant access for unaffected exams,
+privacy processing, committed revocations and receipt evidence. Reconcile outstanding
+mail privately. Repair forward or revert only the editor while keeping the safe
+server authoritative. Never restore obsolete credentials from backup, replay
+accepted mail or return to a writer that can change the address without revocation.
 
 ## Deployment gates
 

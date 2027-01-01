@@ -24,11 +24,8 @@ public static partial class RefTestUpdateMutations
     /// Update RefTest participant details (firstName, lastName, email)
     /// </summary>
     /// <param name="input"></param>
-    /// <param name="context"></param>
-    /// <param name="jobEnqueueService"></param>
+    /// <param name="corrections">Isolated owner of the correction, delivery and privacy transaction.</param>
     /// <param name="cancellationToken"></param>
-    /// <param name="timeProvider">Server clock used before reissuing a link.</param>
-    /// <param name="expiration">Validity for legacy attempts.</param>
     /// <param name="httpContextAccessor">Current staff principal.</param>
     /// <param name="authorization">Live send permission when inviting the new address.</param>
     /// <param name="features">Live delivery controls for an explicit resend.</param>
@@ -38,20 +35,41 @@ public static partial class RefTestUpdateMutations
     [Authorize(Policy = "live:" + Permissions.RefTests.UpdateDetails)]
     [Error<RefTestNotFoundException>]
     [Error<InvalidRefTestStatusException>]
-    public static Task<RefTestDto> UpdateRefTestDetailsAsync(
+    public static async Task<RefTestDto> UpdateRefTestDetailsAsync(
         UpdateRefTestDetailsInput input,
-        RefTestManagementContext context,
-        [Service] IJobEnqueueService jobEnqueueService,
+        [Service] IRecipientCorrectionUnitOfWork corrections,
         CancellationToken cancellationToken,
-        [Service] TimeProvider? timeProvider = null,
-        [Service] RefTestExpirationConfiguration? expiration = null,
         [Service] IHttpContextAccessor? httpContextAccessor = null,
         [Service] IAuthorizationService? authorization = null,
-        [Service] FeatureAccess? features = null) =>
-        UpdateAsync(context, jobEnqueueService, timeProvider, expiration, httpContextAccessor, authorization,
-            (work, policy) => RefTestUpdateHandler.UpdateDetailsAsync(
-                input.Id, input.FirstName, input.LastName, input.Email, input.ResendInvitation,
-                work, cancellationToken, policy, features));
+        [Service] FeatureAccess? features = null)
+    {
+        var command = new RecipientCorrection(input.Id, input.FirstName, input.LastName, input.Email,
+            input.ExpectedVersion, input.ConfirmSameParticipant, input.ResendInvitation);
+        try
+        {
+            var result = await RefTestUpdateHandler.UpdateDetailsAsync(command, corrections, cancellationToken,
+                () => CanSendAsync(httpContextAccessor, authorization), features);
+            return result.ToDto();
+        }
+        catch (Exception ex) when (ex is RecipientCorrectionException or RefTestExpiredException
+            or UnauthorizedAccessException or SettingsValidationException or RefTestValidationException)
+        {
+            // A provider receipt needing review is a successful correction. A privacy conflict
+            // is a rejected operation and must never identify the mailbox or pending request.
+            var failure = ex is RefTestValidationException
+                ? new RecipientCorrectionException(RecipientCorrectionException.Unavailable) : ex;
+            throw new GraphQLException(ErrorBuilder.New().SetCode(MutationErrorHandling.GetErrorCode(failure))
+                .SetMessage(MutationErrorHandling.GetUserSafeMessage(failure)).Build());
+        }
+        catch (Exception ex) when (ex is not (RefTestNotFoundException or InvalidRefTestStatusException)
+            && !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
+        {
+            // A provider exception may contain private values, and an interrupted acknowledgement
+            // does not establish whether the correction committed. Never encourage an automatic replay.
+            throw new GraphQLException(ErrorBuilder.New().SetCode("REFTEST_OUTCOME_UNKNOWN")
+                .SetMessage("Refresh the RefTest and check its current details before trying again.").Build());
+        }
+    }
 
     /// <summary>
     /// Update RefTest configuration (titleId, numberOfQuestions, maxTimeInMinutes, questionIds)
@@ -192,6 +210,15 @@ public static partial class RefTestUpdateMutations
         UpdateAsync(context, jobEnqueueService, timeProvider, expiration, httpContextAccessor, authorization,
             (work, policy) => RefTestUpdateHandler.RegenerateTokenAsync(refTestId, work, cancellationToken, policy, features));
 
+    private static async Task<bool> CanSendAsync(IHttpContextAccessor? accessor, IAuthorizationService? authorization)
+    {
+        var user = accessor?.HttpContext?.User;
+        if (authorization is null || user?.Identity?.IsAuthenticated != true)
+            return false;
+        var policy = TaskAuthorizationPolicyProvider.Live(Permissions.RefTests.SendInvitations);
+        return (await authorization.AuthorizeAsync(user, null, policy)).Succeeded;
+    }
+
     private static async Task<RefTestDto> UpdateAsync(
         RefTestManagementContext context, IJobEnqueueService jobs, TimeProvider? timeProvider,
         RefTestExpirationConfiguration? expiration, IHttpContextAccessor? accessor, IAuthorizationService? authorization,
@@ -199,19 +226,10 @@ public static partial class RefTestUpdateMutations
     {
         // The operation has its own live policy. Only a change that also sends an invitation
         // needs the additional send grant, checked against both current claims and the provider.
-        async Task<bool> CanSendAsync()
-        {
-            var user = accessor?.HttpContext?.User;
-            if (authorization is null || user?.Identity?.IsAuthenticated != true)
-                return false;
-            var policy = TaskAuthorizationPolicyProvider.Live(Permissions.RefTests.SendInvitations);
-            return (await authorization.AuthorizeAsync(user, null, policy)).Succeeded;
-        }
-
         var work = new EfRefTestUnitOfWork(context, jobs);
         var invitation = new InvitationUpdatePolicy(timeProvider ?? TimeProvider.System,
             (expiration ?? new RefTestExpirationConfiguration()).ExpirationIfNotStarted,
-            CanSendAsync, work.GetPendingInvitationIntentAsync);
+            () => CanSendAsync(accessor, authorization), work.GetPendingInvitationIntentAsync);
         try
         {
             return (await change(work, invitation)).ToDto();

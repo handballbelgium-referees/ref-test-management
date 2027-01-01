@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 using Handball.Belgium.RefTestManagement.Domain.Events;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
@@ -624,11 +625,27 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
     #region Update Methods
 
+    /// <summary>Compare mailboxes using the same identity rule as privacy challenges and lookups.</summary>
+    public bool ChangesMailbox(string email)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(email);
+        var address = email.Trim();
+        if (address.Length > 256 || email.Any(char.IsControl) || address.Any(char.IsWhiteSpace)
+            || !new EmailAddressAttribute().IsValid(address))
+            throw new ArgumentException("Invalid email address.", nameof(email));
+        // Validate UTF-16 without folding distinct mailbox spellings into one.
+        _ = address.IsNormalized();
+        return !string.Equals(PrivacyWithdrawalChallenge.NormalizeEmail(Email),
+            PrivacyWithdrawalChallenge.NormalizeEmail(address), StringComparison.Ordinal);
+    }
+
     public void UpdateBasicDetails(string firstName, string lastName, string email)
     {
         if (IsAnonymized)
             throw new InvalidRefTestStatusException("Cannot update details for a RefTest whose consent has been withdrawn");
 
+        if (ExamSessionEntryId.HasValue)
+            throw new InvalidRefTestStatusException("Participant details are fixed for an exam session.");
         if (!CanUpdateBasicDetails())
             throw new InvalidRefTestStatusException(
                 "Cannot update participant details for in-progress or completed tests");
@@ -637,8 +654,11 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
             throw new ArgumentException("First name is required", nameof(firstName));
         if (string.IsNullOrWhiteSpace(lastName))
             throw new ArgumentException("Last name is required", nameof(lastName));
-        if (string.IsNullOrWhiteSpace(email))
-            throw new ArgumentException("Email is required", nameof(email));
+        var changed = ChangesMailbox(email);
+        if (changed && (StartedAt.HasValue || CompletedAt.HasValue))
+            throw new InvalidRefTestStatusException("Cannot correct the recipient after the test has started.");
+        if (!changed && firstName == FirstName && lastName == LastName)
+            return;
 
         var oldFirstName = FirstName;
         var oldLastName = LastName;
@@ -646,12 +666,23 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
 
         FirstName = firstName;
         LastName = lastName;
-        SetEmail(email);
+        if (changed)
+            SetEmail(email.Trim());
 
         RaiseDomainEvent(new RefTestDetailsUpdatedEvent(
             oldFirstName, firstName,
             oldLastName, lastName,
-            oldEmail, email));
+            oldEmail, Email));
+
+        if (!changed) return;
+
+        // A corrected address always ends the previous access grant, even when no mail is requested.
+        // Keep historical acceptance in the audit stream and require fresh acceptance on the new link.
+        IssueToken();
+        InvitationSentAt = null;
+        PrivacyNoticeVersion = null;
+        PrivacyNoticeAcceptedAt = null;
+        RaiseDomainEvent(new RefTestTokenRegeneratedEvent());
     }
 
     public void UpdateTestConfiguration(
@@ -951,7 +982,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
     #region Validation Helpers
 
     private bool CanUpdateBasicDetails() =>
-        Status != RefTestStatus.InProgress && Status != RefTestStatus.Completed;
+        Status is RefTestStatus.Pending or RefTestStatus.PendingApproval or RefTestStatus.Rejected or RefTestStatus.Expired;
 
     private bool CanUpdateTestConfiguration() =>
         Status != RefTestStatus.InProgress && Status != RefTestStatus.Completed;

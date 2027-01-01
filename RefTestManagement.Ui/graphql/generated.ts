@@ -390,6 +390,15 @@ export type QueueEffect =
   | 'REQUIRE_NEW_REPORT'
   | 'UNCHANGED';
 
+export type RecipientCorrectionOutcome =
+  | 'AWAITING_APPROVAL'
+  | 'CARRIED'
+  | 'INELIGIBLE'
+  | 'RECONCILIATION'
+  | 'REQUESTED'
+  | 'REVOKED'
+  | 'UNCHANGED';
+
 /** Filter RefTests based on Id, Email or Status */
 export type RefTestFilterInput = {
   and?: Array<RefTestFilterInput> | null | undefined;
@@ -852,7 +861,9 @@ export type UpdateRefTestConfigurationInput = {
 };
 
 export type UpdateRefTestDetailsInput = {
+  confirmSameParticipant?: boolean;
   email: string;
+  expectedVersion?: number | null | undefined;
   firstName: string;
   id: string | number;
   lastName: string;
@@ -1362,7 +1373,10 @@ export type UpdateRefTestDetailsMutationVariables = Exact<{
 }>;
 
 
-export type UpdateRefTestDetailsMutation = { updateRefTestDetails: { refTest: { id: string, firstName: string, lastName: string, name: string, email: string } | null, errors: Array<{ message: string }> | null } };
+export type UpdateRefTestDetailsMutation = { updateRefTestDetails: { refTest: { id: string, recipientCorrectionOutcome: RecipientCorrectionOutcome | null } | null, errors: Array<
+      | { __typename: 'InvalidRefTestStatusError' }
+      | { __typename: 'RefTestNotFoundError' }
+    > | null } };
 
 export type UpdateRefTestNotificationSettingsMutationVariables = Exact<{
   input: UpdateRefTestNotificationSettingsInput;
@@ -3258,18 +3272,10 @@ export const UpdateRefTestDetailsDocument = gql`
   updateRefTestDetails(input: $input) {
     refTest {
       id
-      firstName
-      lastName
-      name
-      email
+      recipientCorrectionOutcome
     }
     errors {
-      ... on RefTestNotFoundError {
-        message
-      }
-      ... on InvalidRefTestStatusError {
-        message
-      }
+      __typename
     }
   }
 }

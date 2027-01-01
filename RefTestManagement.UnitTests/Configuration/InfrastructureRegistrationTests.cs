@@ -17,6 +17,15 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public sealed class InfrastructureRegistrationTests
 {
     [Fact]
+    public void RecipientCorrectionsUseAnIsolatedTransactionOwner()
+    {
+        var descriptor = Assert.Single(new ServiceCollection().AddInfrastructureServices(),
+            d => d.ServiceType == typeof(IRecipientCorrectionUnitOfWork));
+        Assert.Equal(typeof(EfRecipientCorrectionUnitOfWork), descriptor.ImplementationType);
+        Assert.Equal(ServiceLifetime.Transient, descriptor.Lifetime);
+    }
+
+    [Fact]
     public void DatabaseDiagnosticsKeepContactValuesPrivateInEveryConfiguration()
     {
         var services = new ServiceCollection()

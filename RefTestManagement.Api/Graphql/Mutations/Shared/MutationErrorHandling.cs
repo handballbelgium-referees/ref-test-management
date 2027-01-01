@@ -97,6 +97,9 @@ public static class MutationErrorHandling
 
     public static string GetErrorCode(Exception exception) => exception switch
     {
+        RecipientCorrectionException { Code: RecipientCorrectionException.Stale or RecipientCorrectionException.Review
+            or RecipientCorrectionException.Confirmation or RecipientCorrectionException.Unavailable
+            or RecipientCorrectionException.Invalid } correction => correction.Code,
         FixedQuestionSelectionException refusal => refusal.Code,
         SettingsValidationException { Code: FeatureAccess.Disabled } => FeatureAccess.Disabled,
         SettingsValidationException { Code: "CREATION_DEFAULTS_STALE" } => "CREATION_DEFAULTS_STALE",
@@ -118,6 +121,15 @@ public static class MutationErrorHandling
 
     public static string GetUserSafeMessage(Exception exception) => exception switch
     {
+        RecipientCorrectionException { Code: RecipientCorrectionException.Stale } =>
+            "Refresh the RefTest and review the current participant details.",
+        RecipientCorrectionException { Code: RecipientCorrectionException.Review } =>
+            "No change was saved. Contact the privacy owner for private review.",
+        RecipientCorrectionException { Code: RecipientCorrectionException.Confirmation } =>
+            "Confirm this correction is for the same participant.",
+        RecipientCorrectionException { Code: RecipientCorrectionException.Unavailable } =>
+            "A replacement invitation is unavailable. Refresh before deciding how to proceed.",
+        RecipientCorrectionException => "Review the participant details.",
         FixedQuestionSelectionException { Code: "REFTEST_QUESTIONS_INVALID" } => "Review the selected question numbers.",
         FixedQuestionSelectionException { Code: "REFTEST_QUESTIONS_MISSING" } => "Some selected questions are no longer available.",
         FixedQuestionSelectionException => "The selected questions could not be verified. Try again later.",

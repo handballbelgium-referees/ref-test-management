@@ -33,8 +33,12 @@ public sealed class ExamSessionPrivacyTests
         var jobs = new JobEnqueueService(context, new RefTestInvitationTokenProtection(new EphemeralDataProtectionProvider()),
             NullLogger<JobEnqueueService>.Instance, fixture);
         var unit = new EfRefTestUnitOfWork(context, jobs, fixture);
+        var keys = new EphemeralDataProtectionProvider();
+        var corrections = new EfRecipientCorrectionUnitOfWork(fixture, new RefTestInvitationTokenProtection(keys),
+            keys, fixture, new(), new());
         await Assert.ThrowsAsync<InvalidRefTestStatusException>(() => RefTestUpdateHandler.UpdateDetailsAsync(
-            attempt.Id, "Changed", "Fixture", "changed@example.invalid", true, unit, Cancellation));
+            new(attempt.Id, "Changed", "Fixture", "changed@example.invalid", attempt.Version, true, false),
+            corrections, Cancellation));
         Assert.False(context.ChangeTracker.HasChanges());
         Assert.True(original == attempt.Token);
         Assert.Equal(Participant.Email, attempt.Email);
@@ -43,7 +47,8 @@ public sealed class ExamSessionPrivacyTests
         await StartAsync(context, credentials[0], fixture);
         var pending = await context.RefTests.SingleAsync(t => t.Status == RefTestStatus.Pending, Cancellation);
         await Assert.ThrowsAsync<InvalidRefTestStatusException>(() => RefTestUpdateHandler.UpdateDetailsAsync(
-            pending.Id, "Changed", "Fixture", "changed@example.invalid", true, unit, Cancellation));
+            new(pending.Id, "Changed", "Fixture", "changed@example.invalid", pending.Version, true, false),
+            corrections, Cancellation));
         Assert.False(context.ChangeTracker.HasChanges());
         var started = await context.RefTests.SingleAsync(t => t.Status == RefTestStatus.InProgress, Cancellation);
         var revision = (await context.ExamSessions.AsNoTracking().SingleAsync(Cancellation)).PublicationRevision;

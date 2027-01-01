@@ -156,6 +156,50 @@ describe('RefTestWelcome', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it.each(['notice', 'exchange', 'withdrawal'])(
+    'clears an invitation revoked during %s and requires a fresh opt-in on its replacement', async phase => {
+      show();
+      welcome.privacyAccepted.set(true);
+      const errors = [{ __typename: 'RefTestNotFoundError' }];
+      if (phase === 'withdrawal') {
+        withdrawalMutation.mockReturnValueOnce(of({ data: { withdrawConsent: { boolean: null, errors } } }));
+        welcome.showWithdrawDialog.set(true);
+        welcome.withdrawConsent();
+      } else {
+        if (phase === 'notice') {
+          acceptPrivacyNoticeMutation.mockReturnValueOnce(of({
+            data: { acceptPrivacyNotice: { participantRefTest: null, errors } },
+          }));
+        } else {
+          createRefTestSessionMutation.mockReturnValueOnce(sessionFailure);
+        }
+        welcome.startRefTest();
+      }
+
+      await fixture.whenStable();
+      expect(welcome.refTest()).toBeNull();
+      expect(welcome.privacyAccepted()).toBe(false);
+      expect(welcome.showWithdrawDialog()).toBe(false);
+      expect(page().querySelector('[role=alert]')?.textContent).toContain('examAccess.link');
+      expect(page().querySelector('app-ref-test-details, input[type=checkbox]')).toBeNull();
+      expect(button('check-availability')).toBeNull();
+      const reads = fetchAttempt.mock.calls.length;
+      focus();
+      expect(fetchAttempt).toHaveBeenCalledTimes(reads);
+      expect(navigate).not.toHaveBeenCalled();
+
+      fetchAttempt.mockReturnValueOnce(of(read(waiting)));
+      routeParamMap.next(convertToParamMap({ token: 'new-invitation' }));
+      await fixture.whenStable();
+      expect(button('start-exam')).toBeNull();
+      focus();
+      await fixture.whenStable();
+      expect(page().querySelector<HTMLInputElement>('input[type=checkbox]')?.checked).toBe(false);
+      expect(button('start-exam')?.disabled).toBe(true);
+      expect(navigate).not.toHaveBeenCalled();
+    },
+  );
+
   it('requires consent, a fresh check and a successful exchange before tokenless navigation', () => {
     show();
     expect(button('start-exam')?.disabled).toBe(true);
@@ -306,8 +350,10 @@ describe('RefTestWelcome', () => {
     expect(navigate).toHaveBeenCalledOnce();
   });
 
-  it('stays on welcome if session creation fails after consent', () => {
-    createRefTestSessionMutation.mockReturnValueOnce(sessionFailure);
+  it('stays on welcome if session creation fails validation after consent', () => {
+    createRefTestSessionMutation.mockReturnValueOnce(of({ data: {
+      createRefTestSession: { participantSessionDto: null, errors: [{ __typename: 'RefTestValidationError' }] },
+    } }));
     show();
     welcome.privacyAccepted.set(true);
     welcome.startRefTest();

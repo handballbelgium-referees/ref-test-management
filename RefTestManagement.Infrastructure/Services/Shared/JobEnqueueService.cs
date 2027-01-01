@@ -118,7 +118,7 @@ public class JobEnqueueService(
 
     private DateTime Now() => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
-    private readonly JsonSerializerOptions _jsonOptions = new()
+    private static readonly JsonSerializerOptions _jsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = false
@@ -134,10 +134,6 @@ public class JobEnqueueService(
         CancellationToken cancellationToken = default)
     {
         var dbContext = ResolveContext(unitOfWorkContext);
-        // A replacement for an unsent job can reuse the protected token after reloading the attempt.
-        var protectedToken = refTest.ProtectedInvitationToken ?? tokenProtection.Protect(refTest.GetIssuedToken());
-        var payload = new InvitationEmailPayload(refTest.Id, refTest.Token, refTest.ScheduleRevision, intent);
-        var payloadJson = JsonSerializer.Serialize(payload, _jsonOptions);
         var now = Now();
         // Legacy producers pass the opening. A stored window has its own independent dispatch time.
         var planned = RefTestWindow.PlannedInvitationAt(refTest);
@@ -149,16 +145,27 @@ public class JobEnqueueService(
             executeAfter = planned > now ? planned : now;
         else if (planned > (executeAfter ?? now))
             executeAfter = planned;
-        var job = Job.Create(JobType.InvitationEmail, payloadJson, executeAfter, now: now, refTestId: refTest.Id);
-
-        // Prepare the job completely before mutating the RefTest, so a payload/protection failure
-        // cannot leave a token update staged without the corresponding outbox row.
-        refTest.StoreProtectedInvitationToken(protectedToken);
-        dbContext.Jobs.Add(job);
+        var job = StageInvitation(dbContext, refTest, tokenProtection, intent, executeAfter, now);
         if (saveChanges)
             await dbContext.SaveChangesWithRetryAsync(cancellationToken);
 
         ServiceLoggerMessages.LogEnqueuedInvitationEmail(logger, job.Id, refTest.Id);
+    }
+
+    /// <summary>Stage a single binding after the caller has resolved the applicable timing policy.</summary>
+    internal static Job StageInvitation(IJobPersistenceContext db, RefTest attempt,
+        IRefTestInvitationTokenProtection protection, InvitationIntent intent, DateTime? due, DateTime now)
+    {
+        // A replacement for an unsent job can reuse the protected token after reloading the attempt.
+        var protectedToken = attempt.ProtectedInvitationToken ?? protection.Protect(attempt.GetIssuedToken());
+        var payload = new InvitationEmailPayload(attempt.Id, attempt.Token, attempt.ScheduleRevision, intent);
+        var job = Job.Create(JobType.InvitationEmail, JsonSerializer.Serialize(payload, _jsonOptions),
+            due, now: now, refTestId: attempt.Id);
+        // Prepare the job completely before mutating the RefTest, so a payload/protection failure
+        // cannot leave a token update staged without the corresponding outbox row.
+        attempt.StoreProtectedInvitationToken(protectedToken);
+        db.Jobs.Add(job);
+        return job;
     }
 
     public async Task EnqueueResultEmailAsync(ResultEmailPayload payload, DateTime? executeAfter = null,

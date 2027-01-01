@@ -1,3 +1,4 @@
+using System.Reflection;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Lifecycle;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
@@ -8,6 +9,7 @@ using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -504,6 +506,261 @@ public sealed class RefTestSessionTokenTests
         Assert.Equal(RefTestSessionStatus.Acquired, subscription.Current.Status);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CommittedCorrectionDeniesEveryParticipantOperationForTheOldCredential(bool exchanged)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var reader = database.CreateContext();
+        var attempt = await AddPendingAttemptAsync(database, reader);
+        var clock = new ManualTimeProvider(attempt.CreatedAt);
+        var tokens = NewSessionTokenService(clock);
+        var invitation = attempt.GetIssuedToken();
+        var session = await RefTestLifecycleMutations.CreateRefTestSessionAsync(invitation, reader, tokens, ct);
+        var credential = exchanged ? session.SessionToken : invitation;
+        var privacy = new PrivacyConfiguration { NoticeVersion = "v1" };
+        var expiration = new RefTestExpirationConfiguration();
+        var jobs = NewJobEnqueueService(reader);
+        var subscriptions = SessionStartFixture.Subscriptions();
+        var questions = DispatchProxy.Create<IIhfRulesQuestionsService, ExamSessionFixture.ServiceProxy>();
+        ((ExamSessionFixture.ServiceProxy)(object)questions).Call = (_, _) =>
+            throw new InvalidOperationException("A revoked credential cannot request grading.");
+        var withdrawals = new PrivacyWithdrawalRequestService(reader, jobs,
+            new PersonalDataExportKeyProtection(new EphemeralDataProtectionProvider()), tokens, new(), new(),
+            NullLogger<PrivacyWithdrawalRequestService>.Instance, clock);
+
+        await CorrectMailboxAsync(database);
+
+        await Assert.ThrowsAsync<RefTestNotFoundException>(() => RefTestQueries.GetRefTestByTokenAsync(
+            credential, reader, expiration, tokens, jobs, ct, clock));
+        await Assert.ThrowsAsync<RefTestNotFoundException>(() => RefTestLifecycleMutations.CreateRefTestSessionAsync(
+            credential, reader, tokens, ct));
+        await Assert.ThrowsAsync<RefTestNotFoundException>(() => RefTestLifecycleMutations.AcceptPrivacyNoticeAsync(
+            credential, "v1", privacy, new EfPrivacyNoticeAcceptanceUnitOfWork(reader, tokens), ct, clock, expiration));
+        await Assert.ThrowsAsync<RefTestNotFoundException>(() => RefTestLifecycleMutations.StartRefTestAsync(
+            credential, reader, expiration, privacy, tokens, subscriptions, ct, clock));
+        await Assert.ThrowsAsync<RefTestNotFoundException>(() => RefTestLifecycleMutations.SaveRefTestProgressAsync(
+            new(credential, 0, ["a1"], "en"), reader, tokens, ct, clock, expiration));
+        await Assert.ThrowsAsync<RefTestNotFoundException>(() => RefTestLifecycleMutations.CompleteRefTestAsync(
+            new(credential, ["a1"], "en"), reader, questions, jobs, new(), subscriptions, tokens, ct, clock, expiration));
+        await Assert.ThrowsAsync<RefTestNotFoundException>(() => RefTestLifecycleMutations.WithdrawConsentAsync(
+            credential, withdrawals, ct));
+
+        await using var check = database.CreateContext();
+        var stored = await check.RefTests.SingleAsync(ct);
+        Assert.Equal(RefTestStatus.Pending, stored.Status);
+        Assert.Null(stored.PrivacyNoticeAcceptedAt);
+        Assert.False(await check.Jobs.AnyAsync(ct));
+        Assert.False(await check.PrivacyWithdrawalBatchTargets.AnyAsync(ct));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task CorrectionDuringAcquisitionBlocksAndReleasesTheStaleLease(bool exchanged, bool afterGrace)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var reader = database.CreateContext();
+        var attempt = await AddPendingAttemptAsync(database, reader);
+        var clock = new ManualTimeProvider(attempt.CreatedAt);
+        var tokens = NewSessionTokenService(clock);
+        var credential = exchanged ? tokens.Create(attempt) : attempt.GetIssuedToken();
+        var lease = new LeaseProbe
+        {
+            BlockFirstAttempt = afterGrace,
+            OnAcquired = () => CorrectMailboxAsync(database)
+        };
+        await using var subscription = RefTestSubscriptions.SubscribeToRefTestSessionLock(
+            credential, "tab", reader, lease, tokens, clock, ct).GetAsyncEnumerator(ct);
+
+        var admission = subscription.MoveNextAsync().AsTask();
+        if (afterGrace)
+        {
+            await clock.FirstTimerCreated.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            clock.Advance(TimeSpan.FromSeconds(3));
+        }
+
+        Assert.True(await admission.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        Assert.Equal(RefTestSessionStatus.Blocked, subscription.Current.Status);
+        Assert.False(await subscription.MoveNextAsync());
+        Assert.Equal(afterGrace ? 2 : 1, lease.Acquisitions);
+        Assert.Equal(0, lease.Renewals);
+        Assert.Equal(1, lease.Releases);
+    }
+
+    [Theory]
+    [InlineData("correction")]
+    [InlineData("refresh")]
+    [InlineData("cancel")]
+    public async Task RefreshGraceRetriesOnlyAStillValidConnection(string change)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var database = SqliteTestDatabase.Create();
+        await using var reader = database.CreateContext();
+        var attempt = await AddPendingAttemptAsync(database, reader);
+        var clock = new ManualTimeProvider(attempt.CreatedAt);
+        var tokens = NewSessionTokenService(clock);
+        var lease = new LeaseProbe { BlockFirstAttempt = true };
+        await using (var subscription = RefTestSubscriptions.SubscribeToRefTestSessionLock(
+            tokens.Create(attempt), "refresh", reader, lease, tokens, clock, cancellation.Token)
+            .GetAsyncEnumerator(cancellation.Token))
+        {
+            var admission = subscription.MoveNextAsync().AsTask();
+            await clock.FirstTimerCreated.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            clock.Advance(TimeSpan.FromSeconds(2));
+            Assert.False(admission.IsCompleted);
+            Assert.Equal(1, lease.Acquisitions);
+            if (change == "cancel")
+            {
+                await cancellation.CancelAsync();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => admission.WaitAsync(TimeSpan.FromSeconds(5), ct));
+            }
+            else
+            {
+                if (change == "correction")
+                    await CorrectMailboxAsync(database);
+                clock.Advance(TimeSpan.FromSeconds(1));
+                Assert.True(await admission.WaitAsync(TimeSpan.FromSeconds(5), ct));
+                Assert.Equal(change == "refresh" ? RefTestSessionStatus.Acquired : RefTestSessionStatus.Blocked,
+                    subscription.Current.Status);
+            }
+        }
+
+        Assert.Equal(change == "refresh" ? 2 : 1, lease.Acquisitions);
+        Assert.Equal(change == "refresh" ? 1 : 0, lease.Releases);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CorrectionEndsTheOpenStreamBeforeAnotherRenewal(bool exchanged)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var reader = database.CreateContext();
+        var attempt = await AddPendingAttemptAsync(database, reader);
+        var clock = new ManualTimeProvider(attempt.CreatedAt);
+        var tokens = NewSessionTokenService(clock);
+        var credential = exchanged ? tokens.Create(attempt) : attempt.GetIssuedToken();
+        var lease = new LeaseProbe();
+        await using var subscription = RefTestSubscriptions.SubscribeToRefTestSessionLock(
+            credential, "original", reader, lease, tokens, clock, ct).GetAsyncEnumerator(ct);
+        Assert.True(await subscription.MoveNextAsync());
+        Assert.Equal(RefTestSessionStatus.Acquired, subscription.Current.Status);
+
+        await CorrectMailboxAsync(database);
+        clock.Advance(TimeSpan.FromSeconds(30));
+
+        Assert.False(await subscription.MoveNextAsync());
+        Assert.Equal(0, lease.Renewals);
+        Assert.Equal(1, lease.Releases);
+    }
+
+    [Fact]
+    public async Task LeaseSurvivesANameEditStartAndExtensionUntilRenewalIsDenied()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var reader = database.CreateContext();
+        var attempt = await AddPendingAttemptAsync(database, reader);
+        var clock = new ManualTimeProvider(attempt.CreatedAt);
+        var tokens = NewSessionTokenService(clock);
+        await using var writer = database.CreateContext();
+        var current = await writer.RefTests.SingleAsync(ct);
+        var lease = new LeaseProbe
+        {
+            OnRenew = async renewal =>
+            {
+                if (renewal == 3)
+                    return false;
+                if (renewal == 1)
+                    current.Start("v1", clock.GetUtcNow().UtcDateTime);
+                else
+                    current.ExtendTime(10);
+                await writer.SaveChangesAsync(ct);
+                clock.Advance(TimeSpan.FromSeconds(30));
+                return true;
+            }
+        };
+        await using var subscription = RefTestSubscriptions.SubscribeToRefTestSessionLock(
+            tokens.Create(attempt), "active", reader, lease, tokens, clock, ct).GetAsyncEnumerator(ct);
+        Assert.True(await subscription.MoveNextAsync());
+        Assert.Equal(RefTestSessionStatus.Acquired, subscription.Current.Status);
+
+        current.UpdateBasicDetails("Changed", current.LastName, current.Email);
+        await writer.SaveChangesAsync(ct);
+        clock.Advance(TimeSpan.FromSeconds(30));
+
+        Assert.False(await subscription.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5), ct));
+        Assert.Equal(3, lease.Renewals);
+        Assert.Equal(1, lease.Releases);
+        Assert.True(current.ParticipantLeaseKey() == attempt.ParticipantLeaseKey());
+    }
+
+    private static async Task<RefTest> AddPendingAttemptAsync(SqliteTestDatabase database, RefTestManagementContext reader)
+    {
+        var now = new DateTime(2031, 1, 1, 9, 0, 0, DateTimeKind.Utc);
+        var attempt = RefTest.Create(await SeedTitleAsync(database), "Test", "Fixture", "test@example.invalid",
+            1, 30, ["q1"], false, false, now: now);
+        attempt.AcceptPrivacyNotice("v1", now);
+        // Keep the original row tracked so a stream cannot rely on its context's stale values.
+        reader.RefTests.Add(attempt);
+        await reader.SaveChangesAsync(TestContext.Current.CancellationToken);
+        return attempt;
+    }
+
+    private static async Task CorrectMailboxAsync(SqliteTestDatabase database)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var writer = database.CreateContext();
+        var current = await writer.RefTests.SingleAsync(ct);
+        current.UpdateBasicDetails(current.FirstName, current.LastName, "corrected@example.invalid");
+        await writer.SaveChangesAsync(ct);
+    }
+
+    private sealed class LeaseProbe : IRefTestSessionService
+    {
+        public bool BlockFirstAttempt { get; init; }
+        public Func<Task>? OnAcquired { get; init; }
+        public Func<int, Task<bool>>? OnRenew { get; init; }
+        public int Acquisitions { get; private set; }
+        public int Renewals { get; private set; }
+        public int Releases { get; private set; }
+        private (string Key, string Owner)? _holder;
+
+        public async Task<bool> TryAcquireSessionAsync(string refTestKey, string sessionId, CancellationToken cancellationToken)
+        {
+            Acquisitions++;
+            if (BlockFirstAttempt && Acquisitions == 1)
+                return false;
+            _holder = (refTestKey, sessionId);
+            if (OnAcquired != null)
+                await OnAcquired();
+            return true;
+        }
+
+        public Task<bool> RenewSessionAsync(string refTestKey, string sessionId, CancellationToken cancellationToken)
+        {
+            Assert.True(_holder == (refTestKey, sessionId));
+            Renewals++;
+            return OnRenew?.Invoke(Renewals) ?? Task.FromResult(false);
+        }
+
+        public Task ReleaseSessionAsync(string refTestKey, string sessionId)
+        {
+            Assert.True(_holder == (refTestKey, sessionId));
+            _holder = null;
+            Releases++;
+            return Task.CompletedTask;
+        }
+    }
+
     [Fact]
     public async Task SessionLockReleasesWhenCredentialIsInvalidatedOrExpires()
     {
@@ -634,6 +891,8 @@ public sealed class RefTestSessionTokenTests
     {
         private DateTimeOffset _utcNow = utcNow;
         private readonly List<ManualTimer> _timers = [];
+        private readonly TaskCompletionSource _firstTimerCreated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task FirstTimerCreated => _firstTimerCreated.Task;
 
         public override DateTimeOffset GetUtcNow() => _utcNow;
 
@@ -646,6 +905,7 @@ public sealed class RefTestSessionTokenTests
             var timer = new ManualTimer(this, callback, state);
             _timers.Add(timer);
             timer.Change(dueTime, period);
+            _firstTimerCreated.TrySetResult();
             return timer;
         }
 

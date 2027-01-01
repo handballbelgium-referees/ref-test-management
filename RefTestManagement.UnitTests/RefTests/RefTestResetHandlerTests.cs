@@ -462,9 +462,6 @@ public sealed class RefTestResetHandlerTests
         public Task StageResultEmailAsync(ResultEmailPayload payload, DateTime? executeAfter, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        public Task ClearPersonalDataExportRequestsAsync(string email, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
-
         public Task<RefTest?> DiscardChangesAsync(RefTest refTest, CancellationToken cancellationToken)
         {
             Log.Add($"discard:{refTest.Id}");

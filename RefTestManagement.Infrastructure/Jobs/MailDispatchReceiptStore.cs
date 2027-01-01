@@ -1,3 +1,4 @@
+using System.Data;
 using System.Security.Cryptography;
 using System.Text;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
@@ -18,12 +19,32 @@ public sealed class MailDispatchReceiptStore(
 {
     private DateTime Now => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
+    private static string RecipientSlot(byte[] key, string canonical) =>
+        Convert.ToHexString(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(canonical)));
+
+    /// <summary>A previous rejection is transferable only if its original recipient can be proven.</summary>
+    internal static bool MatchesRecipient(IDataProtectionProvider protection, Job job, string slot, string address)
+    {
+        if (job.ProtectedRecipientKey == null) return false;
+        try
+        {
+            var key = protection.CreateProtector("MailDispatchRecipient.v1", job.Id.ToString("N"))
+                .Unprotect(Convert.FromBase64String(job.ProtectedRecipientKey));
+            return key.Length == 32 && RecipientSlot(key, address.Trim().ToUpperInvariant()) == slot;
+        }
+        catch (Exception ex) when (ex is CryptographicException or FormatException)
+        {
+            return false;
+        }
+    }
+
     public async Task<bool> DispatchAsync(
         Job job,
         IReadOnlyCollection<string> recipients,
         Func<string, Func<CancellationToken, Task<bool>>, CancellationToken, Task<bool>> send,
         Func<string, CancellationToken, Task<bool>> eligible,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<RefTestManagementContext, CancellationToken, Task<bool>>? checkInvitation = null)
     {
         if (job.JobType is not (JobType.InvitationEmail or JobType.ApprovalNotificationEmail
             or JobType.ApprovalDecisionEmail or JobType.ReportEmail))
@@ -58,8 +79,7 @@ public sealed class MailDispatchReceiptStore(
         {
             var canonical = address.Trim().ToUpperInvariant();
             if (canonical.Length != 0)
-                destinations.TryAdd(Convert.ToHexString(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(canonical))),
-                    address.Trim());
+                destinations.TryAdd(RecipientSlot(key, canonical), address.Trim());
         }
         if (wrapped is not null)
         {
@@ -89,10 +109,16 @@ public sealed class MailDispatchReceiptStore(
                 if (reserved || !await eligible(address, token))
                     return false;
                 token.ThrowIfCancellationRequested();
+                if (job.JobType == JobType.InvitationEmail)
+                {
+                    if (checkInvitation == null || destinations.Count != 1) return false;
+                    reserved = await ReserveInvitationAsync(db, job, slot, wrapped,
+                        wrapped ?? Convert.ToBase64String(protector.Protect(key)), checkInvitation, token);
+                    return reserved;
+                }
                 if (wrapped is null)
                 {
-                    // Delay the freeze until the first eligible handoff. A correction during
-                    // rendering can still change an invitation that has never been attempted.
+                    // Delay the freeze until the first eligible handoff.
                     wrapped = Convert.ToBase64String(protector.Protect(key));
                     foreach (var id in destinations.Keys)
                         slots.Add(id, MailDispatchReceipt.Create(job.Id, id, Now));
@@ -149,6 +175,35 @@ public sealed class MailDispatchReceiptStore(
         return db.Jobs.Where(j => j.Id == job.Id && j.Version == job.Version && j.JobType == job.JobType
             && j.Status == JobStatus.Processing && j.LockedUntil > now);
     }
+
+    // Both first handoff and confirmed-rejection retry serialize against retirement on the
+    // live job row. A new context per retry prevents a failed freeze leaking into a replay.
+    private Task<bool> ReserveInvitationAsync(RefTestManagementContext db, Job job, string slot,
+        string? previous, string binding, Func<RefTestManagementContext, CancellationToken, Task<bool>> check,
+        CancellationToken ct) =>
+        db.Database.CreateExecutionStrategy().ExecuteAsync(async token =>
+        {
+            await using var writer = await factory.CreateDbContextAsync(token);
+            await using var tx = await writer.Database.BeginTransactionAsync(IsolationLevel.Serializable, token);
+            if (!await check(writer, token)) return false;
+            // Acquire the same write lock on a retry even though the frozen key stays unchanged.
+            // A stale worker cannot revive a retired job, including after a claim or retry race.
+            var bound = await CurrentClaim(writer, job).Where(j => j.ProtectedRecipientKey == previous)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(j => j.ProtectedRecipientKey, binding), token);
+            if (bound != 1 || !await check(writer, token)) return false;
+            if (previous == null)
+            {
+                var receipt = MailDispatchReceipt.Create(job.Id, slot, Now);
+                receipt.Transition(DispatchState.Reserved, Now);
+                writer.MailDispatchReceipts.Add(receipt);
+                await writer.SaveChangesAsync(token);
+            }
+            else
+                await TransitionAsync(writer, job, slot, DispatchState.Ready, DispatchState.Reserved, token);
+
+            await tx.CommitAsync(token);
+            return true;
+        }, ct);
 
     private Task FreezeAsync(RefTestManagementContext db, Job job, string wrapped,
         IEnumerable<MailDispatchReceipt> slots, CancellationToken ct) =>

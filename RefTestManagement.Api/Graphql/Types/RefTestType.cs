@@ -62,6 +62,10 @@ public class RefTestType : ObjectType<RefTestDto>
             .Description("Whether the identity can be edited on this individual RefTest.")
             .Authorize(Permissions.RefTests.ViewDetail)
             .Authorize(Permissions.RefTests.UpdateDetails);
+        descriptor.Field(x => x.RecipientCorrectionOutcome)
+            .Description("Outcome of this details update only. A queued invitation does not confirm delivery.")
+            .Authorize(Permissions.RefTests.ViewDetail)
+            .Authorize(Permissions.RefTests.UpdateDetails);
         descriptor.Field(x => x.InvitationSent)
             .Description("Indication of invitation was sent")
             .Authorize(viewRefTests);

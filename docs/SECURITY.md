@@ -321,10 +321,51 @@ and the prior key exposure warning even if the original recipient was erased.
 Neither reset type can clear a published score. An eligible unpublished reset
 invalidates the old completion and its pending work.
 
-An update to participant details, notification preferences or a token that queues
-an invitation also requires live `ref-tests:send-invitations` permission. A closed
+An update to notification preferences or a token that queues a new invitation
+also requires live `ref-tests:send-invitations` permission. A closed
 start window blocks invitation delivery. An authorized manual send rotates the link
 and respects any planned dispatch time, even if opening is later.
+
+#### Correcting a standalone recipient
+
+`updateRefTestDetails` requires live `ref-tests:update-details`. Submit the displayed
+`expectedVersion` with every edit. A missing or stale value returns `RECIPIENT_STALE`,
+so older clients must refresh. The server compares trimmed addresses using invariant
+uppercase and ordinal equality. Equivalent edits preserve stored spelling, access,
+notice acceptance and delivery state. They cannot request a replacement.
+
+For a different mailbox, verify the same participant and set `confirmSameParticipant`.
+The default is false. Missing confirmation returns `RECIPIENT_CONFIRMATION_REQUIRED`.
+Only never-started standalone attempts can change mailboxes. Linked, running, completed
+and anonymized attempts remain protected. Uncertain history, prior starts, resets,
+outstanding verified withdrawals and undelivered verified exports trigger private
+review. A `RECIPIENT_REVIEW_REQUIRED` conflict saves nothing. Treat the old invitation
+as potentially usable and contact the privacy owner promptly under the
+[restricted procedure](GDPR/GDPR-DSAR-PROCEDURE.md). Never record case details in Git.
+
+Committing a mailbox change renews the credential, clears the current sent marker,
+ends prior participant access and resets current notice acceptance, even with
+optional mail and discretionary rotation disabled. The operation retires unverified
+challenges for both addresses and retains approval, schedule and grading.
+It carries one demonstrably unsent commitment with its existing authority, timing,
+retry limits and dispatch controls. Staff may explicitly set `resendInvitation` for
+a delivered invitation on an eligible pending attempt. It defaults to false. A new
+request also requires live `ref-tests:send-invitations`, `RequestInvitations` and
+`DispatchInvitations`. A refusal rejects the entire selected action. Refresh before
+making another decision after a lost response. Never replay the mutation automatically.
+
+The optional `RefTest.recipientCorrectionOutcome` requires both `ref-tests:view-detail`
+and `ref-tests:update-details`. Only a successful mutation populates it. `UNCHANGED`
+means the mailbox is unchanged. `REVOKED` means no new mail. `REQUESTED` and `CARRIED`
+mean queued work. `AWAITING_APPROVAL` and `INELIGIBLE` retain the current lifecycle
+restrictions. `RECONCILIATION` means the correction committed but staff must privately
+check prior delivery before requesting mail. No staff field returns the credential.
+
+The commit prevents new reservations for the old invitation. An earlier reservation
+can still result in mail with an unusable link. Its receipt remains tied to that
+invitation and cannot mark the replacement sent. Follow the
+[invitation controls](FEATURE-TOGGLES.md#correcting-an-invitation-address) and
+[private review guidance](PRIVACY.md#correcting-a-standalone-exam-address).
 
 #### Releasing results
 
@@ -1054,8 +1095,12 @@ any path-based format, and the path format is not routed. Invitation links use a
 history state until the session exchange; same-origin scripts can read it. The session credential
 remains in browser history state on tokenless routes, and anyone who can read a still-valid
 credential can resume that one participant's test. Credential expiration and binding limit this
-exposure, while the original invitation credential remains usable until an operator rotates it or
-the record is anonymized.
+exposure. A mailbox correction, operator rotation or anonymization invalidates prior access.
+The invitation and its exchanged credentials compete for the same participant lease.
+Renewed access uses a separate lease immediately, even while the old connection
+awaits its next check. Timer streams recheck current access before each event.
+A late disconnect cannot release a replacement invitation's lease. Drain old
+lock streams during the [coordinated cutover](DEPLOYMENT.md#recipient-correction-cutover).
 
 ## Response Security Headers
 

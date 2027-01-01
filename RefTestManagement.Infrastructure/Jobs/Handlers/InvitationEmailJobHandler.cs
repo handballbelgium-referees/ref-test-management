@@ -59,6 +59,14 @@ public sealed class InvitationEmailJobHandler(
             return await FeatureDispatchPolicy.AllowAsync(job, features, _clock.GetUtcNow().UtcDateTime, ct);
         }
 
+        async Task<bool> CheckReservationAsync(RefTestManagementContext writer, CancellationToken ct)
+        {
+            // The authorization/feature lookup above is outside the short database transaction.
+            // Recheck the rendered snapshot and its delivery window under the reservation lock.
+            var current = await LoadDeliverableAsync(job, payload, ct, writer);
+            return current != null && current.Version == attempt.Version && current.Email == attempt.Email;
+        }
+
         ServiceLoggerMessages.LogSendingInvitationEmail(logger, payload.RefTestId);
 
         var wasAccepted = await receipts.DispatchAsync(job, [attempt.Email],
@@ -67,7 +75,7 @@ public sealed class InvitationEmailJobHandler(
                 attempt.NumberOfQuestions, attempt.MaxTimeInMinutes, RefTestWindow.From(attempt, _validity),
                 finalCheck, ct),
             StillDeliverableAsync,
-            cancellationToken);
+            cancellationToken, CheckReservationAsync);
         if (!wasAccepted)
             return;
 
@@ -91,12 +99,14 @@ public sealed class InvitationEmailJobHandler(
     }
 
     private async Task<RefTest?> LoadDeliverableAsync(
-        Job job, InvitationEmailPayload payload, CancellationToken cancellationToken)
+        Job job, InvitationEmailPayload payload, CancellationToken cancellationToken,
+        RefTestManagementContext? writer = null)
     {
         // Read both sides together. A claimed job can be cancelled or reclaimed while the
         // email is rendered, and a tracked attempt can predate a concurrent reschedule.
-        var current = await context.RefTests.AsNoTracking().SingleOrDefaultAsync(
-            r => r.Id == payload.RefTestId && context.Jobs.Any(j =>
+        var db = writer ?? context;
+        var current = await db.RefTests.AsNoTracking().SingleOrDefaultAsync(
+            r => r.Id == payload.RefTestId && db.Jobs.Any(j =>
                 j.Id == job.Id && j.Version == job.Version && j.Status == job.Status
                 && (j.RefTestId == null || j.RefTestId == r.Id)), cancellationToken);
         var now = _clock.GetUtcNow().UtcDateTime;

@@ -3,13 +3,14 @@ import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-i
 import { Router } from '@angular/router';
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { Apollo, QueryRef } from 'apollo-angular';
-import { catchError, concat, defer, EMPTY, filter, finalize, ignoreElements, Observable, of, switchMap, tap, throwError, timer } from 'rxjs';
+import { catchError, concat, defer, EMPTY, filter, finalize, ignoreElements, Observable, of, startWith, switchMap, tap, throwError, timer } from 'rxjs';
 import {
   ExtendRefTestTimeGQL,
   ExtendRefTestTimeInput,
   GetRefTestByIdGQL,
   GetRefTestByIdQuery,
   GetRefTestByIdQueryVariables,
+  RecipientCorrectionOutcome,
   RefTestUpdatedGQL,
   RefTestUpdatedSubscription,
   RegenerateRefTestTokenGQL,
@@ -24,19 +25,41 @@ import {
   UpdateRefTestConfigurationInput,
   UpdateRefTestDetailsGQL,
   UpdateRefTestDetailsInput,
+  UpdateRefTestDetailsMutation,
   UpdateRefTestNotificationSettingsGQL,
   UpdateRefTestNotificationSettingsInput,
 } from '../../../../../graphql/generated';
 import { Permissions } from '../../../auth/models/permissions';
+import { Auth } from '../../../auth/services/auth';
 import { PermissionsService } from '../../../auth/services/permissions';
 import { ErrorReporter } from '../../../services/error-reporter';
 import { FeatureCapabilities } from '../../../services/feature-capabilities';
 import { MutationCallbacks, runMutation } from '../../../shared/utils/apollo-utils';
 import { RefTestCacheUpdater } from '../../services/ref-test-cache-updater';
 import { invalidatesResult } from '../../services/ref-test-cache-planner';
-import { featureErrorKey } from '../../services/ref-test-data';
+import { featureErrorKey, refTestAccessDenied } from '../../services/ref-test-data';
 
 type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
+
+// Never pass transport messages, field values or exception details to the editor.
+function correctionError(error: unknown): Error {
+  if (refTestAccessDenied(error)) {
+    // A field resolver can lose authorization after the parent has committed.
+    if (CombinedGraphQLErrors.is(error) && error.errors.some(e => (e.path?.length ?? 0) > 1)) {
+      return Object.assign(new Error('REFTEST_OUTCOME_UNKNOWN'), { refreshPermissions: true });
+    }
+    return new Error('REFTEST_FORBIDDEN');
+  }
+  if (CombinedGraphQLErrors.is(error) && error.errors.length === 1) {
+    const code = error.errors[0].extensions?.['code'];
+    if (typeof code === 'string' && [
+      'RECIPIENT_CONFIRMATION_REQUIRED', 'RECIPIENT_INVALID', 'RECIPIENT_REVIEW_REQUIRED',
+      'RECIPIENT_STALE', 'RECIPIENT_INVITATION_UNAVAILABLE', 'REFTEST_WINDOW_CLOSED',
+      'SETTINGS_UNAVAILABLE', 'FEATURE_DISABLED',
+    ].includes(code)) return new Error(code);
+  }
+  return new Error('REFTEST_OUTCOME_UNKNOWN');
+}
 
 // Only this extra session-level denial leaves the rest of the RefTest authorized.
 function missingSessionAccess(error: unknown): boolean {
@@ -58,6 +81,7 @@ function retakeError(reason?: { errorCode: string; reopeningFingerprint?: string
 export class RefTestDetailData {
   private readonly _getRefTestByIdGQL = inject(GetRefTestByIdGQL);
   private readonly _permissions = inject(PermissionsService);
+  private readonly auth = inject(Auth);
   private readonly features = inject(FeatureCapabilities);
   private readonly document = inject(DOCUMENT);
   readonly manualUpdates = signal(false);
@@ -81,6 +105,7 @@ export class RefTestDetailData {
   private readonly _cacheUpdater = inject(RefTestCacheUpdater);
 
   private readonly _refTestId = signal<string>('');
+  private targetGeneration = 0;
   readonly refTestId = this._refTestId.asReadonly();
 
   /* ------------------------------------------------------------------------ */
@@ -181,11 +206,12 @@ export class RefTestDetailData {
   /* ------------------------------------------------------------------------ */
 
   setRefTestId(id: string): void {
+    if (this._refTestId() !== id) this.targetGeneration++;
     this._refTestId.set(id);
   }
 
   clearDetail(): void {
-    this._refTestId.set('');
+    this.setRefTestId('');
     this._cacheUpdater.clearSchedules();
     void this._router.navigate(['/ref-tests']);
   }
@@ -326,22 +352,63 @@ export class RefTestDetailData {
   editParticipantDetails(
     input: UpdateRefTestDetailsInput,
     destroyRef: DestroyRef,
-    callbacks: MutationCallbacks<void> = {},
-  ): { loading: Signal<boolean>; success: Signal<boolean> } {
-    return runMutation(
-      this._updateRefTestDetailsGQL.mutate({
-        variables: {
-          input: {
-            id: this._refTestId(),
-            firstName: input.firstName,
-            lastName: input.lastName,
-            email: input.email,
-          },
+    callbacks: MutationCallbacks<RecipientCorrectionOutcome> = {},
+  ) {
+    const subject = this.auth.user()?.sub;
+    const grants = this._permissions.permissions();
+    const allowed = () => !!subject && subject === this.auth.user()?.sub &&
+      this.auth.authenticationState().status === 'authenticated' && grants === this._permissions.permissions() &&
+      this._permissions.hasPermission(Permissions.RefTests.ViewDetail) &&
+      this._permissions.hasPermission(Permissions.RefTests.UpdateDetails);
+    const target = this._refTestId();
+    const generation = this.targetGeneration;
+    const current = () => generation === this.targetGeneration && allowed();
+    const reject = (code: string) => runMutation<UpdateRefTestDetailsMutation, RecipientCorrectionOutcome>(
+      throwError(() => new Error(code)), destroyRef, callbacks,
+    );
+    if (!allowed()) return reject('REFTEST_FORBIDDEN');
+    const shown = this.refTestData();
+    if (!shown || target !== input.id || shown.id !== input.id ||
+        input.expectedVersion == null || shown.version !== input.expectedVersion) {
+      this.refreshSchedules();
+      return reject('RECIPIENT_STALE');
+    }
+    if (input.resendInvitation && (!shown.invitationSent ||
+        !this._permissions.hasPermission(Permissions.RefTests.SendInvitations) ||
+        !this.features.has('RequestInvitations') || !this.features.has('DispatchInvitations'))) {
+      return reject('RECIPIENT_INVITATION_UNAVAILABLE');
+    }
+
+    // The server may have committed even if the response or the initiating view disappears.
+    let refresh = true;
+    const request = defer(() => this._updateRefTestDetailsGQL.mutate({
+      variables: { input }, fetchPolicy: 'no-cache',
+    })).pipe(
+      catchError(error => throwError(() => correctionError(error))),
+      startWith({ loading: true } as Apollo.MutateResult<UpdateRefTestDetailsMutation>),
+      finalize(() => { if (refresh) this._cacheUpdater.invalidateSchedules(); }),
+    );
+    return runMutation<UpdateRefTestDetailsMutation, RecipientCorrectionOutcome>(
+      request, destroyRef, {
+        ...callbacks,
+        onSuccess: outcome => { if (current()) callbacks.onSuccess?.(outcome); },
+        onError: error => {
+          if (!current()) return;
+          refresh = !(error instanceof Error) ||
+            ['RECIPIENT_STALE', 'REFTEST_OUTCOME_UNKNOWN'].includes(error.message);
+          callbacks.onError?.(error);
+          if (error instanceof Error && 'refreshPermissions' in error) this._permissions.refresh();
         },
-      }),
-      destroyRef,
-      callbacks,
-      (r) => this.afterEdit(r.data?.updateRefTestDetails.refTest),
+      },
+      result => {
+        if (!current()) throw new Error('REFTEST_OUTCOME_UNKNOWN');
+        if (result.error) throw correctionError(result.error);
+        const payload = result.data?.updateRefTestDetails;
+        if (payload?.errors?.length) throw new Error('RECIPIENT_STALE');
+        const row = payload?.refTest;
+        if (row?.id !== target || !row.recipientCorrectionOutcome) throw new Error('REFTEST_OUTCOME_UNKNOWN');
+        return row.recipientCorrectionOutcome;
+      },
     );
   }
 
@@ -465,7 +532,7 @@ export class RefTestDetailData {
 
             if (event.__typename === 'RefTestDeleted') {
               // Keep the queued delete for replay against a late in-flight read.
-              this._refTestId.set('');
+              this.setRefTestId('');
               void this._router.navigate(['/ref-tests']);
             } else if (event.__typename === 'RefTestAnonymized') {
               this._accepted.set(null);

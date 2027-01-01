@@ -12,7 +12,7 @@ import { ErrorReporter } from './services/error-reporter';
 import { FeatureCapabilities } from './services/feature-capabilities';
 import { LanguageConfig } from './services/language-config';
 import {
-  GetParticipantGroupMembersGQL, GetRefTestTemplatesGQL, RetireRefTestTemplateGQL,
+  GetParticipantGroupMembersGQL, GetRefTestTemplatesGQL, RetireRefTestTemplateGQL, UpdateRefTestDetailsGQL,
 } from '../../graphql/generated';
 
 const subscriptionOperations = [
@@ -203,6 +203,42 @@ describe('private GraphQL transport', () => {
     },
   );
 
+  it.each(['received', 'dropped'])('sends one private participant edit when the response is %s', async outcome => {
+    const { http, report } = privateTransport();
+    const cache = TestBed.inject(Apollo).client.cache;
+    const before = cache.extract();
+    const next = vi.fn();
+    const error = vi.fn();
+    const input = {
+      id: 'target', firstName: 'Test', lastName: 'Fixture', email: 'corrected@example.invalid',
+      expectedVersion: 7, confirmSameParticipant: true, resendInvitation: true,
+    };
+    const subscription = TestBed.inject(UpdateRefTestDetailsGQL).mutate({
+      variables: { input }, fetchPolicy: 'no-cache', useMutationLoading: false,
+    }).subscribe({ next, error });
+
+    const request = http.expectOne(req => req.method === 'POST' && req.url === '/graphql' &&
+      req.body.operationName === 'UpdateRefTestDetails');
+    expect(request.request.withCredentials).toBe(true);
+    expect(request.request.headers.get('Cache-Control')).toBe('no-store');
+    expect(request.request.headers.get('ngsw-bypass')).toBe('true');
+    if (outcome === 'dropped') {
+      request.error(new ProgressEvent('error'));
+    } else {
+      request.flush({ data: { updateRefTestDetails: {
+        __typename: 'UpdateRefTestDetailsPayload', errors: null,
+        refTest: { __typename: 'RefTest', id: input.id, recipientCorrectionOutcome: 'REQUESTED' },
+      } } });
+    }
+
+    await vi.waitFor(() => expect(subscription.closed).toBe(true));
+    expect(error).toHaveBeenCalledTimes(outcome === 'dropped' ? 1 : 0);
+    expect(next).toHaveBeenCalledTimes(outcome === 'received' ? 1 : 0);
+    expect(cache.extract()).toEqual(before);
+    expect(report).not.toHaveBeenCalled();
+    http.verify();
+  });
+
   it('keeps simultaneous private member reads independent, abortable and out of the cache', async () => {
     const { http, report } = privateTransport();
     const service = TestBed.inject(GetParticipantGroupMembersGQL);
@@ -316,6 +352,7 @@ describe('private GraphQL transport', () => {
     'mutation RetireParticipantGroup',
     'mutation AddParticipantGroupMember',
     'mutation CorrectParticipantGroupMember',
+    'mutation UpdateRefTestDetails',
     'mutation RemoveParticipantGroupMember',
     'mutation RenewParticipantGroupMember',
     'mutation CreateRefTestsFromGroups',
@@ -333,7 +370,7 @@ describe('private GraphQL transport', () => {
 
   it.each(['query GetApplicationSettings', 'query PreviewRefTestTemplate', 'mutation UpdateRefTestTemplate',
     'query GetParticipantGroupMembers', 'mutation AddParticipantGroupMember', 'mutation CreateRefTestsFromGroups',
-    'mutation CreateExamSession'])(
+    'mutation CreateExamSession', 'mutation UpdateRefTestDetails'])(
     'keeps %s error details private while retaining unrelated reporting', (operation) => {
       const { request, report, http } = startOperation(`${operation} { __typename }`);
       const failure = { errors: [{ message: 'Synthetic validation error' }] };

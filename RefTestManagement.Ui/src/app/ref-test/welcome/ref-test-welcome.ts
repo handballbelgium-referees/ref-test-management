@@ -248,6 +248,7 @@ export class RefTestWelcome {
   }
 
   private invitationRequired() {
+    clearTimeout(this.boundary);
     this.token = '';
     return this.unavailable('ref_test_not_found_error');
   }
@@ -287,6 +288,9 @@ export class RefTestWelcome {
       }),
       switchMap(result => {
         const payload = result.data?.acceptPrivacyNotice;
+        if (payload?.errors?.some(error => error.__typename === 'RefTestNotFoundError')) {
+          return this.invitationRequired();
+        }
         if (!payload?.participantRefTest || payload.errors?.length) {
           this.privacyNoticeError.set(true);
           this.privacyAccepted.set(false);
@@ -314,7 +318,10 @@ export class RefTestWelcome {
       switchMap(result => {
         const payload = result.data?.createRefTestSession;
         if (result.error) return of(false);
-        if (this.completed() && payload?.errors?.length) return this.invitationRequired();
+        if (payload?.errors?.length && (this.completed() ||
+          payload.errors.some(error => error.__typename === 'RefTestNotFoundError'))) {
+          return this.invitationRequired();
+        }
         const credential = payload?.participantSessionDto?.sessionToken;
         if (!credential || !isRefTestSessionToken(credential) || payload?.errors?.length) {
           return of(false);
@@ -358,6 +365,10 @@ export class RefTestWelcome {
       first(),
       tap(result => {
         const payload = result.data?.withdrawConsent;
+        if (payload?.errors?.some(error => error.__typename === 'RefTestNotFoundError')) {
+          this.invitationRequired();
+          return;
+        }
         if (!payload?.boolean || payload.errors?.length) {
           this.withdrawError.set(true);
           return;

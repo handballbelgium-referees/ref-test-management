@@ -13,6 +13,7 @@ using HotChocolate.Subscriptions;
 using HotChocolate.Types;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -116,7 +117,69 @@ public sealed class RefTestSubscriptionsTests
         subscriptionCancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => nextEvent);
         Assert.True(await sessionService.TryAcquireSessionAsync(
-            refTest.Id.ToString("N"), "replacement-session", TestContext.Current.CancellationToken));
+            refTest.ParticipantLeaseKey(), "replacement-session", TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BufferedTimeEventsStopAfterCorrectionEvenWhenTheStreamContextTracksOldAccess(bool exchanged)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var context = database.CreateContext();
+        var attempt = NewRefTest(await SeedTitleAsync(database, ct));
+        context.RefTests.Add(attempt);
+        await context.SaveChangesAsync(ct);
+        var sessions = new RefTestSessionTokenService(new EphemeralDataProtectionProvider(), TimeProvider.System);
+        var token = exchanged ? sessions.Create(attempt) : attempt.GetIssuedToken();
+        var lease = attempt.ParticipantLeaseKey();
+        Assert.False(lease.Contains(attempt.Token, StringComparison.OrdinalIgnoreCase));
+        Assert.False(lease.Contains(attempt.GetIssuedToken(), StringComparison.OrdinalIgnoreCase));
+        var receiver = new BufferedExtensions(attempt.Id);
+        await using var stream = RefTestSubscriptions.SubscribeToRefTestTimeExtended(
+            token, context, sessions, receiver, ct).GetAsyncEnumerator(ct);
+        Assert.True(await stream.MoveNextAsync());
+
+        await using var writer = database.CreateContext();
+        var current = await writer.RefTests.SingleAsync(ct);
+        current.UpdateBasicDetails("Test", current.LastName, current.Email);
+        await writer.SaveChangesAsync(ct);
+        Assert.True(lease == current.ParticipantLeaseKey());
+        Assert.True(await stream.MoveNextAsync());
+
+        current.UpdateBasicDetails(current.FirstName, current.LastName, "corrected@example.invalid");
+        await writer.SaveChangesAsync(ct);
+        Assert.False(lease == current.ParticipantLeaseKey());
+        Assert.False(await stream.MoveNextAsync());
+        Assert.True(receiver.Disposed);
+    }
+
+    private sealed class BufferedExtensions(Guid id) : ITopicEventReceiver, ISourceStream<RefTestTimeExtendedEvent>
+    {
+        public bool Disposed { get; private set; }
+
+        public ValueTask<ISourceStream<T>> SubscribeAsync<T>(string topic, CancellationToken cancellationToken) =>
+            ValueTask.FromResult((ISourceStream<T>)(object)this);
+
+        public ValueTask<ISourceStream<T>> SubscribeAsync<T>(string topic, int? capacity,
+            TopicBufferFullMode? bufferFullMode, CancellationToken cancellationToken) =>
+            SubscribeAsync<T>(topic, cancellationToken);
+
+        public async IAsyncEnumerable<RefTestTimeExtendedEvent> ReadEventsAsync()
+        {
+            await Task.Yield();
+            for (var i = 1; i <= 3; i++)
+                yield return new RefTestTimeExtendedEvent(id, 30 + i, 1, DateTime.UtcNow);
+        }
+
+        IAsyncEnumerable<object?> ISourceStream.ReadEventsAsync() => ReadEventsAsync();
+
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            return ValueTask.CompletedTask;
+        }
     }
 
     [Fact]

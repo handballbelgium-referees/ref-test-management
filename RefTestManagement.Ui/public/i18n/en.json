@@ -1323,6 +1323,21 @@
       "name": "Name",
       "email": "Email",
       "edit_participant": {
+        "revoke": "Saving revokes the old link and ends any open session. The participant must accept the privacy notice again.",
+        "queued": "An eligible invitation already in the queue keeps its timing and uses the new address. You don’t need to request another one.",
+        "confirm": "I verified this is the same participant. A shared email address alone is insufficient.",
+        "request": "Request a replacement invitation for the new address",
+        "unavailable": "The replacement is unavailable. Nothing was saved. Choose whether to continue without a new invitation.",
+        "defer": "Continue without a new invitation",
+        "revoked": "Address saved. The old link is invalid. No new invitation was requested. Use Send when ready.",
+        "requested": "Address saved. A replacement invitation is queued.",
+        "carried": "Address saved. The pending invitation keeps its original timing. No further request is needed.",
+        "approval": "Address saved. Approval is required before an invitation can be sent.",
+        "closed": "Address saved. The start deadline has passed. Check the exam window before inviting.",
+        "reconcile": "Address saved. Previous delivery is uncertain. Ask the privacy owner to check before sending again.",
+        "stale": "This exam changed. Review the refreshed details before editing again.",
+        "unknown": "We couldn’t confirm the save. Check the refreshed details and invitation status before trying again.",
+        "review": "Nothing was saved. The old link may still work. Contact the privacy owner privately for review.",
         "title": "Edit Participant",
         "subtitle": "Update participant name and email address",
         "edit_button": "Edit participant details",
@@ -1597,7 +1612,7 @@
     "recheck": "We couldn’t open the exam. Check the current times and try again.",
     "offline": "Reconnect to check when you can start.",
     "check": "Check again",
-    "link": "We couldn’t open this exam. Reopen the original link in your invitation. If it still doesn’t work, contact the organizer."
+    "link": "We couldn’t open this exam. Use the link in your latest invitation or contact the organizer."
   },
   "participantPublication": {
     "completed": "Test completed",

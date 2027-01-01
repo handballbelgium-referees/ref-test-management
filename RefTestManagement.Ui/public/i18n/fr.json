@@ -1323,6 +1323,21 @@
       "name": "Nom",
       "email": "E-mail",
       "edit_participant": {
+        "revoke": "L’enregistrement invalide l’ancien lien et ferme toute session ouverte. Le participant devra accepter à nouveau la notice de confidentialité.",
+        "queued": "Une invitation en attente encore valide conserve l’heure prévue et utilise la nouvelle adresse. Inutile de la redemander.",
+        "confirm": "J’ai vérifié qu’il s’agit de la même personne. Une adresse partagée ne suffit pas.",
+        "request": "Demander une nouvelle invitation à la nouvelle adresse",
+        "unavailable": "La nouvelle invitation est indisponible. Rien n’a été enregistré. Choisissez si vous souhaitez continuer sans nouvelle invitation.",
+        "defer": "Continuer sans nouvelle invitation",
+        "revoked": "Adresse enregistrée. L’ancien lien est invalide. Aucune invitation demandée. Utilisez Envoyer le moment venu.",
+        "requested": "Adresse enregistrée. La nouvelle invitation est en attente d’envoi.",
+        "carried": "Adresse enregistrée. L’invitation reste prévue à l’heure initiale. Inutile de la redemander.",
+        "approval": "Adresse enregistrée. L’envoi d’une invitation nécessite une approbation.",
+        "closed": "Adresse enregistrée. L’heure limite de début est dépassée. Vérifiez la période d’examen avant d’inviter.",
+        "reconcile": "Adresse enregistrée. La remise précédente est incertaine. Faites-la vérifier par le responsable de la confidentialité avant tout nouvel envoi.",
+        "stale": "Cet examen a changé. Vérifiez les données actualisées avant toute nouvelle modification.",
+        "unknown": "Enregistrement incertain. Vérifiez les données actualisées et l’état de l’invitation avant de réessayer.",
+        "review": "Rien n’a été enregistré. L’ancien lien peut encore fonctionner. Contactez le responsable de la confidentialité par un canal privé.",
         "title": "Modifier le participant",
         "subtitle": "Mettre à jour le nom et l'adresse e-mail du participant",
         "edit_button": "Modifier les détails du participant",
@@ -1598,7 +1613,7 @@
     "recheck": "Impossible d’ouvrir l’examen. Vérifiez les horaires et réessayez.",
     "offline": "Reconnectez-vous au réseau pour vérifier quand vous pourrez commencer.",
     "check": "Vérifier à nouveau",
-    "link": "Impossible d’ouvrir cet examen. Rouvrez le lien de votre invitation d’origine. Si le problème persiste, contactez l’organisateur."
+    "link": "Impossible d’ouvrir cet examen. Utilisez le lien de votre dernière invitation ou contactez l’organisateur."
   },
   "participantPublication": {
     "completed": "Test terminé",

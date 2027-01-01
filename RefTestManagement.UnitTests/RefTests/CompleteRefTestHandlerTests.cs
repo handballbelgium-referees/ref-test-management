@@ -132,7 +132,6 @@ public sealed class CompleteRefTestHandlerTests
             InvitationIntent intent = InvitationIntent.Automatic) => throw new NotSupportedException();
         public Task StageApprovalNotificationAsync(ApprovalNotificationEmailPayload payload, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task StageApprovalDecisionEmailAsync(ApprovalDecisionEmailPayload payload, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task ClearPersonalDataExportRequestsAsync(string email, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Action BeginJobStaging() => throw new NotSupportedException();
     }
 
