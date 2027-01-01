@@ -10,7 +10,7 @@ import { PermissionsService } from '../auth/services/permissions';
 import { FeatureCapabilities } from './feature-capabilities';
 
 describe('FeatureCapabilities', () => {
-  const url = '/Account/Capabilities';
+  const url = '/Account/Capabilities?version=3';
   const allowed = {
     version: 2,
     actions: ['CreateStandalone', 'StaffLiveUpdates', 'RequestReports'],
@@ -54,7 +54,7 @@ describe('FeatureCapabilities', () => {
     vi.useRealTimers();
   });
 
-  it('shares an uncached request and projects only the current authenticated response', async () => {
+  it('shares an uncached request and keeps original actions on a v2 server without templates', async () => {
     TestBed.tick();
     expect(service.status()).toBe('loading');
     expect(service.has('CreateStandalone')).toBe(false);
@@ -69,7 +69,28 @@ describe('FeatureCapabilities', () => {
     expect(service.status()).toBe('ready');
     expect(service.has('CreateStandalone')).toBe(true);
     expect(service.has('CreateSessions')).toBe(false);
+    expect(service.has('Templates')).toBe(false);
     expect(service.reportFormats()).toEqual(['PDF', 'XLSX']);
+  });
+
+  it('drops the v3 template action immediately when grants change and ignores the stale refresh', async () => {
+    permissions.set(['ref-tests:create', 'templates:view']);
+    const available = { ...denied, version: 3, actions: ['CreateStandalone', 'Templates'] };
+    const first = service.refresh();
+    http.expectOne(url).flush(available);
+    await first;
+    expect(service.has('Templates')).toBe(true);
+    const stale = service.refresh();
+    http.expectOne(url).flush(available);
+    permissions.set(['ref-tests:create']);
+    expect(service.has('Templates')).toBe(false);
+    await stale;
+    TestBed.tick();
+    const current = service.refresh();
+    http.expectOne(url).flush({ ...denied, version: 3, actions: ['CreateStandalone'] });
+    await current;
+    expect(service.has('CreateStandalone')).toBe(true);
+    expect(service.has('Templates')).toBe(false);
   });
 
   it('rejects a completed response that races an identity or grant change and clears on logout', async () => {
@@ -120,6 +141,13 @@ describe('FeatureCapabilities', () => {
 
   it.each([
     { ...allowed, version: 1 },
+    { ...allowed, version: 4 },
+    { ...allowed, actions: [...allowed.actions, 'Templates'] },
+    { ...allowed, actions: [...allowed.actions, 'CreateStandalone'] },
+    { ...denied, version: 3, actions: ['Templates'] },
+    { ...denied, version: 3, actions: ['CreateSessions', 'Templates', 'Templates'] },
+    { ...denied, version: 3, actions: ['CreateSessions', 'DispatchReports'] },
+    { ...denied, version: 3, actions: ['UnknownAction'] },
     { ...allowed, actions: ['UnknownAction'] },
     { ...allowed, reportFormats: ['EXCEL'] },
     { ...allowed, reportFormats: [] },

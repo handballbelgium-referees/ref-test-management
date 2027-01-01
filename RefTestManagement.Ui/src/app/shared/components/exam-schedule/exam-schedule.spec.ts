@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExamSchedule } from './exam-schedule';
-import { resolveSchedule, scheduleDraft, ScheduleDraft, seedValidity } from './schedule-time';
+import { freshScheduleDraft, resolveSchedule, scheduleDraft, ScheduleDraft, seedValidity } from './schedule-time';
 
 describe('ExamSchedule', () => {
   beforeEach(() => {
@@ -42,6 +42,52 @@ describe('ExamSchedule', () => {
     };
     return { fixture, element, field, set, setDateTime, draft: fixture.componentInstance.draft };
   }
+
+  it.each(['AT_OPENING', 'SCHEDULED'] as const)('requires new times when copying %s', mode => {
+    const { field, element, set, setDateTime, draft } = render(freshScheduleDraft(mode, 3_600));
+    expect(field('opening').disabled).toBe(true);
+    expect(field('opening').value).toBe('date');
+    const help = element.querySelector('#required-opening')!;
+    expect(help.textContent).toContain(mode === 'SCHEDULED' ? 'examSchedule.newTimes' : 'examSchedule.newOpening');
+    const group = element.querySelector('[data-field=opensAt]')!.closest('[role=group]')!;
+    expect(group.getAttribute('aria-describedby')).toBe('required-opening opensAt-error');
+    expect(resolveSchedule(draft())).toBeNull();
+    setDateTime('opensAt', '31/01/2027', '09:00');
+    expect(element.textContent).toContain('examSchedule.errors.future');
+    expect(element.textContent).not.toContain('examSchedule.errors.past');
+    setDateTime('opensAt', '11/02/2027', '09:00');
+    expect(group.getAttribute('aria-describedby')).toBe('required-opening');
+    if (mode === 'SCHEDULED') {
+      expect(resolveSchedule(draft())).toBeNull();
+      setDateTime('invitationAt', '10/02/2027', '11:00');
+      expect(resolveSchedule(draft())?.invitationAt).toBe('2027-02-10T11:00:00+01:00');
+    }
+    expect(resolveSchedule(draft())).toMatchObject({ mode, opensAt: '2027-02-11T09:00:00+01:00' });
+    set('invitationMode', 'AS_SOON_AS_ELIGIBLE');
+    expect(field('opening').disabled).toBe(false);
+    expect(element.querySelector('#required-opening')).toBeNull();
+    set('opening', 'now');
+    expect(resolveSchedule(draft())).not.toHaveProperty('opensAt');
+    set('invitationMode', mode);
+    expect(draft().immediate).toBe(false);
+    expect(field('opening').disabled).toBe(true);
+    expect(resolveSchedule(draft())?.opensAt).toBe('2027-02-11T09:00:00+01:00');
+  });
+
+  it('allows immediate opening in ordinary drafts and requires an explicit one after switching a copied draft', () => {
+    const ordinary = render();
+    ordinary.set('invitationMode', 'AT_OPENING');
+    expect(ordinary.field('opening').disabled).toBe(false);
+    expect(resolveSchedule(ordinary.draft())?.mode).toBe('AT_OPENING');
+    expect(ordinary.element.querySelector('[data-field=opensAt]')).toBeNull();
+
+    const copied = render(freshScheduleDraft('DISABLED', 900));
+    copied.set('invitationMode', 'SCHEDULED');
+    expect(copied.field('opening').disabled).toBe(true);
+    expect(copied.draft().immediate).toBe(false);
+    expect(resolveSchedule(copied.draft())).toBeNull();
+    expect(copied.element.querySelector('[data-field=opensAt]')).not.toBeNull();
+  });
 
   it('allows immediate email with inherited windows but hides new invitation enrollment when disabled', () => {
     const { fixture, element, field, set, draft } = render();

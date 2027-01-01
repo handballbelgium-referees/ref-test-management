@@ -11,6 +11,7 @@ import { appConfig, createSseLink, lazySseLink } from './app.config';
 import { ErrorReporter } from './services/error-reporter';
 import { FeatureCapabilities } from './services/feature-capabilities';
 import { LanguageConfig } from './services/language-config';
+import { GetRefTestTemplatesGQL, RetireRefTestTemplateGQL } from '../../graphql/generated';
 
 const subscriptionOperations = [
   {
@@ -154,10 +155,10 @@ describe('app locale configuration', () => {
   });
 });
 
-describe('settings GraphQL transport', () => {
+describe('settings and template GraphQL transport', () => {
   afterEach(() => TestBed.resetTestingModule());
 
-  function startOperation(document: string) {
+  function privateTransport() {
     const report = vi.fn();
     const refresh = vi.fn().mockResolvedValue(undefined);
     TestBed.configureTestingModule({
@@ -177,11 +178,49 @@ describe('settings GraphQL transport', () => {
       ],
     });
     const http = TestBed.inject(HttpTestingController);
+    return { http, report, refresh };
+  }
+
+  function startOperation(document: string) {
+    const { http, report, refresh } = privateTransport();
     const client = TestBed.inject(Apollo).client;
     const error = vi.fn();
     ApolloLink.execute(client.link, { query: parse(document) }, { client }).subscribe({ error });
     return { http, request: http.expectOne('/graphql'), report, error, refresh };
   }
+
+  it('surfaces a dropped standalone creation response once without replaying the batch', () => {
+    const { request, error, report, http } = startOperation('mutation CreateRefTests { __typename }');
+    expect(request.request.headers.get('Cache-Control')).toBe('no-store');
+    expect(request.request.headers.get('ngsw-bypass')).toBe('true');
+    request.error(new ProgressEvent('error'));
+    expect(error).toHaveBeenCalledOnce();
+    expect(report).not.toHaveBeenCalled();
+    http.verify();
+  });
+
+  it.each([false, true])('aborts the generated template request at the HTTP layer (write %s)', async writing => {
+    const { http, report } = privateTransport();
+    const controller = new AbortController();
+    const context = { templateSignal: controller.signal, queryDeduplication: false };
+    const subscription = writing
+      ? TestBed.inject(RetireRefTestTemplateGQL).mutate({
+        context, fetchPolicy: 'no-cache', variables: { input: {
+          id: '00000000-0000-0000-0000-000000000001', inSession: false, expectedVersion: '1',
+        } },
+      }).subscribe({ error: () => undefined })
+      : TestBed.inject(GetRefTestTemplatesGQL).fetch({
+        context, fetchPolicy: 'no-cache', variables: { inSession: false, offset: 0, limit: 20 },
+      }).subscribe({ error: () => undefined });
+    const request = http.expectOne('/graphql');
+    expect(request.cancelled).toBe(false);
+    subscription.unsubscribe();
+    controller.abort();
+    await Promise.resolve();
+    expect(request.cancelled).toBe(true);
+    expect(report).not.toHaveBeenCalled();
+    http.verify();
+  });
 
   it.each([
     {
@@ -210,6 +249,11 @@ describe('settings GraphQL transport', () => {
     'query GetApplicationSettings',
     'mutation PreviewApplicationSettings',
     'mutation ApplyApplicationSettings',
+    'query GetRefTestTemplates',
+    'query PreviewRefTestTemplate',
+    'mutation CreateRefTestTemplate',
+    'mutation UpdateRefTestTemplate',
+    'mutation RetireRefTestTemplate',
   ])('delivers the first network failure of %s without retrying or reporting', (operation) => {
     const { request, error, report, http } = startOperation(`${operation} { __typename }`);
     expect(request.request.withCredentials).toBe(true);
@@ -221,21 +265,23 @@ describe('settings GraphQL transport', () => {
     http.verify();
   });
 
-  it('keeps GraphQL error details private while retaining unrelated reporting', () => {
-    const { request, report, http } = startOperation('query GetApplicationSettings { __typename }');
-    const failure = { errors: [{ message: 'Synthetic validation error' }] };
-    request.flush(failure);
-    expect(report).not.toHaveBeenCalled();
-    const client = TestBed.inject(Apollo).client;
-    ApolloLink.execute(
-      client.link,
-      { query: parse('query OrdinaryQuery { __typename }') },
-      { client },
-    ).subscribe();
-    http.expectOne('/graphql').flush(failure);
-    expect(report).toHaveBeenCalledWith('graphql:OrdinaryQuery', expect.any(Error));
-    http.verify();
-  });
+  it.each(['query GetApplicationSettings', 'query PreviewRefTestTemplate', 'mutation UpdateRefTestTemplate'])(
+    'keeps %s error details private while retaining unrelated reporting', (operation) => {
+      const { request, report, http } = startOperation(`${operation} { __typename }`);
+      const failure = { errors: [{ message: 'Synthetic validation error' }] };
+      request.flush(failure);
+      expect(report).not.toHaveBeenCalled();
+      const client = TestBed.inject(Apollo).client;
+      ApolloLink.execute(
+        client.link,
+        { query: parse('query OrdinaryQuery { __typename }') },
+        { client },
+      ).subscribe();
+      http.expectOne('/graphql').flush(failure);
+      expect(report).toHaveBeenCalledWith('graphql:OrdinaryQuery', expect.any(Error));
+      http.verify();
+    },
+  );
 });
 
 describe('shared GraphQL SSE link', () => {

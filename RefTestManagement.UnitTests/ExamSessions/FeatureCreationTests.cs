@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Settings;
+using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using static Handball.Belgium.RefTestManagement.Application.Settings.SettingId;
 
@@ -82,6 +83,29 @@ public sealed class FeatureCreationTests
                      normal with { Validity = TimeSpan.FromSeconds(3599) }
                  })
             Assert.Equal(FeatureCustomWindows, Assert.Throws<SettingsValidationException>(() => Submit(changed)).Id);
+    }
+
+    [Fact]
+    public async Task AFixedSessionRequiresCurrentCreationOptionsAndDefaultsBeforeContactingTheBank()
+    {
+        using var fixture = new ExamSessionFixture();
+        var ct = TestContext.Current.CancellationToken;
+        var command = ExamSessionFixture.Create(1, ExamQuestionSelection.Fixed);
+        var defaults = SettingsBaseline.Default.Values;
+        var current = new ExamSessionFixture.CreationSettings(defaults with
+        {
+            Features = defaults.Features.With(FeatureChooseQuestions, false)
+        });
+        var handler = fixture.Handler(settingsReader: current);
+        var disabled = await Assert.ThrowsAsync<SettingsValidationException>(() => handler.HandleAsync(command, ct));
+        Assert.Equal(FeatureChooseQuestions, disabled.Id);
+        Assert.Equal("FEATURE_DISABLED", disabled.Code);
+        current.Values = defaults;
+        var stale = command with { Setup = command.Setup with { ExpectedCreationMarker = "obsolete" } };
+        var refused = await Assert.ThrowsAsync<SettingsValidationException>(() => handler.HandleAsync(stale, ct));
+        Assert.Equal("CREATION_DEFAULTS_STALE", refused.Code);
+        Assert.Equal(0, fixture.Draws);
+        await fixture.AssertEmptyAsync();
     }
 
     [Fact]

@@ -44,6 +44,11 @@ export const Permissions = {
     Edit: 'settings:edit',
     All: 'settings:*',
   },
+  Templates: {
+    View: 'templates:view',
+    Edit: 'templates:edit',
+    All: 'templates:*',
+  },
 } as const;
 
 const refTests = Permissions.RefTests;

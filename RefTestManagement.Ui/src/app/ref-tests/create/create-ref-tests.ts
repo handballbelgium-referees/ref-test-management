@@ -52,6 +52,11 @@ import { RefTestUserListItem } from './components/ref-test-user-list-item/ref-te
 import { ScoringSettings } from './components/scoring-settings/scoring-settings';
 import { TitleAutocomplete } from './components/title-autocomplete/title-autocomplete';
 import { UserImportModal } from './components/user-import-modal/user-import-modal';
+import {
+  ConfigurationAccess, extractExamConfiguration, projectExamConfiguration, resolveConfigurationChoices,
+} from './exam-configuration-draft';
+import type { TemplatePreview } from './templates/template-data';
+import { TemplateLibrary } from './templates/template-library';
 import { allowedPublication, newPublicationDraft, PublicationDraft, publicationInput } from './publication-draft';
 import { newScoringDraft, ScoringDraft, scoringInput, validScoring, validScoringDefaults } from './scoring-draft';
 
@@ -88,6 +93,12 @@ function changedDefaults(before: CreationDefaults, after: CreationDefaults) {
 
 const scoringRejections = ['REFTEST_SCORING_STALE', 'REFTEST_SCORING_FORBIDDEN', 'REFTEST_SCORING_INVALID'];
 const publicationRejections = ['REFTEST_PUBLICATION_STALE', 'REFTEST_PUBLICATION_FORBIDDEN', 'REFTEST_PUBLICATION_INVALID'];
+// These codes are issued only before creation writes. Never display a provider message or question number.
+const questionRejections = new Map([
+  ['REFTEST_QUESTIONS_INVALID', 'fixedQuestions.invalid'],
+  ['REFTEST_QUESTIONS_MISSING', 'fixedQuestions.missing'],
+  ['REFTEST_QUESTIONS_UNAVAILABLE', 'fixedQuestions.unavailable'],
+]);
 
 export interface IUserData {
   firstName: string;
@@ -131,6 +142,7 @@ function emptyForm(): IRefTestFormData {
     ExamSessionReview,
     ScoringSettings,
     PublicationSettings,
+    TemplateLibrary,
   ],
   templateUrl: './create-ref-tests.html',
   host: {
@@ -242,14 +254,15 @@ export class CreateRefTests {
   });
   protected readonly incompatible = computed(() => {
     const model = this.refTestModel();
-    return (!!model.specificQuestionNumbers && !this.canChooseQuestions()) ||
+    return this.rulesNeedReview() || (this.fixedDraft() && !this.configurationAccess().fixed) ||
+      (!!model.specificQuestionNumbers && !this.canChooseQuestions()) ||
       (model.randomQuestionsForEachUser && !this.features.has('IndividualDraw')) ||
       (model.sendResults && !this.features.has('NewAutoResults')) ||
       (!!this.scoringDraft()?.override && !this.features.has('CustomScoring')) ||
       (!!this.publicationDraft()?.override && !this.features.has('CustomPublication')) || this.incompatibleSchedule();
   });
   protected readonly blocked = computed(() =>
-    !this.featureReady() || this.incompatible() || (this.userCount() > 1 && !this.canAddUsers()),
+    !this.featureReady() || this.incompatible() || this.unresolvedQuestions() || (this.userCount() > 1 && !this.canAddUsers()),
   );
   private readonly _reviewButton = viewChild<ElementRef<HTMLButtonElement>>('reviewButton');
   private readonly _standaloneHeading = viewChild<ElementRef<HTMLElement>>('standaloneHeading');
@@ -261,6 +274,125 @@ export class CreateRefTests {
 
   // Angular v21 Signal Forms - model signal
   protected readonly refTestModel = signal(emptyForm());
+
+  private readonly templatesButton = viewChild<ElementRef<HTMLButtonElement>>('templatesButton');
+  protected readonly templatesOpen = signal(false);
+  protected readonly canBrowseTemplates = computed(() => this.canCreate() && this.featureReady() &&
+    this.features.has('Templates') && this._permissions.hasPermission(Permissions.Templates.View));
+  protected readonly canOpenTemplates = computed(() => this.canBrowseTemplates() && !this.loading() &&
+    !this.review() && !this.standaloneReview() && this.submissionError() !== 'scoring.uncertain' &&
+    this.submissionError() !== 'examReview.uncertain');
+  protected readonly templateMarker = computed(() => this.defaults()?.marker ?? '');
+  protected readonly configurationAccess = computed<ConfigurationAccess>(() => ({
+    fixed: this.canChooseQuestions() && this.features.has('LookupQuestions') &&
+      this._permissions.hasPermission(Permissions.Questions.View),
+    individual: this.features.has('IndividualDraw'),
+    customWindows: this.features.has('CustomWindows'),
+    invitations: this.features.has('NewAutoInvitations'),
+    results: this.features.has('NewAutoResults'),
+    scoring: this.customScoring(),
+    publication: this.customPublication(),
+  }));
+  protected readonly templateConfiguration = computed(() => {
+    if (!this.canOpenTemplates() || this.loadingDefaults() || this.loadingQuestions() ||
+      this.unresolvedQuestions() || this.rulesNeedReview()) return null;
+    const model = this.refTestModel();
+    const numbers = this.selectedQuestions().map(question => question.number);
+    if (model.specificQuestionNumbers !== numbers.join(', ') || (numbers.length && model.randomQuestionsForEachUser))
+      return null;
+    return extractExamConfiguration({
+      marker: this.templateMarker(),
+      selection: numbers.length ? 'FIXED' : model.randomQuestionsForEachUser ? 'RANDOM_PER_PARTICIPANT' : 'SHARED_RANDOM',
+      numberOfQuestions: model.numberOfQuestions, maxTimeInMinutes: model.maxTimeInMinutes,
+      specificQuestionNumbers: numbers, schedule: this.schedule(), sendAutomatedResults: model.sendResults,
+      scoring: this.scoringDraft(), publication: this.publicationDraft(), problems: [],
+    }, this.configurationAccess());
+  });
+
+  protected readonly formGeneration = signal({ id: 0 });
+  protected readonly filledParticipants = computed(() => this.refTestModel().users.filter(row =>
+    row.email || row.firstName || row.lastName).length);
+  protected readonly fixedDraft = signal(false);
+  protected readonly missingNumbers = signal<string[]>([]);
+  protected readonly checkingNumbers = signal(false);
+  protected readonly lookupError = signal('');
+  protected readonly unresolvedQuestions = computed(() => this.fixedDraft() &&
+    (!this.selectedQuestions().length || this.missingNumbers().length > 0 || this.checkingNumbers() ||
+      !!this.editingNumber() || !!this.lookupError()));
+  protected readonly rulesNeedReview = signal(false);
+  private requireExplicitCorrections = false;
+  protected readonly editingNumber = signal('');
+  private readonly cancelCheck = new Subject<void>();
+  private readonly inputRevision = signal(0);
+  private revision = 0;
+  // The dialog also needs to detect programmatic edits and async completions between renders.
+  protected readonly draftRevision = computed(() => {
+    this.inputRevision();
+    this.formGeneration();
+    this.refTestModel();
+    this.sessionName();
+    this.pendingTitle();
+    this.titlePending();
+    this.selectedQuestions();
+    this.missingNumbers();
+    this.editingNumber();
+    this.lookupError();
+    this.showImport();
+    this.showQuestionImport();
+    this.loadingQuestions();
+    this.checkingNumbers();
+    this.questionImportError();
+    this.schedule();
+    this.scoringDraft();
+    this.publicationDraft();
+    this.defaults();
+    this.loadingDefaults();
+    this.configurationAccess();
+    this._sessions ? this._sessions.creationAccessKey() : this.standaloneSubject();
+    return ++this.revision;
+  });
+
+  protected bufferChanged(): void {
+    // Include pending input in child controls without retaining a second copy of its contents.
+    this.inputRevision.update(value => value + 1);
+  }
+
+  protected applyTemplate({ source, revision, resets }: { source: TemplatePreview; revision: number; resets: string[] }): void {
+    if (!this.templatesOpen() || !this.canOpenTemplates() || this.offline() || revision !== this.draftRevision()) return;
+    const defaults = source.defaults;
+    const draft = projectExamConfiguration(source, defaults, this.sessionMode, this.configurationAccess());
+    const next = draft && resolveConfigurationChoices(draft, resets, defaults, this.sessionMode);
+    if (!next?.selection || !next.scoring || !next.publication || !next.schedule || next.sendAutomatedResults === null) return;
+    const numbers = next.specificQuestionNumbers;
+    const missing = next.problems.map(problem => numbers[problem.position!]);
+    const model = {
+      ...emptyForm(), numberOfQuestions: next.numberOfQuestions, maxTimeInMinutes: next.maxTimeInMinutes,
+      randomQuestionsForEachUser: next.selection === 'RANDOM_PER_PARTICIPANT',
+      specificQuestionNumbers: numbers.join(', '), sendResults: next.sendAutomatedResults,
+    };
+
+    // No source identifier or version follows the reviewed configuration into the exam.
+    this.clearDraft();
+    this.requireExplicitCorrections = true;
+    this.defaults.set(defaults);
+    this.schedule.set(next.schedule);
+    this.scoringDraft.set(next.scoring);
+    this.publicationDraft.set(next.publication);
+    this.fixedDraft.set(next.selection === 'FIXED');
+    this.missingNumbers.set(missing);
+    this.selectedQuestions.set(numbers.map(number => ({ number, phrase: {} })));
+    this.refTestModel.set(model);
+    this.closeTemplates();
+  }
+
+  protected openTemplates(): void {
+    if (this.canOpenTemplates()) this.templatesOpen.set(true);
+  }
+
+  protected closeTemplates(): void {
+    this.templatesOpen.set(false);
+    afterNextRender(() => this.templatesButton()?.nativeElement.focus(), { injector: this._injector });
+  }
 
   // Form field tree with validation schema
   protected readonly refTestForm = form(this.refTestModel, (schemaPath) => {
@@ -327,6 +459,16 @@ export class CreateRefTests {
 
   constructor() {
     effect(() => {
+      if (!this.canOpenTemplates() && this.templatesOpen()) this.closeTemplates();
+    });
+    effect(() => {
+      if (this.fixedDraft() && !this.configurationAccess().fixed) {
+        this.cancelCheck.next();
+        this.checkingNumbers.set(false);
+        this.editingNumber.set('');
+      }
+    });
+    effect(() => {
       if (!this.canPasteQuestions()) {
         this.cancelLookup.next();
         this.loadingQuestions.set(false);
@@ -392,6 +534,9 @@ export class CreateRefTests {
           allowedPublication(publication, this.retainedPublication)) {
         publication.override = this.retainedPublication;
       }
+      if ((this.retainedScoring && !scoring.override) || (this.retainedPublication && !publication.override)) {
+        this.rulesNeedReview.set(this.requireExplicitCorrections);
+      }
       this.retainedScoring = null;
       this.retainedPublication = null;
       this.schedule.update(draft => seedValidity(draft, defaults.validitySeconds));
@@ -426,6 +571,7 @@ export class CreateRefTests {
     this.standaloneReview.set(null);
     this.submissionError.set('');
     if (code === 'REFTEST_PUBLICATION_FORBIDDEN') {
+      this.rulesNeedReview.set(this.requireExplicitCorrections);
       this.publicationError.set('publicationCreation.forbidden');
       this.publicationDraft.update(draft => draft && { ...draft, override: null });
     } else {
@@ -456,6 +602,7 @@ export class CreateRefTests {
       this.scoringError.set('scoring.stale');
       this.loadDefaults();
     } else if (code === 'REFTEST_SCORING_FORBIDDEN') {
+      this.rulesNeedReview.set(this.requireExplicitCorrections);
       this.scoringError.set('scoring.forbidden');
       const draft = this.scoringDraft();
       if (draft) this.scoringDraft.set(newScoringDraft(draft.defaults));
@@ -472,6 +619,11 @@ export class CreateRefTests {
 
   private clearDraft(): void {
     this._draftRevision++;
+    this.formGeneration.set({ id: this._draftRevision });
+    this.requireExplicitCorrections = false;
+    this.rulesNeedReview.set(false);
+    this.resetFixedDraft();
+    this.templatesOpen.set(false);
     this.loading.set(false);
     this.review.set(null);
     this.standaloneReview.set(null);
@@ -488,6 +640,7 @@ export class CreateRefTests {
     this.schedule.set(scheduleDraft(undefined, 0));
     this.submissionError.set('');
     this.sessionName.set('');
+    this.sessionNameField().reset();
     this.titlePending.set(false);
     this.pendingTitle.set('');
     this.showImport.set(false);
@@ -566,9 +719,63 @@ export class CreateRefTests {
   }
 
   protected onQuestionRemove(questionNumber: string): void {
+    if (this.checkingNumbers() || (this.fixedDraft() && !this.configurationAccess().fixed)) return;
+    if (this.editingNumber() === questionNumber) this.editingNumber.set('');
+    this.missingNumbers.update(numbers => numbers.filter(number => number !== questionNumber));
     this.selectedQuestions.update((current) => current.filter((q) => q.number !== questionNumber));
     this.updateQuestionNumbersField();
     this.resetQuestionCount();
+  }
+
+  private resetFixedDraft(): void {
+    this.cancelCheck.next();
+    this.fixedDraft.set(false);
+    this.missingNumbers.set([]);
+    this.editingNumber.set('');
+    this.lookupError.set('');
+    this.checkingNumbers.set(false);
+  }
+
+  protected chooseRandom(): void {
+    if (!this.fixedDraft() || this.selectedQuestions().length || this.checkingNumbers()) return;
+    this.resetFixedDraft();
+    this.resetQuestionCount();
+  }
+
+  /** Resolve the ordered numbers again without any dependency on the shared library. */
+  protected checkNumbers(replacement?: string): void {
+    if (!this.fixedDraft() || !this.canCreate() || !this.configurationAccess().fixed ||
+      this.checkingNumbers() || this.loadingQuestions() || this.loading() || this.templatesOpen()) return;
+    const current = this.selectedQuestions();
+    const edit = this.editingNumber();
+    if (!!edit !== (replacement !== undefined) || !current.length) return;
+    const numbers = current.map(row => row.number === edit ? replacement!.trim() : row.number);
+    if (numbers.some(number => !validSessionText(number) || number.includes(',')) ||
+      new Set(numbers).size !== numbers.length || numbers.length > 200) {
+      this.lookupError.set('fixedQuestions.invalid');
+      return;
+    }
+    this.checkingNumbers.set(true);
+    this.lookupError.set('');
+    this._getQuestionsByNumberGQL.fetch({
+      variables: { numbers }, fetchPolicy: 'no-cache', context: { queryDeduplication: false },
+    }).pipe(first(), catchError(() => of(null)), takeUntil(this.cancelCheck), takeUntilDestroyed(this._destroyRef))
+      .subscribe(result => {
+        this.checkingNumbers.set(false);
+        if (current !== this.selectedQuestions() || !this.canCreate() || !this.configurationAccess().fixed) return;
+        const found = result?.error ? null : result?.data?.questionsByNumber;
+        const byNumber = new Map(found?.map(row => [row.number, row]));
+        if (!found || byNumber.size !== found.length || found.some(row => !numbers.includes(row.number))) {
+          this.lookupError.set('fixedQuestions.unavailable');
+          return;
+        }
+        this.missingNumbers.set(numbers.filter(number => !byNumber.has(number)));
+        this.selectedQuestions.set(numbers.map(number => ({
+          number, phrase: (byNumber.get(number)?.phrase ?? {}) as Record<string, string>,
+        })));
+        this.editingNumber.set('');
+        this.updateQuestionNumbersField();
+      });
   }
 
   private updateQuestionNumbersField(): void {
@@ -742,10 +949,15 @@ export class CreateRefTests {
   protected restoreAvailableDefaults(): void {
     if (!this.featureReady() || this.loading() || this.submissionError() === 'examReview.uncertain') return;
     this.editSession();
-    if (!this.canChooseQuestions() && this.refTestModel().specificQuestionNumbers) {
+    this.rulesNeedReview.set(false);
+    if ((this.fixedDraft() && !this.configurationAccess().fixed) ||
+      (!this.canChooseQuestions() && this.refTestModel().specificQuestionNumbers)) {
+      const keepCount = this.fixedDraft();
+      this.resetFixedDraft();
       this.selectedQuestions.set([]);
       this.updateQuestionNumbersField();
-      this.resetQuestionCount();
+      if (!keepCount) this.resetQuestionCount();
+      this.updateRandomQuestionsForEachUserField();
     }
     this.refTestModel.update(model => ({
       ...model,
@@ -765,6 +977,7 @@ export class CreateRefTests {
   }
 
   protected onSubmit(): void {
+    if (this.templatesOpen()) return;
     const scoring = this.scoringDraft();
     const publication = this.publicationDraft();
     const defaults = this.defaults();
@@ -860,7 +1073,7 @@ export class CreateRefTests {
     }
     const revision = this._draftRevision;
     runMutation(
-      this._createRefTestsGQL.mutate({ variables: { input: review.input } }),
+      this._createRefTestsGQL.mutate({ fetchPolicy: 'no-cache', variables: { input: review.input } }),
       this._destroyRef,
       {
         onStart: () => this.loading.set(true),
@@ -909,7 +1122,7 @@ export class CreateRefTests {
         onError: (err) => {
           if (revision !== this._draftRevision || !this.canCreate()) return;
           const codes = CombinedGraphQLErrors.is(err)
-            ? err.errors.map(e => String(e.extensions?.['code']))
+            ? err.errors.map(e => e.extensions?.['code']).filter((code): code is string => typeof code === 'string')
             : [];
           if (codes.some(code => code.startsWith('AUTH_'))) {
             this._denied.set(true);
@@ -922,6 +1135,13 @@ export class CreateRefTests {
           }
           if (codes.includes('CREATION_DEFAULTS_STALE') || codes.includes('SETTINGS_UNAVAILABLE')) {
             this.rejectDefaults(codes.includes('SETTINGS_UNAVAILABLE'));
+            return;
+          }
+          const questionError = CombinedGraphQLErrors.is(err) && err.errors.length === 1
+            ? questionRejections.get(codes[0]) : undefined;
+          if (questionError) {
+            if (this.fixedDraft()) this.lookupError.set(questionError);
+            this.editAfterRefusal(questionError);
             return;
           }
           const publication = codes.find(code => publicationRejections.includes(code));
@@ -960,11 +1180,12 @@ export class CreateRefTests {
     this._router.navigate(['/ref-tests'], { state: { fromCreate: true } });
   }
 
-  private editAfterRefusal(): void {
+  private editAfterRefusal(message = 'featureCreation.incompatible'): void {
     this.review.set(null);
     this.standaloneReview.set(null);
     this.submissionError.set('');
-    this._bannerService.error(this._translate.instant('featureCreation.incompatible'));
+    this._bannerService.error(this._translate.instant(message));
+    afterNextRender(() => this._reviewButton()?.nativeElement.focus(), { injector: this._injector });
   }
 
   private reviewSession(schedule: RefTestScheduleInput, scoring: ScoringDraft, publication: PublicationDraft): void {
@@ -1068,6 +1289,9 @@ export class CreateRefTests {
         this.editAfterRefusal();
       } else if (code === 'CREATION_DEFAULTS_STALE' || code === 'SETTINGS_UNAVAILABLE') {
         this.rejectDefaults(code === 'SETTINGS_UNAVAILABLE');
+      } else if (questionRejections.has(code)) {
+        if (this.fixedDraft()) this.lookupError.set(questionRejections.get(code)!);
+        this.editAfterRefusal(questionRejections.get(code));
       } else if (publicationRejections.includes(code)) {
         if (code === 'REFTEST_PUBLICATION_FORBIDDEN') {
           this.revokePublicationOverride();

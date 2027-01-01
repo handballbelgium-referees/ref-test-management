@@ -30,12 +30,14 @@ export class AuditLogEventBadge {
       case 'RefTestApproved':
       case 'RefTestRevived':
       case 'RefTestTitleCreated':
+      case 'RefTestTemplateCreated':
       case 'RefTestCompleted':
       case 'EntityCreated':
         return 'text-green-700 bg-green-100';
       case 'RefTestDeleted':
       case 'RefTestRejected':
       case 'RefTestExpired':
+      case 'RefTestTemplateRetired':
       case 'EntityDeleted':
         return 'text-red-700 bg-red-100';
       case 'RefTestAnonymized':

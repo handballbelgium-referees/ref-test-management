@@ -3,7 +3,7 @@ import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { describe, expect, it, vi } from 'vitest';
 import { newPublicationDraft, publicationInput } from '../ref-tests/create/publication-draft';
 import { newScoringDraft, scoringInput } from '../ref-tests/create/scoring-draft';
-import { resolveSchedule, scheduleDraft, ScheduleDraft } from '../shared/components/exam-schedule/schedule-time';
+import { freshScheduleDraft, resolveSchedule, scheduleDraft, ScheduleDraft } from '../shared/components/exam-schedule/schedule-time';
 import {
   duplicateMailboxes,
   ExamSessionReview,
@@ -103,6 +103,31 @@ describe('ExamSessionReview', () => {
     expect(confirm).not.toHaveBeenCalled();
     buttons[2].click();
     expect(confirm).toHaveBeenCalledOnce();
+  });
+
+  it('shows the edited fixed list and timed invitation exactly as reviewed for submission', () => {
+    const { fixture, element, draft } = render();
+    const schedule = {
+      ...freshScheduleDraft('SCHEDULED', 3_600),
+      opensAt: '2030-02-11T10:15', invitationAt: '2030-02-10T09:00',
+    };
+    const input = {
+      ...draft.input, numberOfQuestions: 3, maxTimeInMinutes: 27,
+      specificQuestionNumbers: ['09-a', '01.b', '2.1'], schedule: resolveSchedule(schedule),
+    };
+    fixture.componentRef.setInput('draft', { ...draft, schedule, input });
+    fixture.detectChanges();
+    const settings = element.querySelector('dl')!;
+    const value = (label: string) => Array.from(settings.querySelectorAll('dt'))
+      .find(term => term.textContent?.trim() === label)?.nextElementSibling?.textContent?.trim();
+    expect(value('ref_tests.create.form.number_of_questions.label')).toBe('3 · examReview.FIXED');
+    expect(value('ref_tests.create.form.max_time_in_minutes.label')).toBe('27');
+    expect(value('examReview.fixedNumbers')).toBe('09-a, 01.b, 2.1');
+    expect(value('examSchedule.automatic')).toBe('examSchedule.SCHEDULED');
+    const times = element.querySelectorAll<HTMLTimeElement>('app-exam-schedule time');
+    expect(times[0]?.dateTime).toBe(input.schedule?.invitationAt);
+    expect(times[1]?.dateTime).toBe('2030-02-11T09:15:00.000Z');
+    expect(settings.textContent).not.toContain('1.4');
   });
 
   it('prevents confirmation when invalid or offline and prevents concurrent actions while saving', () => {

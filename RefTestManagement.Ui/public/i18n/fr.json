@@ -1,10 +1,80 @@
 {
+  "templates": {
+    "apply": {
+      "action": "Appliquer le modèle",
+      "title": "Remplacer le brouillon actuel ?",
+      "warning": "Le titre, le nom de la session, les dates, les imports en cours et les lignes de participants ({{count}}) seront effacés. Vous pourrez modifier le nouveau brouillon avant de créer les tests.",
+      "fromTemplate": "D’après le modèle",
+      "checking": "Nouvelle vérification du modèle…",
+      "editHelp": "Pour modifier ce modèle, appliquez-le, ajustez les réglages, puis rouvrez son aperçu. Une mise à jour immédiate remplacera les réglages partagés par ceux du brouillon actuel.",
+      "stale": "Le brouillon, le modèle ou les valeurs par défaut ont changé. Rien n’a été remplacé. Consultez un nouvel aperçu.",
+      "AT_OPENING": "Choisissez une nouvelle heure d’ouverture après application. Les invitations seront envoyées à l’ouverture.",
+      "SCHEDULED": "Après application, fixez de nouvelles heures d’envoi des invitations et d’ouverture.",
+      "fixMissing": "Vous pouvez appliquer ce modèle. Remplacez ou supprimez les numéros indisponibles, puis vérifiez la sélection avant de créer les tests.",
+      "reason": {
+        "TEMPLATE_FORBIDDEN": "Vos droits ne permettent pas ce réglage.",
+        "FEATURE_DISABLED": "Cette option est actuellement indisponible.",
+        "REFTEST_PUBLICATION_INVALID": "Ces règles de publication sont incompatibles avec ce type d’examen."
+      },
+      "reset": {
+        "questions": "Utiliser une même série de questions aléatoires pour tous.",
+        "invitations": "Désactiver les invitations automatiques.",
+        "results": "Désactiver l’envoi automatique des résultats par e-mail.",
+        "scoring": "Utiliser les règles de notation par défaut actuelles.",
+        "publication": "Utiliser les règles de publication par défaut actuelles."
+      }
+    },
+    "acknowledge": "J’accepte de remplacer les règles de publication incompatibles de ce modèle partagé par les règles proposées.",
+    "title": "Modèles",
+    "loading": "Chargement des modèles…",
+    "loadFailed": "Impossible de charger les modèles. Vérifiez votre connexion et réessayez.",
+    "offline": "Reconnectez-vous pour consulter ou enregistrer des modèles.",
+    "search": "Rechercher par nom",
+    "find": "Rechercher",
+    "empty": "Aucun modèle trouvé.",
+    "preview": "Aperçu",
+    "new": "Enregistrer comme nouveau modèle",
+    "update": "Mettre à jour le modèle partagé",
+    "retire": "Retirer le modèle",
+    "retireHelp": "Le modèle disparaîtra de la bibliothèque partagée pour tout le monde. Les tests et sessions existants resteront inchangés. Le nom pourra être réutilisé.",
+    "replaceHelp": "Vos réglages actuels remplaceront le modèle partagé pour tout le monde. Les tests et sessions existants resteront inchangés.",
+    "name": "Nom du modèle",
+    "nameHelp": "Choisissez un nom partagé sans données personnelles (1 à 100 caractères).",
+    "exclusions": "Les participants, titres et dates sont exclus. Enregistrer un modèle ne crée aucun test et n’envoie aucun e-mail.",
+    "changed": "Modifié",
+    "count": "Questions",
+    "duration": "Durée (minutes)",
+    "selection": "Sélection des questions",
+    "numbers": "Numéros des questions",
+    "restricted": "Indisponible",
+    "restrictedHelp": "Certains réglages sont indisponibles. Vous ne pouvez pas remplacer ce modèle partagé.",
+    "inherited": "Utiliser les valeurs par défaut actuelles",
+    "custom": "Personnalisé",
+    "saved": "Modèle partagé enregistré.",
+    "retired": "Modèle retiré.",
+    "conflict": "Ce modèle a changé ou n’est plus disponible. Actualisez la liste avant de continuer.",
+    "duplicate": "Un modèle porte déjà ce nom. Choisissez-en un autre.",
+    "denied": "Vous n’avez plus le droit d’effectuer cette action.",
+    "invalid": "Vérifiez le nom et les réglages de l’examen avant d’enregistrer.",
+    "unreadable": "Impossible d’ouvrir ce modèle. Une personne autorisée peut toujours le retirer.",
+    "disabled": "Cette option n’est plus disponible. Vérifiez vos réglages.",
+    "incompatible": "Les règles de publication doivent être adaptées à ce type d’examen.",
+    "questions": "Vérifiez les numéros des questions sélectionnées.",
+    "missing": "Certaines questions sélectionnées ne sont plus disponibles.",
+    "lookupFailed": "Impossible de vérifier les questions. Réessayez plus tard.",
+    "unconfirmed": "Le serveur n’a pas confirmé la modification. Vérifiez la liste partagée avant de réessayer."
+  },
   "featureCreation": {
     "unavailable": "La création est indisponible. Votre brouillon reste disponible tant que cette page est ouverte.",
     "incompatible": "Certains choix ne sont plus disponibles. Vérifiez votre brouillon avant de le soumettre.",
     "useDefaults": "Rétablir les valeurs par défaut disponibles",
     "single": "Vous ne pouvez ajouter qu’un seul participant à un test individuel pour le moment.",
     "inherited": "Cet examen utilise les valeurs par défaut de l’application indiquées ci-dessous."
+  },
+  "fixedQuestions": {
+    "invalid": "Aucun test n’a été créé. Vérifiez le nombre de questions et supprimez les numéros en double ou non valides.",
+    "missing": "Aucun test n’a été créé. Une ou plusieurs questions sélectionnées ne sont plus disponibles. Vérifiez votre sélection.",
+    "unavailable": "Impossible de vérifier les questions sélectionnées. Aucun test n’a été créé. Réessayez plus tard."
   },
   "featureAccess": {
     "unavailable": "Cette action n’est plus disponible. Vérifiez vos droits et réessayez.",
@@ -129,6 +199,7 @@
       "Features_SubmitForApproval": "Demande d’approbation",
       "Features_PasteParticipants": "Collage de participants",
       "Features_SuggestTitles": "Suggestions de titres",
+      "Features_Templates": "Modèles RefTest partagés",
       "Features_SearchQuestions": "Recherche de questions",
       "Features_LookupQuestions": "Recherche par numéro exact",
       "Features_PasteQuestions": "Collage de numéros de question",
@@ -269,6 +340,7 @@
       "FEATURE_SUBMIT_FOR_APPROVAL": "Autoriser les membres soumis à approbation à proposer des tests ou des inscriptions.",
       "FEATURE_PASTE_PARTICIPANTS": "Importer les participants depuis un texte collé. La saisie manuelle reste disponible.",
       "FEATURE_SUGGEST_TITLES": "Suggérer des titres existants à la création ou au filtrage des tests.",
+      "FEATURE_TEMPLATES": "Permettre au personnel autorisé de réutiliser les réglages pour de nouveaux tests et sessions. La désactivation conserve les modèles enregistrés et les examens existants.",
       "FEATURE_SEARCH_QUESTIONS": "Suggérer des questions pendant la saisie d’un numéro.",
       "FEATURE_LOOKUP_QUESTIONS": "Afficher les questions à partir de leur numéro IHF complet.",
       "FEATURE_PASTE_QUESTIONS": "Importer une liste de numéros depuis un texte collé.",
@@ -413,6 +485,17 @@
     "guessing": "Pénalisez les erreurs ou attribuez zéro point si toutes les réponses sont cochées.",
     "negative": "Activez au moins une pénalité pour autoriser les scores négatifs.",
     "publication": "Publiez la note immédiatement ou choisissez la publication manuelle du corrigé."
+  },
+  "templateDraft": {
+    "summary": "{{count}} questions · {{minutes}} min",
+    "rules": "Les règles personnalisées ne sont plus disponibles. Vérifiez les valeurs par défaut actuelles avant de continuer.",
+    "randomReset": "Le rétablissement des valeurs par défaut remplacera la sélection fixe par un tirage aléatoire commun.",
+    "empty": "Ajoutez une question ou choisissez explicitement un tirage aléatoire.",
+    "random": "Utiliser un tirage commun",
+    "recheck": "Vérifier à nouveau les numéros",
+    "missing": "Indisponible",
+    "newNumber": "Nouveau numéro",
+    "replace": "Remplacer"
   },
   "creationDefaults": {
     "changed": "Les valeurs par défaut ont changé. Vérifiez les nouvelles valeurs et réexaminez l’examen.",
@@ -581,6 +664,8 @@
     "startBefore": "Commencer avant le",
     "immediate": "Ouvrir immédiatement",
     "onDate": "Choisir une date et une heure",
+    "newOpening": "Choisissez une nouvelle date et une nouvelle heure d’ouverture. Les invitations sont prévues à ce moment-là.",
+    "newTimes": "Choisissez une nouvelle date et une nouvelle heure d’ouverture. Programmez l’invitation avant ou à l’ouverture.",
     "relative": "Durée à partir de l’ouverture",
     "validity": "Délai pour commencer après l’ouverture (24 heures par jour)",
     "days": "Jours",
@@ -599,6 +684,7 @@
       "gap": "Cette heure locale n’existe pas lors du changement d’heure. Choisissez une autre heure.",
       "fold": "Cette heure se présente deux fois. Choisissez le décalage UTC souhaité.",
       "past": "Conservez l’ouverture initiale, ouvrez immédiatement ou choisissez une date ultérieure.",
+      "future": "Choisissez une date et une heure d’ouverture dans le futur.",
       "late": "Programmez l’invitation au plus tard à l’ouverture.",
       "closed": "Choisissez une date limite à venir, après l’ouverture.",
       "interval": "Saisissez une durée de 1 seconde à 3 650 jours en nombres entiers. Utilisez 0 à 23 heures et 0 à 59 minutes ou secondes."
@@ -614,6 +700,7 @@
     "FIXED": "Questions sélectionnées",
     "RANDOM_PER_PARTICIPANT": "Tirage par participant",
     "SHARED_RANDOM": "Même tirage pour tous",
+    "fixedNumbers": "Numéros des questions dans l’ordre",
     "local": "heure locale",
     "approval": "Les tests doivent être approuvés avant l’envoi des invitations.",
     "direct": "Vos droits actuels permettent de créer les tests sans approbation préalable.",
@@ -1639,6 +1726,9 @@
       "RefTestResultsSent": "Résultats envoyés",
       "RefTestExpired": "Expiré",
       "RefTestTitleCreated": "Titre créé",
+      "RefTestTemplateCreated": "Créé",
+      "RefTestTemplateUpdated": "Modifié",
+      "RefTestTemplateRetired": "Retiré",
       "RefTestStarted": "Démarré",
       "RefTestPrivacyNoticeAccepted": "Politique de confidentialité acceptée",
       "RefTestCompleted": "Terminé",
@@ -1656,6 +1746,16 @@
       "EntityModified": "Modifié",
       "EntityDeleted": "Supprimé"
     },
+    "templateField": {
+      "Name": "Nom du modèle",
+      "Questions": "Sélection des questions",
+      "Duration": "Durée de l’épreuve",
+      "Invitations": "Envoi des invitations",
+      "Results": "Résultats par e-mail",
+      "Scoring": "Règles de notation",
+      "Publication": "Publication des résultats",
+      "Retirement": "Retrait"
+    },
     "failureCode": {
       "DeliveryFailed": "Échec de livraison",
       "SizeLimitExceeded": "Export trop volumineux pour l’e-mail",
@@ -1664,6 +1764,7 @@
     "entityType": {
       "RefTest": "RefTest",
       "RefTestTitle": "Titre RefTest",
+      "RefTestTemplate": "Modèle",
       "PersonalDataExportRequest": "Demande d’export",
       "PrivacyWithdrawalChallenge": "Vérification du retrait",
       "PrivacyWithdrawalBatch": "Lot de retrait"
@@ -1696,6 +1797,7 @@
       "value": "Valeur",
       "streamId": "Id",
       "version": "Version",
+      "templateFields": "Champs modifiés",
       "noticeVersion": "Version de la politique",
       "questionScore": "Score des questions",
       "answerScore": "Score des réponses",

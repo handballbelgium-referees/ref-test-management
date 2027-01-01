@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   formatScheduleTime,
+  freshScheduleDraft,
   resolveSchedule,
   scheduleDraft,
   ScheduleDraft,
@@ -23,6 +24,29 @@ describe('Exam schedule times', () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-02-01T08:00:00Z'));
   });
   afterEach(() => { vi.restoreAllMocks(); });
+
+  it.each(['AT_OPENING', 'SCHEDULED'] as const)('requires a new opening when copying %s', mode => {
+    const draft = freshScheduleDraft(mode, 93_784);
+    expect(draft).toMatchObject({
+      mode, immediate: false, fixed: false, opensAt: '', startBefore: '', invitationAt: '',
+      opensAtOffset: '', startBeforeOffset: '', invitationAtOffset: '',
+      days: 1, hours: 2, minutes: 3, seconds: 4, defaultValiditySeconds: 93_784,
+    });
+    expect(schedulePreview(draft).errors.map(error => error.field))
+      .toEqual(mode === 'SCHEDULED' ? ['opensAt', 'invitationAt'] : ['opensAt']);
+    const filled = { ...draft, opensAt: '2027-02-11T09:00', invitationAt: '2027-02-10T09:00' };
+    expect(resolveSchedule(filled)?.opensAt).toBe('2027-02-11T09:00:00+01:00');
+    expect(resolveSchedule({ ...filled, immediate: true })).toBeNull();
+  });
+
+  it('preserves ordinary immediate choices outside a copied schedule', () => {
+    expect(resolveSchedule({ ...scheduleDraft(), mode: 'AT_OPENING' })?.mode).toBe('AT_OPENING');
+    for (const mode of ['DISABLED', 'AS_SOON_AS_ELIGIBLE'] as const) {
+      expect(resolveSchedule(freshScheduleDraft(mode, 60))).toStrictEqual({
+        mode, timeZoneId: 'Europe/Brussels', validity: 'PT60S',
+      });
+    }
+  });
 
   it('waits for the creator default, then refreshes only the untouched window down to the second', () => {
     const pending: ScheduleDraft = {

@@ -5,6 +5,10 @@ import { map, startWith } from 'rxjs';
 import { LocalizedDate } from '../../../shared/pipes/localized-date';
 import { ParsedChange } from '../../types';
 
+const templateFields = [
+  'Name', 'Questions', 'Duration', 'Invitations', 'Results', 'Scoring', 'Publication', 'Retirement',
+] as const;
+
 @Component({
   selector: 'app-audit-log-entry-data',
   providers: [LocalizedDate],
@@ -28,6 +32,16 @@ export class AuditLogEntryData {
     this._lang(); // track language so labels re-render on language switch
     try {
       const obj = JSON.parse(this.data()) as Record<string, unknown>;
+      if (Object.hasOwn(obj, 'templateId')) {
+        // The surrounding row already shows stream ID and version. Only display known
+        // change categories, even if a future payload unexpectedly includes values.
+        const fields = obj['fields'];
+        if (!Array.isArray(fields)) return [];
+        const categories = templateFields
+          .filter(field => fields.includes(field))
+          .map(field => this._translate.instant('audit-logs.templateField.' + field));
+        return categories.length ? [{ property: 'templateFields', value: categories.join(', ') }] : [];
+      }
       return Object.entries(obj)
         .map(([property, value]) => ({ property, value }))
         .filter(({ value }) => value !== null && value !== undefined);

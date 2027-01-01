@@ -64,6 +64,31 @@ describe('QuestionSearchAutocomplete', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
+  it('supports an explicit replacement with search disabled and leaves other numbers intact', () => {
+    const fixture = TestBed.createComponent(QuestionSearchAutocomplete);
+    const ref = fixture.componentRef;
+    ref.setInput('currentLanguage', 'en');
+    ref.setInput('searchAllowed', false);
+    ref.setInput('allowCorrection', true);
+    ref.setInput('selectedQuestions', [{ number: '01', phrase: {} }, { number: '02', phrase: {} }]);
+    ref.setInput('missing', ['02']);
+    const replace = vi.fn();
+    fixture.componentInstance.editingChange.subscribe(number => ref.setInput('editing', number));
+    fixture.componentInstance.replaceNumber.subscribe(replace);
+    fixture.detectChanges();
+    const rows = fixture.nativeElement.querySelectorAll('tbody tr');
+    expect(rows[1].textContent).toContain('templateDraft.missing');
+    rows[1].querySelector('button').click();
+    fixture.detectChanges();
+    const input = rows[1].querySelector('input');
+    expect(input.value).toBe('02');
+    input.value = '03';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(replace).toHaveBeenCalledExactlyOnceWith('03');
+    expect(rows[0].textContent).toContain('01');
+    expect(watch).not.toHaveBeenCalled();
+  });
+
   it('stops pending searches when access changes', async () => {
     const fixture = TestBed.createComponent(QuestionSearchAutocomplete);
     fixture.componentRef.setInput('currentLanguage', 'en');

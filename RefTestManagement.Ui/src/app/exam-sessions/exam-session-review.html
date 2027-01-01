@@ -47,10 +47,7 @@
             {{ 'ref_tests.create.form.number_of_questions.label' | translate }}
           </dt>
           <dd class="mt-1 font-semibold">
-            {{ session.numberOfQuestions }}
-            @if (!session.specificQuestionNumbers?.length) {
-              · {{ 'examReview.' + session.selection | translate }}
-            }
+            {{ session.numberOfQuestions }} · {{ 'examReview.' + session.selection | translate }}
           </dd>
         </div>
         <div>
@@ -61,10 +58,10 @@
         </div>
         <div>
           <dt class="font-medium text-neutral-600">
-            {{ 'ref_tests.create.form.send_invitations.label' | translate }}
+            {{ 'examSchedule.automatic' | translate }}
           </dt>
           <dd class="mt-1 font-semibold">
-            {{ (session.sendAutomatedInvitations ? 'common.yes' : 'common.no') | translate }}
+            {{ 'examSchedule.' + (session.schedule?.mode ?? review.schedule.mode) | translate }}
           </dd>
         </div>
         <div>
@@ -75,10 +72,10 @@
             {{ (session.sendAutomatedResults ? 'common.yes' : 'common.no') | translate }}
           </dd>
         </div>
-        @if (session.specificQuestionNumbers?.length) {
+        @if (showFixedNumbers() && session.selection === 'FIXED' && session.specificQuestionNumbers?.length) {
           <div class="col-span-full">
-            <dt class="font-medium text-neutral-600">{{ 'examReview.FIXED' | translate }}</dt>
-            <dd class="mt-1 tabular-nums">{{ session.specificQuestionNumbers.join(', ') }}</dd>
+            <dt class="font-medium text-neutral-600">{{ 'examReview.fixedNumbers' | translate }}</dt>
+            <dd class="mt-1 tabular-nums wrap-anywhere">{{ session.specificQuestionNumbers.join(', ') }}</dd>
           </div>
         }
       </dl>

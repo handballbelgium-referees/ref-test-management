@@ -1,10 +1,80 @@
 {
+  "templates": {
+    "apply": {
+      "action": "Sjabloon toepassen",
+      "title": "Huidig concept vervangen?",
+      "warning": "De titel, sessienaam, datums, lopende imports en deelnemersrijen ({{count}}) worden gewist. Je kunt het nieuwe concept aanpassen voor je de tests maakt.",
+      "fromTemplate": "Uit sjabloon",
+      "checking": "Sjabloon opnieuw controleren…",
+      "editHelp": "Pas het sjabloon toe, wijzig de instellingen en open het voorbeeld opnieuw om het sjabloon bij te werken. Nu bijwerken vervangt de gedeelde instellingen door je huidige concept.",
+      "stale": "Het concept, sjabloon of de standaardwaarden zijn gewijzigd. Er is niets vervangen. Bekijk een nieuw voorbeeld.",
+      "AT_OPENING": "Kies na het toepassen een nieuw openingstijdstip. Uitnodigingen worden bij de opening verstuurd.",
+      "SCHEDULED": "Stel na het toepassen een nieuw verzendmoment en openingstijdstip in.",
+      "fixMissing": "Je kunt het concept nu toepassen. Vervang of verwijder onbeschikbare nummers en controleer de selectie opnieuw voor je tests maakt.",
+      "reason": {
+        "TEMPLATE_FORBIDDEN": "Je hebt geen toestemming voor deze instelling.",
+        "FEATURE_DISABLED": "Deze optie is momenteel niet beschikbaar.",
+        "REFTEST_PUBLICATION_INVALID": "Deze publicatieregels gelden niet voor dit type examen."
+      },
+      "reset": {
+        "questions": "Gebruik dezelfde willekeurige vragenreeks voor iedereen.",
+        "invitations": "Schakel automatische uitnodigingen uit.",
+        "results": "Schakel automatische e-mails met resultaten uit.",
+        "scoring": "Gebruik de huidige standaardregels voor de score.",
+        "publication": "Gebruik de huidige standaardregels voor publicatie."
+      }
+    },
+    "acknowledge": "Ik ga ermee akkoord de onverenigbare publicatieregels van dit gedeelde sjabloon te vervangen door de voorgestelde regels.",
+    "title": "Sjablonen",
+    "loading": "Sjablonen laden…",
+    "loadFailed": "Kan de sjablonen niet laden. Controleer je verbinding en probeer opnieuw.",
+    "offline": "Maak opnieuw verbinding om sjablonen te bekijken of op te slaan.",
+    "search": "Zoeken op naam",
+    "find": "Zoeken",
+    "empty": "Geen sjablonen gevonden.",
+    "preview": "Voorbeeld",
+    "new": "Als nieuw sjabloon opslaan",
+    "update": "Gedeeld sjabloon bijwerken",
+    "retire": "Sjabloon uit gebruik nemen",
+    "retireHelp": "Dit verwijdert het sjabloon voor iedereen uit de gedeelde bibliotheek. Bestaande tests en sessies blijven ongewijzigd. De naam komt weer vrij.",
+    "replaceHelp": "Je huidige instellingen vervangen het gedeelde sjabloon voor iedereen. Bestaande tests en sessies blijven ongewijzigd.",
+    "name": "Naam van het sjabloon",
+    "nameHelp": "Kies een gedeelde naam zonder persoonsgegevens (1–100 tekens).",
+    "exclusions": "Deelnemers, titels en datums worden niet opgeslagen. Je maakt geen tests aan en verstuurt geen e-mail.",
+    "changed": "Gewijzigd",
+    "count": "Vragen",
+    "duration": "Tijdslimiet (minuten)",
+    "selection": "Vraagselectie",
+    "numbers": "Vraagnummers",
+    "restricted": "Niet beschikbaar",
+    "restrictedHelp": "Sommige instellingen zijn niet beschikbaar. Je kunt dit gedeelde sjabloon niet vervangen.",
+    "inherited": "Huidige standaardwaarden gebruiken",
+    "custom": "Aangepast",
+    "saved": "Gedeeld sjabloon opgeslagen.",
+    "retired": "Sjabloon uit gebruik genomen.",
+    "conflict": "Dit sjabloon is gewijzigd of niet meer beschikbaar. Vernieuw de lijst voor je doorgaat.",
+    "duplicate": "Er bestaat al een sjabloon met deze naam. Kies een andere naam.",
+    "denied": "Je hebt geen toestemming meer voor deze actie.",
+    "invalid": "Controleer de naam en de exameninstellingen voor je opslaat.",
+    "unreadable": "Dit sjabloon kan niet worden geopend. Een beheerder kan het nog uit gebruik nemen.",
+    "disabled": "Deze optie is niet meer beschikbaar. Controleer je instellingen.",
+    "incompatible": "De publicatieregels moeten worden aangepast voor dit type examen.",
+    "questions": "Controleer de geselecteerde vraagnummers.",
+    "missing": "Sommige geselecteerde vragen zijn niet meer beschikbaar.",
+    "lookupFailed": "De vragen konden niet worden gecontroleerd. Probeer het later opnieuw.",
+    "unconfirmed": "De server heeft de wijziging niet bevestigd. Controleer de gedeelde lijst voor je opnieuw probeert."
+  },
   "featureCreation": {
     "unavailable": "Aanmaken is niet beschikbaar. Je concept blijft bewaard zolang deze pagina open is.",
     "incompatible": "Sommige keuzes zijn niet meer beschikbaar. Controleer je concept voor je het indient.",
     "useDefaults": "Beschikbare standaardwaarden herstellen",
     "single": "Je kunt momenteel maar één deelnemer toevoegen aan een afzonderlijke test.",
     "inherited": "Dit examen gebruikt de standaardwaarden van de toepassing die hieronder staan."
+  },
+  "fixedQuestions": {
+    "invalid": "Er zijn geen tests aangemaakt. Controleer het aantal vragen en verwijder dubbele of ongeldige vraagnummers.",
+    "missing": "Er zijn geen tests aangemaakt. Een of meer geselecteerde vragen zijn niet meer beschikbaar. Controleer je selectie.",
+    "unavailable": "We konden de geselecteerde vragen niet controleren. Er zijn geen tests aangemaakt. Probeer het later opnieuw."
   },
   "featureAccess": {
     "unavailable": "Deze actie is niet meer beschikbaar. Controleer je toegang en probeer het opnieuw.",
@@ -129,6 +199,7 @@
       "Features_SubmitForApproval": "Ter goedkeuring indienen",
       "Features_PasteParticipants": "Deelnemers plakken",
       "Features_SuggestTitles": "Titelsuggesties",
+      "Features_Templates": "Gedeelde RefTest-sjablonen",
       "Features_SearchQuestions": "Vragen zoeken",
       "Features_LookupQuestions": "Exact vraagnummer opzoeken",
       "Features_PasteQuestions": "Vraagnummers plakken",
@@ -269,6 +340,7 @@
       "FEATURE_SUBMIT_FOR_APPROVAL": "Laat medewerkers die goedkeuring nodig hebben nieuwe tests of deelnemers indienen.",
       "FEATURE_PASTE_PARTICIPANTS": "Importeer deelnemers uit geplakte tekst. Handmatig invoeren blijft mogelijk.",
       "FEATURE_SUGGEST_TITLES": "Stel bestaande titels voor bij het maken of filteren van tests.",
+      "FEATURE_TEMPLATES": "Laat bevoegde medewerkers instellingen hergebruiken voor nieuwe tests en sessies. Bij uitschakeling blijven opgeslagen sjablonen en bestaande examens behouden.",
       "FEATURE_SEARCH_QUESTIONS": "Toon passende vragen terwijl medewerkers een nummer typen.",
       "FEATURE_LOOKUP_QUESTIONS": "Bekijk vragen aan de hand van hun volledige IHF-nummer.",
       "FEATURE_PASTE_QUESTIONS": "Importeer een lijst met vraagnummers uit geplakte tekst.",
@@ -413,6 +485,17 @@
     "guessing": "Geef minpunten voor foute keuzes of nul punten als alle antwoorden zijn gekozen.",
     "negative": "Schakel minstens één aftrek in voor je negatieve scores toestaat.",
     "publication": "Geef de score onmiddellijk vrij of kies handmatige vrijgave voor de antwoorden."
+  },
+  "templateDraft": {
+    "summary": "{{count}} vragen · {{minutes}} min",
+    "rules": "De aangepaste regels zijn niet meer beschikbaar. Controleer de huidige standaardwaarden voordat je verdergaat.",
+    "randomReset": "Bij herstel van de standaardwaarden wordt de vaste selectie vervangen door dezelfde willekeurige reeks voor iedereen.",
+    "empty": "Voeg een vraag toe of kies uitdrukkelijk een willekeurige reeks.",
+    "random": "Gebruik dezelfde willekeurige reeks voor iedereen",
+    "recheck": "Nummers opnieuw controleren",
+    "missing": "Niet beschikbaar",
+    "newNumber": "Nieuw nummer",
+    "replace": "Vervangen"
   },
   "creationDefaults": {
     "changed": "De examenstandaarden zijn gewijzigd. Controleer de nieuwe waarden en bekijk het examen opnieuw.",
@@ -581,6 +664,8 @@
     "startBefore": "Start vóór",
     "immediate": "Meteen openen",
     "onDate": "Kies een datum en tijd",
+    "newOpening": "Kies een nieuw tijdstip waarop dit examen opent. De uitnodigingen worden voor dat tijdstip gepland.",
+    "newTimes": "Kies een nieuw openingstijdstip. Plan de uitnodiging op of vóór dat tijdstip.",
     "relative": "Tijd vanaf opening",
     "validity": "Tijd om te starten vanaf de opening (24 uur per dag)",
     "days": "Dagen",
@@ -599,6 +684,7 @@
       "gap": "Deze lokale tijd bestaat niet door de uurwisseling. Kies een ander tijdstip.",
       "fold": "Dit tijdstip komt twee keer voor. Kies het juiste tijdsverschil met UTC.",
       "past": "Behoud de oorspronkelijke opening, open meteen of kies een tijdstip in de toekomst.",
+      "future": "Kies een openingstijdstip in de toekomst.",
       "late": "Plan de uitnodiging uiterlijk bij de opening.",
       "closed": "Kies een toekomstige deadline na de opening.",
       "interval": "Vul 1 seconde tot 3650 dagen in met gehele getallen. Gebruik 0–23 uur en 0–59 minuten of seconden."
@@ -614,6 +700,7 @@
     "FIXED": "Geselecteerde vragen",
     "RANDOM_PER_PARTICIPANT": "Willekeurige reeks per deelnemer",
     "SHARED_RANDOM": "Dezelfde willekeurige reeks voor iedereen",
+    "fixedNumbers": "Vraagnummers in volgorde",
     "local": "lokale tijd",
     "approval": "De tests moeten eerst worden goedgekeurd. Pas daarna kunnen uitnodigingen worden verstuurd.",
     "direct": "Met je huidige rechten kun je de tests zonder voorafgaande goedkeuring aanmaken.",
@@ -1638,6 +1725,9 @@
       "RefTestResultsSent": "Resultaten verstuurd",
       "RefTestExpired": "Verlopen",
       "RefTestTitleCreated": "Titel aangemaakt",
+      "RefTestTemplateCreated": "Aangemaakt",
+      "RefTestTemplateUpdated": "Gewijzigd",
+      "RefTestTemplateRetired": "Ingetrokken",
       "RefTestStarted": "Gestart",
       "RefTestPrivacyNoticeAccepted": "Privacyverklaring geaccepteerd",
       "RefTestCompleted": "Voltooid",
@@ -1655,6 +1745,16 @@
       "EntityModified": "Gewijzigd",
       "EntityDeleted": "Verwijderd"
     },
+    "templateField": {
+      "Name": "Sjabloonnaam",
+      "Questions": "Vraagselectie",
+      "Duration": "Tijdslimiet",
+      "Invitations": "Tijdstip van de uitnodiging",
+      "Results": "Resultaten per e-mail",
+      "Scoring": "Scoreregels",
+      "Publication": "Publicatie van resultaten",
+      "Retirement": "Intrekking"
+    },
     "failureCode": {
       "DeliveryFailed": "Bezorging mislukt",
       "SizeLimitExceeded": "Gegevensexport te groot voor e-mail",
@@ -1663,6 +1763,7 @@
     "entityType": {
       "RefTest": "RefTest",
       "RefTestTitle": "RefTest titel",
+      "RefTestTemplate": "Sjabloon",
       "PersonalDataExportRequest": "Exportaanvraag",
       "PrivacyWithdrawalChallenge": "Intrekkingsverificatie",
       "PrivacyWithdrawalBatch": "Intrekkingsbatch"
@@ -1695,6 +1796,7 @@
       "value": "Waarde",
       "streamId": "Id",
       "version": "Versie",
+      "templateFields": "Gewijzigde velden",
       "noticeVersion": "Privacyversie",
       "questionScore": "Vragenscore",
       "answerScore": "Antwoordenscore",

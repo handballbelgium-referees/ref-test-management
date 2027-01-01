@@ -45,6 +45,28 @@ public sealed class FeatureCoverageTests
         new("Query", "searchQuestionsByNumber", null, FeatureSearchQuestions),
         new("Query", "questionsByNumber", null, FeatureLookupQuestions),
         new("Query", "auditLogs", null, FeatureAuditBrowser),
+        new("Query", "refTestTemplates previewRefTestTemplate", null, FeatureTemplates, FeatureCreateStandalone,
+            FeatureCreateSessions, FeatureSubmitForApproval),
+        new("Mutation", "createRefTestTemplate updateRefTestTemplate", null, FeatureTemplates, FeatureCreateStandalone,
+            FeatureCreateSessions, FeatureSubmitForApproval, FeatureChooseQuestions, FeatureLookupQuestions,
+            FeatureIndividualDraw, FeatureCustomWindows, FeatureNewAutoInvitations, FeatureNewAutoResults,
+            FeatureCustomScoring, FeatureCustomPublication),
+        new("Mutation", "retireRefTestTemplate", null, FeatureTemplates, FeatureCreateStandalone,
+            FeatureCreateSessions, FeatureSubmitForApproval),
+        new("RefTestTemplatePage", "items hasMore", null, FeatureTemplates),
+        new("RefTestTemplateItem", "id name version", null, FeatureTemplates),
+        new("RefTestTemplatePreview", "id name version defaults numberOfQuestions maxTimeInMinutes problems " +
+            "inheritScoring inheritPublication", null, FeatureTemplates),
+        new("RefTestTemplatePreview", "selection specificQuestionNumbers", null,
+            FeatureTemplates, FeatureChooseQuestions, FeatureLookupQuestions, FeatureIndividualDraw),
+        new("RefTestTemplatePreview", "invitationMode", null, FeatureTemplates, FeatureCustomWindows, FeatureNewAutoInvitations),
+        new("RefTestTemplatePreview", "sendAutomatedResults", null, FeatureTemplates, FeatureNewAutoResults),
+        new("RefTestTemplatePreview", "scoringOverride", null, FeatureTemplates, FeatureCustomScoring),
+        new("RefTestTemplatePreview", "publicationOverride", null, FeatureTemplates, FeatureCustomPublication),
+        new("RefTestTemplateScoring", "passingPercentage inCorrect notAnswered negativeScore penalizeGuessingStrategy",
+            null, FeatureTemplates, FeatureCustomScoring),
+        new("RefTestTemplatePublication", "score review", null, FeatureTemplates, FeatureCustomPublication),
+        new("RefTestTemplateProblem", "field code position", null, FeatureTemplates, FeatureLookupQuestions),
 
         new("Mutation", "previewApplicationSettings applyApplicationSettings", "Settings recovery requires both live grants"),
         new("Mutation", "createRefTestSession acceptPrivacyNotice startRefTest saveRefTestProgress completeRefTest",
@@ -137,7 +159,9 @@ public sealed class FeatureCoverageTests
         AddFields(Assert.IsAssignableFrom<IComplexTypeDefinition>(schema.MutationType));
         AddFields(Assert.IsAssignableFrom<IComplexTypeDefinition>(schema.SubscriptionType));
         foreach (var name in new[] { "RefTest", "RefTestCompleted", "ExamSessionSettings", "ExamSession",
-                     "ExamSessionRosterEntry", "Question", "Answer", "ParticipantRefTest", "ParticipantQuestion", "ParticipantAnswer" })
+                     "ExamSessionRosterEntry", "Question", "Answer", "ParticipantRefTest", "ParticipantQuestion", "ParticipantAnswer",
+                     "RefTestTemplatePage", "RefTestTemplateItem", "RefTestTemplatePreview", "RefTestTemplateScoring",
+                     "RefTestTemplatePublication", "RefTestTemplateProblem" })
             AddFields(schema.Types.GetType<IComplexTypeDefinition>(name));
 
         var services = new ServiceCollection().AddLogging();
@@ -214,12 +238,14 @@ public sealed class FeatureCoverageTests
         var definitions = FeatureCatalog.All;
         var active = definitions.Aggregate(FeatureSelection.Defaults, (selection, item) => selection.With(item.Id, true));
         var grants = new HashSet<string> { Permissions.Superadmin };
-        var staff = await StaffCapabilities.ForAsync(grants, active);
+        var staff = await StaffCapabilities.ForAsync(grants, active, 3);
         var client = ClientActions();
         Assert.Distinct(client);
         Assert.Equal(client.Order(), staff.Actions.Order());
+        var legacy = await StaffCapabilities.ForAsync(grants, active);
+        Assert.Equal(client.Except(["Templates"]).Order(), legacy.Actions.Order());
         Assert.Equal(["PDF", "XLSX"], staff.ReportFormats);
-        Assert.Empty((await StaffCapabilities.ForAsync(new HashSet<string>(), active)).Actions);
+        Assert.Empty((await StaffCapabilities.ForAsync(new HashSet<string>(), active, 3)).Actions);
         Assert.Equal(Enum.GetValues<SettingId>().Where(id => id.ToString().StartsWith("Feature", StringComparison.Ordinal)).Order(),
             definitions.Select(item => item.Id).Order());
         Assert.Equal(definitions.Select(d => d.Key).Order(), SettingCatalog.All
@@ -232,7 +258,7 @@ public sealed class FeatureCoverageTests
         {
             Assert.Equal(entry.DefaultEnabled, FeatureSelection.Defaults[entry.Id]);
             var disabled = active.With(entry.Id, false);
-            var denied = await StaffCapabilities.ForAsync(grants, disabled);
+            var denied = await StaffCapabilities.ForAsync(grants, disabled, 3);
             Assert.DoesNotContain(entry.Action, denied.Actions);
             Assert.False(disabled.Available(entry.Id));
             if (entry.Id is FeatureReportPdf or FeatureReportExcel)
@@ -249,14 +275,20 @@ public sealed class FeatureCoverageTests
         Assert.NotNull(root);
         var client = File.ReadAllText(Path.Combine(root.FullName, "RefTestManagement.Ui", "src", "app", "services",
             "feature-capabilities.ts"));
-        var array = Regex.Match(client, @"export\s+const\s+featureActions\s*=\s*\[([^\]]+)\]").Groups[1].Value;
-        return Regex.Matches(array, """['"]([A-Za-z][A-Za-z0-9]*)['"]""").Select(match => match.Groups[1].Value).ToArray();
+        var legacy = Regex.Match(client, @"const\s+version2Actions\s*=\s*\[([^\]]+)\]").Groups[1].Value;
+        var added = Regex.Match(client,
+            @"export\s+const\s+featureActions\s*=\s*\[\s*\.\.\.version2Actions\s*,([^\]]+)\]").Groups[1].Value;
+        Assert.NotEmpty(legacy);
+        Assert.NotEmpty(added);
+        return Regex.Matches(legacy + added, """['"]([A-Za-z][A-Za-z0-9]*)['"]""").Select(match => match.Groups[1].Value).ToArray();
     }
 
     private sealed record Evidence(Type Suite, string Method, params SettingId[] Switches);
 
     private static readonly Evidence[] Cases =
     [
+        new(typeof(TemplateAuthorizationTests), nameof(TemplateAuthorizationTests.DisabledOrDeniedOperationsHaveNoLookupAndNoSideEffects),
+            FeatureTemplates),
         new(typeof(FeatureCoverageTests), nameof(BrowserToolsAndStaffActionsMatchTheProjectionWhenEnabledAndDenied),
             FeaturePasteParticipants, FeaturePasteQuestions, FeatureColumnPreferences),
         new(typeof(FeatureCreationTests), nameof(FeatureCreationTests.ExplicitChoicesHaveIndependentRequirements),

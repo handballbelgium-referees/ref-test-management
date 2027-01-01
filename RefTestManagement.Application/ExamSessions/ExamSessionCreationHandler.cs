@@ -109,16 +109,19 @@ public sealed class ExamSessionCreationHandler(
             var publication = RefTestPublicationDefaults.Confirm(true, now, setup.Publication,
                 organizer.CanOverridePublication, current.Publication);
             schedule = ResolveSchedule(setup, now, TimeSpan.FromSeconds(current.ValiditySeconds));
+            var fixedDraw = await FixedQuestionSelection.ResolveAsync(questions, setup.NumberOfQuestions,
+                setup.Selection == ExamQuestionSelection.Fixed ? setup.SpecificQuestionNumbers : null,
+                setup.Selection == ExamQuestionSelection.RandomPerParticipant, cancellationToken);
             var title = await work.ResolveTitleAsync(setup.TitleId, setup.TitleName?.Trim(), cancellationToken);
             batchCommand = new CreateRefTestsCommand(
                 participants, title.Id, title.Value, setup.NumberOfQuestions, setup.MaxTimeInMinutes,
                 setup.Selection == ExamQuestionSelection.RandomPerParticipant,
-                setup.Selection == ExamQuestionSelection.Fixed ? setup.SpecificQuestionNumbers.ToArray() : null,
+                fixedDraw?.Numbers,
                 setup.SendAutomatedInvitations, setup.SendAutomatedResults, null,
                 organizer.RequiresApproval, organizer.Name, organizer.Email);
 
-            var shared = await _builder.ResolveSharedQuestionIdsAsync(batchCommand, cancellationToken);
-            if (!batchCommand.RandomQuestionsForEachUser)
+            var shared = await _builder.ResolveSharedQuestionIdsAsync(batchCommand, fixedDraw, cancellationToken);
+            if (setup.Selection == ExamQuestionSelection.SharedRandom)
                 RefTestBatchBuilder.ValidateDraw(shared, setup.NumberOfQuestions);
 
             var settings = new ExamSessionSettings(

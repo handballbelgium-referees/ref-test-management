@@ -120,6 +120,7 @@ describe('ExamSessionData', () => {
   });
 
   it.each(['FEATURE_DISABLED', 'CREATION_DEFAULTS_STALE', 'SETTINGS_UNAVAILABLE', 'REFTEST_SCORING_STALE', 'REFTEST_SCORING_INVALID', 'REFTEST_SCORING_FORBIDDEN',
+    'REFTEST_QUESTIONS_INVALID', 'REFTEST_QUESTIONS_MISSING', 'REFTEST_QUESTIONS_UNAVAILABLE',
     'REFTEST_PUBLICATION_STALE', 'REFTEST_PUBLICATION_INVALID', 'REFTEST_PUBLICATION_FORBIDDEN'])(
     'keeps the fixed code %s separate from an unknown transport outcome', async code => {
       const { data, create, invalidateSchedules } = setup(ref.Create, ref.CreateExamSession);
@@ -131,6 +132,18 @@ describe('ExamSessionData', () => {
       expect(invalidateSchedules).not.toHaveBeenCalled();
     },
   );
+
+  it('keeps only the exact question refusal codes out of lost-response recovery', async () => {
+    const { data, create } = setup(ref.Create, ref.CreateExamSession);
+    create.mockReturnValueOnce(throwError(() => new Error('REFTEST_QUESTIONS_MISSING')));
+    await expect(data.create(input)).rejects.toEqual(new Error('EXAM_SESSION_RETRYABLE'));
+    create.mockReturnValueOnce(throwError(() => new CombinedGraphQLErrors({
+      errors: [{ message: 'untrusted text', extensions: { code: 'REFTEST_QUESTIONS_UNKNOWN' } }],
+    })));
+    await expect(data.create(input, true)).rejects.toEqual(new Error('EXAM_SESSION_RETRYABLE'));
+    await expect(data.create(input, true)).resolves.toEqual(receipt);
+    for (const [request] of create.mock.calls) expect(request.variables.input).toBe(input);
+  });
 
   it('accepts a confirmed receipt if only the scoring grant changed in flight', async () => {
     const { data, permissions, create } = setup(ref.Create, ref.CreateExamSession, ref.ConfigureScoring);

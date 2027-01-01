@@ -7,6 +7,23 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public class AuthorizationTests
 {
     [Theory]
+    [InlineData(Permissions.Templates.View, Permissions.Templates.Edit, "templates:view")]
+    [InlineData(Permissions.Templates.Edit, Permissions.Templates.View, "templates:edit")]
+    public void TemplatePermissionsAreConcreteAndIndependentOfExamAndSettingsGrants(
+        string required, string other, string expected)
+    {
+        Assert.Equal(expected, required);
+        Assert.Single(Permissions.All, name => name == required);
+        Assert.DoesNotContain(Permissions.Templates.All, Permissions.All);
+        Assert.False(PermissionMatcher.IsSatisfied(
+            [other, Permissions.Settings.All, Permissions.RefTests.All, Permissions.Questions.All], required));
+        Assert.True(PermissionMatcher.IsSatisfied([required], required));
+        Assert.True(PermissionMatcher.IsSatisfied([Permissions.Templates.All], required));
+        Assert.True(PermissionMatcher.IsSatisfied([Permissions.Superadmin], required));
+        Assert.False(PermissionMatcher.IsSatisfied([Permissions.Templates.All], Permissions.RefTests.Create));
+    }
+
+    [Theory]
     [InlineData(Permissions.Settings.View, Permissions.Settings.Edit, "settings:view")]
     [InlineData(Permissions.Settings.Edit, Permissions.Settings.View, "settings:edit")]
     public void SettingsGrantsAreIndependentOfOneAnotherAndOfExamManagement(

@@ -134,12 +134,34 @@ public sealed class ConfigurationValidationTests
         Assert.Equal(RefTestPublicationDefaults.Rules(true), baseline.Values.Session);
         Assert.Empty(baseline.Locks);
         Assert.Equal("All", Assert.Single(baseline.ExpectedHosts));
-        Assert.Equal(59, baseline.Sources.Count);
-        Assert.All(FeatureCatalog.All, feature => Assert.True(baseline.Values.Features[feature.Id]));
+        Assert.Equal(60, baseline.Sources.Count);
+        Assert.All(FeatureCatalog.All, feature =>
+            Assert.Equal(feature.Id != SettingId.FeatureTemplates, baseline.Values.Features[feature.Id]));
         Assert.All(baseline.Sources.Values, source => Assert.Equal(SettingSource.Code, source));
         Assert.Equal("unknown", baseline.Statuses["EmailConfiguration:BrevoApiKey"]);
         Assert.Equal("external", baseline.Statuses["ReportConfiguration:RecipientEmails"]);
         Assert.DoesNotContain("synthetic-marker", System.Text.Json.JsonSerializer.Serialize(baseline));
+    }
+
+    [Fact]
+    public void TemplateDeploymentLocksApplyToBothHostsAndRejectSavedChanges()
+    {
+        var configuration = Config(("Features:Templates", "true"),
+            ("ApplicationSettings:LockedKeys:0", "Features:Templates"));
+        var api = DeploymentSettings.Create(configuration, HostingMode.Api, new ServiceCollection());
+        var worker = DeploymentSettings.Create(configuration, HostingMode.Worker, new ServiceCollection());
+        Assert.Equal(SettingsHostStatus.Marker(api), SettingsHostStatus.Marker(worker));
+        const SettingId key = SettingId.FeatureTemplates;
+        var pinned = System.Collections.Immutable.ImmutableDictionary<SettingId, SettingValue>.Empty
+            .Add(key, new(Flag: false));
+        foreach (var host in new[] { api, worker })
+        {
+            Assert.Equal(SettingSource.Deployment, host.Sources[key]);
+            var current = SettingsResolver.Resolve(host, 1, pinned);
+            Assert.True(current.Values.Features.Available(key));
+            Assert.Equal("LOCKED", Assert.Throws<SettingsValidationException>(() =>
+                SettingsResolver.Apply(current, [new(key, null)])).Code);
+        }
     }
 
     [Fact]

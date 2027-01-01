@@ -144,6 +144,43 @@ public sealed class ExamSessionMutationTests
     }
 
     [Fact]
+    public async Task KnownFixedQuestionFailuresAreCorrectableButALostResponseStillReplaysTheExactDraw()
+    {
+        await using var host = await StartAsync();
+        var input = JsonSerializer.SerializeToNode(CreateInput())!.AsObject();
+        input["selection"] = "FIXED";
+        input["specificQuestionNumbers"] = new JsonArray("1,2", "3");
+        await ExpectErrorAsync(host, CreateOperation, input, "REFTEST_QUESTIONS_INVALID");
+        Assert.Equal(0, host.Draws);
+
+        input["specificQuestionNumbers"] = new JsonArray("02:3", "1.1");
+        host.FixedIds = ["first"];
+        await ExpectErrorAsync(host, CreateOperation, input, "REFTEST_QUESTIONS_MISSING");
+        host.FixedIds = ["aliased", "aliased"];
+        await ExpectErrorAsync(host, CreateOperation, input, "REFTEST_QUESTIONS_UNAVAILABLE");
+        host.FailDraw = true;
+        await ExpectErrorAsync(host, CreateOperation, input, "REFTEST_QUESTIONS_UNAVAILABLE");
+        Assert.Equal(3, host.Draws);
+        Assert.Equal(0, host.Published);
+        await host.Fixture.AssertEmptyAsync();
+
+        host.FailDraw = false;
+        host.FixedIds = null;
+        host.FailPublication = true;
+        await ExpectErrorAsync(host, CreateOperation, input, "EXAM_SESSION_RETRYABLE");
+        await host.Fixture.AssertSingleSubmissionAsync(1);
+        host.FailDraw = true;
+        host.FailPublication = false;
+        using var replayed = await host.SubmitAsync(CreateOperation, input, Permissions.RefTests.All);
+        Assert.True(Receipt(replayed, CreateOperation).GetProperty("replayed").GetBoolean());
+        Assert.Equal(4, host.Draws);
+        Assert.Equal(1, host.Published);
+        await host.Fixture.AssertSingleSubmissionAsync(1);
+        await using var read = host.Fixture.CreateDbContext();
+        Assert.Equal(["fixed-02:3", "fixed-1.1"], (await read.RefTests.SingleAsync(Cancellation)).QuestionIds);
+    }
+
+    [Fact]
     public async Task Invalid_batches_and_duplicate_keys_are_rejected_before_draws_and_writes()
     {
         await using var host = await StartAsync();
@@ -474,6 +511,7 @@ internal sealed class ExamSessionMutationHost : IAsyncDisposable, ILivePermissio
     internal bool FailApproval { get; set; }
     internal bool FailPublication { get; set; }
     internal bool FailDraw { get; set; }
+    internal List<string>? FixedIds { get; set; }
     internal SettingsValues Values { get; set; } = SettingsBaseline.Default.Values;
     internal ScoreConfiguration Defaults
     {
@@ -535,7 +573,7 @@ internal sealed class ExamSessionMutationHost : IAsyncDisposable, ILivePermissio
                 nameof(IIhfRulesQuestionsService.GetRandomQuestionIdsAsync) =>
                     Task.FromResult(Enumerable.Range(1, (int)args[0]!).Select(i => $"draw-{Draws}-{i}").ToList()),
                 nameof(IIhfRulesQuestionsService.GetQuestionIdsByNumberAsync) =>
-                    Task.FromResult(((List<string>)args[0]!).Select(number => $"fixed-{number}").ToList()),
+                    Task.FromResult(FixedIds ?? ((List<string>)args[0]!).Select(number => $"fixed-{number}").ToList()),
                 _ => throw new NotSupportedException(method)
             };
         };

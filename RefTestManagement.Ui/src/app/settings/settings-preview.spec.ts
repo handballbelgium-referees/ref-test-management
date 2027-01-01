@@ -83,6 +83,28 @@ describe('SettingsPreview', () => {
     vi.restoreAllMocks();
   });
 
+  it('shows that resetting templates keeps policies and does not change delivery', () => {
+    const before: FeatureState = {
+      ...dispatch, subgroup: 'Creation', timing: 'CREATION', existing: 'KEEP_POLICIES', queue: 'UNCHANGED',
+      queueId: null, anyOf: ['FEATURE_CREATE_STANDALONE', 'FEATURE_CREATE_SESSIONS'],
+    };
+    const row: SettingEntry = {
+      ...dispatchRow, id: 'FEATURE_TEMPLATES', key: 'Features:Templates', feature: before,
+      source: 'SAVED', inheritedSource: 'CODE', consumer: 'API', hasOverride: true,
+    };
+    const { dialog, confirm } = setup({
+      changes: [{ ...pause, id: 'FEATURE_TEMPLATES', source: 'CODE', consumer: 'API' }],
+      featureChanges: [{
+        id: 'FEATURE_TEMPLATES', direct: true, before, after: { ...before, configured: false, available: false },
+      }],
+    }, [row]);
+    expect(dialog.textContent).toContain('settingsCatalog.label.Features_Templates');
+    expect(dialog.textContent).toContain('settingsPreview.restored');
+    expect(dialog.textContent).toContain('settingsFeatures.existing.KEEP_POLICIES');
+    expect(dialog.textContent).not.toContain('settingsFeatures.freshReport');
+    expect(confirm.disabled).toBe(false);
+  });
+
   it('distinguishes direct resets from indirect availability, including locked choices and a reissue warning', () => {
     const { fixture, dialog, confirm } = setup({ changes: [pause], featureChanges: impacts }, [dispatchRow, requestRow]);
     const groups = dialog.querySelectorAll('section');

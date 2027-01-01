@@ -8,10 +8,12 @@ public sealed class FeatureCatalogTests
     [Fact]
     public void EveryRegisteredSwitchHasAStableEditableBooleanAndExplicitOwner()
     {
-        Assert.Equal(45, FeatureCatalog.All.Length);
+        Assert.Equal(3, FeatureCatalog.Version);
+        Assert.Equal(46, FeatureCatalog.All.Length);
+        Assert.Equal(FeatureTemplates, FeatureCatalog.All[^1].Id);
         Assert.Equal(Enum.GetValues<SettingId>().Skip(14), FeatureCatalog.All.Select(f => f.Id));
-        Assert.Equal(138, SettingCatalog.All.Length);
-        Assert.Equal(59, SettingCatalog.All.Count(d => d.Id.HasValue));
+        Assert.Equal(139, SettingCatalog.All.Length);
+        Assert.Equal(60, SettingCatalog.All.Count(d => d.Id.HasValue));
         Assert.All(FeatureCatalog.All, feature =>
         {
             var setting = SettingCatalog.Get(feature.Id);
@@ -19,8 +21,8 @@ public sealed class FeatureCatalogTests
             Assert.Equal(SettingKind.Boolean, setting.Kind);
             Assert.Equal(SettingAccess.Live, setting.Access);
             Assert.Equal(SettingConsumer.Both, setting.Consumer);
-            Assert.True(feature.DefaultEnabled);
-            Assert.True(FeatureSelection.Defaults.Available(feature.Id));
+            Assert.Equal(feature.Id != FeatureTemplates, feature.DefaultEnabled);
+            Assert.Equal(feature.DefaultEnabled, FeatureSelection.Defaults.Available(feature.Id));
             Assert.False(string.IsNullOrWhiteSpace(feature.Owner));
             Assert.False(string.IsNullOrWhiteSpace(feature.Test));
         });

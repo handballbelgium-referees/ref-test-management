@@ -13,7 +13,8 @@
 <!-- Main Content -->
 <div class="bg-neutral-50 py-8 px-4">
   <div class="max-w-7xl mx-auto">
-    @if (canCreate() && !review() && submissionError() !== 'scoring.uncertain' && blocked()) {
+    @if (canCreate() && !review() && submissionError() !== 'scoring.uncertain' &&
+      (!featureReady() || incompatible() || (!canAddUsers() && userCount() > 1))) {
       <div role="alert" class="mb-6 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
         @if (!featureReady()) {
           <p>{{ 'featureCreation.unavailable' | translate }}</p>
@@ -23,6 +24,12 @@
           }
           @if (incompatible()) {
             <p>{{ 'featureCreation.incompatible' | translate }}</p>
+            @if (rulesNeedReview()) {
+              <p>{{ 'templateDraft.rules' | translate }}</p>
+            }
+            @if (fixedDraft() && !configurationAccess().fixed) {
+              <p>{{ 'templateDraft.randomReset' | translate }}</p>
+            }
             <button type="button" [disabled]="loading()" (click)="restoreAvailableDefaults()"
               class="font-semibold underline focus-visible:ring-2 focus-visible:ring-primary-500">
               {{ 'featureCreation.useDefaults' | translate }}
@@ -62,6 +69,14 @@
             <p id="review-title" class="font-semibold wrap-anywhere">
               {{ draft.titleName }} · {{ 'examReview.roster' | translate: { count: draft.input.users.length } }}
             </p>
+            <p class="text-sm text-neutral-700 wrap-anywhere">
+              {{ 'templateDraft.summary' | translate: { count: draft.input.numberOfQuestions, minutes: draft.input.maxTimeInMinutes } }}
+              · {{ (draft.input.specificQuestionNumbers?.length ? 'examReview.FIXED' :
+                draft.input.randomQuestionsForEachUser ? 'examReview.RANDOM_PER_PARTICIPANT' : 'examReview.SHARED_RANDOM') | translate }}
+              @if (draft.input.specificQuestionNumbers?.length && (!fixedDraft() || configurationAccess().fixed)) {
+                <span class="block">{{ 'templates.numbers' | translate }} · {{ draft.input.specificQuestionNumbers.join(', ') }}</span>
+              }
+            </p>
             <app-scoring-settings class="block" [draft]="draft.scoring" [readOnly]="true" />
             <app-publication-settings [draft]="draft.publication" [readOnly]="true" />
             <p class="text-sm text-neutral-700">
@@ -99,6 +114,7 @@
       </section>
     } @else if (review(); as draft) {
       <app-exam-session-review
+        [showFixedNumbers]="!fixedDraft() || configurationAccess().fixed"
         [draft]="draft"
         [requiresApproval]="requiresApproval()"
         [loading]="loading()"
@@ -127,7 +143,10 @@
         }
       </div>
     }
+    <!-- A new form instance disposes the former draft's autocomplete and import buffers. -->
+    @for (generation of [formGeneration()]; track generation.id) {
     <form
+      (input)="bufferChanged()"
       (submit)="onSubmit(); $event.preventDefault()"
       [attr.autocomplete]="sessionMode ? 'off' : null"
       [attr.novalidate]="sessionMode ? '' : null"
@@ -266,7 +285,8 @@
           </div>
 
           <!-- Specific Questions Card -->
-          @if (canSearchQuestions() || canPasteQuestions() || selectedQuestions().length || showQuestionImport()) {
+          @if (fixedDraft() ? configurationAccess().fixed :
+            canSearchQuestions() || canPasteQuestions() || selectedQuestions().length || showQuestionImport()) {
           <div class="bg-white rounded-xl shadow-sm border border-neutral-200 order-3 lg:order-0">
             <div class="border-b border-neutral-200 px-6 py-4">
               <div class="flex flex-wrap items-center justify-between gap-2">
@@ -342,8 +362,33 @@
                   </button>
                 </div>
               }
+              @if (fixedDraft()) {
+                <div class="mb-3 space-y-2 text-sm wrap-anywhere">
+                  @if (lookupError()) {
+                    <p role="alert" class="text-red-800">{{ lookupError() | translate }}</p>
+                  }
+                  @if (missingNumbers().length) {
+                    <p role="alert" class="text-amber-900">{{ 'templates.missing' | translate }} {{ missingNumbers().join(', ') }}</p>
+                  }
+                  @if (!selectedQuestions().length) {
+                    <p role="status">{{ 'templateDraft.empty' | translate }}</p>
+                    <button type="button" class="rounded font-semibold text-primary-700 underline focus-visible:ring-2"
+                      (click)="chooseRandom()">{{ 'templateDraft.random' | translate }}</button>
+                  } @else {
+                    <button type="button" [disabled]="checkingNumbers() || loadingQuestions() || !!editingNumber()"
+                      class="rounded font-semibold text-primary-700 underline focus-visible:ring-2 disabled:opacity-60"
+                      (click)="checkNumbers()">{{ 'templateDraft.recheck' | translate }}</button>
+                    @if (checkingNumbers()) {
+                      <span role="status">{{ 'templates.loading' | translate }}</span>
+                    }
+                  }
+                </div>
+              }
               <app-question-search-autocomplete
-                [searchAllowed]="canSearchQuestions()"
+                [searchAllowed]="canSearchQuestions() && !checkingNumbers()"
+                [allowCorrection]="fixedDraft() && configurationAccess().fixed"
+                [checking]="checkingNumbers() || loadingQuestions()" [missing]="missingNumbers()"
+                [(editing)]="editingNumber" (replaceNumber)="checkNumbers($event)"
                 [currentLanguage]="currentLanguage() ?? 'en'"
                 [selectedQuestions]="selectedQuestions()"
                 (selectQuestion)="onQuestionSelect($event)"
@@ -360,8 +405,8 @@
         <div class="contents lg:grid lg:gap-6">
           <!-- RefTest Settings Card -->
           <div class="bg-white rounded-xl shadow-sm border border-neutral-200 order-2 lg:order-0">
-            <div class="border-b border-neutral-200 px-6 py-4">
-              <div class="flex items-center gap-3">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 px-6 py-4">
+              <div class="flex min-w-0 items-center gap-3">
                 <div class="p-2 bg-primary-50 rounded-lg">
                   <svg
                     class="w-5 h-5 text-primary-600"
@@ -381,6 +426,17 @@
                   {{ 'ref_tests.create.form.config.label' | translate }}
                 </h2>
               </div>
+              @if (canBrowseTemplates()) {
+                <button #templatesButton type="button" aria-haspopup="dialog" [disabled]="!canOpenTemplates()"
+                  (click)="openTemplates()"
+                  class="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-primary-200 px-3 py-2 text-sm font-medium text-primary-700 hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-50">
+                  <svg aria-hidden="true" class="size-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75"
+                      d="M5 4a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h3V4H5Zm3 0h4v16H8m7-15 3-1 4 15-3 1-4-15ZM4 8h8M4 16h8" />
+                  </svg>
+                  {{ 'templates.title' | translate }}
+                </button>
+              }
             </div>
             <div class="p-6 space-y-4">
               <div>
@@ -698,5 +754,20 @@
       </div>
     </form>
     }
+    }
   </div>
 </div>
+@if (templatesOpen() && canOpenTemplates()) {
+  @defer (when templatesOpen()) {
+    <app-template-library [inSession]="sessionMode" [configuration]="templateConfiguration()"
+      [draftRevision]="draftRevision" [participants]="filledParticipants()" [access]="configurationAccess()"
+      (applied)="applyTemplate($event)"
+      [marker]="templateMarker()" (refreshDefaults)="loadDefaults()" (closed)="closeTemplates()" />
+  } @placeholder {
+    <span role="status" class="sr-only">{{ 'templates.loading' | translate }}</span>
+  } @error {
+    <button type="button" class="m-4 text-red-800 underline" (click)="closeTemplates()">
+      {{ 'templates.loadFailed' | translate }}
+    </button>
+  }
+}

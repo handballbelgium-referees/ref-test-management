@@ -10,6 +10,27 @@ public sealed class FeatureAuthorizationTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task TemplatesRequireAnExplicitOptInAndDoNotSurviveAResetOrHostDrift()
+    {
+        using var db = SqliteTestDatabase.Create();
+        var store = new EfSettingsStore(SettingsTestFactory.Audited(db), SettingsBaseline.Default);
+        var status = Healthy;
+        var access = new FeatureAccess(store, (_, _) => Task.FromResult(status));
+        var initial = await access.ReadAsync(Ct);
+        Assert.Equal(FeatureAccess.Disabled, Assert.Throws<SettingsValidationException>(() =>
+            FeatureAccess.Require(initial.Values.Features, FeatureTemplates)).Code);
+        await store.CommitAsync(0, [new(FeatureTemplates, new(Flag: true))], Ct);
+        FeatureAccess.Require((await access.ReadAsync(Ct)).Values.Features, FeatureTemplates);
+        status = Healthy with { Drift = true };
+        Assert.Null(await access.TryReadAsync(Ct));
+        status = Healthy;
+        await store.CommitAsync(1, [new(FeatureTemplates, null)], Ct);
+        var reset = await access.ReadAsync(Ct);
+        Assert.False(reset.Values.Features.Available(FeatureTemplates));
+        Assert.True(reset.Values.Features.Available(FeatureCreateStandalone));
+    }
+
+    [Fact]
     public async Task EachBoundaryObservesNewWritesButAnAdmittedBatchKeepsItsSnapshot()
     {
         using var db = SqliteTestDatabase.Create();

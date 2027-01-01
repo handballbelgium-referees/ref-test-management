@@ -3,6 +3,7 @@ import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { DatetimePicker } from '../datetime-picker/datetime-picker';
 import {
   formatScheduleTime,
+  requiresExplicitOpening,
   ScheduleDraft,
   schedulePreview,
   ScheduleTimeField,
@@ -25,6 +26,7 @@ export class ExamSchedule {
   readonly automaticInvitations = input(true);
 
   private readonly translate = inject(TranslateService);
+  protected readonly openingRequired = computed(() => requiresExplicitOpening(this.draft()));
   protected readonly preview = computed(() => schedulePreview(this.draft(), this.currentOpening()));
   protected readonly summary = computed(() => {
     const { opening, deadline, invitation } = this.preview();
@@ -53,7 +55,11 @@ export class ExamSchedule {
 
   protected change(patch: Partial<ScheduleDraft>): void {
     if (this.disabled() || this.readOnly() || !this.customWindows() && !patch.mode) return;
-    this.draft.update(draft => ({ ...draft, ...patch }));
+    this.draft.update(draft => {
+      const next = { ...draft, ...patch };
+      if (requiresExplicitOpening(next)) next.immediate = false;
+      return next;
+    });
   }
 
   protected setMode(mode: string): void {

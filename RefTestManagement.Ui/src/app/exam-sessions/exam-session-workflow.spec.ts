@@ -189,6 +189,41 @@ describe('Exam session workflow', () => {
     expect(JSON.stringify(browser.cache.extract()).includes(failedEmail)).toBe(false);
   });
 
+  it('reviews and submits the latest draw, count, duration and invitation choice after editing', async () => {
+    const submitted: CreateExamSessionInput[] = [];
+    const browser = await open('/exam-sessions/create', ({ operationName, variables }) => {
+      if (operationName === 'GetExamCreationDefaults') return { examCreationDefaults };
+      if (operationName !== 'CreateExamSession') throw new Error('Unexpected request during review.');
+      submitted.push(variables['input'] as CreateExamSessionInput);
+      return { createExamSession: { examSessionReceipt: null } };
+    });
+    await review(browser);
+    const { click, root, type } = browser;
+    expect(root.querySelector('app-exam-session-review')?.textContent).toContain('examReview.SHARED_RANDOM');
+    await click('examReview.back');
+    type(root.querySelector('#numberOfQuestions')!, '23');
+    type(root.querySelector('#maxTimeInMinutes')!, '38');
+    root.querySelector<HTMLInputElement>('#randomQuestionsForEachUser')!.click();
+    const invitations = root.querySelector<HTMLSelectElement>('select[name=invitationMode]')!;
+    invitations.value = 'AT_OPENING';
+    invitations.dispatchEvent(new Event('change'));
+    await browser.settle();
+    await click('examReview.heading');
+    const settings = root.querySelector('app-exam-session-review dl')!;
+    expect(settings.textContent).toContain('23 · examReview.RANDOM_PER_PARTICIPANT');
+    expect(settings.textContent).toContain('38');
+    expect(settings.textContent).toContain('examSchedule.AT_OPENING');
+    expect(settings.textContent).not.toContain('examReview.fixedNumbers');
+    expect(submitted).toHaveLength(0);
+    await click('examReview.confirm');
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]).toMatchObject({
+      numberOfQuestions: 23, maxTimeInMinutes: 38, selection: 'RANDOM_PER_PARTICIPANT',
+      schedule: { mode: 'AT_OPENING' }, sendAutomatedInvitations: true,
+    });
+    expect(submitted[0].specificQuestionNumbers).toBeUndefined();
+  });
+
   it('reopens a partial submission after first start and retries only the original failed row', async () => {
     vi.setSystemTime(new Date(session.createdAtUtc));
     let locked = false;

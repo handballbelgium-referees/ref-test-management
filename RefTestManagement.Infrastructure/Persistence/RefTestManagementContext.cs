@@ -3,6 +3,7 @@ using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.RefTestTemplates;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure.Configurations;
 using Handball.Belgium.RefTestManagement.Domain.Settings;
@@ -16,6 +17,7 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
     : DbContext(options), IJobPersistenceContext, IDataProtectionKeyContext
 {
     public DbSet<RefTest> RefTests { get; set; } = null!;
+    public DbSet<RefTestTemplate> RefTestTemplates { get; set; } = null!;
     public DbSet<RefTestTitle> RefTestTitles { get; set; } = null!;
     public DbSet<ExamSession> ExamSessions { get; set; } = null!;
     public DbSet<ExamSessionEntry> ExamSessionEntries { get; set; } = null!;
@@ -37,6 +39,7 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfiguration(new RefTestTitleConfiguration());
+        modelBuilder.ApplyConfiguration(new RefTestTemplateConfiguration());
         modelBuilder.ApplyConfiguration(new RefTestConfiguration());
         modelBuilder.ApplyConfiguration(new ExamSessionConfiguration());
         modelBuilder.ApplyConfiguration(new ExamSessionEntryConfiguration());
@@ -55,9 +58,10 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(AuditEvent).Assembly);
 
         // MySQL maps VARCHAR(n) in utf8mb4 to n×4 bytes toward the 65535-byte row size limit.
-        // These comma-separated ID list columns are not indexed, so LONGTEXT is safe and necessary.
+        // These unindexed documents and ID lists can exceed that limit.
         if (Database.ProviderName == "MySql.EntityFrameworkCore")
         {
+            modelBuilder.Entity<RefTestTemplate>().Property<string>("_document").HasColumnType("longtext");
             modelBuilder.Entity<ExamSession>().Property(x => x.Settings).HasColumnType("longtext");
             modelBuilder.Entity<ExamSessionSubmission>().Property(x => x.Outcomes).HasColumnType("longtext");
             modelBuilder.Entity<RefTest>(b =>

@@ -181,6 +181,73 @@ public sealed class CreateRefTestsHandlerTests
     }
 
     [Fact]
+    public async Task FixedSelectionIsResolvedOnceBeforeTitleAndSharedInReviewedOrder()
+    {
+        var questions = new FakeQuestions { FixedIds = numbers => [.. numbers.Select(n => $"fixed-{n}")] };
+        var work = new FakeUnitOfWork();
+        var handler = new CreateRefTestsHandler(questions, SubscriptionCounter.Create().Service, new FixedTime(Now),
+            FeatureCreationTests.Reader());
+        var command = Command() with { SpecificQuestionNumbers = [" 02:3 ", "1.1"] };
+        var created = await handler.HandleAsync(command, work, TestContext.Current.CancellationToken, _ =>
+        {
+            Assert.Equal(1, questions.Lookups);
+            return Task.FromResult((command.TitleId, command.TitleValue));
+        });
+
+        Assert.Equal(1, questions.Lookups);
+        Assert.Equal(0, questions.Draws);
+        Assert.Equal(2, created.Created.Count);
+        Assert.All(created.Created, test => Assert.Equal(["fixed-02:3", "fixed-1.1"], test.QuestionIds));
+        Assert.Equal(1, work.Saves);
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 2)]
+    public async Task RandomSelectionsRetainTheirDrawFrequency(bool individual, int draws)
+    {
+        var questions = new FakeQuestions();
+        var handler = new CreateRefTestsHandler(questions, SubscriptionCounter.Create().Service, new FixedTime(Now),
+            FeatureCreationTests.Reader());
+        var outcome = await handler.HandleAsync(Command() with { RandomQuestionsForEachUser = individual },
+            new FakeUnitOfWork(), TestContext.Current.CancellationToken);
+        Assert.Equal(2, outcome.Created.Count);
+        Assert.Equal(draws, questions.Draws);
+        Assert.Equal(0, questions.Lookups);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MissingFixedNumbersNeverReachTitleOrSideEffectsAndCancellationIsPreserved(bool throws)
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var questions = new FakeQuestions { FixedIds = _ => ["one"] };
+        var work = new FakeUnitOfWork();
+        var (subscriptions, counter) = SubscriptionCounter.Create();
+        var handler = new CreateRefTestsHandler(questions, subscriptions, new FixedTime(Now),
+            FeatureCreationTests.Reader());
+        var command = Command() with { SpecificQuestionNumbers = ["1", "2"] };
+        Task Submit() => handler.HandleAsync(command, work, cancel.Token,
+            _ => throw new InvalidOperationException("Resolved title"));
+        var error = await Assert.ThrowsAsync<FixedQuestionSelectionException>(Submit);
+        Assert.Equal("REFTEST_QUESTIONS_MISSING", error.Code);
+        questions.FixedIds = _ =>
+        {
+            cancel.Cancel();
+            if (throws) throw new OperationCanceledException(cancel.Token);
+            return ["one"];
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(Submit);
+        Assert.Equal(2, questions.Lookups);
+        Assert.Equal(0, questions.Draws);
+        Assert.Empty(work.Jobs);
+        Assert.Empty(work.Added);
+        Assert.Equal(0, work.Saves);
+        Assert.Equal(0, counter.Created);
+    }
+
+    [Fact]
     public async Task InvitationsAreStagedAndEverythingIsSavedOnce()
     {
         var unitOfWork = new FakeUnitOfWork();
@@ -346,6 +413,8 @@ public sealed class CreateRefTestsHandlerTests
     private sealed class FakeQuestions : IIhfRulesQuestionsService
     {
         public int Draws { get; private set; }
+        public int Lookups { get; private set; }
+        public Func<List<string>, List<string>>? FixedIds { get; set; }
 
         public Task<List<string>> GetRandomQuestionIdsAsync(int count, CancellationToken cancellationToken = default)
         {
@@ -353,8 +422,11 @@ public sealed class CreateRefTestsHandlerTests
             return Task.FromResult<List<string>>([.. Enumerable.Range(1, count).Select(i => $"q{i}")]);
         }
 
-        public Task<List<string>> GetQuestionIdsByNumberAsync(List<string> numbers, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task<List<string>> GetQuestionIdsByNumberAsync(List<string> numbers, CancellationToken cancellationToken = default)
+        {
+            Lookups++;
+            return Task.FromResult(FixedIds?.Invoke(numbers) ?? throw new NotSupportedException());
+        }
 
         public Task<List<Question>> GetQuestionsByIdAsync(IReadOnlyList<string> ids, bool includeNumber = false,
             bool includeIsCorrect = false, bool randomAnswerOrder = true, CancellationToken cancellationToken = default) =>

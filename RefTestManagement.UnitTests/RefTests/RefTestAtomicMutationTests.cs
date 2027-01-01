@@ -106,6 +106,55 @@ public sealed class RefTestAtomicMutationTests
     }
 
     [Fact]
+    public async Task LegacyFixedBatchRefusesAnIncompleteBankResponseAndCanBeCorrectedBeforeAnyWrite()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await ExamSessionMutationHost.StartAsync();
+        const string query = """
+            mutation Create($input: CreateRefTestsInput!) {
+              createRefTests(input: $input) { createRefTestsResult { successfullyCreated } }
+            }
+            """;
+        var input = new
+        {
+            title = new { name = "Fixed" },
+            users = new[] { new { firstName = "Test", lastName = "Fixture", email = "test@example.invalid" } },
+            numberOfQuestions = 2, maxTimeInMinutes = 30, randomQuestionsForEachUser = false,
+            specificQuestionNumbers = new[] { "01:1", "unavailable-number" }, sendAutomatedInvitations = true
+        };
+        async Task RefusedAsync(string expected)
+        {
+            using var rejected = await ExecuteGraphQlWithVariablesAsync(host.Client, query, new { input }, ct,
+                Permissions.RefTests.Create);
+            var error = Assert.Single(GraphQlErrors(rejected));
+            Assert.Equal(expected, error.GetProperty("extensions").GetProperty("code").GetString());
+            Assert.DoesNotContain("unavailable-number", error.GetRawText());
+            Assert.DoesNotContain("Injected", error.GetRawText());
+            Assert.Equal(0, host.Published);
+            await host.Fixture.AssertEmptyAsync();
+        }
+
+        host.FixedIds = ["first"];
+        await RefusedAsync("REFTEST_QUESTIONS_MISSING");
+        host.FailDraw = true;
+        await RefusedAsync("REFTEST_QUESTIONS_UNAVAILABLE");
+        host.FailDraw = false;
+        host.FixedIds = null;
+        using var accepted = await ExecuteGraphQlWithVariablesAsync(host.Client, query, new
+        {
+            input = input with { specificQuestionNumbers = new[] { "01:1", "02:1" } }
+        }, ct, Permissions.RefTests.Create);
+        Assert.Empty(GraphQlErrors(accepted));
+        Assert.Equal(3, host.Draws);
+        Assert.Equal(1, host.Published);
+        await using var observer = host.Fixture.CreateDbContext();
+        var test = await observer.RefTests.SingleAsync(ct);
+        Assert.Equal(RefTestStatus.PendingApproval, test.Status);
+        Assert.Equal(["fixed-01:1", "fixed-02:1"], test.QuestionIds);
+        Assert.Equal(JobType.ApprovalNotificationEmail, (await observer.Jobs.SingleAsync(ct)).JobType);
+    }
+
+    [Fact]
     public async Task DisabledStandaloneBatchHasNoSideEffectsAndAllowsASinglePendingTestWithoutNotices()
     {
         var ct = TestContext.Current.CancellationToken;

@@ -1,10 +1,80 @@
 {
+  "templates": {
+    "apply": {
+      "action": "Vorlage anwenden",
+      "title": "Aktuellen Entwurf ersetzen?",
+      "warning": "Titel, Terminname, Datumsangaben, laufende Importe und Eintr\u00e4ge von Teilnehmenden ({{count}}) werden gel\u00f6scht. Sie k\u00f6nnen den neuen Entwurf vor der Testerstellung bearbeiten.",
+      "fromTemplate": "Aus Vorlage",
+      "checking": "Vorlage wird erneut gepr\u00fcft\u2026",
+      "editHelp": "Wenden Sie die Vorlage an, passen Sie die Einstellungen an und \u00f6ffnen Sie zur Aktualisierung erneut die Vorschau. Eine sofortige Aktualisierung ersetzt die gemeinsamen Einstellungen durch Ihren aktuellen Entwurf.",
+      "stale": "Entwurf, Vorlage oder Standardwerte haben sich ge\u00e4ndert. Es wurde nichts ersetzt. Pr\u00fcfen Sie die Vorschau erneut.",
+      "AT_OPENING": "W\u00e4hlen Sie nach dem Anwenden eine neue \u00d6ffnungszeit. Die Einladungen werden zur \u00d6ffnung versandt.",
+      "SCHEDULED": "Legen Sie nach dem Anwenden neue Zeiten f\u00fcr den Versand der Einladungen und die \u00d6ffnung fest.",
+      "fixMissing": "Sie k\u00f6nnen die Vorlage jetzt anwenden. Ersetzen oder entfernen Sie fehlende Nummern und pr\u00fcfen Sie die Auswahl vor der Testerstellung erneut.",
+      "reason": {
+        "TEMPLATE_FORBIDDEN": "Ihre Berechtigungen lassen diese Einstellung nicht zu.",
+        "FEATURE_DISABLED": "Diese Option ist derzeit nicht verf\u00fcgbar.",
+        "REFTEST_PUBLICATION_INVALID": "Diese Freigaberegeln sind f\u00fcr diesen Pr\u00fcfungstyp nicht zul\u00e4ssig."
+      },
+      "reset": {
+        "questions": "F\u00fcr alle denselben zuf\u00e4lligen Fragensatz verwenden.",
+        "invitations": "Automatische Einladungen ausschalten.",
+        "results": "Automatische Ergebnis-E-Mails ausschalten.",
+        "scoring": "Aktuelle Standardregeln f\u00fcr die Bewertung \u00fcbernehmen.",
+        "publication": "Aktuelle Standardregeln f\u00fcr die Freigabe \u00fcbernehmen."
+      }
+    },
+    "acknowledge": "Ich stimme zu, die nicht kompatiblen Freigaberegeln dieser gemeinsamen Vorlage durch die vorgeschlagenen Regeln zu ersetzen.",
+    "title": "Vorlagen",
+    "loading": "Vorlagen werden geladen\u2026",
+    "loadFailed": "Vorlagen konnten nicht geladen werden. Pr\u00fcfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+    "offline": "Stellen Sie die Verbindung wieder her, um Vorlagen anzusehen oder zu speichern.",
+    "search": "Nach Namen suchen",
+    "find": "Suchen",
+    "empty": "Keine Vorlagen gefunden.",
+    "preview": "Vorschau",
+    "new": "Als neue Vorlage speichern",
+    "update": "Gemeinsame Vorlage aktualisieren",
+    "retire": "Vorlage deaktivieren",
+    "retireHelp": "Die Vorlage verschwindet f\u00fcr alle aus der gemeinsamen Bibliothek. Bestehende Tests und Termine bleiben unver\u00e4ndert. Der Name wird wieder frei.",
+    "replaceHelp": "Ihre aktuellen Einstellungen ersetzen die gemeinsame Vorlage f\u00fcr alle. Bestehende Tests und Termine bleiben unver\u00e4ndert.",
+    "name": "Name der Vorlage",
+    "nameHelp": "W\u00e4hlen Sie einen Namen ohne pers\u00f6nliche Angaben (1\u2013100 Zeichen).",
+    "exclusions": "Teilnehmende, Titel und Datumsangaben werden nicht gespeichert. Es werden keine Tests erstellt und keine E-Mails versandt.",
+    "changed": "Ge\u00e4ndert",
+    "count": "Fragen",
+    "duration": "Zeitlimit (Minuten)",
+    "selection": "Fragenauswahl",
+    "numbers": "Fragennummern",
+    "restricted": "Nicht verf\u00fcgbar",
+    "restrictedHelp": "Einige Einstellungen sind nicht verf\u00fcgbar. Sie k\u00f6nnen diese gemeinsame Vorlage nicht ersetzen.",
+    "inherited": "Aktuelle Standardwerte verwenden",
+    "custom": "Benutzerdefiniert",
+    "saved": "Gemeinsame Vorlage gespeichert.",
+    "retired": "Vorlage deaktiviert.",
+    "conflict": "Diese Vorlage wurde ge\u00e4ndert oder ist nicht mehr verf\u00fcgbar. Aktualisieren Sie die Liste, bevor Sie fortfahren.",
+    "duplicate": "Dieser Name ist bereits vergeben. W\u00e4hlen Sie einen anderen.",
+    "denied": "Sie sind f\u00fcr diese Aktion nicht mehr berechtigt.",
+    "invalid": "Pr\u00fcfen Sie vor dem Speichern den Namen und die Pr\u00fcfungseinstellungen.",
+    "unreadable": "Diese Vorlage l\u00e4sst sich nicht \u00f6ffnen. Berechtigte k\u00f6nnen sie weiterhin deaktivieren.",
+    "disabled": "Diese Option ist nicht mehr verf\u00fcgbar. Pr\u00fcfen Sie Ihre Einstellungen.",
+    "incompatible": "F\u00fcr diesen Pr\u00fcfungstyp m\u00fcssen die Freigaberegeln angepasst werden.",
+    "questions": "Pr\u00fcfen Sie die gew\u00e4hlten Fragennummern.",
+    "missing": "Einige gew\u00e4hlte Fragen sind nicht mehr verf\u00fcgbar.",
+    "lookupFailed": "Die Fragen konnten nicht gepr\u00fcft werden. Versuchen Sie es sp\u00e4ter erneut.",
+    "unconfirmed": "Der Server hat die \u00c4nderung nicht best\u00e4tigt. Pr\u00fcfen Sie die gemeinsame Liste, bevor Sie es erneut versuchen."
+  },
   "featureCreation": {
     "unavailable": "Das Erstellen ist nicht verf\u00fcgbar. Ihr Entwurf bleibt erhalten, solange diese Seite ge\u00f6ffnet ist.",
     "incompatible": "Einige Optionen sind nicht mehr verf\u00fcgbar. Pr\u00fcfen Sie Ihren Entwurf vor dem Absenden.",
     "useDefaults": "Verf\u00fcgbare Standardwerte wiederherstellen",
     "single": "Sie k\u00f6nnen einem Einzeltest derzeit nur eine Person hinzuf\u00fcgen.",
     "inherited": "Diese Pr\u00fcfung verwendet die unten angezeigten Standardwerte der Anwendung."
+  },
+  "fixedQuestions": {
+    "invalid": "Es wurden keine Tests erstellt. Pr\u00fcfen Sie die Anzahl der Fragen und entfernen Sie doppelte oder ung\u00fcltige Fragennummern.",
+    "missing": "Es wurden keine Tests erstellt. Mindestens eine ausgew\u00e4hlte Frage ist nicht mehr verf\u00fcgbar. Pr\u00fcfen Sie Ihre Auswahl.",
+    "unavailable": "Die ausgew\u00e4hlten Fragen konnten nicht gepr\u00fcft werden. Es wurden keine Tests erstellt. Versuchen Sie es sp\u00e4ter erneut."
   },
   "featureAccess": {
     "unavailable": "Diese Aktion ist nicht mehr verf\u00fcgbar. Pr\u00fcfen Sie Ihre Zugriffsrechte und versuchen Sie es erneut.",
@@ -129,6 +199,7 @@
       "Features_SubmitForApproval": "Zur Genehmigung einreichen",
       "Features_PasteParticipants": "Teilnehmende einf\u00fcgen",
       "Features_SuggestTitles": "Titelvorschl\u00e4ge",
+      "Features_Templates": "Gemeinsame RefTest-Vorlagen",
       "Features_SearchQuestions": "Fragensuche",
       "Features_LookupQuestions": "Exakte Fragennummer",
       "Features_PasteQuestions": "Fragennummern einf\u00fcgen",
@@ -269,6 +340,7 @@
       "FEATURE_SUBMIT_FOR_APPROVAL": "Neue Tests oder Eintr\u00e4ge zur erforderlichen Genehmigung vorlegen.",
       "FEATURE_PASTE_PARTICIPANTS": "Teilnehmende aus eingef\u00fcgtem Text \u00fcbernehmen. Die manuelle Eingabe bleibt m\u00f6glich.",
       "FEATURE_SUGGEST_TITLES": "Vorhandene Titel beim Erstellen oder Filtern vorschlagen.",
+      "FEATURE_TEMPLATES": "Berechtigte k\u00f6nnen Einstellungen f\u00fcr neue Tests und Termine wiederverwenden. Beim Deaktivieren bleiben gespeicherte Vorlagen und bestehende Pr\u00fcfungen erhalten.",
       "FEATURE_SEARCH_QUESTIONS": "Beim Eingeben einer Nummer passende Fragen vorschlagen.",
       "FEATURE_LOOKUP_QUESTIONS": "Fragen anhand ihrer vollst\u00e4ndigen IHF-Nummer anzeigen.",
       "FEATURE_PASTE_QUESTIONS": "Eine eingef\u00fcgte Liste von Fragennummern \u00fcbernehmen.",
@@ -413,6 +485,17 @@
     "guessing": "Ziehe Punkte f\u00fcr falsche Antworten ab oder vergib bei Auswahl aller Antworten null Punkte.",
     "negative": "Aktiviere mindestens einen Punktabzug, bevor du negative Ergebnisse zul\u00e4sst.",
     "publication": "Gib das Ergebnis sofort frei oder w\u00e4hle die manuelle Freigabe der L\u00f6sungen."
+  },
+  "templateDraft": {
+    "summary": "{{count}} Fragen \u00b7 {{minutes}} Min.",
+    "rules": "Die angepassten Regeln sind nicht mehr verf\u00fcgbar. Pr\u00fcfen Sie die aktuellen Standardwerte, bevor Sie fortfahren.",
+    "randomReset": "Beim Zur\u00fccksetzen wird die feste Auswahl durch dieselbe zuf\u00e4llige Fragenauswahl f\u00fcr alle ersetzt.",
+    "empty": "F\u00fcgen Sie eine Frage hinzu oder w\u00e4hlen Sie ausdr\u00fccklich eine Zufallsauswahl.",
+    "random": "Dieselbe Zufallsauswahl f\u00fcr alle verwenden",
+    "recheck": "Nummern erneut pr\u00fcfen",
+    "missing": "Nicht verf\u00fcgbar",
+    "newNumber": "Neue Nummer",
+    "replace": "Ersetzen"
   },
   "creationDefaults": {
     "changed": "Die Pr\u00fcfungsvorgaben haben sich ge\u00e4ndert. Kontrolliere die neuen Werte und pr\u00fcfe die Angaben erneut.",
@@ -581,6 +664,8 @@
     "startBefore": "Start vor",
     "immediate": "Sofort \u00f6ffnen",
     "onDate": "Datum und Uhrzeit w\u00e4hlen",
+    "newOpening": "W\u00e4hlen Sie einen neuen \u00d6ffnungszeitpunkt f\u00fcr diese Pr\u00fcfung. Die Einladungen werden f\u00fcr diesen Zeitpunkt eingeplant.",
+    "newTimes": "W\u00e4hlen Sie einen neuen \u00d6ffnungszeitpunkt. Planen Sie die Einladung f\u00fcr diesen Zeitpunkt oder fr\u00fcher.",
     "relative": "Zeitraum ab \u00d6ffnung",
     "validity": "Startfrist ab \u00d6ffnung (24 Stunden pro Tag)",
     "days": "Tage",
@@ -599,6 +684,7 @@
       "gap": "Diese Ortszeit entf\u00e4llt bei der Zeitumstellung. W\u00e4hlen Sie eine andere Uhrzeit.",
       "fold": "Diese Uhrzeit kommt zweimal vor. W\u00e4hlen Sie die gew\u00fcnschte UTC-Abweichung.",
       "past": "Behalten Sie die urspr\u00fcngliche \u00d6ffnung bei, \u00f6ffnen Sie sofort oder w\u00e4hlen Sie einen zuk\u00fcnftigen Zeitpunkt.",
+      "future": "W\u00e4hlen Sie einen \u00d6ffnungszeitpunkt in der Zukunft.",
       "late": "Planen Sie den Versand sp\u00e4testens zur \u00d6ffnung.",
       "closed": "W\u00e4hlen Sie eine Frist in der Zukunft nach der \u00d6ffnung.",
       "interval": "Geben Sie 1 Sekunde bis 3.650 Tage in ganzen Einheiten ein. Verwenden Sie 0\u201323 Stunden und 0\u201359 Minuten oder Sekunden."
@@ -614,6 +700,7 @@
     "FIXED": "Ausgew\u00e4hlte Fragen",
     "RANDOM_PER_PARTICIPANT": "Zufallsauswahl pro Person",
     "SHARED_RANDOM": "Gleiche Zufallsauswahl f\u00fcr alle",
+    "fixedNumbers": "Fragennummern in Reihenfolge",
     "local": "Ortszeit",
     "approval": "Die Tests m\u00fcssen vor dem Versand der Einladungen genehmigt werden.",
     "direct": "Mit Ihren aktuellen Berechtigungen k\u00f6nnen Sie die Tests ohne vorherige Genehmigung erstellen.",
@@ -1638,6 +1725,9 @@
       "RefTestResultsSent": "Ergebnisse gesendet",
       "RefTestExpired": "Abgelaufen",
       "RefTestTitleCreated": "Titel erstellt",
+      "RefTestTemplateCreated": "Erstellt",
+      "RefTestTemplateUpdated": "Ge\u00e4ndert",
+      "RefTestTemplateRetired": "Zur\u00fcckgezogen",
       "RefTestStarted": "Gestartet",
       "RefTestPrivacyNoticeAccepted": "Datenschutzhinweis akzeptiert",
       "RefTestCompleted": "Abgeschlossen",
@@ -1655,6 +1745,16 @@
       "EntityModified": "Ge\u00e4ndert",
       "EntityDeleted": "Gel\u00f6scht"
     },
+    "templateField": {
+      "Name": "Vorlagenname",
+      "Questions": "Fragenauswahl",
+      "Duration": "Zeitlimit",
+      "Invitations": "Einladungszeitpunkt",
+      "Results": "Ergebnisse per E-Mail",
+      "Scoring": "Bewertungsregeln",
+      "Publication": "Ergebnisfreigabe",
+      "Retirement": "R\u00fccknahme"
+    },
     "failureCode": {
       "DeliveryFailed": "Zustellung fehlgeschlagen",
       "SizeLimitExceeded": "Datenexport zu gro\u00df f\u00fcr E-Mail",
@@ -1663,6 +1763,7 @@
     "entityType": {
       "RefTest": "RefTest",
       "RefTestTitle": "RefTest Titel",
+      "RefTestTemplate": "Vorlage",
       "PersonalDataExportRequest": "Datenexportanfrage",
       "PrivacyWithdrawalChallenge": "Widerrufsbest\u00e4tigung",
       "PrivacyWithdrawalBatch": "Widerrufsbatch"
@@ -1695,6 +1796,7 @@
       "value": "Wert",
       "streamId": "Id",
       "version": "Version",
+      "templateFields": "Ge\u00e4nderte Felder",
       "noticeVersion": "Hinweisversion",
       "questionScore": "Fragen-Score",
       "answerScore": "Antworten-Score",

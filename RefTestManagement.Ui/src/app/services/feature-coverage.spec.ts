@@ -83,6 +83,9 @@ const actions: Record<string, ActionPolicy> = {
   [Permissions.Settings.All]: { reason: 'Wildcard for operator grants only' },
   [Permissions.Settings.View]: { reason: 'Authorized operator visibility' },
   [Permissions.Settings.Edit]: { reason: 'Recovery from disabled options' },
+  [Permissions.Templates.All]: { reason: 'Wildcard for the template library only' },
+  [Permissions.Templates.View]: { actions: ['Templates'] },
+  [Permissions.Templates.Edit]: { actions: ['Templates'] },
 };
 
 function routeEntries(tree: Routes, parent = ''): [string, Route][] {

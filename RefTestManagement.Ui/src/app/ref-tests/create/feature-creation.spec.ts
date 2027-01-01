@@ -76,6 +76,41 @@ describe('Creation feature changes', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
+  it('only offers the lazy library in an eligible creator and closes it on revocation', () => {
+    const { fixture, element, component, disabled, denied, fetch, mutate } = render();
+    const trigger = () => element.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+    expect(trigger()?.textContent).toContain('templates.title');
+    expect(trigger()?.querySelector('svg[aria-hidden=true]')).not.toBeNull();
+    expect(element.querySelector('app-template-library')).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+    denied.set([Permissions.Templates.View]);
+    fixture.detectChanges();
+    expect(trigger()).toBeNull();
+    denied.set([Permissions.Templates.Edit]);
+    fixture.detectChanges();
+    trigger()!.click();
+    expect(component['templatesOpen']()).toBe(true);
+    disabled.set(['Templates']);
+    fixture.detectChanges();
+    expect(component['templatesOpen']()).toBe(false);
+    expect(trigger()).toBeNull();
+    expect(component['refTestModel']().users).toEqual([row]);
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it('keeps the selected numbers in order and refuses to save hidden choices', () => {
+    const { component, disabled, denied } = render();
+    for (const number of ['03:B', '02.A']) component['onQuestionSelect']({ number, phrase: {} });
+    expect(component['templateConfiguration']()).toMatchObject({
+      numberOfQuestions: 2, selection: 'FIXED', specificQuestionNumbers: ['03:B', '02.A'],
+    });
+    disabled.set(['SearchQuestions', 'PasteQuestions']);
+    expect(component['templateConfiguration']()).not.toBeNull();
+    denied.set([Permissions.Questions.View]);
+    expect(component['templateConfiguration']()).toBeNull();
+    expect(component['selectedQuestions']()).toHaveLength(2);
+  });
+
   it('preserves unconfirmed title text across suggestion changes without keeping the former selection', () => {
     const { fixture, element, model, disabled } = render();
     const search = () => element.querySelector<HTMLInputElement>('app-title-autocomplete input')!;

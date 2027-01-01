@@ -12,7 +12,8 @@ Use two underscores in place of each colon for environment variables.
 
 ## Defaults and restoration
 
-The 45 controls below start enabled. Omit their deployment keys to keep today's behavior.
+Of the 46 controls below, the original 45 start enabled. [Shared RefTest templates](#shared-reftest-templates)
+start disabled. Omit the deployment keys to use those defaults.
 A deployment lock wins over a saved choice, which wins over the inherited deployment value.
 Use the same inputs on every API and Worker. For example, set `Features__CreateSessions=false`
 to change the deployment default. To enforce that default even when an override exists, add
@@ -147,6 +148,39 @@ controls during recovery. Never restore withdrawn data to complete a send.
 | `Features:SubmitForApproval` | Exam operations | On | Creation | New creations and additions by staff who currently require approval. | Prevent new submissions by staff without approval authority. Existing pending decisions and original-entry retries remain available. |
 | `Features:PasteParticipants` | Exam operations | On | Browser | Open and apply the existing participant text importer wherever offered. Requires an eligible destination. | Disable both entry and apply. Preserve typed rows. This is a local tool. The server independently checks batch and destination limits. |
 | `Features:SuggestTitles` | Exam operations | On | Read | Title autocomplete and the list’s title suggestions via `refTestTitles`. | Stop lookups, clear suggestions, keep manual title input, current titles and permitted filters by valid IDs. |
+| `Features:Templates` | Exam design | Off | Creation | Browse, apply or manage shared setups in an eligible standalone or session creator. Requires the destination and template grants below. | Close the library. Keep saved setups, ordinary creation, existing exams, retries and queued work. |
+
+### Shared RefTest templates
+
+The Exam design team owns [#896](https://github.com/handballbelgium-referees/ref-test-management/issues/896).
+Follow the [rollout checklist](DEPLOYMENT.md#shared-template-rollout) and
+[staff guide](REFTEST-TEMPLATES.md) to verify both creators before activation.
+Review the switch after the first enabled sitting. Enable it only when API and Worker
+hosts agree on catalog version 3 and the intended staff have live grants. Use the
+settings page to review and save a change. **Restore inherited value** follows
+`Features__Templates` or the built-in off state. Saving false pins the library off
+even when the deployment default later changes, unless an operator locks the key.
+
+The library needs at least one of `CreateStandalone` or `CreateSessions`. Each
+operation checks the selected destination, `ref-tests:create` and `templates:view`.
+Sessions also require `ref-tests:create-exam-session`. Creators who need approval
+require `SubmitForApproval`. Saving, updating or retiring a shared setup also
+requires `templates:edit`. The library can retire an outdated setup without IHF.
+
+Fixed selections need `ChooseQuestions`, `LookupQuestions` and `questions:view`.
+Individual draws, timed invitations, automatic mail and custom rules retain their
+own feature and permission checks. Recheck availability after a lookup and review
+any changed defaults before confirming. The library never sends an invitation.
+
+The staff browser requests `GET /Account/Capabilities?version=3`. Older servers
+can return version 2 without Templates. Omitting the parameter or requesting
+version 2 preserves the original actions. This browser compatibility does not
+permit settings changes during host drift.
+
+Retire the switch only when the shared library is withdrawn or its replacement
+serves both creators, staff have reviewed saved setups and no client relies on
+the action. Follow the [switch retirement steps](#registering-another-capability)
+before removing its definition.
 
 ## Question selection and exam defaults
 
@@ -258,12 +292,15 @@ These are adoption rules for later issues. None of the following proposals adds 
 deployment key until its implementation ships. A build dependency only becomes a
 runtime prerequisite where the workflow actually uses it.
 
+The [template reuse boundary](REFTEST-TEMPLATES.md#reuse-by-later-features)
+separates the draft mapper and question selection specification from the staff
+library. Keep future group and import data outside these reusable settings.
+
 | Issue | What the future control must preserve |
 | --- | --- |
-| [#896](https://github.com/handballbelgium-referees/ref-test-management/issues/896) Templates | Check destination grants, current defaults and allowed options when applying or saving. Keep confirmed exams independent. |
 | [#898](https://github.com/handballbelgium-referees/ref-test-management/issues/898) Groups | Control management and import separately from issued rosters. Preserve erasure without requiring participant accounts. |
 | [#899](https://github.com/handballbelgium-referees/ref-test-management/issues/899) File import | Separate file parsing from text paste. Check destination limits at apply time. Require group access only for group imports. |
-| [#907](https://github.com/handballbelgium-referees/ref-test-management/issues/907) Duplication | Copy to a draft only. Check both source and destination without copying links, answers or activation side effects. Keep this independent of template availability. |
+| [#907](https://github.com/handballbelgium-referees/ref-test-management/issues/907) Duplication | Reuse the draft mapper with independent grants and a separate switch. Check source and destination. Require a choice for unknown draw modes. Exclude links, answers and activation side effects. |
 | [#901](https://github.com/handballbelgium-referees/ref-test-management/issues/901) Retakes | Gate new attempts and check eligibility. Preserve linked history, prior scores, releases and attempts in progress. |
 | [#908](https://github.com/handballbelgium-referees/ref-test-management/issues/908) Delivery management | Separate inspection from retry. Respect category admission, dispatch, consent and receipt state. Keep reconciliation available. |
 | [#900](https://github.com/handballbelgium-referees/ref-test-management/issues/900) Reminders | Separate new requests from dispatch. Require a delivered invitation and a still-open start window. |
@@ -276,5 +313,5 @@ runtime prerequisite where the workflow actually uses it.
 | [#911](https://github.com/handballbelgium-referees/ref-test-management/issues/911) Review markers | Bind the participant choice to the attempt and preserve granted use on resume. Keep navigation and answers available. |
 | [#913](https://github.com/handballbelgium-referees/ref-test-management/issues/913) Certificates | Separate issuance and dispatch. Check recorded pass, retake status, release, withdrawal, receipts and supersession. Preserve legitimate access to earlier documents. |
 | [#915](https://github.com/handballbelgium-referees/ref-test-management/issues/915) Accommodations | Restrict only safe new assignments. Preserve approved time, reading aids, keyboard use, contrast and zoom. |
-| [#910](https://github.com/handballbelgium-referees/ref-test-management/issues/910) Balanced generation | Require authoritative IHF metadata and recheck templates on application. Preserve confirmed draws and the shared random default. |
+| [#910](https://github.com/handballbelgium-referees/ref-test-management/issues/910) Balanced generation | Gate new allocations separately. Require verified IHF rule metadata, preserve format 1 setups and recheck availability on application. Keep confirmed draws unchanged. |
 | [#917](https://github.com/handballbelgium-referees/ref-test-management/issues/917) Official references | Require upstream support and a released review. Check responses and documents without retracting prior results or inventing missing references. |

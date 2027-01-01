@@ -27,16 +27,22 @@ import { provideApollo } from 'apollo-angular';
 import { HttpLink } from 'apollo-angular/http';
 import { Kind, OperationTypeNode } from 'graphql';
 import { createClient } from 'graphql-sse';
-import { EMPTY, filter, first, forkJoin, from, Observable, of, switchMap, takeUntil, takeWhile, tap, timeout } from 'rxjs';
+import { EMPTY, filter, first, forkJoin, from, fromEvent, Observable, of, switchMap, takeUntil, takeWhile, tap, timeout } from 'rxjs';
 import { routes } from './app.routes';
 import { LanguageConfig } from './services/language-config';
 
-const settingsOperations = new Set([
+const privateOperations = new Set([
   'GetEnabledLanguages',
   'GetExamCreationDefaults',
+  'CreateRefTests',
   'GetApplicationSettings',
   'PreviewApplicationSettings',
   'ApplyApplicationSettings',
+  'GetRefTestTemplates',
+  'PreviewRefTestTemplate',
+  'CreateRefTestTemplate',
+  'UpdateRefTestTemplate',
+  'RetireRefTestTemplate',
 ]);
 
 const staffSubscriptions = new Set(['RefTestsUpdated', 'RefTestUpdated', 'ExamSessionsInvalidated']);
@@ -342,15 +348,21 @@ export const appConfig: ApplicationConfig = {
         // errorLink sits above the split so subscription failures are reported too, and above
         // retryLink so an operation is reported once after its retries are exhausted rather than
         // once per failed attempt.
-        // Settings requests must never replay a write or expose responses via the error reporter.
+        // Settings, templates and standalone creation must never replay a write or report private responses.
         // Apollo cache and query deduplication are disabled at the call site, before links run.
+        const privateHttp = httpLink.create({
+          uri: '/graphql',
+          withCredentials: true,
+          headers: new HttpHeaders({ 'Cache-Control': 'no-store', 'ngsw-bypass': 'true' }),
+        });
         const link = ApolloLink.split(
-          ({ operationName }) => settingsOperations.has(operationName ?? ''),
-          httpLink.create({
-            uri: '/graphql',
-            withCredentials: true,
-            headers: new HttpHeaders({ 'Cache-Control': 'no-store', 'ngsw-bypass': 'true' }),
-          }),
+          ({ operationName }) => privateOperations.has(operationName ?? ''),
+          new ApolloLink((operation, forward) => {
+            const signal: AbortSignal | undefined = operation.getContext()['templateSignal'];
+            if (signal?.aborted) return EMPTY;
+            const request = forward(operation);
+            return signal ? request.pipe(takeUntil(fromEvent(signal, 'abort'))) : request;
+          }).concat(privateHttp),
           ApolloLink.from([errorLink, transport]),
         );
 

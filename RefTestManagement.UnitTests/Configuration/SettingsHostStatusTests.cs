@@ -218,6 +218,7 @@ public sealed class SettingsHostStatusTests
     [InlineData("inherited")]
     [InlineData("inventory")]
     [InlineData("features")]
+    [InlineData("templates")]
     public async Task IncompatibleHostBaselinesBlockEditingUntilReplacement(string mismatch)
     {
         using var cluster = new Cluster("Api", "Worker");
@@ -228,6 +229,13 @@ public sealed class SettingsHostStatusTests
             "phrase" => baseline with { PhraseLanguage = "fr" },
             "locks" => baseline with { Locks = baseline.Locks.Add(SettingId.BatchSize) },
             "inherited" => baseline with { Values = baseline.Values with { DelayMinutes = 44 } },
+            "templates" => baseline with
+            {
+                Values = baseline.Values with
+                {
+                    Features = baseline.Values.Features.With(SettingId.FeatureTemplates, true)
+                }
+            },
             "features" => baseline with
             {
                 Values = baseline.Values with

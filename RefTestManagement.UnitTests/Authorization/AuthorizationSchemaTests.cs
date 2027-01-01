@@ -45,6 +45,34 @@ public class AuthorizationSchemaTests
     }
 
     [Fact]
+    public async Task TemplateOperationsAreStaffOnlyWithNoGenericEntityOrSensitiveInputs()
+    {
+        await using var provider = BuildApiSchemaProvider();
+        var executors = provider.GetRequiredService<IRequestExecutorProvider>();
+        var executor = await executors.GetExecutorAsync(Assert.Single(executors.SchemaNames),
+            TestContext.Current.CancellationToken);
+        var schema = executor.Schema;
+        var mutations = Assert.IsAssignableFrom<IComplexTypeDefinition>(schema.MutationType);
+        foreach (var name in new[] { "refTestTemplates", "previewRefTestTemplate" })
+        {
+            Assert.DoesNotContain(name, AnonymousFields(schema.QueryType));
+            Assert.DoesNotContain(mutations.Fields, field => field.Name == name);
+            Assert.Contains(schema.QueryType.Fields, field => field.Name == name);
+        }
+        foreach (var name in new[] { "createRefTestTemplate", "updateRefTestTemplate", "retireRefTestTemplate" })
+        {
+            Assert.DoesNotContain(name, AnonymousFields(mutations));
+            Assert.Contains(mutations.Fields, field => field.Name == name);
+            Assert.DoesNotContain(schema.QueryType.Fields, field => field.Name == name);
+        }
+        Assert.DoesNotContain(schema.Types, type => type.Name == "RefTestTemplate");
+        var input = schema.Types.GetType<InputObjectType>("RefTestTemplateConfigurationInput");
+        Assert.Equal(["invitationMode", "maxTimeInMinutes", "numberOfQuestions", "publicationOverride",
+            "scoringOverride", "selection", "sendAutomatedResults", "specificQuestionNumbers"],
+            input.Fields.Select(field => field.Name).Order());
+    }
+
+    [Fact]
     public async Task SettingsOperationsStayProtectedAndWritesAreOnlyAvailableOnMutation()
     {
         await using var provider = BuildApiSchemaProvider();
