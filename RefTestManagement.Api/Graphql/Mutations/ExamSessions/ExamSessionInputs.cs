@@ -25,7 +25,8 @@ public sealed record CreateExamSessionInput(
     RefTestScoringInput? ScoringOverride = null,
     ExpectedPublicationDefaultsInput? ExpectedPublicationDefaults = null,
     RefTestPublicationInput? PublicationOverride = null,
-    string? ExpectedCreationMarker = null)
+    string? ExpectedCreationMarker = null,
+    GroupRosterInput? GroupRoster = null)
 {
     internal CreateExamSessionCommand ToCommand()
     {
@@ -45,7 +46,7 @@ public sealed record CreateExamSessionInput(
             MaxTimeInMinutes, Selection, normalized, SendAutomatedInvitations, SendAutomatedResults, ScheduledAt,
             Schedule?.ToRequest(), new ScoringReview(ExpectedScoringDefaults?.ToRules(), ScoringOverride?.ToRules()),
             RefTestPublicationInput.ToReview(ExpectedPublicationDefaults, PublicationOverride), ExpectedCreationMarker);
-        return new CreateExamSessionCommand(RequestId, setup, ReviewedRows(RequestId, Rows));
+        return new CreateExamSessionCommand(RequestId, setup, ReviewedRows(RequestId, Rows), GroupRoster?.ToSelection());
     }
 }
 

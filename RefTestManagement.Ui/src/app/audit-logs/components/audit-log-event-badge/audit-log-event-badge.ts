@@ -24,13 +24,22 @@ export class AuditLogEventBadge {
   readonly type = input.required<string>();
   readonly entityType = input<string | null>(null);
 
-  protected readonly badgeClass = computed(() => {
+  protected readonly badgeClass = computed(() =>
+    this.type().startsWith('ParticipantGroup')
+      ? this.tone() + ' max-w-full flex-wrap whitespace-normal!'
+      : this.tone(),
+  );
+
+  private readonly tone = computed(() => {
     switch (this.type()) {
       case 'RefTestCreated':
       case 'RefTestApproved':
       case 'RefTestRevived':
       case 'RefTestTitleCreated':
       case 'RefTestTemplateCreated':
+      case 'ParticipantGroupCreated':
+      case 'ParticipantGroupAdded':
+      case 'ParticipantGroupRenewed':
       case 'RefTestCompleted':
       case 'EntityCreated':
         return 'text-green-700 bg-green-100';
@@ -38,9 +47,13 @@ export class AuditLogEventBadge {
       case 'RefTestRejected':
       case 'RefTestExpired':
       case 'RefTestTemplateRetired':
+      case 'ParticipantGroupRetired':
+      case 'ParticipantGroupRemoved':
+      case 'ParticipantGroupExpired':
       case 'EntityDeleted':
         return 'text-red-700 bg-red-100';
       case 'RefTestAnonymized':
+      case 'ParticipantGroupWithdrawn':
         return 'text-white bg-handball-black';
       case 'RefTestSoftReset':
       case 'RefTestHardReset':

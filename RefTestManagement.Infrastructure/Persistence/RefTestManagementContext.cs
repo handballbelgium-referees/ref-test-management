@@ -1,6 +1,7 @@
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Domain.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTemplates;
@@ -18,6 +19,8 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
 {
     public DbSet<RefTest> RefTests { get; set; } = null!;
     public DbSet<RefTestTemplate> RefTestTemplates { get; set; } = null!;
+    public DbSet<ParticipantGroup> ParticipantGroups { get; set; } = null!;
+    public DbSet<ParticipantGroupMember> ParticipantGroupMembers { get; set; } = null!;
     public DbSet<RefTestTitle> RefTestTitles { get; set; } = null!;
     public DbSet<ExamSession> ExamSessions { get; set; } = null!;
     public DbSet<ExamSessionEntry> ExamSessionEntries { get; set; } = null!;
@@ -40,6 +43,8 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
     {
         modelBuilder.ApplyConfiguration(new RefTestTitleConfiguration());
         modelBuilder.ApplyConfiguration(new RefTestTemplateConfiguration());
+        modelBuilder.ApplyConfiguration(new ParticipantGroupConfiguration());
+        modelBuilder.ApplyConfiguration(new ParticipantGroupMemberConfiguration());
         modelBuilder.ApplyConfiguration(new RefTestConfiguration());
         modelBuilder.ApplyConfiguration(new ExamSessionConfiguration());
         modelBuilder.ApplyConfiguration(new ExamSessionEntryConfiguration());

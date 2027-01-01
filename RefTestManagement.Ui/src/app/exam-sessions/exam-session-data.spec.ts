@@ -19,9 +19,10 @@ import {
 import { Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
+import { reviewRoster, serverReview } from '../ref-tests/create/roster/roster-draft';
 import { RefTestCacheUpdater } from '../ref-tests/services/ref-test-cache-updater';
 import { FeatureCapabilities } from '../services/feature-capabilities';
-import { ExamSessionData } from './exam-session-data';
+import { ExamSessionData, rosterRefusal, RosterRefusal } from './exam-session-data';
 
 const ref = Permissions.RefTests;
 const id = '10000000-0000-0000-0000-000000000001';
@@ -55,7 +56,7 @@ function setup(...extra: string[]) {
       provideRouter([]),
       { provide: Auth, useValue: { isAuthenticated, user } },
       { provide: FeatureCapabilities, useValue: {
-        has: (action: string) => !disabled().includes(action), status: signal('ready'),
+        has: (action: string) => !disabled().includes(action), status: signal('ready'), refresh: vi.fn(),
       } },
       { provide: RefTestCacheUpdater, useValue: { invalidateSchedules, clearSchedules } },
       { provide: PermissionsService, useValue: {
@@ -96,7 +97,18 @@ describe('ExamSessionData', () => {
     expect(print(ExamSessionsInvalidatedDocument)).toMatch(/refTestsUpdated\s*\{\s*__typename\s*\}/);
   });
 
-  it('preserves the creation draft only when the custom scoring grant alone changes', () => {
+  it('keeps the manual creation draft when group access changes and still detects a new viewer', () => {
+    const { data, permissions, user } = setup(ref.Create, ref.CreateExamSession, Permissions.ParticipantGroups.View);
+    const access = data.accessKey();
+    const draft = data.creationAccessKey();
+    permissions.update(list => list.filter(grant => grant !== Permissions.ParticipantGroups.View));
+    expect(data.accessKey()).not.toBe(access);
+    expect(data.creationAccessKey()).toBe(draft);
+    user.set({ sub: 'other' });
+    expect(data.creationAccessKey()).not.toBe(draft);
+  });
+
+  it('preserves the creation draft when the custom scoring grant alone changes', () => {
     const { data, permissions, user } = setup(ref.Create, ref.CreateExamSession, ref.ConfigureScoring);
     const access = data.accessKey();
     const draft = data.creationAccessKey();
@@ -133,6 +145,80 @@ describe('ExamSessionData', () => {
     },
   );
 
+  it('keeps only bounded server decisions for the exact submitted row keys', () => {
+    const response = new CombinedGraphQLErrors({
+      errors: [{ message: 'untrusted text', extensions: {
+        code: 'ROSTER_REVIEW_REQUIRED',
+        problems: [
+          { code: 'ROSTER_NAMESAKE', positions: [1, 0], other: 'untrusted' },
+          { code: 'ROSTER_UNKNOWN', positions: [1] },
+          { code: 'ROSTER_SHARED_MAILBOX', positions: [0, 0] },
+          { code: 'ROSTER_DUPLICATE', positions: [1] },
+          { code: 'ROSTER_INVALID_CONTACT', positions: [0.5] },
+          { code: 'ROSTER_INVALID_CONTACT', positions: [2] },
+          { code: 'ROSTER_INVALID_CONTACT', positions: ['0'] },
+          null,
+        ],
+      } }],
+    });
+    const result = rosterRefusal(response, ['row-a', 'row-b']);
+    expect(result?.problems).toEqual([{ code: 'ROSTER_NAMESAKE', keys: ['row-b', 'row-a'] }]);
+    expect(JSON.stringify(result)).not.toContain('untrusted');
+    expect(rosterRefusal(response, ['row-a', 'row-a'])?.problems).toEqual([]);
+    expect(rosterRefusal(new Error('GROUP_SELECTION_STALE'), ['row-a'])).toBeNull();
+    expect(rosterRefusal(new CombinedGraphQLErrors({
+      errors: [...response.errors, { message: 'unknown' }],
+    }), ['row-a', 'row-b'])).toBeNull();
+  });
+
+  it('carries global server refusals into roster review without inventing affected rows', () => {
+    const rows = ['one', 'two'].map((key, index) => ({
+      key, position: index + 1, firstName: key, lastName: 'Fixture', email: 'shared@example.invalid',
+    }));
+    function review(code: string) {
+      const refusal = rosterRefusal(new CombinedGraphQLErrors({
+        errors: [{ message: 'untrusted', extensions: {
+          code: 'ROSTER_REVIEW_REQUIRED', problems: [{ code, positions: [] }],
+        } }],
+      }), rows.map(row => row.key));
+      return reviewRoster({ rows, capacity: 200, server: serverReview(rows, refusal!.problems) });
+    }
+    expect(review('ROSTER_INVALID_BINDING').blocked).toBe(true);
+    expect(review('ROSTER_INVALID_RESOLUTION').canApply).toBe(true);
+    expect(review('ROSTER_INVALID_CONTACT').canApply).toBe(false);
+  });
+
+  it.each(['GROUP_SELECTION_UNAVAILABLE', 'GROUP_SELECTION_STALE', 'ROSTER_REVIEW_REQUIRED'])(
+    'separates grouped refusal %s from receipt replay without retaining raw errors', async code => {
+      const { data, create } = setup(ref.Create, ref.CreateExamSession);
+      const grouped = { ...input, rows: [
+        { rowKey: id, firstName: 'Test', lastName: 'Fixture', email: 'test@example.invalid' },
+      ], groupRoster: { bindings: [{ rowKey: id, groupId: crypto.randomUUID(), memberId: crypto.randomUUID(),
+        expectedVersion: '1', expectedMemberVersion: '1' }] } };
+      create.mockReturnValueOnce(throwError(() => new CombinedGraphQLErrors({
+        errors: [{ message: 'untrusted', extensions: {
+          code, problems: [{ code: 'ROSTER_INVALID_CONTACT', positions: [0] }],
+        } }],
+      })));
+      const error: unknown = await data.create(grouped).catch(reason => reason);
+      expect(error).toBeInstanceOf(RosterRefusal);
+      expect(error).toMatchObject({
+        code, problems: code === 'ROSTER_REVIEW_REQUIRED' ? [{ code: 'ROSTER_INVALID_CONTACT', keys: [id] }] : [],
+      });
+      expect(JSON.stringify(error)).not.toContain('untrusted');
+      expect(data.takeReceipt(id)).toBeNull();
+      expect(create).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([401, 403])('clears access on Apollo HTTP statusCode %s', async statusCode => {
+    const { data, create, refresh } = setup(ref.Create, ref.CreateExamSession);
+    create.mockReturnValueOnce(throwError(() => ({ statusCode, bodyText: 'untrusted' })));
+    await expect(data.create(input)).rejects.toEqual(new Error('EXAM_SESSION_DENIED'));
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledOnce();
+  });
+
   it('keeps only the exact question refusal codes out of lost-response recovery', async () => {
     const { data, create } = setup(ref.Create, ref.CreateExamSession);
     create.mockReturnValueOnce(throwError(() => new Error('REFTEST_QUESTIONS_MISSING')));
@@ -142,6 +228,21 @@ describe('ExamSessionData', () => {
     })));
     await expect(data.create(input, true)).rejects.toEqual(new Error('EXAM_SESSION_RETRYABLE'));
     await expect(data.create(input, true)).resolves.toEqual(receipt);
+    for (const [request] of create.mock.calls) expect(request.variables.input).toBe(input);
+  });
+
+  it('keeps the original request available after a lost response and unrelated grant changes', async () => {
+    const { data, permissions, create } = setup(ref.Create, ref.CreateExamSession, Permissions.Templates.View);
+    const identity = data.creationAccessKey();
+    const access = data.accessKey();
+    create.mockReturnValueOnce(throwError(() => new Error('interrupted')));
+    await expect(data.create(input)).rejects.toThrow('EXAM_SESSION_RETRYABLE');
+    permissions.update(list => list.filter(grant => grant !== Permissions.Templates.View));
+    TestBed.tick();
+    expect(data.creationAccessKey()).toBe(identity);
+    expect(data.accessKey()).not.toBe(access);
+    await expect(data.create(input, true)).resolves.toEqual(receipt);
+    expect(create).toHaveBeenCalledTimes(2);
     for (const [request] of create.mock.calls) expect(request.variables.input).toBe(input);
   });
 

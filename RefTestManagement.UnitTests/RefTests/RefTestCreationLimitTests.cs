@@ -1,6 +1,8 @@
 using System.Reflection;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Creation;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
+using Handball.Belgium.RefTestManagement.Application.ParticipantGroups;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate;
@@ -17,6 +19,48 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public sealed class RefTestCreationLimitTests
 {
     private const int Limit = RefTestCreationMutations.MaxBatchSize;
+
+    [Fact]
+    public void RosterBindingLimitsApplyToTheWholeSubmissionAndRevisionsStayExact()
+    {
+        const string revision = "9007199254740993";
+        var input = new GroupRosterInput([.. Enumerable.Range(0, Limit).Select(i =>
+            new GroupRosterBindingInput(Guid.NewGuid(), revision, Guid.NewGuid(), revision, InputIndex: i))]);
+        var selection = input.ToSelection();
+        Assert.Equal(Limit, selection.Bindings.Length);
+        Assert.All(selection.Bindings, binding =>
+        {
+            Assert.Equal(9007199254740993L, binding.Group.Version);
+            Assert.Equal(9007199254740993L, binding.Member.Version);
+        });
+        foreach (var invalid in new[] { "0", "01", "-1", " 1", "1.0", "9223372036854775808" })
+        {
+            var source = input.Bindings[0] with { ExpectedMemberVersion = invalid };
+            Assert.Empty(new GroupRosterInput([source]).ToSelection().Bindings);
+        }
+        input.Bindings.Add(input.Bindings[0]);
+        Assert.Empty(input.ToSelection().Bindings);
+    }
+
+    [Fact]
+    public void ExcessNestedRosterDecisionsFailClosedBeforeCopyingTheirContents()
+    {
+        var binding = new GroupRosterBindingInput(Guid.NewGuid(), "1", Guid.NewGuid(), "1", InputIndex: 0);
+        var row = new ReviewedRosterRowInput("Test", "Fixture", "test@example.invalid", InputIndex: 0);
+        RosterResolutionInput Decision(int count) => new(RosterValidation.SharedMailbox, [.. Enumerable.Repeat(row, count)]);
+        foreach (var decisions in new List<RosterResolutionInput>[]
+                 {
+                     [Decision(Limit + 1)],
+                     [.. Enumerable.Repeat(Decision(2), Limit + 1)],
+                     [Decision(Limit), Decision(Limit), Decision(2)]
+                 })
+        {
+            var selection = new GroupRosterInput([binding], decisions).ToSelection();
+            Assert.Empty(Assert.Single(selection.Resolutions).Rows);
+            Assert.Contains(selection.Review([ExamSessionFixture.Participant]),
+                problem => problem.Code == RosterValidation.InvalidResolution);
+        }
+    }
 
     [Theory]
     [InlineData(Limit + 1, 10)]

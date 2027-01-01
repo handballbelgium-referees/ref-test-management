@@ -1,8 +1,8 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { computed, DestroyRef, DOCUMENT, inject, Service, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { NavigationCancel, NavigationEnd, NavigationError, NavigationStart, Router } from '@angular/router';
-import { catchError, filter, firstValueFrom, fromEvent, merge, of, Subject, takeUntil, timer } from 'rxjs';
+import { catchError, filter, firstValueFrom, fromEvent, map, merge, of, Subject, takeUntil, timer } from 'rxjs';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
 
@@ -17,7 +17,8 @@ const version2Actions = [
   'RequestInvitations', 'DispatchInvitations', 'NewAutoResults', 'RequestResults', 'DispatchResults',
   'BulkActions', 'RequestReports',
 ] as const;
-export const featureActions = [...version2Actions, 'Templates'] as const;
+const version3Actions = [...version2Actions, 'Templates'] as const;
+export const featureActions = [...version3Actions, 'ManageParticipantGroups', 'ImportParticipantGroups'] as const;
 export type FeatureAction = (typeof featureActions)[number];
 export type ReportFormat = 'PDF' | 'XLSX';
 export type CapabilityStatus = 'anonymous' | 'loading' | 'ready' | 'unavailable';
@@ -33,13 +34,15 @@ interface CapabilityResponse {
   readonly reportFormats: readonly ReportFormat[];
 }
 
-function valid(response: CapabilityResponse | null): response is CapabilityResponse {
+function valid(response: CapabilityResponse | null, requested: 3 | 4): response is CapabilityResponse {
   // An older API ignores the query parameter. Keep its exact allowlist while hosts roll forward.
-  if (response?.version !== 2 && response?.version !== 3) return false;
-  const allowed: readonly FeatureAction[] = response.version === 2 ? version2Actions : featureActions;
+  if (response?.version !== 2 && response?.version !== 3 && response?.version !== 4) return false;
+  if (response.version > requested || Object.keys(response).length !== 3) return false;
+  const allowed: readonly FeatureAction[] = response.version === 2 ? version2Actions
+    : response.version === 3 ? version3Actions : featureActions;
   return Array.isArray(response.actions) &&
     response.actions.every((action) => allowed.includes(action)) &&
-    (!response.actions.includes('Templates') ||
+    ((!response.actions.includes('Templates') && !response.actions.includes('ImportParticipantGroups')) ||
       response.actions.includes('CreateStandalone') || response.actions.includes('CreateSessions')) &&
     new Set(response.actions).size === response.actions.length &&
     Array.isArray(response.reportFormats) &&
@@ -130,6 +133,14 @@ export class FeatureCapabilities {
     return this.current()?.actions.includes(action) ?? false;
   }
 
+  private request(version: 3 | 4) {
+    return this.http.get<CapabilityResponse>('/Account/Capabilities', {
+      params: { version },
+      headers: { 'Cache-Control': 'no-store', 'ngsw-bypass': 'true' },
+      timeout: 10_000,
+    }).pipe(map(data => valid(data, version) ? data : null));
+  }
+
   /** Explicit invalidation after a write or refusal supersedes any pre-change request. */
   refresh(invalidate = false): Promise<void> {
     const viewer = this.viewer();
@@ -139,11 +150,17 @@ export class FeatureCapabilities {
     if (invalidate) this.response.set(null);
     const cancel = new Subject<void>();
     const done = firstValueFrom(
-      this.http.get<CapabilityResponse>('/Account/Capabilities', {
-        params: { version: 3 },
-        headers: { 'Cache-Control': 'no-store', 'ngsw-bypass': 'true' },
-        timeout: 10_000,
-      }).pipe(
+      this.request(4).pipe(
+        catchError((error: unknown) => {
+          // A v3 host rejects an unsupported version with an empty 400 before looking up grants.
+          const path = '/Account/Capabilities?version=4';
+          if (error instanceof HttpErrorResponse && error.status === 400 && !error.redirected &&
+              (error.error === null || error.error === '') && viewer === this.viewer() &&
+              (error.url === path || error.url === this.document.location.origin + path)) {
+            return this.request(3);
+          }
+          return of(null);
+        }),
         catchError(() => of(null)),
         takeUntil(cancel),
         takeUntilDestroyed(this.destroyRef),
@@ -153,7 +170,7 @@ export class FeatureCapabilities {
       if (this.pending?.cancel !== cancel) return;
       this.pending = undefined;
       if (!this.destroyRef.destroyed && viewer === this.viewer()) {
-        this.response.set({ viewer, data: valid(data) ? data : null });
+        this.response.set({ viewer, data });
       }
     });
     this.pending = { viewer, cancel, done };

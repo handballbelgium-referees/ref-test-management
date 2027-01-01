@@ -29,14 +29,15 @@ public sealed class PrivacyWithdrawalChallenge : IHasDomainEvents, IHasVerifiedP
         DateTime createdAt,
         DateTime expiresAt,
         int matchingRefTestCount,
-        int matchingRetryCount)
+        int matchingRetryCount,
+        int matchingMembershipCount)
     {
         Id = Guid.NewGuid();
         Email = email;
         NormalizedEmailHash = normalizedEmailHash;
         CreatedAt = createdAt;
         ExpiresAt = expiresAt;
-        IssueChallenge(challengeKey, protectedDeliveryKey, matchingRefTestCount, matchingRetryCount);
+        IssueChallenge(challengeKey, protectedDeliveryKey, matchingRefTestCount, matchingRetryCount, matchingMembershipCount);
     }
 
     public Guid Id { get; private set; }
@@ -76,10 +77,11 @@ public sealed class PrivacyWithdrawalChallenge : IHasDomainEvents, IHasVerifiedP
         DateTime createdAt,
         DateTime expiresAt,
         int matchingRefTestCount,
-        int matchingRetryCount = 0)
+        int matchingRetryCount = 0,
+        int matchingMembershipCount = 0)
     {
         ValidateChallengeValues(email, normalizedEmailHash, challengeKey, protectedDeliveryKey, createdAt, expiresAt);
-        ValidateMatchCounts(matchingRefTestCount, matchingRetryCount);
+        ValidateMatchCounts(matchingRefTestCount, matchingRetryCount, matchingMembershipCount);
 
         var challenge = new PrivacyWithdrawalChallenge(
             email,
@@ -89,7 +91,8 @@ public sealed class PrivacyWithdrawalChallenge : IHasDomainEvents, IHasVerifiedP
             createdAt,
             expiresAt,
             matchingRefTestCount,
-            matchingRetryCount);
+            matchingRetryCount,
+            matchingMembershipCount);
 
         return challenge;
     }
@@ -113,7 +116,8 @@ public sealed class PrivacyWithdrawalChallenge : IHasDomainEvents, IHasVerifiedP
         DateTime createdAt,
         DateTime expiresAt,
         int matchingRefTestCount,
-        int matchingRetryCount = 0)
+        int matchingRetryCount = 0,
+        int matchingMembershipCount = 0)
     {
         if (IsPendingAt(createdAt))
             throw new InvalidOperationException("A pending privacy withdrawal challenge cannot be renewed.");
@@ -121,7 +125,7 @@ public sealed class PrivacyWithdrawalChallenge : IHasDomainEvents, IHasVerifiedP
             throw new InvalidOperationException("A consumed privacy withdrawal challenge cannot be renewed.");
         if (ExpiresAt > createdAt)
             throw new InvalidOperationException("Only an expired privacy withdrawal challenge can be renewed.");
-        ValidateMatchCounts(matchingRefTestCount, matchingRetryCount);
+        ValidateMatchCounts(matchingRefTestCount, matchingRetryCount, matchingMembershipCount);
 
         ValidateChallengeValues(email, normalizedEmailHash, challengeKey, protectedDeliveryKey, createdAt, expiresAt);
 
@@ -129,7 +133,7 @@ public sealed class PrivacyWithdrawalChallenge : IHasDomainEvents, IHasVerifiedP
         NormalizedEmailHash = normalizedEmailHash;
         CreatedAt = createdAt;
         ExpiresAt = expiresAt;
-        IssueChallenge(challengeKey, protectedDeliveryKey, matchingRefTestCount, matchingRetryCount);
+        IssueChallenge(challengeKey, protectedDeliveryKey, matchingRefTestCount, matchingRetryCount, matchingMembershipCount);
     }
 
     /// <summary>Whether a challenge-email job may attempt delivery at the supplied time.</summary>
@@ -212,15 +216,17 @@ public sealed class PrivacyWithdrawalChallenge : IHasDomainEvents, IHasVerifiedP
     /// <inheritdoc />
     public void ClearDomainEvents() => _domainEvents.Clear();
 
-    private static void ValidateMatchCounts(int matchingRefTestCount, int matchingRetryCount)
+    private static void ValidateMatchCounts(int matchingRefTestCount, int matchingRetryCount, int matchingMembershipCount)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(matchingRetryCount);
-        if (matchingRefTestCount < 0 || (matchingRefTestCount == 0 && matchingRetryCount == 0))
+        ArgumentOutOfRangeException.ThrowIfNegative(matchingMembershipCount);
+        if (matchingRefTestCount < 0 || (matchingRefTestCount == 0 && matchingRetryCount == 0 && matchingMembershipCount == 0))
             throw new ArgumentOutOfRangeException(nameof(matchingRefTestCount));
     }
 
     private void IssueChallenge(
-        string challengeKey, string protectedDeliveryKey, int matchingRefTestCount, int matchingRetryCount)
+        string challengeKey, string protectedDeliveryKey, int matchingRefTestCount, int matchingRetryCount,
+        int matchingMembershipCount)
     {
         KeyHash = HashKey(challengeKey);
         ProtectedDeliveryKey = protectedDeliveryKey;
@@ -228,7 +234,8 @@ public sealed class PrivacyWithdrawalChallenge : IHasDomainEvents, IHasVerifiedP
         LastDeliveryAttemptAt = null;
         DeliveryAttemptCount = 0;
         VerifiedAt = null;
-        _domainEvents.Add(new PrivacyWithdrawalChallengeCreatedEvent(matchingRefTestCount, matchingRetryCount)
+        _domainEvents.Add(new PrivacyWithdrawalChallengeCreatedEvent(matchingRefTestCount, matchingRetryCount,
+            matchingMembershipCount)
         {
             OccurredAt = CreatedAt
         });

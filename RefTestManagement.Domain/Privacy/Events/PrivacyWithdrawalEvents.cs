@@ -3,15 +3,20 @@ using Handball.Belgium.RefTestManagement.Domain.Events;
 namespace Handball.Belgium.RefTestManagement.Domain.Privacy.Events;
 
 /// <summary>Records a withdrawal challenge request without recipient or key material.</summary>
-public sealed record PrivacyWithdrawalChallengeCreatedEvent(int MatchingRefTestCount, int MatchingRetryCount = 0)
+public sealed record PrivacyWithdrawalChallengeCreatedEvent(
+    int MatchingRefTestCount, int MatchingRetryCount = 0, int MatchingMembershipCount = 0)
     : DomainEventBase
 {
     public const string EventType = "PrivacyWithdrawalChallengeCreated";
 
     public override string ActionName => EventType;
 
-    public override object GetChanges() =>
-        new { matchingRefTestCount = MatchingRefTestCount, matchingRetryCount = MatchingRetryCount };
+    public override object GetChanges() => new
+    {
+        matchingRefTestCount = MatchingRefTestCount,
+        matchingRetryCount = MatchingRetryCount,
+        matchingMembershipCount = MatchingMembershipCount
+    };
 }
 
 /// <summary>Records an accepted withdrawal challenge email using only its attempt count.</summary>

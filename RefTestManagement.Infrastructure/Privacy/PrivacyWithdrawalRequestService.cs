@@ -5,6 +5,7 @@ using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Domain.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.Security;
 using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
@@ -16,8 +17,8 @@ namespace Handball.Belgium.RefTestManagement.Infrastructure.Privacy;
 
 /// <summary>
 /// Creates mailbox-verification challenges and atomically turns valid confirmations or
-/// participant-credential requests into durable, batch-ID-only withdrawal jobs, and reconciles
-/// incomplete batches on a schedule.
+/// participant-credential requests into durable, batch-ID-only withdrawal jobs for RefTests.
+/// Mailbox confirmation erases matching group memberships and retry data in the same transaction.
 /// </summary>
 public sealed class PrivacyWithdrawalRequestService(
     RefTestManagementContext context,
@@ -133,6 +134,33 @@ public sealed class PrivacyWithdrawalRequestService(
 
         try
         {
+            // Membership changes invalidate challenges in their own transaction. Keep discovery,
+            // issuance and the outbox insert together so a late request cannot restore an erased address.
+            var strategy = context.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(cancellationToken, async retryToken =>
+            {
+                context.ChangeTracker.Clear();
+                await using var transaction = await context.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable, retryToken);
+                await IssueIfEligibleAsync(retryToken);
+                await transaction.CommitAsync(retryToken);
+            });
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            context.ChangeTracker.Clear();
+            throw;
+        }
+        catch (Exception)
+        {
+            context.ChangeTracker.Clear();
+            // The public operation must not reveal whether an address matched or whether a
+            // duplicate request won the unique-index race.
+            logger.LogError("Privacy-withdrawal request could not be processed.");
+        }
+
+        async Task IssueIfEligibleAsync(CancellationToken retryToken)
+        {
             // Read failures first. A retry creates its RefTest and clears its lookup atomically.
             // A submission moving between these reads must not fall through both searches.
             var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
@@ -140,18 +168,20 @@ public sealed class PrivacyWithdrawalRequestService(
                     context.ExamSessionEntries, TokenService.HashBytes(normalizedEmail))
                 .Where(entry => entry.RetryExpiresAtUtc > now)
                 .Select(entry => entry.Id)
-                .ToListAsync(cancellationToken);
-            var matchingRefTests = await FindMatchingRefTestsAsync(context, normalizedEmail, cancellationToken);
+                .ToListAsync(retryToken);
+            var (matchingRefTests, memberships, requiresReview) = await FindMailboxMatchesAsync(
+                normalizedEmail, retryToken);
+            if (requiresReview) return;
             // If a retry landed between reads, count it only as a RefTest in the challenge audit.
             var retryCount = retryIds.Except(matchingRefTests.Select(t => t.EntryId.GetValueOrDefault())).Count();
-            if (matchingRefTests.Count == 0 && retryCount == 0)
+            if (matchingRefTests.Count == 0 && retryCount == 0 && memberships.Count == 0)
                 return;
 
             var normalizedEmailHash = PrivacyWithdrawalChallenge.HashNormalizedEmail(normalizedEmail);
             var challenge = await context.PrivacyWithdrawalChallenges
                 .SingleOrDefaultAsync(
                     candidate => candidate.NormalizedEmailHash == normalizedEmailHash,
-                    cancellationToken);
+                    retryToken);
 
             // The unique normalized-address index closes the race between this check and insert;
             // either way, no second challenge email is committed while one remains unexpired.
@@ -160,8 +190,9 @@ public sealed class PrivacyWithdrawalRequestService(
 
             var challengeKey = TokenService.GenerateBase64Url(32);
             var protectedDeliveryKey = keyProtection.Protect(challengeKey);
-            // A failed entry has no stored address. Use the validated request only for this challenge.
-            var recipientEmail = matchingRefTests.Count == 0 ? candidateEmail : matchingRefTests[0].Email.Trim();
+            // Use the validated input only when failed retries are the sole source of a match.
+            var recipientEmail = matchingRefTests.FirstOrDefault()?.Email.Trim()
+                ?? memberships.FirstOrDefault()?.Email ?? candidateEmail;
             var expiresAt = now.AddHours(configuration.PrivacyChallengeKeyLifetimeHours);
 
             if (challenge is null)
@@ -174,7 +205,8 @@ public sealed class PrivacyWithdrawalRequestService(
                     now,
                     expiresAt,
                     matchingRefTests.Count,
-                    retryCount);
+                    retryCount,
+                    memberships.Count);
                 context.PrivacyWithdrawalChallenges.Add(challenge);
             }
             else
@@ -187,25 +219,16 @@ public sealed class PrivacyWithdrawalRequestService(
                     now,
                     expiresAt,
                     matchingRefTests.Count,
-                    retryCount);
+                    retryCount,
+                    memberships.Count);
             }
 
             await jobEnqueueService.EnqueuePrivacyWithdrawalChallengeEmailAsync(
                 new PrivacyWithdrawalChallengeEmailPayload(challenge.Id),
                 saveChanges: false,
                 unitOfWorkContext: context,
-                cancellationToken: cancellationToken);
-            await context.SaveChangesWithRetryAsync(cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            // The public operation must not reveal whether an address matched or whether a
-            // duplicate request won the unique-index race.
-            logger.LogError("Privacy-withdrawal request could not be processed.");
+                cancellationToken: retryToken);
+            await context.SaveChangesAsync(retryToken);
         }
     }
 
@@ -276,16 +299,16 @@ public sealed class PrivacyWithdrawalRequestService(
             await EnsureEmailLookupKeysBackfilledAsync(cancellationToken);
 
             var strategy = context.Database.CreateExecutionStrategy();
-            var matchedEntries = false;
+            var recheckMatches = false;
             try
             {
                 return await strategy.ExecuteAsync(cancellationToken, ConfirmOnceAsync);
             }
-            catch (Exception ex) when (matchedEntries && !cancellationToken.IsCancellationRequested
+            catch (Exception ex) when (recheckMatches && !cancellationToken.IsCancellationRequested
                 && ex is DbUpdateException or System.Data.Common.DbException)
             {
-                // A competing retry may have replaced a failed entry with a real attempt.
-                // Re-read both populations once, including whether the key was already consumed.
+                // A retry can become an attempt, or a concurrent membership edit can win its revision.
+                // Re-read all populations once, including whether the key was already consumed.
                 return await strategy.ExecuteAsync(cancellationToken, ConfirmOnceAsync);
             }
 
@@ -294,6 +317,7 @@ public sealed class PrivacyWithdrawalRequestService(
                 // A retry must start from the database state, not entities left tracked by a
                 // transaction whose commit outcome was uncertain.
                 context.ChangeTracker.Clear();
+                recheckMatches = false;
                 await using var transaction = await context.Database.BeginTransactionAsync(
                     IsolationLevel.Serializable,
                     retryToken);
@@ -318,22 +342,34 @@ public sealed class PrivacyWithdrawalRequestService(
                 if (!challenge.TryConfirm(key, now))
                     return false;
 
-                // Recheck both populations in this serializable transaction. A successful retry
-                // moves an entry from the first population to the second in a single save.
+                // A successful retry moves an entry to the RefTest population in a single save.
                 var matchingEntries = await ExamSessionRetryCleanupQueries.ForMailbox(
                         context.ExamSessionEntries, TokenService.HashBytes(normalizedEmail))
                     .OrderBy(entry => entry.Id)
                     .ToListAsync(retryToken);
-                matchedEntries = matchingEntries.Count > 0;
+                recheckMatches = matchingEntries.Count > 0;
+
+                // Recheck the whole mailbox before staging any erasure. A newly shared address
+                // invalidates automated processing even if it was unambiguous at issuance.
+                var (matchingRefTests, memberships, requiresReview) = await FindMailboxMatchesAsync(
+                    normalizedEmail, retryToken);
+                if (requiresReview)
+                {
+                    // Burn the verified key. A later correction must not make it usable again.
+                    await context.SaveChangesAsync(retryToken);
+                    await transaction.CommitAsync(retryToken);
+                    return false;
+                }
+
+                recheckMatches |= memberships.Count > 0;
                 foreach (var entry in matchingEntries)
                 {
                     if (!entry.ClearExpiredMatch(now))
                         entry.Exclude(ExamEntryDisposition.Withdrawn, now);
                 }
 
-                // The indexed digest narrows database candidates. Verify the complete normalized
-                // address in application code so even a hypothetical digest collision cannot match.
-                var matchingRefTests = await FindMatchingRefTestsAsync(context, normalizedEmail, retryToken);
+                var groupIds = await ParticipantGroupPrivacyQueries.WithdrawAsync(
+                    context, normalizedEmail, now, retryToken, memberships);
                 if (matchingRefTests.Count > 0)
                 {
                     // Share active-claim detection and stale-batch recovery with the
@@ -352,11 +388,11 @@ public sealed class PrivacyWithdrawalRequestService(
                         now,
                         retryToken);
 
-                // Entry erasure, the consumed challenge and any real targets and their ID-only
-                // outbox job commit together. Failed entries never become batch targets.
+                // Entry and membership erasure, the consumed challenge and any real targets and
+                // their ID-only outbox job commit together. Only RefTests become batch targets.
                 await context.SaveChangesAsync(retryToken);
-                if (matchedEntries)
-                    await AttributeVerifiedEntryEventsAsync(matchingEntries, retryToken);
+                if (recheckMatches)
+                    await AttributeVerifiedEventsAsync(matchingEntries, groupIds, retryToken);
                 await transaction.CommitAsync(retryToken);
                 return true;
             }
@@ -380,15 +416,15 @@ public sealed class PrivacyWithdrawalRequestService(
         }
     }
 
-    private async Task AttributeVerifiedEntryEventsAsync(
-        List<ExamSessionEntry> entries, CancellationToken cancellationToken)
+    private async Task AttributeVerifiedEventsAsync(
+        List<ExamSessionEntry> entries, Guid[] groupIds, CancellationToken cancellationToken)
     {
-        // The same entry type also records worker and staff actions. Only these events, staged
+        // The same streams also record worker and staff actions. Only these events, staged
         // in this fresh confirmation transaction, belong to the verified mailbox holder even
         // if the browser also sent a staff cookie. Use the existing verified actor convention.
-        var streams = entries.Select(entry => entry.Id.ToString()).ToHashSet();
+        var streams = entries.Select(entry => entry.Id).Concat(groupIds).Select(id => id.ToString()).ToHashSet();
         foreach (var audit in context.AuditEvents.Local.Where(a => streams.Contains(a.StreamId) &&
-                     a.Type is "ExamSessionEntryWithdrawn" or "ExamSessionEntryRetryExpired"))
+                     a.Type is "ExamSessionEntryWithdrawn" or "ExamSessionEntryRetryExpired" or "ParticipantGroupWithdrawn"))
         {
             context.Entry(audit).Property(a => a.ActorName).CurrentValue = "Verified participant";
             context.Entry(audit).Property(a => a.ActorEmail).CurrentValue = string.Empty;
@@ -638,6 +674,18 @@ public sealed class PrivacyWithdrawalRequestService(
         }
     }
 
+    private async Task<(List<MatchingRefTest> RefTests, List<ParticipantGroupMember> Memberships, bool RequiresReview)>
+        FindMailboxMatchesAsync(string normalizedEmail, CancellationToken ct)
+    {
+        var exams = await FindMatchingRefTestsAsync(context, normalizedEmail, ct);
+        var memberships = await ParticipantGroupPrivacyQueries.MatchesAsync(context, normalizedEmail, ct);
+        var requiresReview = await ParticipantGroupPrivacyQueries.RequiresStaffReviewAsync(
+            context, normalizedEmail, memberships, ct);
+        return (exams, memberships, requiresReview);
+    }
+
+    // The indexed digest narrows database candidates. Verify the complete normalized
+    // address in application code so even a hypothetical digest collision cannot match.
     private static async Task<List<MatchingRefTest>> FindMatchingRefTestsAsync(
         RefTestManagementContext dbContext,
         string normalizedEmail,

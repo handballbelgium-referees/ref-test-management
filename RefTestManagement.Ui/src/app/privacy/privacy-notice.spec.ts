@@ -6,7 +6,10 @@ import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { Observable, of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GetPrivacyNoticeGQL } from '../../../graphql/generated';
+import de from '../../../public/i18n/de.json';
 import en from '../../../public/i18n/en.json';
+import fr from '../../../public/i18n/fr.json';
+import nl from '../../../public/i18n/nl.json';
 import { PrivacyNotice } from './privacy-notice';
 
 describe('PrivacyNotice', () => {
@@ -34,7 +37,11 @@ describe('PrivacyNotice', () => {
 
   beforeEach(async () => {
     const frenchLocale = await import('@angular/common/locales/fr');
+    const dutchLocale = await import('@angular/common/locales/nl');
+    const germanLocale = await import('@angular/common/locales/de');
     registerLocaleData(frenchLocale.default, 'fr-BE');
+    registerLocaleData(dutchLocale.default, 'nl-BE');
+    registerLocaleData(germanLocale.default, 'de-BE');
 
     privacyNoticeWatch.mockReset();
     privacyNoticeWatch.mockReturnValue({
@@ -76,6 +83,29 @@ describe('PrivacyNotice', () => {
     return fixture;
   }
 
+  it.each([
+    ['en', en],
+    ['nl', nl],
+    ['fr', fr],
+    ['de', de],
+  ] as const)('explains group retention and staff verification in %s', async (language, locale) => {
+    const translate = TestBed.inject(TranslateService);
+    translate.setTranslation(language, locale, true);
+    await new Promise<void>((resolve) => translate.use(language).subscribe(() => resolve()));
+    window.history.replaceState(null, '', '/privacy#privacy-assistance');
+    const fixture = await renderPrivacyNotice();
+    const root = fixture.nativeElement as HTMLElement;
+    const assistance = root.querySelector('#privacy-assistance');
+    expect(document.activeElement).toBe(assistance);
+    expect(assistance?.textContent).toContain(locale.privacy.assistance.guidance);
+    expect(assistance?.querySelector('a')?.getAttribute('href')).toBe('mailto:' + notice.contactEmail);
+    const groups = root.querySelector('[aria-labelledby="privacy-groups-title"]');
+    expect(groups?.textContent).toContain(locale.privacy.participantGroups.purpose);
+    expect(groups?.textContent).toContain(locale.privacy.participantGroups.retention);
+    expect(groups?.textContent).toContain(locale.privacy.participantGroups.corrections);
+    expect(groups?.textContent).toContain('12');
+  });
+
   it('renders the backend privacy notice metadata instead of hard-coded copy', async () => {
     const fixture = await renderPrivacyNotice();
     const retentionCopy = en.privacy.retention.body.replace('{{retentionYears}}', '5');
@@ -104,6 +134,8 @@ describe('PrivacyNotice', () => {
     const withdrawalCopy = en.privacy.consentWithdrawal.description;
 
     expect(text).toContain(withdrawalCopy);
+    expect(text).toContain('we delete matching group contacts');
+    expect(withdrawalCopy).toContain('leave all matching groups');
     expect(withdrawalCopy).toContain('background processing redacts identifying details');
     expect(withdrawalCopy).toContain('A redacted RefTest record and audit trail may remain');
     expect(withdrawalCopy).toContain('removing it entirely is a separate step');
@@ -161,6 +193,8 @@ describe('PrivacyNotice', () => {
       'The privacy notice is not available.',
     );
     expect(emptyFixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
+    expect(emptyFixture.nativeElement.textContent).toContain(en.privacy.assistance.unavailable);
+    expect(emptyFixture.nativeElement.querySelector('a[href^="mailto:"]')).toBeNull();
     expect(emptyFixture.nativeElement.textContent).not.toContain('Loading privacy notice...');
   });
 

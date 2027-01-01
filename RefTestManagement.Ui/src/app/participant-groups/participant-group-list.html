@@ -1,0 +1,87 @@
+@if (access()) {
+  @let result = page();
+  <section #panel tabindex="-1" class="space-y-4 rounded-xl border border-neutral-200 bg-white p-4 text-sm text-neutral-800 shadow-sm wrap-anywhere focus-visible:ring-2 focus-visible:ring-primary-700 sm:p-6"
+    [attr.aria-label]="'groupPanels.groups' | translate">
+    <div class="flex flex-wrap items-end gap-2">
+      <label class="min-w-0 grow basis-52 font-medium">
+        {{ 'groupPanels.search' | translate }}
+        <input type="search" autocomplete="off" maxlength="100" [value]="search()" [disabled]="busy()"
+          (input)="search.set($event.target.value)" (keydown.enter)="$event.preventDefault(); find()"
+          class="mt-1 block w-full min-w-0 rounded-lg border border-neutral-300 px-3 py-2 font-normal focus:border-primary-600 focus:ring-2 focus:ring-primary-200" />
+      </label>
+      <button type="button" data-action="search" (click)="find()" [disabled]="busy()"
+        class="inline-flex items-center gap-2 rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+        <svg class="size-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="10.5" cy="10.5" r="6.5" stroke-width="2" />
+          <path d="m16 16 5 5" stroke-width="2" stroke-linecap="round" />
+        </svg>
+        {{ 'groupPanels.find' | translate }}
+      </button>
+      @if (maintenance()) {
+        <button type="button" data-action="create" (click)="create.emit()" [disabled]="disabled()"
+          class="inline-flex items-center gap-2 rounded-lg bg-primary-700 px-4 py-2 font-semibold text-white hover:bg-primary-800 focus-visible:ring-2 focus-visible:ring-primary-700 focus-visible:ring-offset-2 disabled:opacity-60">
+          <svg class="size-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 4v16M4 12h16" stroke-width="2" stroke-linecap="round" />
+          </svg>
+          {{ 'groupPanels.create' | translate }}
+        </button>
+      }
+    </div>
+
+    @if (failed()) {
+      <app-banner [bannerManager]="notices" />
+      <button type="button" data-action="retry" (click)="retry()" [disabled]="data.saving()"
+        class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700">
+        {{ 'groupPanels.retry' | translate }}
+      </button>
+    } @else if (!result) {
+      <p role="status" class="py-4 text-center text-neutral-600">{{ 'groupPanels.loading' | translate }}</p>
+    } @else {
+      <ul class="divide-y divide-neutral-200">
+        @for (group of result.items; track group.id) {
+          <li>
+            <button type="button" data-action="open" (click)="open(group)" [disabled]="disabled()"
+              class="group flex w-full items-center gap-3 rounded-lg px-2 py-3 text-left hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60 sm:px-3">
+              <svg class="size-5 shrink-0 text-primary-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="9" cy="8" r="3" stroke-width="2" />
+                <path d="M3 20v-1a6 6 0 0 1 12 0v1H3ZM15 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 4 5v1h-3"
+                  stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span class="min-w-0 grow">
+                <span class="block font-semibold text-primary-800 group-hover:underline">{{ group.name }}</span>
+                <span class="text-neutral-600">
+                  {{ 'groupPanels.count' | translate: { count: group.count } }}
+                  @if (!maintenance()) {
+                    · {{ 'groupPanels.version' | translate: { version: group.version } }}
+                  }
+                </span>
+              </span>
+              <svg class="size-4 shrink-0 text-neutral-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m9 6 6 6-6 6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </li>
+        } @empty {
+          <li role="status" class="py-6 text-center text-neutral-600">
+            {{ (source() || offset() ? 'groupPanels.noMatch' : 'groupPanels.empty') | translate }}
+          </li>
+        }
+      </ul>
+      @if (offset() || result.hasMore) {
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <button type="button" data-action="previous" (click)="move(-1)" [disabled]="busy() || !offset()"
+            class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+            {{ 'common.previous' | translate }}
+          </button>
+          @if (result.items.length) {
+            <p role="status" class="text-neutral-600 tabular-nums">{{ offset() + 1 }}–{{ offset() + result.items.length }}</p>
+          }
+          <button type="button" data-action="next" (click)="move(1)" [disabled]="busy() || !result.hasMore"
+            class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+            {{ 'common.next' | translate }}
+          </button>
+        </div>
+      }
+    }
+  </section>
+}

@@ -3,6 +3,7 @@ import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { of, Subject, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RequestPrivacyWithdrawalGQL } from '../../../../../../graphql/generated';
+import en from '../../../../../../public/i18n/en.json';
 import { PrivacyWithdrawalRequest } from './privacy-withdrawal-request';
 
 describe('PrivacyWithdrawalRequest', () => {
@@ -39,29 +40,7 @@ describe('PrivacyWithdrawalRequest', () => {
     });
 
     const translate = TestBed.inject(TranslateService);
-    translate.setTranslation(
-      'en',
-      {
-        privacy: {
-          consentWithdrawal: {
-            title: 'Withdraw consent and request anonymization',
-            description:
-              'Enter the email address associated with your participation. No account or invitation token is needed.',
-            emailLabel: 'Email address',
-            emailHelp:
-              'After you confirm, identifying data will be anonymized once processing succeeds; an anonymized RefTest record may be retained for audit purposes.',
-            emailRequired: 'Enter your email address.',
-            emailInvalid: 'Enter a valid email address.',
-            requestButton: 'Send withdrawal request',
-            requesting: 'Sending your request...',
-            requestAcknowledged:
-              'If the address is associated with a participant record, a confirmation email will be sent. This page shows the same acknowledgement whether or not a record matches. After you confirm, identifying data will be anonymized once processing succeeds. An anonymized RefTest record may be retained for audit purposes.',
-            requestError: 'We could not process your request. Please try again.',
-          },
-        },
-      },
-      true,
-    );
+    translate.setTranslation('en', en, true);
     await new Promise<void>((resolve) => {
       translate.use('en').subscribe(() => resolve());
     });
@@ -108,6 +87,10 @@ describe('PrivacyWithdrawalRequest', () => {
 
     expect(text).toContain('Withdraw consent and request anonymization');
     expect(text).toContain('No account or invitation token is needed.');
+    expect(text).toContain('Withdrawing through an exam invitation affects only that attempt.');
+    expect(text).toContain(en.privacy.assistance.shared);
+    expect(fixture.nativeElement.querySelector('a[href="/privacy#privacy-assistance"]')?.textContent)
+      .toContain(en.privacy.assistance.link);
     expect(fixture.nativeElement.querySelector('form')).not.toBeNull();
     expect(
       fixture.nativeElement.querySelector('#privacy-withdrawal-confirmation-title'),
@@ -145,11 +128,14 @@ describe('PrivacyWithdrawalRequest', () => {
       variables: { input: { input: { email: 'participant@example.com' } } },
     });
     expect(acknowledgement?.getAttribute('role')).toBe('status');
-    expect(acknowledgement?.textContent).toContain(
-      'This page shows the same acknowledgement whether or not a record matches.',
-    );
-    expect(acknowledgement?.textContent).toContain('will be anonymized once processing succeeds');
-    expect(acknowledgement?.textContent).toContain('retained for audit purposes');
+    expect(acknowledgement?.textContent).toContain('This message is the same for every address.');
+    expect(acknowledgement?.textContent).toContain('confirm withdrawal of consent');
+    expect(acknowledgement?.textContent).toContain('all matching group memberships end');
+    expect(acknowledgement?.textContent).toContain('Exam details are anonymized after processing.');
+    expect(acknowledgement?.textContent).toContain('A redacted exam record and audit trail may remain.');
+    expect(fixture.nativeElement.textContent).toContain(en.privacy.assistance.shared);
+    expect(fixture.nativeElement.querySelector('a[href="/privacy#privacy-assistance"]')?.textContent)
+      .toContain(en.privacy.assistance.link);
     expect(acknowledgement?.textContent).not.toContain('participant@example.com');
     expect(fixture.nativeElement.querySelector('form')).toBeNull();
 

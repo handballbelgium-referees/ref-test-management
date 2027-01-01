@@ -1,10 +1,10 @@
+import { gql } from 'apollo-angular';
+import { Injectable } from '@angular/core';
+import * as Apollo from 'apollo-angular';
 /** Internal type. DO NOT USE DIRECTLY. */
 type Exact<T extends { [key: string]: unknown }> = { [K in keyof T]: T[K] };
 /** Internal type. DO NOT USE DIRECTLY. */
 export type Incremental<T> = T | { [P in keyof T]?: P extends ' $fragmentName' | '__typename' ? T[P] : never };
-import { gql } from 'apollo-angular';
-import { Injectable } from '@angular/core';
-import * as Apollo from 'apollo-angular';
 export type AcceptPrivacyNoticeInput = {
   noticeVersion: string;
   token: string;
@@ -15,6 +15,16 @@ export type AddExamSessionEntriesInput = {
   requestId: string;
   rows: Array<ExamSessionRowInput>;
   sessionId: string;
+};
+
+export type AddParticipantGroupMemberInput = {
+  confirmDistinct: boolean;
+  email: string;
+  expectedVersion: string;
+  firstName: string;
+  groupId: string;
+  lastName: string;
+  storageAuthorized: boolean;
 };
 
 export type ApplicationSettingChangeInput = {
@@ -85,10 +95,23 @@ export type ConfirmPrivacyWithdrawalInput = {
   key: string;
 };
 
+export type CorrectParticipantGroupMemberInput = {
+  confirmDistinct: boolean;
+  email: string;
+  expectedMemberVersion: string;
+  expectedVersion: string;
+  firstName: string;
+  groupId: string;
+  lastName: string;
+  memberId: string;
+  storageAuthorized: boolean;
+};
+
 export type CreateExamSessionInput = {
   expectedCreationMarker?: string | null | undefined;
   expectedPublicationDefaults?: ExpectedPublicationDefaultsInput | null | undefined;
   expectedScoringDefaults?: ExpectedScoringDefaultsInput | null | undefined;
+  groupRoster?: GroupRosterInput | null | undefined;
   maxTimeInMinutes: number;
   name: string;
   numberOfQuestions: number;
@@ -103,6 +126,10 @@ export type CreateExamSessionInput = {
   sendAutomatedResults?: boolean;
   specificQuestionNumbers?: Array<string> | null | undefined;
   title: TitleInput;
+};
+
+export type CreateParticipantGroupInput = {
+  name: string;
 };
 
 export type CreateRefTestSessionInput = {
@@ -120,6 +147,7 @@ export type CreateRefTestsInput = {
   expectedCreationMarker?: string | null | undefined;
   expectedPublicationDefaults?: ExpectedPublicationDefaultsInput | null | undefined;
   expectedScoringDefaults?: ExpectedScoringDefaultsInput | null | undefined;
+  groupRoster?: GroupRosterInput | null | undefined;
   maxTimeInMinutes: number;
   numberOfQuestions: number;
   publicationOverride?: RefTestPublicationInput | null | undefined;
@@ -229,6 +257,20 @@ export type FloatOperationFilterInput = {
   nlte?: number | null | undefined;
 };
 
+export type GroupRosterBindingInput = {
+  expectedMemberVersion: string;
+  expectedVersion: string;
+  groupId: string;
+  inputIndex?: number | null | undefined;
+  memberId: string;
+  rowKey?: string | null | undefined;
+};
+
+export type GroupRosterInput = {
+  bindings: Array<GroupRosterBindingInput>;
+  resolutions?: Array<RosterResolutionInput> | null | undefined;
+};
+
 export type IntOperationFilterInput = {
   eq?: number | null | undefined;
   gt?: number | null | undefined;
@@ -271,6 +313,11 @@ export type ParticipantAvailability =
   | 'READY'
   | 'RUNNING'
   | 'WAITING';
+
+export type ParticipantGroupPurpose =
+  | 'MAINTENANCE'
+  | 'SESSION'
+  | 'STANDALONE';
 
 export type ParticipantResultAvailability =
   | 'PENDING'
@@ -525,6 +572,27 @@ export type ReleaseAction =
   | 'REVIEW'
   | 'SCORE';
 
+export type RemoveParticipantGroupMemberInput = {
+  expectedMemberVersion: string;
+  expectedVersion: string;
+  groupId: string;
+  memberId: string;
+};
+
+export type RenameParticipantGroupInput = {
+  expectedVersion: string;
+  groupId: string;
+  name: string;
+};
+
+export type RenewParticipantGroupMemberInput = {
+  expectedMemberVersion: string;
+  expectedVersion: string;
+  groupId: string;
+  memberId: string;
+  storageAuthorized: boolean;
+};
+
 export type RequestPersonalDataExportInput = {
   input: PersonalDataExportRequestInput;
 };
@@ -559,6 +627,11 @@ export type ResetRefTestsInput = {
   resetType: RefTestResetType;
 };
 
+export type RetireParticipantGroupInput = {
+  expectedVersion: string;
+  groupId: string;
+};
+
 export type RetireRefTestTemplateInput = {
   expectedVersion: string;
   id: string;
@@ -571,12 +644,25 @@ export type RetryExamSessionEntriesInput = {
   sessionId: string;
 };
 
+export type ReviewedRosterRowInput = {
+  email: string;
+  firstName: string;
+  inputIndex?: number | null | undefined;
+  lastName: string;
+  rowKey?: string | null | undefined;
+};
+
 export type ReviveRefTestsInput = {
   acknowledgeReopening?: boolean;
   expectedVersion?: number | null | undefined;
   ids: Array<string | number>;
   reopeningFingerprint?: string | null | undefined;
   replacementSchedule?: RefTestScheduleInput | null | undefined;
+};
+
+export type RosterResolutionInput = {
+  code: string;
+  rows: Array<ReviewedRosterRowInput>;
 };
 
 export type SaveRefTestProgressInput = {
@@ -650,8 +736,10 @@ export type SettingId =
   | 'FEATURE_DISPATCH_RESULTS'
   | 'FEATURE_GRANT_EXTRA_TIME'
   | 'FEATURE_HARD_RESET'
+  | 'FEATURE_IMPORT_PARTICIPANT_GROUPS'
   | 'FEATURE_INDIVIDUAL_DRAW'
   | 'FEATURE_LOOKUP_QUESTIONS'
+  | 'FEATURE_MANAGE_PARTICIPANT_GROUPS'
   | 'FEATURE_MOVE_ATTEMPT_WINDOW'
   | 'FEATURE_MOVE_SESSION_WINDOW'
   | 'FEATURE_NEW_AUTO_INVITATIONS'
@@ -923,6 +1011,83 @@ export type RetryExamSessionEntriesMutationVariables = Exact<{
 
 export type RetryExamSessionEntriesMutation = { retryExamSessionEntries: { examSessionReceipt: { sessionId: string, version: number, accepted: number, failed: number, replayed: boolean, rows: Array<{ rowKey: string, entryId: string, failure: ExamEntryFailure | null }> } | null } };
 
+export type AddParticipantGroupMemberMutationVariables = Exact<{
+  input: AddParticipantGroupMemberInput;
+}>;
+
+
+export type AddParticipantGroupMemberMutation = { addParticipantGroupMember: { id: string | null, version: string | null, errorCode: string | null } };
+
+export type CorrectParticipantGroupMemberMutationVariables = Exact<{
+  input: CorrectParticipantGroupMemberInput;
+}>;
+
+
+export type CorrectParticipantGroupMemberMutation = { correctParticipantGroupMember: { id: string | null, version: string | null, errorCode: string | null } };
+
+export type CreateParticipantGroupMutationVariables = Exact<{
+  input: CreateParticipantGroupInput;
+}>;
+
+
+export type CreateParticipantGroupMutation = { createParticipantGroup: { id: string | null, version: string | null, errorCode: string | null } };
+
+export type CreateRefTestsFromGroupsMutationVariables = Exact<{
+  input: CreateRefTestsInput;
+}>;
+
+
+export type CreateRefTestsFromGroupsMutation = { createRefTests: { createRefTestsResult: { totalRequested: number, successfullyCreated: number, failed: number, errors: Array<{ inputIndex: number | null }> } | null } };
+
+export type GetParticipantGroupMembersQueryVariables = Exact<{
+  purpose: ParticipantGroupPurpose;
+  groupId: string;
+  expectedVersion: string;
+  offset: number;
+  limit: number;
+}>;
+
+
+export type GetParticipantGroupMembersQuery = { participantGroupMembers: { hasMore: boolean, items: Array<{ id: string, version: string, firstName: string, lastName: string, email: string, confirmedAtUtc: string, expiresAtUtc: string }> } };
+
+export type GetParticipantGroupsQueryVariables = Exact<{
+  purpose: ParticipantGroupPurpose;
+  search?: string | null | undefined;
+  offset: number;
+  limit: number;
+}>;
+
+
+export type GetParticipantGroupsQuery = { participantGroups: { hasMore: boolean, items: Array<{ id: string, name: string, version: string, count: number }> } };
+
+export type RemoveParticipantGroupMemberMutationVariables = Exact<{
+  input: RemoveParticipantGroupMemberInput;
+}>;
+
+
+export type RemoveParticipantGroupMemberMutation = { removeParticipantGroupMember: { id: string | null, version: string | null, errorCode: string | null } };
+
+export type RenameParticipantGroupMutationVariables = Exact<{
+  input: RenameParticipantGroupInput;
+}>;
+
+
+export type RenameParticipantGroupMutation = { renameParticipantGroup: { id: string | null, version: string | null, errorCode: string | null } };
+
+export type RenewParticipantGroupMemberMutationVariables = Exact<{
+  input: RenewParticipantGroupMemberInput;
+}>;
+
+
+export type RenewParticipantGroupMemberMutation = { renewParticipantGroupMember: { id: string | null, version: string | null, errorCode: string | null } };
+
+export type RetireParticipantGroupMutationVariables = Exact<{
+  input: RetireParticipantGroupInput;
+}>;
+
+
+export type RetireParticipantGroupMutation = { retireParticipantGroup: { id: string | null, version: string | null, errorCode: string | null } };
+
 export type CreateRefTestTemplateMutationVariables = Exact<{
   input: CreateRefTestTemplateInput;
 }>;
@@ -1117,10 +1282,7 @@ export type ExtendRefTestTimeMutationVariables = Exact<{
 }>;
 
 
-export type ExtendRefTestTimeMutation = { extendRefTestTime: { refTest: { id: string, maxTimeInMinutes: number } | null, errors: Array<
-      | { message: string }
-      | { message: string }
-    > | null } };
+export type ExtendRefTestTimeMutation = { extendRefTestTime: { refTest: { id: string, maxTimeInMinutes: number } | null, errors: Array<{ message: string }> | null } };
 
 export type PublishRefTestResultsMutationVariables = Exact<{
   input: PublishRefTestResultsInput;
@@ -1134,10 +1296,7 @@ export type RegenerateRefTestTokenMutationVariables = Exact<{
 }>;
 
 
-export type RegenerateRefTestTokenMutation = { regenerateRefTestToken: { refTest: { id: string } | null, errors: Array<
-      | { message: string }
-      | { message: string }
-    > | null } };
+export type RegenerateRefTestTokenMutation = { regenerateRefTestToken: { refTest: { id: string } | null, errors: Array<{ message: string }> | null } };
 
 export type RejectRefTestsMutationVariables = Exact<{
   input: RejectRefTestsInput;
@@ -1196,20 +1355,14 @@ export type UpdateRefTestConfigurationMutationVariables = Exact<{
 }>;
 
 
-export type UpdateRefTestConfigurationMutation = { updateRefTestConfiguration: { refTest: { id: string, numberOfQuestions: number, maxTimeInMinutes: number, title: { id: string, value: string } | null } | null, errors: Array<
-      | { message: string }
-      | { message: string }
-    > | null } };
+export type UpdateRefTestConfigurationMutation = { updateRefTestConfiguration: { refTest: { id: string, numberOfQuestions: number, maxTimeInMinutes: number, title: { id: string, value: string } | null } | null, errors: Array<{ message: string }> | null } };
 
 export type UpdateRefTestDetailsMutationVariables = Exact<{
   input: UpdateRefTestDetailsInput;
 }>;
 
 
-export type UpdateRefTestDetailsMutation = { updateRefTestDetails: { refTest: { id: string, firstName: string, lastName: string, name: string, email: string } | null, errors: Array<
-      | { message: string }
-      | { message: string }
-    > | null } };
+export type UpdateRefTestDetailsMutation = { updateRefTestDetails: { refTest: { id: string, firstName: string, lastName: string, name: string, email: string } | null, errors: Array<{ message: string }> | null } };
 
 export type UpdateRefTestNotificationSettingsMutationVariables = Exact<{
   input: UpdateRefTestNotificationSettingsInput;
@@ -1451,7 +1604,7 @@ export const SessionOverviewFragmentDoc = gql`
     }
   }
 }
-    ${StaffScheduleFragmentDoc}`;
+    `;
 export const SessionHeaderFragmentDoc = gql`
     fragment SessionHeader on ExamSession {
   ...SessionOverview
@@ -1476,7 +1629,7 @@ export const SessionHeaderFragmentDoc = gql`
     closeBlock
   }
 }
-    ${SessionOverviewFragmentDoc}`;
+    `;
 export const SessionPageFragmentDoc = gql`
     fragment SessionPage on ExamSessionRosterConnection {
   totalCount
@@ -1518,7 +1671,7 @@ export const SessionPageFragmentDoc = gql`
     email
   }
 }
-    ${StaffScheduleFragmentDoc}`;
+    `;
 export const ScheduleChangeFragmentDoc = gql`
     fragment ScheduleChange on ScheduleChangePayload {
   errorCode
@@ -1538,7 +1691,7 @@ export const ScheduleChangeFragmentDoc = gql`
   applied
   refreshFailed
 }
-    ${StaffScheduleFragmentDoc}`;
+    `;
 export const GetAuditLogsDocument = gql`
     query GetAuditLogs($first: Int, $after: String, $where: AuditLogDtoFilterInput, $order: [AuditLogDtoSortInput!]) {
   auditLogs(first: $first, after: $after, where: $where, order: $order) {
@@ -1627,6 +1780,7 @@ export const GetExamSessionDocument = gql`
   }
 }
     ${SessionOverviewFragmentDoc}
+${StaffScheduleFragmentDoc}
 ${SessionPageFragmentDoc}`;
 
   @Injectable({
@@ -1663,6 +1817,8 @@ export const GetExamSessionResultsDocument = gql`
   }
 }
     ${SessionHeaderFragmentDoc}
+${SessionOverviewFragmentDoc}
+${StaffScheduleFragmentDoc}
 ${SessionPageFragmentDoc}`;
 
   @Injectable({
@@ -1802,7 +1958,8 @@ export const RescheduleExamSessionDocument = gql`
     }
   }
 }
-    ${ScheduleChangeFragmentDoc}`;
+    ${ScheduleChangeFragmentDoc}
+${StaffScheduleFragmentDoc}`;
 
   @Injectable({
     providedIn: 'root'
@@ -1829,6 +1986,233 @@ export const RetryExamSessionEntriesDocument = gql`
   })
   export class RetryExamSessionEntriesGQL extends Apollo.Mutation<RetryExamSessionEntriesMutation, RetryExamSessionEntriesMutationVariables> {
     override document = RetryExamSessionEntriesDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const AddParticipantGroupMemberDocument = gql`
+    mutation AddParticipantGroupMember($input: AddParticipantGroupMemberInput!) {
+  addParticipantGroupMember(input: $input) {
+    id
+    version
+    errorCode
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class AddParticipantGroupMemberGQL extends Apollo.Mutation<AddParticipantGroupMemberMutation, AddParticipantGroupMemberMutationVariables> {
+    override document = AddParticipantGroupMemberDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const CorrectParticipantGroupMemberDocument = gql`
+    mutation CorrectParticipantGroupMember($input: CorrectParticipantGroupMemberInput!) {
+  correctParticipantGroupMember(input: $input) {
+    id
+    version
+    errorCode
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class CorrectParticipantGroupMemberGQL extends Apollo.Mutation<CorrectParticipantGroupMemberMutation, CorrectParticipantGroupMemberMutationVariables> {
+    override document = CorrectParticipantGroupMemberDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const CreateParticipantGroupDocument = gql`
+    mutation CreateParticipantGroup($input: CreateParticipantGroupInput!) {
+  createParticipantGroup(input: $input) {
+    id
+    version
+    errorCode
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class CreateParticipantGroupGQL extends Apollo.Mutation<CreateParticipantGroupMutation, CreateParticipantGroupMutationVariables> {
+    override document = CreateParticipantGroupDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const CreateRefTestsFromGroupsDocument = gql`
+    mutation CreateRefTestsFromGroups($input: CreateRefTestsInput!) {
+  createRefTests(input: $input) {
+    createRefTestsResult {
+      totalRequested
+      successfullyCreated
+      failed
+      errors {
+        inputIndex
+      }
+    }
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class CreateRefTestsFromGroupsGQL extends Apollo.Mutation<CreateRefTestsFromGroupsMutation, CreateRefTestsFromGroupsMutationVariables> {
+    override document = CreateRefTestsFromGroupsDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const GetParticipantGroupMembersDocument = gql`
+    query GetParticipantGroupMembers($purpose: ParticipantGroupPurpose!, $groupId: UUID!, $expectedVersion: String!, $offset: Int!, $limit: Int!) {
+  participantGroupMembers(
+    purpose: $purpose
+    groupId: $groupId
+    expectedVersion: $expectedVersion
+    offset: $offset
+    limit: $limit
+  ) {
+    items {
+      id
+      version
+      firstName
+      lastName
+      email
+      confirmedAtUtc
+      expiresAtUtc
+    }
+    hasMore
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class GetParticipantGroupMembersGQL extends Apollo.Query<GetParticipantGroupMembersQuery, GetParticipantGroupMembersQueryVariables> {
+    override document = GetParticipantGroupMembersDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const GetParticipantGroupsDocument = gql`
+    query GetParticipantGroups($purpose: ParticipantGroupPurpose!, $search: String, $offset: Int!, $limit: Int!) {
+  participantGroups(
+    purpose: $purpose
+    search: $search
+    offset: $offset
+    limit: $limit
+  ) {
+    items {
+      id
+      name
+      version
+      count
+    }
+    hasMore
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class GetParticipantGroupsGQL extends Apollo.Query<GetParticipantGroupsQuery, GetParticipantGroupsQueryVariables> {
+    override document = GetParticipantGroupsDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const RemoveParticipantGroupMemberDocument = gql`
+    mutation RemoveParticipantGroupMember($input: RemoveParticipantGroupMemberInput!) {
+  removeParticipantGroupMember(input: $input) {
+    id
+    version
+    errorCode
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class RemoveParticipantGroupMemberGQL extends Apollo.Mutation<RemoveParticipantGroupMemberMutation, RemoveParticipantGroupMemberMutationVariables> {
+    override document = RemoveParticipantGroupMemberDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const RenameParticipantGroupDocument = gql`
+    mutation RenameParticipantGroup($input: RenameParticipantGroupInput!) {
+  renameParticipantGroup(input: $input) {
+    id
+    version
+    errorCode
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class RenameParticipantGroupGQL extends Apollo.Mutation<RenameParticipantGroupMutation, RenameParticipantGroupMutationVariables> {
+    override document = RenameParticipantGroupDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const RenewParticipantGroupMemberDocument = gql`
+    mutation RenewParticipantGroupMember($input: RenewParticipantGroupMemberInput!) {
+  renewParticipantGroupMember(input: $input) {
+    id
+    version
+    errorCode
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class RenewParticipantGroupMemberGQL extends Apollo.Mutation<RenewParticipantGroupMemberMutation, RenewParticipantGroupMemberMutationVariables> {
+    override document = RenewParticipantGroupMemberDocument;
+    
+    constructor(apollo: Apollo.Apollo) {
+      super(apollo);
+    }
+  }
+export const RetireParticipantGroupDocument = gql`
+    mutation RetireParticipantGroup($input: RetireParticipantGroupInput!) {
+  retireParticipantGroup(input: $input) {
+    id
+    version
+    errorCode
+  }
+}
+    `;
+
+  @Injectable({
+    providedIn: 'root'
+  })
+  export class RetireParticipantGroupGQL extends Apollo.Mutation<RetireParticipantGroupMutation, RetireParticipantGroupMutationVariables> {
+    override document = RetireParticipantGroupDocument;
     
     constructor(apollo: Apollo.Apollo) {
       super(apollo);
@@ -2649,7 +3033,8 @@ export const RescheduleRefTestDocument = gql`
     }
   }
 }
-    ${ScheduleChangeFragmentDoc}`;
+    ${ScheduleChangeFragmentDoc}
+${StaffScheduleFragmentDoc}`;
 
   @Injectable({
     providedIn: 'root'

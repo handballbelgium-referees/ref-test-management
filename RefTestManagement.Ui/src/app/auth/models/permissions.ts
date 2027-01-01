@@ -49,6 +49,11 @@ export const Permissions = {
     Edit: 'templates:edit',
     All: 'templates:*',
   },
+  ParticipantGroups: {
+    View: 'participant-groups:view',
+    Edit: 'participant-groups:edit',
+    All: 'participant-groups:*',
+  },
 } as const;
 
 const refTests = Permissions.RefTests;

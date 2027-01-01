@@ -20,6 +20,7 @@ describe('AuditLogEntryData', () => {
           field: {
             failureCode: 'Failure reason',
             templateFields: 'Changed fields',
+            groupMembersAffected: 'Members affected',
           },
           templateField: {
             Name: 'Template name', Questions: 'Question selection', Duration: 'Time limit',
@@ -36,6 +37,48 @@ describe('AuditLogEntryData', () => {
   });
 
   afterEach(() => TestBed.resetTestingModule());
+
+  it('shows only the affected member count for each recognized group event', async () => {
+    const fixture = TestBed.createComponent(AuditLogEntryData);
+    const root: HTMLElement = fixture.nativeElement;
+    const actions = {
+      Created: 0, Renamed: 0, Added: 1, Corrected: 1, Renewed: 1,
+      Removed: 1, Withdrawn: 2, Expired: 1, Retired: 3,
+    };
+    for (const [reason, count] of Object.entries(actions)) {
+      fixture.componentRef.setInput('data', JSON.stringify({
+        groupId: 'already-in-stream', revision: 17, reason, count,
+        groupName: 'Hidden', memberId: 'Hidden', contact: { old: 'Hidden', new: 'Hidden' },
+      }));
+      await fixture.whenStable();
+      expect(Array.from(root.children, child => child.textContent?.trim()))
+        .toEqual(['Members affected', String(count)]);
+    }
+    const translate = TestBed.inject(TranslateService);
+    translate.setTranslation('nl', { 'audit-logs': { field: { groupMembersAffected: 'Betrokken leden' } } });
+    await new Promise<void>(resolve => translate.use('nl').subscribe(() => resolve()));
+    await fixture.whenStable();
+    expect(root.children[0].textContent?.trim()).toBe('Betrokken leden');
+  });
+
+  it('never sends malformed group changes through the generic field renderer', async () => {
+    const fixture = TestBed.createComponent(AuditLogEntryData);
+    const change = { groupId: 'group-stream', revision: 1, reason: 'Added', count: 1, email: 'Hidden' };
+    for (const data of [
+      '{', 'null', '"Hidden"', JSON.stringify([change]),
+      JSON.stringify({ GroupId: 'Hidden', Reason: 'Added', Count: 1, Revision: 1 }),
+      ...[
+        { groupId: null }, { groupId: undefined }, { revision: '1' }, { revision: -1 },
+        { reason: 'Hidden' }, { reason: ['Added'] }, { reason: 'Created' }, { reason: 'Renamed' },
+        { count: null }, { count: -1 }, { count: 0.1 }, { count: 2 }, { count: '1' },
+        { count: { old: 'Hidden', new: 'Hidden' } }, { reason: 'Withdrawn', count: 0 },
+      ].map(invalid => JSON.stringify({ ...change, ...invalid })),
+    ]) {
+      fixture.componentRef.setInput('data', data);
+      await fixture.whenStable();
+      expect(fixture.nativeElement.textContent.trim()).toBe('');
+    }
+  });
 
   it('shows only recognized template categories and translates them again on a language change', async () => {
     const fixture = TestBed.createComponent(AuditLogEntryData);

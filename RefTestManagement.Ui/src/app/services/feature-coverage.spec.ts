@@ -34,6 +34,7 @@ const paths: Record<string, RoutePolicy> = {
   '/exam-sessions': { guards: 3, reason: 'Find existing sittings' },
   '/exam-sessions/create': { guards: 6, action: 'CreateSessions' },
   '/exam-sessions/:id': { guards: 3, reason: 'Support existing entries, retries and publication' },
+  '/participant-groups': { guards: 4, action: 'ManageParticipantGroups' },
   '/audit-logs': { guards: 3, action: 'AuditBrowser' },
   '/settings': { guards: 2, reason: 'Authorized operators must be able to restore a disabled capability' },
   '/**': { guards: 0, reason: 'Unknown routes return home' },
@@ -45,12 +46,12 @@ const actions: Record<string, ActionPolicy> = {
   [ref.All]: { reason: 'Wildcard for RefTest grants only' },
   [ref.Create]: { actions: [
     'CreateStandalone', 'CreateBatch', 'SubmitForApproval', 'PasteParticipants', 'CustomWindows',
-    'ChooseQuestions', 'IndividualDraw', 'NewAutoInvitations', 'NewAutoResults',
+    'ChooseQuestions', 'IndividualDraw', 'NewAutoInvitations', 'NewAutoResults', 'ImportParticipantGroups',
   ] },
   [ref.ConfigureScoring]: { actions: ['CustomScoring'] },
   [ref.ConfigurePublication]: { actions: ['CustomPublication'] },
   [ref.PublishResults]: { reason: 'Existing manual releases remain available' },
-  [ref.CreateExamSession]: { actions: ['CreateSessions'] },
+  [ref.CreateExamSession]: { actions: ['CreateSessions', 'ImportParticipantGroups'] },
   [ref.AddExamSessionEntries]: { actions: ['AddSessionEntries', 'PasteParticipants', 'SubmitForApproval'] },
   [ref.RetryExamSessionEntries]: { reason: 'Recovery of an already committed enrollment' },
   [ref.RescheduleExamSession]: { actions: ['MoveSessionWindow', 'ChangeNotifications', 'NewAutoInvitations'] },
@@ -86,6 +87,9 @@ const actions: Record<string, ActionPolicy> = {
   [Permissions.Templates.All]: { reason: 'Wildcard for the template library only' },
   [Permissions.Templates.View]: { actions: ['Templates'] },
   [Permissions.Templates.Edit]: { actions: ['Templates'] },
+  [Permissions.ParticipantGroups.All]: { reason: 'Wildcard for participant group grants only' },
+  [Permissions.ParticipantGroups.View]: { actions: ['ManageParticipantGroups', 'ImportParticipantGroups'] },
+  [Permissions.ParticipantGroups.Edit]: { actions: ['ManageParticipantGroups'] },
 };
 
 function routeEntries(tree: Routes, parent = ''): [string, Route][] {

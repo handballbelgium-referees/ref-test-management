@@ -105,6 +105,41 @@ describe('SettingsPreview', () => {
     expect(confirm.disabled).toBe(false);
   });
 
+  it('refuses to confirm a participant group review against an older or incomplete settings catalog', () => {
+    const { fixture, dialog, confirm, confirmed } = setup();
+    const before: FeatureState = {
+      ...dispatch, subgroup: 'Creation', timing: 'STAFF_ACTION', queue: 'UNCHANGED', queueId: null,
+    };
+    const rows = [
+      { ...dispatchRow, id: 'FEATURE_MANAGE_PARTICIPANT_GROUPS', key: 'Features:ManageParticipantGroups',
+        consumer: 'API', feature: before },
+      { ...dispatchRow, id: 'FEATURE_IMPORT_PARTICIPANT_GROUPS', key: 'Features:ImportParticipantGroups',
+        consumer: 'API', feature: { ...before, timing: 'CREATION',
+          anyOf: ['FEATURE_CREATE_STANDALONE', 'FEATURE_CREATE_SESSIONS'] } },
+    ];
+    fixture.componentRef.setInput('review', {
+      ...fixture.componentInstance.review(),
+      changes: rows.map(row => ({ ...pause, id: row.id, consumer: 'API', source: 'CODE' })),
+      featureChanges: rows.map(row => ({
+        id: row.id, direct: true, before: row.feature,
+        after: { ...row.feature, configured: false, available: false },
+      })),
+    });
+    for (const entries of [[score, batch], rows.slice(0, 1)]) {
+      fixture.componentRef.setInput('entries', entries);
+      fixture.detectChanges();
+      expect(confirm.disabled).toBe(true);
+      confirm.click();
+      expect(confirmed).not.toHaveBeenCalled();
+    }
+    fixture.componentRef.setInput('entries', rows);
+    fixture.detectChanges();
+    expect(confirm.disabled).toBe(false);
+    expect(dialog.textContent).toContain('settingsCatalog.label.Features_ManageParticipantGroups');
+    expect(dialog.textContent).toContain('settingsCatalog.label.Features_ImportParticipantGroups');
+    expect(dialog.textContent).not.toContain('settingsFeatures.freshReport');
+  });
+
   it('distinguishes direct resets from indirect availability, including locked choices and a reissue warning', () => {
     const { fixture, dialog, confirm } = setup({ changes: [pause], featureChanges: impacts }, [dispatchRow, requestRow]);
     const groups = dialog.querySelectorAll('section');

@@ -19,5 +19,6 @@ public record CreateRefTestsInput(
     RefTestScoringInput? ScoringOverride = null,
     ExpectedPublicationDefaultsInput? ExpectedPublicationDefaults = null,
     RefTestPublicationInput? PublicationOverride = null,
-    string? ExpectedCreationMarker = null
+    string? ExpectedCreationMarker = null,
+    GroupRosterInput? GroupRoster = null
 );

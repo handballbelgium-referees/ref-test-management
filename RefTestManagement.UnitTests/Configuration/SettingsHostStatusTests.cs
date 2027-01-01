@@ -219,6 +219,8 @@ public sealed class SettingsHostStatusTests
     [InlineData("inventory")]
     [InlineData("features")]
     [InlineData("templates")]
+    [InlineData("manage-groups")]
+    [InlineData("import-groups")]
     public async Task IncompatibleHostBaselinesBlockEditingUntilReplacement(string mismatch)
     {
         using var cluster = new Cluster("Api", "Worker");
@@ -229,11 +231,16 @@ public sealed class SettingsHostStatusTests
             "phrase" => baseline with { PhraseLanguage = "fr" },
             "locks" => baseline with { Locks = baseline.Locks.Add(SettingId.BatchSize) },
             "inherited" => baseline with { Values = baseline.Values with { DelayMinutes = 44 } },
-            "templates" => baseline with
+            "templates" or "manage-groups" or "import-groups" => baseline with
             {
                 Values = baseline.Values with
                 {
-                    Features = baseline.Values.Features.With(SettingId.FeatureTemplates, true)
+                    Features = baseline.Values.Features.With(mismatch switch
+                    {
+                        "templates" => SettingId.FeatureTemplates,
+                        "manage-groups" => SettingId.FeatureManageParticipantGroups,
+                        _ => SettingId.FeatureImportParticipantGroups
+                    }, true)
                 }
             },
             "features" => baseline with
@@ -274,6 +281,33 @@ public sealed class SettingsHostStatusTests
         var restored = await cluster.Status();
         Assert.False(restored.Drift);
         Assert.True(restored.CanEdit);
+    }
+
+    [Fact]
+    public async Task VersionThreeWorkerPreventsWritingOverridesForTheNewGroupSwitches()
+    {
+        using var cluster = new Cluster("Api", "Worker");
+        var api = new Host("Api", cluster.Startup);
+        var worker = new Host("Worker", cluster.Startup);
+        await cluster.TwoRounds(api, worker);
+        Assert.True((await cluster.Status()).CanEdit);
+        await using var db = cluster.Database.CreateContext();
+        await db.SettingsHostObservations.Where(host => host.Id == worker.Id)
+            .ExecuteUpdateAsync(b => b.SetProperty(h => h.CatalogVersion, 3), Cancellation);
+        var status = await cluster.Status();
+        Assert.True(status.Drift);
+        Assert.False(status.CanEdit);
+        var baseline = cluster.Startup.Baseline;
+        var store = new EfSettingsStore(SettingsTestFactory.Audited(cluster.Database), baseline,
+            cluster.Store(baseline, api.Id));
+        foreach (var id in new[] { SettingId.FeatureManageParticipantGroups, SettingId.FeatureImportParticipantGroups })
+        {
+            var error = await Assert.ThrowsAsync<SettingsValidationException>(() =>
+                store.CommitAsync(0, [new(id, new(Flag: true))], Cancellation));
+            Assert.Equal("HOSTS", error.Code);
+        }
+        Assert.False(await db.ApplicationSettings.AnyAsync(Cancellation));
+        Assert.False(await db.AuditEvents.AnyAsync(Cancellation));
     }
 
     [Fact]

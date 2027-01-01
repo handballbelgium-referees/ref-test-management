@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Handball.Belgium.RefTestManagement.Api.Extensions;
 using Handball.Belgium.RefTestManagement.Application.ExamSessions;
+using Handball.Belgium.RefTestManagement.Application.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Application.RefTestTemplates;
 using Handball.Belgium.RefTestManagement.Security;
 
@@ -22,6 +23,37 @@ internal static class RefTestCreationPolicy
         IAuthorizationService? authorization, string permission) =>
         user?.Identity?.IsAuthenticated == true && authorization is not null &&
         (await authorization.AuthorizeAsync(user, "live:" + permission)).Succeeded;
+
+    internal static async Task<ParticipantGroupAccess> GroupAccessAsync(ClaimsPrincipal user,
+        IAuthorizationService authorization, ParticipantGroupPurpose purpose, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (user.Identity is not ClaimsIdentity { IsAuthenticated: true } identity ||
+            string.IsNullOrWhiteSpace((identity.FindFirst("sub") ?? identity.FindFirst(ClaimTypes.NameIdentifier))?.Value))
+            return new(false, false, false, false, true);
+
+        Task<bool> Granted(string grant) => CanOverrideAsync(user, authorization, grant);
+        var view = await Granted(Permissions.ParticipantGroups.View);
+        var maintenance = purpose == ParticipantGroupPurpose.Maintenance;
+        var create = view && !maintenance && await Granted(Permissions.RefTests.Create);
+        return new(view, view && maintenance && await Granted(Permissions.ParticipantGroups.Edit),
+            create, create && purpose == ParticipantGroupPurpose.Session && await Granted(Permissions.RefTests.CreateExamSession),
+            !create || !await Granted(Permissions.RefTests.Approve));
+    }
+
+    /// <summary>Reauthorize the source, destination and requested rule overrides before a grouped write.</summary>
+    internal static async Task<ParticipantGroupAccess> CreationAccessAsync(ClaimsPrincipal? user,
+        IAuthorizationService? authorization, ParticipantGroupPurpose purpose, bool customScoring,
+        bool customPublication, CancellationToken ct)
+    {
+        if (user is null || authorization is null)
+            throw new GroupRosterException(GroupRosterException.Unavailable);
+        var access = await GroupAccessAsync(user, authorization, purpose, ct);
+        if ((customScoring && !await CanOverrideScoringAsync(user, authorization)) ||
+            (customPublication && !await CanOverridePublicationAsync(user, authorization)))
+            throw new GroupRosterException(GroupRosterException.Unavailable);
+        return access;
+    }
 
     internal static ExamSessionOrganizer Resolve(ClaimsPrincipal? user)
     {

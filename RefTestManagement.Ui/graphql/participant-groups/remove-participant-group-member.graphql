@@ -1,0 +1,7 @@
+mutation RemoveParticipantGroupMember($input: RemoveParticipantGroupMemberInput!) {
+  removeParticipantGroupMember(input: $input) {
+    id
+    version
+    errorCode
+  }
+}

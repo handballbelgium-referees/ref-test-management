@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import de from '../../../public/i18n/de.json';
+import en from '../../../public/i18n/en.json';
+import fr from '../../../public/i18n/fr.json';
+import nl from '../../../public/i18n/nl.json';
 import { settingGroups, settingHelp, settingLabel, settingValue, type SettingEntry } from './settings-catalog';
 
 const empty = { number: null, flag: null, mode: null, languages: null };
@@ -36,6 +40,18 @@ const messages: Record<string, string> = {
 const t = (key: string) => messages[key] ?? key;
 
 describe('settings catalog', () => {
+  it.each([
+    ['en', en], ['nl', nl], ['fr', fr], ['de', de],
+  ] as const)('labels both participant group switches independently in %s', (_, locale) => {
+    const { label, help } = locale.settingsCatalog;
+    expect(label.Features_ManageParticipantGroups.trim()).not.toBe('');
+    expect(label.Features_ImportParticipantGroups.trim()).not.toBe('');
+    expect(label.Features_ManageParticipantGroups).not.toBe(label.Features_ImportParticipantGroups);
+    expect(help.FEATURE_MANAGE_PARTICIPANT_GROUPS.trim()).not.toBe('');
+    expect(help.FEATURE_IMPORT_PARTICIPANT_GROUPS.trim()).not.toBe('');
+    expect(help.FEATURE_MANAGE_PARTICIPANT_GROUPS).not.toBe(help.FEATURE_IMPORT_PARTICIPANT_GROUPS);
+  });
+
   it('finds the disabled template control by creation group, translated name or stable key', () => {
     const row: SettingEntry = {
       ...score, key: 'Features:Templates', id: 'FEATURE_TEMPLATES', group: 'Features', kind: 'BOOLEAN',

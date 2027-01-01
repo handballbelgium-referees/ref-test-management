@@ -1,0 +1,7 @@
+mutation CorrectParticipantGroupMember($input: CorrectParticipantGroupMemberInput!) {
+  correctParticipantGroupMember(input: $input) {
+    id
+    version
+    errorCode
+  }
+}

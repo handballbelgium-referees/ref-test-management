@@ -17,7 +17,7 @@ public sealed record FeatureDefinition(SettingId Id, string Group, string Owner,
 /// <summary>Stable registrations shared by both roles. Prerequisites affect availability, never saved choices.</summary>
 public static class FeatureCatalog
 {
-    public const int Version = 3;
+    public const int Version = 4;
 
     public static ImmutableArray<FeatureDefinition> All { get; } =
     [
@@ -113,6 +113,10 @@ public static class FeatureCatalog
             "FeatureReportTests", [], []),
         new(FeatureTemplates, "Creation", "Exam design", false, FeatureImpactKind.Creation,
             "TemplateAuthorizationTests", [], [FeatureCreateStandalone, FeatureCreateSessions]),
+        new(FeatureManageParticipantGroups, "Creation", "Exam operations", false, FeatureImpactKind.StaffAction,
+            "ParticipantGroupAuthorizationTests", [], []),
+        new(FeatureImportParticipantGroups, "Creation", "Exam operations", false, FeatureImpactKind.Creation,
+            "ParticipantGroupAuthorizationTests", [], [FeatureCreateStandalone, FeatureCreateSessions]),
     ];
 
     private static readonly ImmutableDictionary<SettingId, int> Positions =

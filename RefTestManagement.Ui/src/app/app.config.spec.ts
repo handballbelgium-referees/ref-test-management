@@ -11,7 +11,9 @@ import { appConfig, createSseLink, lazySseLink } from './app.config';
 import { ErrorReporter } from './services/error-reporter';
 import { FeatureCapabilities } from './services/feature-capabilities';
 import { LanguageConfig } from './services/language-config';
-import { GetRefTestTemplatesGQL, RetireRefTestTemplateGQL } from '../../graphql/generated';
+import {
+  GetParticipantGroupMembersGQL, GetRefTestTemplatesGQL, RetireRefTestTemplateGQL,
+} from '../../graphql/generated';
 
 const subscriptionOperations = [
   {
@@ -155,7 +157,7 @@ describe('app locale configuration', () => {
   });
 });
 
-describe('settings and template GraphQL transport', () => {
+describe('private GraphQL transport', () => {
   afterEach(() => TestBed.resetTestingModule());
 
   function privateTransport() {
@@ -189,12 +191,53 @@ describe('settings and template GraphQL transport', () => {
     return { http, request: http.expectOne('/graphql'), report, error, refresh };
   }
 
-  it('surfaces a dropped standalone creation response once without replaying the batch', () => {
-    const { request, error, report, http } = startOperation('mutation CreateRefTests { __typename }');
-    expect(request.request.headers.get('Cache-Control')).toBe('no-store');
-    expect(request.request.headers.get('ngsw-bypass')).toBe('true');
-    request.error(new ProgressEvent('error'));
-    expect(error).toHaveBeenCalledOnce();
+  it.each(['CreateRefTests', 'CreateRefTestsFromGroups', 'CreateExamSession', 'AddParticipantGroupMember'])(
+    'surfaces a dropped %s response once without replaying the submission', name => {
+      const { request, error, report, http } = startOperation(`mutation ${name} { __typename }`);
+      expect(request.request.headers.get('Cache-Control')).toBe('no-store');
+      expect(request.request.headers.get('ngsw-bypass')).toBe('true');
+      request.error(new ProgressEvent('error'));
+      expect(error).toHaveBeenCalledOnce();
+      expect(report).not.toHaveBeenCalled();
+      http.verify();
+    },
+  );
+
+  it('keeps simultaneous private member reads independent, abortable and out of the cache', async () => {
+    const { http, report } = privateTransport();
+    const service = TestBed.inject(GetParticipantGroupMembersGQL);
+    const read = (privateSignal: AbortSignal) => service.fetch({
+      fetchPolicy: 'no-cache', errorPolicy: 'none', context: { queryDeduplication: false, privateSignal },
+      variables: {
+        purpose: 'SESSION', groupId: '00000000-0000-0000-0000-000000000001',
+        expectedVersion: '1', offset: 0, limit: 20,
+      },
+    });
+    const first = new AbortController();
+    const abandoned = read(first.signal).subscribe({ error: () => undefined });
+    const active = read(new AbortController().signal).subscribe();
+    const requests = http.match('/graphql');
+    expect(requests).toHaveLength(2);
+    abandoned.unsubscribe();
+    first.abort();
+    await Promise.resolve();
+    expect(requests[0].cancelled).toBe(true);
+    expect(requests[1].cancelled).toBe(false);
+    requests[1].flush({ data: { participantGroupMembers: { hasMore: false, items: [{
+      __typename: 'ParticipantGroupMemberItem', id: 'opaque', version: '1',
+      firstName: 'PrivateMarker', lastName: 'Fixture', email: 'test@example.invalid',
+      confirmedAtUtc: '2027-01-01T00:00:00Z', expiresAtUtc: '2028-01-01T00:00:00Z',
+    }] } } });
+    await vi.waitFor(() => expect(active.closed).toBe(true));
+    expect(JSON.stringify(TestBed.inject(Apollo).client.cache.extract())).not.toContain('PrivateMarker');
+    expect(report).not.toHaveBeenCalled();
+    http.verify();
+  });
+
+  it('invalidates access after an HTTP refusal without exposing a response or retrying', async () => {
+    const { request, report, refresh, http } = startOperation('query GetParticipantGroups { __typename }');
+    request.flush('PrivateMarker', { status: 403, statusText: 'Forbidden' });
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledWith(true));
     expect(report).not.toHaveBeenCalled();
     http.verify();
   });
@@ -235,6 +278,18 @@ describe('settings and template GraphQL transport', () => {
       document: 'query StaffLookup { __typename }',
       response: { errors: [{ message: 'Unavailable', extensions: { code: 'FEATURE_DISABLED' } }] },
     },
+    {
+      document: 'query GetParticipantGroupMembers { __typename }',
+      response: { errors: [{ message: 'PrivateMarker', extensions: { code: 'AUTH_NOT_AUTHORIZED' } }] },
+    },
+    {
+      document: 'mutation CreateExamSession { __typename }',
+      response: { errors: [{ message: 'PrivateMarker', extensions: { code: 'GROUP_SELECTION_UNAVAILABLE' } }] },
+    },
+    {
+      document: 'mutation CorrectParticipantGroupMember { __typename }',
+      response: { data: { correctParticipantGroupMember: { errorCode: 'GROUP_FORBIDDEN' } } },
+    },
   ])('invalidates capabilities on $document', async ({ document, response }) => {
     const { request, refresh, http } = startOperation(document);
     request.flush(response);
@@ -254,6 +309,17 @@ describe('settings and template GraphQL transport', () => {
     'mutation CreateRefTestTemplate',
     'mutation UpdateRefTestTemplate',
     'mutation RetireRefTestTemplate',
+    'query GetParticipantGroups',
+    'query GetParticipantGroupMembers',
+    'mutation CreateParticipantGroup',
+    'mutation RenameParticipantGroup',
+    'mutation RetireParticipantGroup',
+    'mutation AddParticipantGroupMember',
+    'mutation CorrectParticipantGroupMember',
+    'mutation RemoveParticipantGroupMember',
+    'mutation RenewParticipantGroupMember',
+    'mutation CreateRefTestsFromGroups',
+    'mutation CreateExamSession',
   ])('delivers the first network failure of %s without retrying or reporting', (operation) => {
     const { request, error, report, http } = startOperation(`${operation} { __typename }`);
     expect(request.request.withCredentials).toBe(true);
@@ -265,7 +331,9 @@ describe('settings and template GraphQL transport', () => {
     http.verify();
   });
 
-  it.each(['query GetApplicationSettings', 'query PreviewRefTestTemplate', 'mutation UpdateRefTestTemplate'])(
+  it.each(['query GetApplicationSettings', 'query PreviewRefTestTemplate', 'mutation UpdateRefTestTemplate',
+    'query GetParticipantGroupMembers', 'mutation AddParticipantGroupMember', 'mutation CreateRefTestsFromGroups',
+    'mutation CreateExamSession'])(
     'keeps %s error details private while retaining unrelated reporting', (operation) => {
       const { request, report, http } = startOperation(`${operation} { __typename }`);
       const failure = { errors: [{ message: 'Synthetic validation error' }] };

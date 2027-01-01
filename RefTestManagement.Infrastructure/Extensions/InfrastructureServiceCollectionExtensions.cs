@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.Configurations;
+using Handball.Belgium.RefTestManagement.Application.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Application.RefTestTemplates;
 using Handball.Belgium.RefTestManagement.Application.Services;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
@@ -53,9 +54,13 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<IReportEmailJobQueue, ReportEmailJobQueue>();
         services.AddScoped<IJobEnqueueService, JobEnqueueService>();
         services.AddScoped<IRefTestPrivacyErasureService, RefTestPrivacyErasureService>();
+        services.AddScoped<ParticipantGroupPrivacyService>();
         services.AddScoped<IRefTestSubscriptionService, RefTestSubscriptionService>();
         services.AddScoped<IIhfRulesQuestionsService, IhfRulesQuestionsService>();
         services.AddScoped<IRefTestTemplateStore, EfRefTestTemplateStore>();
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddScoped<IParticipantGroupStore, EfParticipantGroupStore>();
+        services.AddScoped<ParticipantGroupService>();
         services.AddScoped<TemplateService>();
         services.AddScoped<ISettingsStore, EfSettingsStore>();
         services.AddScoped<IReviewedSettingsStore>(sp => (EfSettingsStore)sp.GetRequiredService<ISettingsStore>());

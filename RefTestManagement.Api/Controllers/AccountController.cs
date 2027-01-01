@@ -64,9 +64,10 @@ public class AccountController(
         var version = StaffCapabilities.LegacyVersion;
         if (Request.Query.TryGetValue("version", out var requested))
         {
-            if (requested.Count != 1 || requested[0] is not ("2" or "3"))
+            if (requested.Count != 1 || requested[0] is not ("2" or "3" or "4"))
                 return BadRequest();
-            if (requested[0] == "3") version = StaffCapabilities.CurrentVersion;
+            if (requested[0] == "3") version = StaffCapabilities.TemplateVersion;
+            if (requested[0] == "4") version = StaffCapabilities.CurrentVersion;
         }
 
         var permissions = await permissionSnapshotService.GetCurrentPermissionsAsync(User, cancellationToken);

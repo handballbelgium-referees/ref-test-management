@@ -24,11 +24,12 @@
 
       <!-- Event type -->
       <div class="flex flex-col gap-1">
-        <label class="text-xs font-medium text-neutral-500">
+        <label for="audit-log-filter-type" class="text-xs font-medium text-neutral-500">
           {{ 'audit-logs.filter.typeLabel' | translate }}
         </label>
         <div class="relative">
           <select
+            id="audit-log-filter-type"
             title="{{ 'audit-logs.filter.typeLabel' | translate }}"
             class="w-full rounded-lg border border-neutral-300 pl-3 pr-8 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 appearance-none bg-white"
             [value]="type()"
@@ -47,6 +48,18 @@
             <option value="RefTestTemplateRetired">
               {{ 'audit-logs.entityType.RefTestTemplate' | translate }} · {{ 'audit-logs.eventType.RefTestTemplateRetired' | translate }}
             </option>
+            @for (
+              eventType of [
+                'ParticipantGroupCreated', 'ParticipantGroupRenamed', 'ParticipantGroupRetired',
+                'ParticipantGroupAdded', 'ParticipantGroupCorrected', 'ParticipantGroupRenewed',
+                'ParticipantGroupRemoved', 'ParticipantGroupWithdrawn', 'ParticipantGroupExpired'
+              ];
+              track eventType
+            ) {
+              <option [value]="eventType">
+                {{ 'audit-logs.entityType.ParticipantGroup' | translate }} · {{ 'audit-logs.eventType.' + eventType | translate }}
+              </option>
+            }
             <option value="ApplicationSettingsChanged">
               {{ 'audit-logs.eventType.ApplicationSettingsChanged' | translate }}
             </option>

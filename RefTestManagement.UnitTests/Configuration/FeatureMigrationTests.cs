@@ -58,7 +58,10 @@ public sealed class FeatureMigrationTests
         Assert.Equal(71, snapshot.Values.Scoring.PassingPercentage);
         Assert.Single(snapshot.Overrides);
         Assert.All(FeatureCatalog.All, feature =>
-            Assert.Equal(feature.Id != SettingId.FeatureTemplates, snapshot.Values.Features[feature.Id]));
+            Assert.Equal(feature.DefaultEnabled, snapshot.Values.Features[feature.Id]));
+        Assert.False(snapshot.Values.Features[SettingId.FeatureTemplates]);
+        Assert.False(snapshot.Values.Features[SettingId.FeatureManageParticipantGroups]);
+        Assert.False(snapshot.Values.Features[SettingId.FeatureImportParticipantGroups]);
 
         var job = await db.Jobs.AsNoTracking().SingleAsync(Cancellation);
         Assert.Equal(jobId, job.Id);

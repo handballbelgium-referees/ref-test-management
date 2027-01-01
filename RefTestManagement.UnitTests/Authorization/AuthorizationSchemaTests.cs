@@ -45,6 +45,64 @@ public class AuthorizationSchemaTests
     }
 
     [Fact]
+    public async Task ParticipantGroupsExposeOnlyPurposeBoundPagesAndRevisionCheckedCommands()
+    {
+        await using var provider = BuildApiSchemaProvider();
+        var executors = provider.GetRequiredService<IRequestExecutorProvider>();
+        var schema = (await executors.GetExecutorAsync(Assert.Single(executors.SchemaNames),
+            TestContext.Current.CancellationToken)).Schema;
+        var mutations = Assert.IsAssignableFrom<IComplexTypeDefinition>(schema.MutationType);
+        foreach (var name in new[] { "participantGroups", "participantGroupMembers" })
+        {
+            var read = Assert.Single(schema.QueryType.Fields, field => field.Name == name);
+            Assert.DoesNotContain(name, AnonymousFields(schema.QueryType));
+            Assert.DoesNotContain(mutations.Fields, field => field.Name == name);
+            var purpose = Assert.Single(read.Arguments, argument => argument.Name == "purpose");
+            Assert.Equal("ParticipantGroupPurpose", purpose.Type.NamedType().Name);
+            Assert.IsType<NonNullType>(purpose.Type);
+            string[] arguments = name == "participantGroups"
+                ? ["limit", "offset", "purpose", "search"]
+                : ["expectedVersion", "groupId", "limit", "offset", "purpose"];
+            Assert.Equal(arguments, read.Arguments.Select(a => a.Name).Order());
+        }
+
+        string[] Fields(string type) => [.. schema.Types.GetType<ObjectType>(type).Fields
+            .Where(f => !f.IsIntrospectionField).Select(f => f.Name).Order()];
+        Assert.Equal(["hasMore", "items"], Fields("ParticipantGroupPage"));
+        Assert.Equal(["hasMore", "items"], Fields("ParticipantGroupMemberPage"));
+        Assert.Equal(["count", "id", "name", "version"], Fields("ParticipantGroupItem"));
+        Assert.Equal(["confirmedAtUtc", "email", "expiresAtUtc", "firstName", "id", "lastName", "version"],
+            Fields("ParticipantGroupMemberItem"));
+        Assert.DoesNotContain(schema.Types, t => t.Name is "ParticipantGroup" or "ParticipantGroupMember");
+
+        var writes = new Dictionary<string, string[]>
+        {
+            ["createParticipantGroup"] = ["name"],
+            ["renameParticipantGroup"] = ["expectedVersion", "groupId", "name"],
+            ["retireParticipantGroup"] = ["expectedVersion", "groupId"],
+            ["addParticipantGroupMember"] = ["confirmDistinct", "email", "expectedVersion", "firstName", "groupId",
+                "lastName", "storageAuthorized"],
+            ["correctParticipantGroupMember"] = ["confirmDistinct", "email", "expectedMemberVersion", "expectedVersion",
+                "firstName", "groupId", "lastName", "memberId", "storageAuthorized"],
+            ["removeParticipantGroupMember"] = ["expectedMemberVersion", "expectedVersion", "groupId", "memberId"],
+            ["renewParticipantGroupMember"] = ["expectedMemberVersion", "expectedVersion", "groupId", "memberId",
+                "storageAuthorized"]
+        };
+        foreach (var (name, expected) in writes)
+        {
+            var write = Assert.Single(mutations.Fields, field => field.Name == name);
+            Assert.Equal(2, write.Directives.Count(d => d.Definition.Name == "authorize"));
+            Assert.DoesNotContain(schema.QueryType.Fields, field => field.Name == name);
+            Assert.Equal(["errorCode", "id", "version"], Fields(write.Type.NamedType().Name));
+            var input = Assert.Single(write.Arguments);
+            Assert.Equal("input", input.Name);
+            var type = Assert.IsAssignableFrom<InputObjectType>(input.Type.NamedType());
+            Assert.Equal(expected, type.Fields.Select(field => field.Name).Order());
+            Assert.All(type.Fields, field => Assert.IsType<NonNullType>(field.Type));
+        }
+    }
+
+    [Fact]
     public async Task TemplateOperationsAreStaffOnlyWithNoGenericEntityOrSensitiveInputs()
     {
         await using var provider = BuildApiSchemaProvider();

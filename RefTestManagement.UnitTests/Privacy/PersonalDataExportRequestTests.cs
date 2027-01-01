@@ -264,6 +264,10 @@ public sealed class PersonalDataExportRequestTests
 
         await using (var seed = database.CreateContext())
         {
+            var title = RefTestTitle.Create("Verification");
+            seed.RefTestTitles.Add(title);
+            seed.RefTests.Add(RefTest.Create(title.Id, "Ada", "Lovelace", ParticipantEmail, 10, 30,
+                ["q1"], sendInvitationAutomatically: false, sendResultsAutomatically: false));
             seed.PersonalDataExportRequests.Add(request);
             await seed.SaveChangesAsync(cancellationToken);
         }
@@ -495,6 +499,10 @@ public sealed class PersonalDataExportRequestTests
 
         await using (var seed = database.CreateContext())
         {
+            var title = RefTestTitle.Create("Cleanup");
+            seed.RefTestTitles.Add(title);
+            seed.RefTests.Add(RefTest.Create(title.Id, "Ada", "Lovelace", ParticipantEmail, 10, 30,
+                ["q1"], sendInvitationAutomatically: false, sendResultsAutomatically: false));
             seed.PersonalDataExportRequests.Add(request);
             await seed.SaveChangesAsync(TestContext.Current.CancellationToken);
         }

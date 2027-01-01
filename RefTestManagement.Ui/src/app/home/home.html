@@ -176,6 +176,36 @@
           </a>
         }
 
+        @if (canManageGroups()) {
+          <a
+            routerLink="/participant-groups"
+            class="w-full md:w-[calc(50%-1rem)] bg-linear-to-br from-secondary-700 to-secondary-800 text-white p-8 rounded-xl shadow-lg hover:shadow-xl hover:scale-105 transition-all group min-h-60 block focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-secondary-800"
+          >
+            <div class="flex flex-col items-center text-center space-y-4">
+              <div
+                class="w-16 h-16 bg-white/20 rounded-full flex items-center justify-center group-hover:bg-white/30 transition-colors"
+              >
+                <svg
+                  aria-hidden="true"
+                  class="w-8 h-8"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  viewBox="0 0 24 24"
+                >
+                  <circle cx="9" cy="8" r="3" />
+                  <path stroke-linecap="round" stroke-linejoin="round"
+                    d="M2 20v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1H2zm14-15a3 3 0 0 1 0 6m2 3a5 5 0 0 1 4 5v1h-2" />
+                </svg>
+              </div>
+              <h3 class="text-xl font-bold">{{ 'home.actions.manageGroups.title' | translate }}</h3>
+              <p class="text-secondary-100 min-h-[3rem]">
+                {{ 'home.actions.manageGroups.description' | translate }}
+              </p>
+            </div>
+          </a>
+        }
+
         <!-- Audit Logs -->
         @if (canBrowseAudit()) {
           <a

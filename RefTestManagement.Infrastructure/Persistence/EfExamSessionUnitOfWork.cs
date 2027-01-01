@@ -1,5 +1,6 @@
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.ExamSessions;
+using Handball.Belgium.RefTestManagement.Application.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
@@ -8,19 +9,27 @@ using Microsoft.EntityFrameworkCore;
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 
 /// <summary>Own a dedicated context so a failed submission cannot be flushed by another operation.</summary>
-public sealed class EfExamSessionUnitOfWork : IExamSessionUnitOfWork
+public sealed class EfExamSessionUnitOfWork : IExamSessionUnitOfWork, IGroupRosterAdmission
 {
     private readonly IDbContextFactory<RefTestManagementContext> _factory;
     private readonly RefTestManagementContext _context;
+    private readonly TimeProvider _clock;
+    private EfGroupRosterAdmission? _admission;
 
-    public EfExamSessionUnitOfWork(IDbContextFactory<RefTestManagementContext> factory, IJobEnqueueService jobs)
+    public EfExamSessionUnitOfWork(IDbContextFactory<RefTestManagementContext> factory, IJobEnqueueService jobs,
+        TimeProvider? clock = null)
     {
         _factory = factory;
         _context = factory.CreateDbContext();
-        RefTests = new EfRefTestUnitOfWork(_context, jobs);
+        _clock = clock ?? TimeProvider.System;
+        RefTests = new EfRefTestUnitOfWork(_context, jobs, _clock);
     }
 
     public IRefTestUnitOfWork RefTests { get; }
+
+    public Task PrepareGroupRosterAsync(GroupRosterSelection selection, Func<CancellationToken, Task> reauthorize,
+        CancellationToken ct) =>
+        (_admission ??= new(_context, _clock)).PrepareAsync(selection, reauthorize, ct);
 
     public ValueTask DisposeAsync() => _context.DisposeAsync();
 
@@ -99,7 +108,10 @@ public sealed class EfExamSessionUnitOfWork : IExamSessionUnitOfWork
 
         try
         {
-            await _context.SaveChangesWithRetryAsync(cancellationToken);
+            if (_admission is null)
+                await _context.SaveChangesWithRetryAsync(cancellationToken);
+            else
+                await _admission.CommitAsync(cancellationToken);
             return null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException && !cancellationToken.IsCancellationRequested)

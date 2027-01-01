@@ -1,8 +1,10 @@
 using System.ComponentModel.DataAnnotations;
+using System.Data;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.Security;
+using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -27,31 +29,39 @@ public sealed class PersonalDataExportRequestService(
 
         try
         {
-            var normalizedEmail = candidateEmail.ToUpperInvariant();
-            var storedEmail = await context.RefTests
-                .Where(refTest => !refTest.IsAnonymized && refTest.Email.ToUpper() == normalizedEmail)
-                .Select(refTest => refTest.Email)
-                .FirstOrDefaultAsync(cancellationToken);
+            // Use one ID across transient retries. A lost commit acknowledgement must never
+            // issue a second challenge or recreate data that was erased after the first commit.
+            Guid? attemptedId = null;
+            await context.Database.CreateExecutionStrategy().ExecuteAsync(cancellationToken, async ct =>
+            {
+                context.ChangeTracker.Clear();
+                await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+                if (attemptedId is Guid id && await context.PersonalDataExportRequests.AnyAsync(r => r.Id == id, ct))
+                    return;
 
-            if (storedEmail is null)
-                return;
+                var storedEmail = await EligibleAddressAsync(candidateEmail, ct);
+                if (storedEmail is null)
+                    return;
 
-            var now = DateTime.UtcNow;
-            var key = TokenService.GenerateBase64Url(32);
-            var request = PersonalDataExportRequest.Create(
-                storedEmail,
-                key,
-                keyProtection.Protect(key),
-                now,
-                now.AddHours(configuration.PrivacyChallengeKeyLifetimeHours));
+                var now = DateTime.UtcNow;
+                var key = TokenService.GenerateBase64Url(32);
+                var request = PersonalDataExportRequest.Create(
+                    storedEmail,
+                    key,
+                    keyProtection.Protect(key),
+                    now,
+                    now.AddHours(configuration.PrivacyChallengeKeyLifetimeHours));
 
-            context.PersonalDataExportRequests.Add(request);
-            await jobEnqueueService.EnqueuePersonalDataExportChallengeEmailAsync(
-                new PersonalDataExportChallengeEmailPayload(request.Id),
-                saveChanges: false,
-                unitOfWorkContext: context,
-                cancellationToken: cancellationToken);
-            await context.SaveChangesWithRetryAsync(cancellationToken);
+                attemptedId = request.Id;
+                context.PersonalDataExportRequests.Add(request);
+                await jobEnqueueService.EnqueuePersonalDataExportChallengeEmailAsync(
+                    new PersonalDataExportChallengeEmailPayload(request.Id),
+                    saveChanges: false,
+                    unitOfWorkContext: context,
+                    cancellationToken: ct);
+                await context.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
+            });
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -72,34 +82,50 @@ public sealed class PersonalDataExportRequestService(
 
         try
         {
-            var key = challengeKey!;
-            var keyHash = PersonalDataExportRequest.HashKey(key);
-            var request = await context.PersonalDataExportRequests
-                .SingleOrDefaultAsync(candidate => candidate.KeyHash == keyHash, cancellationToken);
-
-            if (request is null)
-                return false;
-
-            var now = DateTime.UtcNow;
-            if (request.ExpiresAt <= now)
+            return await context.Database.CreateExecutionStrategy().ExecuteAsync(cancellationToken, async ct =>
             {
-                if (request.ClearExpiredChallenge(now))
-                    await context.SaveChangesWithRetryAsync(cancellationToken);
-                return false;
-            }
+                context.ChangeTracker.Clear();
+                await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+                var key = challengeKey!;
+                var keyHash = PersonalDataExportRequest.HashKey(key);
+                var request = await context.PersonalDataExportRequests
+                    .SingleOrDefaultAsync(candidate => candidate.KeyHash == keyHash, ct);
 
-            if (!request.TryConfirm(key, now))
-                return false;
+                if (request is null)
+                    return false;
 
-            // The verification transition and its ID-only delivery job are one outbox unit of
-            // work: a confirmed request can never be committed without a job to deliver it.
-            await jobEnqueueService.EnqueuePersonalDataExportDeliveryEmailAsync(
-                new PersonalDataExportDeliveryEmailPayload(request.Id),
-                saveChanges: false,
-                unitOfWorkContext: context,
-                cancellationToken: cancellationToken);
-            await context.SaveChangesWithRetryAsync(cancellationToken);
-            return true;
+                var now = DateTime.UtcNow;
+                if (request.ExpiresAt <= now)
+                {
+                    request.ClearExpiredChallenge(now);
+                    await context.SaveChangesAsync(ct);
+                    await transaction.CommitAsync(ct);
+                    return false;
+                }
+
+                // Contact details may have been corrected or another person added since issuance.
+                if (await EligibleAddressAsync(request.Email, ct) is null)
+                {
+                    request.ClearForPrivacyErasure();
+                    await context.SaveChangesAsync(ct);
+                    await transaction.CommitAsync(ct);
+                    return false;
+                }
+
+                if (!request.TryConfirm(key, now))
+                    return false;
+
+                // The verification transition and its ID-only delivery job are one outbox unit of
+                // work: a confirmed request can never be committed without a job to deliver it.
+                await jobEnqueueService.EnqueuePersonalDataExportDeliveryEmailAsync(
+                    new PersonalDataExportDeliveryEmailPayload(request.Id),
+                    saveChanges: false,
+                    unitOfWorkContext: context,
+                    cancellationToken: ct);
+                await context.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
+                return true;
+            });
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -116,6 +142,14 @@ public sealed class PersonalDataExportRequestService(
             logger.LogError("Personal-data export confirmation could not be processed.");
             return false;
         }
+    }
+
+    private async Task<string?> EligibleAddressAsync(string email, CancellationToken ct)
+    {
+        var normalized = PrivacyWithdrawalChallenge.NormalizeEmail(email);
+        var matches = await ParticipantGroupPrivacyQueries.MatchesAsync(context, normalized, ct);
+        var (address, review) = await ParticipantGroupPrivacyQueries.InspectMailboxAsync(context, normalized, matches, ct);
+        return review ? null : address;
     }
 
     private static bool IsValidChallengeKey(string? key) =>

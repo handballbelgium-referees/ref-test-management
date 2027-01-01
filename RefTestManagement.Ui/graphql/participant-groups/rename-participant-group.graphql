@@ -1,0 +1,7 @@
+mutation RenameParticipantGroup($input: RenameParticipantGroupInput!) {
+  renameParticipantGroup(input: $input) {
+    id
+    version
+    errorCode
+  }
+}

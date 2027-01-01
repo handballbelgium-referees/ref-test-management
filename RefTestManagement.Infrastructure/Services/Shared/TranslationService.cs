@@ -557,7 +557,7 @@ public class TranslationService : ITranslationService
             {
                 ["subject"] = "Confirm your personal data export request",
                 ["heading"] = "Confirm your email address",
-                ["introText"] = "Someone asked to receive a copy of saved RefTest data associated with this email address. Confirm that you made this request.",
+                ["introText"] = "Confirm only if you requested a copy of your saved data, including any exam records and participant group memberships. If you share this mailbox, contact the privacy team listed in the privacy notice instead of confirming.",
                 ["confirmButton"] = "Confirm request",
                 ["expiryNote"] = "This confirmation link expires in {0} hours.",
                 ["ignoreNote"] = "If you did not request this, you can ignore this email. No export will be prepared."
@@ -566,7 +566,7 @@ public class TranslationService : ITranslationService
             {
                 ["subject"] = "Bevestig uw aanvraag voor een kopie van uw persoonsgegevens",
                 ["heading"] = "Bevestig uw e-mailadres",
-                ["introText"] = "Iemand heeft gevraagd om een kopie van opgeslagen RefTest-gegevens die aan dit e-mailadres zijn gekoppeld. Bevestig dat u dit hebt aangevraagd.",
+                ["introText"] = "Bevestig alleen als u een kopie van uw opgeslagen gegevens hebt aangevraagd, inclusief eventuele examengegevens en lidmaatschappen van deelnemersgroepen. Deelt u deze mailbox? Bevestig dan niet en neem via de privacyverklaring contact op met het privacyteam.",
                 ["confirmButton"] = "Aanvraag bevestigen",
                 ["expiryNote"] = "Deze bevestigingslink verloopt over {0} uur.",
                 ["ignoreNote"] = "Hebt u dit niet aangevraagd? U kunt deze e-mail negeren. Er wordt geen export voorbereid."
@@ -575,7 +575,7 @@ public class TranslationService : ITranslationService
             {
                 ["subject"] = "Confirmez votre demande d’exportation de données personnelles",
                 ["heading"] = "Confirmez votre adresse e-mail",
-                ["introText"] = "Une personne a demandé une copie des données RefTest enregistrées associées à cette adresse e-mail. Confirmez que vous êtes à l’origine de cette demande.",
+                ["introText"] = "Confirmez uniquement si vous avez demandé une copie de vos données enregistrées, y compris vos éventuels examens et inscriptions à des groupes de participants. Si vous partagez cette boîte mail, ne confirmez pas. Contactez l’équipe chargée de la protection des données indiquée dans la déclaration de confidentialité.",
                 ["confirmButton"] = "Confirmer la demande",
                 ["expiryNote"] = "Ce lien de confirmation expire dans {0} heures.",
                 ["ignoreNote"] = "Si vous n’avez pas fait cette demande, vous pouvez ignorer cet e-mail. Aucune exportation ne sera préparée."
@@ -584,7 +584,7 @@ public class TranslationService : ITranslationService
             {
                 ["subject"] = "Bestätigen Sie Ihre Anfrage zum Export personenbezogener Daten",
                 ["heading"] = "Bestätigen Sie Ihre E-Mail-Adresse",
-                ["introText"] = "Jemand hat eine Kopie der gespeicherten RefTest-Daten angefordert, die mit dieser E-Mail-Adresse verknüpft sind. Bestätigen Sie, dass Sie diese Anfrage gestellt haben.",
+                ["introText"] = "Bestätigen Sie nur, wenn Sie eine Kopie Ihrer gespeicherten Daten einschließlich etwaiger Prüfungsdaten und Mitgliedschaften in Teilnehmergruppen angefordert haben. Wenn Sie dieses Postfach mit anderen teilen, bestätigen Sie die Anfrage nicht. Wenden Sie sich an das in der Datenschutzerklärung genannte Datenschutzteam.",
                 ["confirmButton"] = "Anfrage bestätigen",
                 ["expiryNote"] = "Dieser Bestätigungslink läuft in {0} Stunden ab.",
                 ["ignoreNote"] = "Wenn Sie diese Anfrage nicht gestellt haben, können Sie diese E-Mail ignorieren. Es wird kein Export vorbereitet."
@@ -600,25 +600,25 @@ public class TranslationService : ITranslationService
             {
                 ["subject"] = "Your personal data export",
                 ["heading"] = "Your RefTest personal data",
-                ["body"] = "Attached is the PDF copy of the saved RefTest data associated with your verified email address."
+                ["body"] = "Attached is the PDF copy of your saved data. It may include exam records and participant group memberships. For help with a shared mailbox, contact the privacy team listed in the privacy notice."
             },
             ["nl"] = new()
             {
                 ["subject"] = "Uw export van persoonsgegevens",
                 ["heading"] = "Uw RefTest-persoonsgegevens",
-                ["body"] = "In de bijlage vindt u de PDF met de opgeslagen RefTest-gegevens die bij uw geverifieerde e-mailadres horen."
+                ["body"] = "In de bijlage vindt u de PDF met uw opgeslagen gegevens. Deze kan examengegevens en lidmaatschappen van deelnemersgroepen bevatten. Deelt u deze mailbox? Neem voor hulp via de privacyverklaring contact op met het privacyteam."
             },
             ["fr"] = new()
             {
                 ["subject"] = "Votre exportation de données personnelles",
                 ["heading"] = "Vos données personnelles RefTest",
-                ["body"] = "Vous trouverez en pièce jointe le PDF des données RefTest enregistrées associées à votre adresse e-mail vérifiée."
+                ["body"] = "Vous trouverez en pièce jointe le PDF de vos données enregistrées. Il peut inclure vos examens et inscriptions à des groupes de participants. Si vous partagez cette boîte mail, contactez l’équipe chargée de la protection des données indiquée dans la déclaration de confidentialité."
             },
             ["de"] = new()
             {
                 ["subject"] = "Ihr Export personenbezogener Daten",
                 ["heading"] = "Ihre RefTest-Daten",
-                ["body"] = "Im Anhang finden Sie die PDF-Datei mit den gespeicherten RefTest-Daten, die Ihrer bestätigten E-Mail-Adresse zugeordnet sind."
+                ["body"] = "Im Anhang finden Sie die PDF-Datei mit Ihren gespeicherten Daten. Sie kann Prüfungsdaten und Mitgliedschaften in Teilnehmergruppen enthalten. Wenn Sie dieses Postfach mit anderen teilen, hilft Ihnen das in der Datenschutzerklärung genannte Datenschutzteam."
             }
         };
     }
@@ -631,7 +631,7 @@ public class TranslationService : ITranslationService
             {
                 ["subject"] = "Confirm your consent withdrawal request",
                 ["heading"] = "Confirm your email address",
-                ["introText"] = "Someone asked to withdraw consent for all saved RefTest records associated with this email address. Confirm that you made this request.",
+                ["introText"] = "Confirm only if you asked to withdraw consent for your RefTests and remove your entries from reusable participant groups. If this mailbox is shared, contact the privacy team instead of confirming.",
                 ["confirmButton"] = "Confirm withdrawal",
                 ["expiryNote"] = "This withdrawal confirmation link expires in {0} hours.",
                 ["ignoreNote"] = "If you did not request this, you can ignore this email. No RefTest data will be anonymized."
@@ -640,7 +640,7 @@ public class TranslationService : ITranslationService
             {
                 ["subject"] = "Bevestig uw aanvraag om uw toestemming in te trekken",
                 ["heading"] = "Bevestig uw e-mailadres",
-                ["introText"] = "Iemand heeft gevraagd om de toestemming in te trekken voor alle opgeslagen RefTest-records die aan dit e-mailadres zijn gekoppeld. Bevestig dat u dit hebt aangevraagd.",
+                ["introText"] = "Bevestig alleen als u uw toestemming voor uw RefTests wilt intrekken en uw gegevens uit herbruikbare deelnemersgroepen wilt verwijderen. Deelt u deze mailbox? Neem dan contact op met het privacyteam in plaats van te bevestigen.",
                 ["confirmButton"] = "Intrekking bevestigen",
                 ["expiryNote"] = "Deze bevestigingslink voor de intrekking verloopt over {0} uur.",
                 ["ignoreNote"] = "Hebt u dit niet aangevraagd? U kunt deze e-mail negeren. Er worden geen RefTest-gegevens geanonimiseerd."
@@ -649,7 +649,7 @@ public class TranslationService : ITranslationService
             {
                 ["subject"] = "Confirmez votre demande de retrait du consentement",
                 ["heading"] = "Confirmez votre adresse e-mail",
-                ["introText"] = "Une personne a demandé le retrait du consentement pour tous les dossiers RefTest enregistrés associés à cette adresse e-mail. Confirmez que vous êtes à l’origine de cette demande.",
+                ["introText"] = "Confirmez uniquement si vous avez demandé le retrait de votre consentement pour vos RefTests et la suppression de vos inscriptions dans les groupes de participants réutilisables. Si vous partagez cette adresse, contactez plutôt le service chargé de la protection des données.",
                 ["confirmButton"] = "Confirmer le retrait",
                 ["expiryNote"] = "Ce lien de confirmation du retrait expire dans {0} heures.",
                 ["ignoreNote"] = "Si vous n’avez pas fait cette demande, vous pouvez ignorer cet e-mail. Aucune donnée RefTest ne sera anonymisée."
@@ -658,7 +658,7 @@ public class TranslationService : ITranslationService
             {
                 ["subject"] = "Bestätigen Sie Ihren Antrag auf Widerruf der Einwilligung",
                 ["heading"] = "Bestätigen Sie Ihre E-Mail-Adresse",
-                ["introText"] = "Jemand hat den Widerruf der Einwilligung für alle gespeicherten RefTest-Datensätze beantragt, die mit dieser E-Mail-Adresse verknüpft sind. Bestätigen Sie, dass Sie diese Anfrage gestellt haben.",
+                ["introText"] = "Bestätigen Sie nur, wenn Sie Ihre Einwilligung für Ihre RefTests widerrufen und Ihre Einträge aus wiederverwendbaren Teilnehmergruppen entfernen möchten. Wenn Sie dieses Postfach mit anderen teilen, wenden Sie sich stattdessen an die Datenschutzstelle.",
                 ["confirmButton"] = "Widerruf bestätigen",
                 ["expiryNote"] = "Dieser Bestätigungslink für den Widerruf läuft in {0} Stunden ab.",
                 ["ignoreNote"] = "Wenn Sie diese Anfrage nicht gestellt haben, können Sie diese E-Mail ignorieren. Es werden keine RefTest-Daten anonymisiert."
@@ -736,6 +736,12 @@ public class TranslationService : ITranslationService
                 ["historyWithheld"] = "Some earlier results could not be verified. Related audit details are withheld and this request has been flagged for privacy follow-up.",
                 ["recipientEmail"] = "Verified email address",
                 ["refTest"] = "RefTest record",
+                ["participantGroup"] = "Participant group {0}",
+                ["membershipConfirmed"] = "Last confirmed by staff",
+                ["membershipExpiry"] = "Expiry date",
+                ["membershipStatus"] = "Membership status",
+                ["membershipActive"] = "Active",
+                ["membershipExpired"] = "Expired and awaiting deletion",
                 ["firstName"] = "First name",
                 ["lastName"] = "Last name",
                 ["email"] = "Email",
@@ -827,6 +833,12 @@ public class TranslationService : ITranslationService
                 ["historyWithheld"] = "Sommige eerdere resultaten konden niet worden geverifieerd. De bijbehorende logboekgegevens zijn verborgen en uw verzoek is gemarkeerd voor opvolging door het privacyteam.",
                 ["recipientEmail"] = "Geverifieerd e-mailadres",
                 ["refTest"] = "RefTest-record",
+                ["participantGroup"] = "Deelnemersgroep {0}",
+                ["membershipConfirmed"] = "Laatst bevestigd door een medewerker",
+                ["membershipExpiry"] = "Vervaldatum",
+                ["membershipStatus"] = "Status van het lidmaatschap",
+                ["membershipActive"] = "Actief",
+                ["membershipExpired"] = "Verlopen en in afwachting van verwijdering",
                 ["firstName"] = "Voornaam",
                 ["lastName"] = "Achternaam",
                 ["email"] = "E-mailadres",
@@ -918,6 +930,12 @@ public class TranslationService : ITranslationService
                 ["historyWithheld"] = "Certains résultats antérieurs n’ont pas pu être vérifiés. Les données du journal d’audit associées sont masquées et votre demande a été signalée pour suivi par l’équipe chargée de la protection des données.",
                 ["recipientEmail"] = "Adresse e-mail vérifiée",
                 ["refTest"] = "Dossier RefTest",
+                ["participantGroup"] = "Groupe de participants {0}",
+                ["membershipConfirmed"] = "Dernière confirmation par le personnel",
+                ["membershipExpiry"] = "Date d’expiration",
+                ["membershipStatus"] = "État de l’inscription",
+                ["membershipActive"] = "Active",
+                ["membershipExpired"] = "Expirée, en attente de suppression",
                 ["firstName"] = "Prénom",
                 ["lastName"] = "Nom",
                 ["email"] = "Adresse e-mail",
@@ -1009,6 +1027,12 @@ public class TranslationService : ITranslationService
                 ["historyWithheld"] = "Einige frühere Ergebnisse konnten nicht überprüft werden. Die zugehörigen Protokolldaten sind ausgeblendet und Ihre Anfrage wurde zur Nachverfolgung durch das Datenschutzteam markiert.",
                 ["recipientEmail"] = "Bestätigte E-Mail-Adresse",
                 ["refTest"] = "RefTest-Datensatz",
+                ["participantGroup"] = "Teilnehmergruppe {0}",
+                ["membershipConfirmed"] = "Zuletzt vom Personal bestätigt",
+                ["membershipExpiry"] = "Ablaufdatum",
+                ["membershipStatus"] = "Mitgliedschaftsstatus",
+                ["membershipActive"] = "Aktiv",
+                ["membershipExpired"] = "Abgelaufen und zur Löschung vorgemerkt",
                 ["firstName"] = "Vorname",
                 ["lastName"] = "Nachname",
                 ["email"] = "E-Mail-Adresse",

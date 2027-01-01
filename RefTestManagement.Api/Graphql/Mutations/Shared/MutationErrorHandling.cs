@@ -1,7 +1,9 @@
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Application.RefTestTemplates;
 using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Microsoft.EntityFrameworkCore;
@@ -51,6 +53,46 @@ public static class MutationErrorHandling
                 or "REFTEST_QUESTIONS_MISSING" or "REFTEST_QUESTIONS_UNAVAILABLE" => code,
             _ => writing ? "TEMPLATE_UNCONFIRMED" : "TEMPLATE_UNAVAILABLE"
         };
+    }
+
+    internal static string GroupCode(Exception error, bool writing) => error switch
+    {
+        ParticipantGroupException { Code: "GROUP_INVALID" or "GROUP_FORBIDDEN" or "GROUP_STORAGE_REQUIRED"
+            or "GROUP_CONFIRM_DISTINCT" or "GROUP_DUPLICATE" or "GROUP_STALE" or "GROUP_NAME_TAKEN"
+            or "GROUP_OUTCOME_UNKNOWN" } refusal => refusal.Code,
+        SettingsValidationException => GetErrorCode(error),
+        _ => writing ? "GROUP_OUTCOME_UNKNOWN" : "GROUP_UNAVAILABLE"
+    };
+
+    internal static GraphQLException RosterError(GroupRosterException refusal)
+    {
+        var error = ErrorBuilder.New();
+        switch (refusal.Code)
+        {
+            case GroupRosterException.Stale:
+            case GroupRosterException.Unavailable:
+                error.SetCode(refusal.Code).SetMessage("Review the selected groups before creating exams.");
+                break;
+            case GroupRosterException.ReviewRequired:
+                // Project only known categories and row ordinals. Never serialize the submitted roster.
+                var problems = refusal.Problems
+                    .Where(problem => problem.Code is RosterValidation.Capacity or RosterValidation.InvalidKey
+                        or RosterValidation.InvalidContact or RosterValidation.Duplicate or RosterValidation.SharedMailbox
+                        or RosterValidation.Namesake or RosterValidation.InvalidResolution
+                        or GroupRosterSelection.InvalidBinding or GroupRosterSelection.RepeatedSource)
+                    .Select(problem => new Dictionary<string, object>
+                    {
+                        ["code"] = problem.Code,
+                        ["positions"] = problem.Positions.ToArray()
+                    }).ToArray();
+                error.SetCode(refusal.Code).SetMessage("Review the submitted rows before creating exams.")
+                    .SetExtension("problems", problems);
+                break;
+            default:
+                error.SetCode("REFTEST_FAILED").SetMessage(GenericFailure);
+                break;
+        }
+        return new GraphQLException(error.Build());
     }
 
     public static string GetErrorCode(Exception exception) => exception switch

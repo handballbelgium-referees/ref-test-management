@@ -7,6 +7,26 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public class AuthorizationTests
 {
     [Theory]
+    [InlineData(Permissions.ParticipantGroups.View, Permissions.ParticipantGroups.Edit, "participant-groups:view")]
+    [InlineData(Permissions.ParticipantGroups.Edit, Permissions.ParticipantGroups.View, "participant-groups:edit")]
+    public void ParticipantGroupGrantsAreIndependentOfResultsAndEachOther(string required, string other, string expected)
+    {
+        Assert.Equal(expected, required);
+        Assert.Equal("participant-groups:*", Permissions.ParticipantGroups.All);
+        Assert.Single(Permissions.All, name => name == required);
+        Assert.DoesNotContain(Permissions.ParticipantGroups.All, Permissions.All);
+        Assert.False(PermissionMatcher.IsSatisfied(
+            [other, Permissions.Settings.All, Permissions.Templates.All, Permissions.RefTests.All,
+                Permissions.Questions.All, Permissions.AuditLogs.All], required));
+        Assert.True(PermissionMatcher.IsSatisfied([required], required));
+        Assert.True(PermissionMatcher.IsSatisfied([Permissions.ParticipantGroups.All], required));
+        Assert.True(PermissionMatcher.IsSatisfied([Permissions.Superadmin], required));
+        foreach (var unrelated in new[] { Permissions.RefTests.Create, Permissions.RefTests.ViewDetail,
+                     Permissions.RefTests.ViewList, Permissions.Templates.View, Permissions.Settings.View })
+            Assert.False(PermissionMatcher.IsSatisfied([Permissions.ParticipantGroups.All], unrelated));
+    }
+
+    [Theory]
     [InlineData(Permissions.Templates.View, Permissions.Templates.Edit, "templates:view")]
     [InlineData(Permissions.Templates.Edit, Permissions.Templates.View, "templates:edit")]
     public void TemplatePermissionsAreConcreteAndIndependentOfExamAndSettingsGrants(

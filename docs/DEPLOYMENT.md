@@ -357,7 +357,8 @@ restore can re-expose withheld content or resend accepted mail.
 Follow the [settings runbook](APPLICATION-SETTINGS.md#rollout-and-verification)
 before enabling edits. For a clean installation, run the existing
 [migration-only command](CONFIGURATION.md#applying-migrations) once to apply
-`AddApplicationSettings`, `AddFeatureDeliveryControls` and `AddRefTestTemplates`.
+`AddApplicationSettings`, `AddFeatureDeliveryControls`, `AddRefTestTemplates` and
+`AddParticipantGroups`.
 Start matching versions with the same inherited
 editable defaults, locks and expected role list. The API's checked-in example
 does not provision the separate Worker. Verify the Worker environment independently.
@@ -423,6 +424,8 @@ Keep intake closed until this is proven. A short environment change can escape
 observation. Only a committed settings transition records the durable pause revision.
 
 **Before returning to an older binary**, pause optional intake and handoff.
+Check the [participant group rollback conditions](#participant-group-rollback)
+before removing any privacy or retention support.
 Reconcile accepted, uncertain and partial sends. Settle incompatible queued work,
 including version 2 staff reports and any version 3 planning jobs the target cannot
 read. On compatible binaries restore every feature override to inheritance. Check
@@ -440,10 +443,13 @@ commitment would be lost, keep compatible binaries running and repair forward.
    withhold settings edits during the upgrade. Leave `Features__Templates` and
    its deployment lock absent.
 2. Verify the selected provider has applied [`AddRefTestTemplates`](CONFIGURATION.md#shared-reftest-templates-migration)
-   once after `AddFeatureDeliveryControls`. Deploy compatible API, Worker and UI
-   versions. Check matching catalog version 3, expected host counts, fresh
+   once after `AddFeatureDeliveryControls`. Apply [`AddParticipantGroups`](CONFIGURATION.md#participant-groups-migration)
+   next. Version 4 privacy requests use the group tables even when both group
+   switches are off. Deploy compatible API, Worker and UI versions.
+   Check matching catalog version 4, expected host counts, fresh
    observations and no drift. A clean install inherits 45 enabled switches and
-   Templates off. Verify existing overrides separately.
+   three disabled switches covering templates, group management and group selection.
+   Verify existing overrides separately.
 3. Synchronize [template permissions](SECURITY.md#shared-reftest-templates) with
    the active identity provider. Confirm intended view and edit assignments.
    In rehearsal, use synthetic staff and captured mail. Confirm that a viewer
@@ -452,7 +458,7 @@ commitment would be lost, keep compatible binaries running and repair forward.
    in both creators. Verify the audit trail and restore inheritance.
 4. After signoff, an operator opens **Application settings → Feature toggles →
    Creation and participants**, reviews **Shared RefTest templates** and applies
-   the change. Verify the current version 3 staff capabilities include `Templates`
+   the change. Verify version 3 and 4 staff capabilities include `Templates`
    for eligible creators only. An unversioned request must retain version 2 and
    ordinary creation. Check existing exams and queued commitments.
 
@@ -464,12 +470,81 @@ hosts using the [deployment lock procedure](APPLICATION-SETTINGS.md#deployment-e
 Verify denial, retained library rows and continuing participant access. Check
 permissions, inherited values and any saved choice masked by a lock before recovery.
 
-Before deploying an older reader, remove the lock on compatible hosts while
+Before deploying an older reader, first check the [participant group rollback requirements](#participant-group-rollback).
+Keep a compatible reader while contacts or related privacy obligations remain.
+Remove the lock on compatible hosts while
 access is restricted. Restore the switch to inheritance, including any saved
 false value, and remove the deployment key. Verify the old reader accepts the
 settings payload and use its compatible UI. Follow the [feature rollback checks](#feature-recovery-and-rollback).
 Keep the additive table and audit history. A live down migration would delete
 all templates. If compatibility is uncertain, repair forward.
+
+## Participant group rollout
+
+1. **Prepare with both controls off.** Inventory active hosts, role owners,
+   locks, saved choices, outstanding privacy challenges and verified exports.
+   Verify a restore in isolation. Obtain the controller's approval for reusable
+   storage, purpose, basis, retention and notice wording, version and effective
+   date in all four languages. Confirm how people without exams will be informed
+   and how staff will handle [shared mailboxes](PRIVACY.md#staff-assisted-requests-correction-erasure-and-export-support).
+   Keep both [group controls](FEATURE-TOGGLES.md#participant-groups) off while
+   these decisions are outstanding.
+2. **Rehearse the upgrade.** Use disposable stores, synthetic contacts and a
+   local mail sink. Check the [migration](CONFIGURATION.md#participant-groups-migration)
+   on fresh databases and from `AddRefTestTemplates` for SQL Server, PostgreSQL,
+   SQLite and MySQL. Compare aggregate attempt, retry, template, approval, job
+   and override counts. Verify a repeat migration leaves them unchanged and
+   creates no contacts. Exercise both combined `All` with local state and split
+   `Api` and `Worker` hosts with [shared state](CONFIGURATION.md#hosting-mode-and-shared-state)
+   and a common protection key ring.
+3. **Deploy compatible hosts.** Withhold settings edits and avoid mixed-version
+   writes. Run the [one-shot migration](CONFIGURATION.md#applying-migrations) once
+   on the selected database. Ship matching API, Worker and UI versions. Compare
+   old overrides and pending jobs. Verify catalog version 4 on every reporting
+   host and wait for [stable observations](APPLICATION-SETTINGS.md#worker-activation).
+   The catalog has 141 settings, 62 editable before locks, including 48 switches.
+   Confirm older [capability responses](SECURITY.md#permission-freshness-and-failure-behavior)
+   omit both group actions. Keep an incompatible settings page read-only.
+4. **Finish the privacy transition.** Before accepting any contacts, let links
+   issued under the earlier scope complete or expire. Check the last issuance
+   time and [configured lifetime](CONFIGURATION.md#privacychallengeconfiguration)
+   rather than assuming a day. Resolve outstanding verified exports and uncertain
+   deliveries. Check the published notice, challenge handling, daily expiry and
+   staff assistance. Rehearse group-only and mixed requests, an ambiguous address
+   and a change before dispatch with optional access off.
+5. **Enable in stages.** Have an authorized identity administrator verify the
+   [intended grants](SECURITY.md#participant-groups). In **Application settings →
+   Feature toggles → Creation and participants**, review and apply **Manage
+   participant groups** first. In rehearsal exercise the [staff workflow](PARTICIPANT-GROUPS.md),
+   revocation, withdrawal, export and cleanup. Enable **Add participants from
+   groups** next for eligible creators. Check both destinations, fresh authorization,
+   revision and audit records. Verify that applying a roster alone creates no
+   exams or mail. Existing exams require no import or backfill.
+
+Monitor aggregate counts of stale selections, denied operations, pending privacy
+work, delivery failures and overdue cleanup. Investigate sustained changes against
+worker health, host agreement, clocks and permission verification. Keep contacts,
+group names, identifiers, mailbox lookups, challenge values and job payloads out
+of release evidence.
+
+## Participant group rollback
+
+Disable `Features:ImportParticipantGroups` first. Leave management on for authorized
+corrections where appropriate, or disable `Features:ManageParticipantGroups` too.
+If the store is readable, an operator can enforce false with the matching
+[deployment values and locks](APPLICATION-SETTINGS.md#deployment-examples) across
+all hosts. Check fresh direct requests, including a selection already in a draft.
+Verify that issued exams, approvals, retries, deliveries, expiry and privacy
+processing continue. Closing access does not erase stored contacts.
+
+Keep compatible APIs and Workers while memberships, pending requests or related
+privacy obligations remain. Resolve failures on the compatible version. Before
+returning to an older reader, verify the absence of dependent data and requests,
+restrict access, remove unsupported overrides (including saved false values),
+deployment keys and locks, then [check reader compatibility](#feature-recovery-and-rollback).
+Keep the additive schema. A downgrade to `AddRefTestTemplates` drops both group
+tables. Rehearse that loss only on a disposable copy. Never restore withdrawn
+contacts from a backup, an old exam or a stale draft.
 
 ## Deployment gates
 

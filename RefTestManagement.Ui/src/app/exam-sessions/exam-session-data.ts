@@ -26,6 +26,7 @@ import {
 import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
+import { RosterProblem, rosterProblemCodes } from '../ref-tests/create/roster/roster-validation';
 import { RefTestCacheUpdater } from '../ref-tests/services/ref-test-cache-updater';
 import { FeatureCapabilities } from '../services/feature-capabilities';
 
@@ -43,6 +44,47 @@ const readOptions = {
   context: { queryDeduplication: false },
 } as const;
 
+/** Only definite pre-write refusals carry review information. Never keep the original response. */
+export class RosterRefusal extends Error {
+  constructor(
+    readonly code: 'GROUP_SELECTION_STALE' | 'GROUP_SELECTION_UNAVAILABLE' | 'ROSTER_REVIEW_REQUIRED',
+    readonly problems: readonly RosterProblem[] = [],
+  ) {
+    super(code);
+  }
+}
+
+/** Resolve submitted positions against the exact captured row order, never a later form value. */
+export function rosterRefusal(error: unknown, keys: readonly string[]): RosterRefusal | null {
+  if (!CombinedGraphQLErrors.is(error) || error.errors.length !== 1) return null;
+  const extensions = error.errors[0].extensions;
+  const code = extensions?.['code'];
+  if (code === 'GROUP_SELECTION_STALE' || code === 'GROUP_SELECTION_UNAVAILABLE') return new RosterRefusal(code);
+  if (code !== 'ROSTER_REVIEW_REQUIRED') return null;
+
+  const details = extensions?.['problems'];
+  const problems: RosterProblem[] = [];
+  if (Array.isArray(details) && details.length <= 1_000 && keys.length <= 200 &&
+      keys.every(key => typeof key === 'string' && key.length > 0) && new Set(keys).size === keys.length) {
+    for (const detail of details as unknown[]) {
+      if (!detail || typeof detail !== 'object' || !('code' in detail) || !('positions' in detail)) continue;
+      const category = rosterProblemCodes.find(candidate => candidate === detail.code);
+      const positions = detail.positions;
+      // Missing bindings and rejected acknowledgements can refer to the submission as
+      // a whole. A row-specific conflict must always have valid submitted positions.
+      if (!category || !Array.isArray(positions) || positions.length > keys.length ||
+          (!positions.length && category !== 'ROSTER_INVALID_RESOLUTION' && category !== 'ROSTER_INVALID_BINDING' &&
+            category !== 'ROSTER_INVALID_KEY' && category !== 'ROSTER_CAPACITY') ||
+          positions.some(index => !Number.isInteger(index) || index < 0 || index >= keys.length) ||
+          new Set(positions).size !== positions.length) continue;
+      if (positions.length < 2 && (category === 'ROSTER_DUPLICATE' || category === 'ROSTER_SHARED_MAILBOX' ||
+          category === 'ROSTER_NAMESAKE' || category === 'ROSTER_REPEATED_SOURCE')) continue;
+      problems.push({ code: category, keys: positions.map(index => keys[index]) });
+    }
+  }
+  return new RosterRefusal(code, problems);
+}
+
 /** Keep only fixed error codes. Never retain a server message, response or submitted variables. */
 function errorCode(error: unknown): string {
   if (CombinedGraphQLErrors.is(error)) {
@@ -57,8 +99,10 @@ function errorCode(error: unknown): string {
       if (codes.includes(code)) return code;
     }
   }
-  if (error && typeof error === 'object' && 'status' in error &&
-    (error.status === 401 || error.status === 403)) return denied;
+  if (error && typeof error === 'object') {
+    const status = 'statusCode' in error ? error.statusCode : 'status' in error ? error.status : null;
+    if (status === 401 || status === 403) return denied;
+  }
   return retryable;
 }
 
@@ -84,16 +128,18 @@ export class ExamSessionData {
   readonly manualUpdates = this.fallback.asReadonly();
 
   // A routine refresh with unchanged grants must not destroy an in-progress review.
-  readonly accessKey = computed(() => this.identityKey());
-  // Revoking custom scoring invalidates the choice and its review, but staff who still
-  // have creation access can keep correcting the roster in the same draft.
-  readonly creationAccessKey = computed(() => this.identityKey(grants.ConfigureScoring, grants.ConfigurePublication));
-
-  private identityKey(...exclude: string[]): string {
+  readonly accessKey = computed(() => {
     if (!this.auth.isAuthenticated() || !this.auth.user()?.sub) return '';
-    const permissions = (this.permissions.permissions() ?? []).filter(grant => !exclude.includes(grant));
+    const permissions = [...(this.permissions.permissions() ?? [])];
     return JSON.stringify([this.auth.user()?.sub, permissions.sort()]);
-  }
+  });
+  // Keep the exact request available while this viewer retains creation access.
+  // The creator handles withdrawn group or override grants separately.
+  readonly creationAccessKey = computed(() => {
+    const subject = this.auth.user()?.sub;
+    if (!this.auth.isAuthenticated() || !subject) return '';
+    return JSON.stringify([subject, ExamSessionAccess.create.map(grant => this.permissions.hasPermission(grant))]);
+  });
 
   private readonly access$ = toObservable(this.accessKey);
   private readonly pending = linkedSignal<string, SessionReceipt | null>({
@@ -191,7 +237,7 @@ export class ExamSessionData {
       this.createMutation.mutate({ variables: { input }, fetchPolicy: 'no-cache' }).pipe(
         filter(r => !r.loading),
         map(r => r.data?.createExamSession.examSessionReceipt ?? undefined)), this.creationAccessKey,
-      replay ? undefined : 'CreateSessions');
+      replay ? undefined : 'CreateSessions', input.groupRoster ? input.rows.map(row => row.rowKey) : undefined);
     // The caller can change while the shared list is invalidated after the response.
     // Never install a receipt in a different identity's linked signal.
     if (identity !== this.creationAccessKey()) throw new Error(denied);
@@ -219,8 +265,9 @@ export class ExamSessionData {
     send: () => Observable<SessionReceipt | undefined>,
     identity = this.accessKey,
     feature?: 'CreateSessions' | 'AddSessionEntries',
+    rosterKeys?: readonly string[],
   ): Promise<SessionReceipt> {
-    const receipt = await this.request(required, send, identity, feature);
+    const receipt = await this.request(required, send, identity, feature, rosterKeys);
     // The RefTests list is not subscribed while staff are working on a session.
     this.invalidateSchedules();
     return receipt;
@@ -231,6 +278,7 @@ export class ExamSessionData {
     send: () => Observable<T | undefined>,
     identity = this.accessKey,
     feature?: 'CreateSessions' | 'AddSessionEntries',
+    rosterKeys?: readonly string[],
   ): Promise<T> {
     const key = identity();
     if (!key || !required.every(p => this.permissions.hasPermission(p))) throw new Error(denied);
@@ -250,6 +298,13 @@ export class ExamSessionData {
         this.pending.set(null);
         this.cache.clearSchedules();
         this.permissions.refresh();
+      }
+      if (rosterKeys && code === retryable) {
+        const refusal = rosterRefusal(error, rosterKeys);
+        if (refusal) {
+          if (refusal.code === 'GROUP_SELECTION_UNAVAILABLE') void this.features.refresh(true);
+          throw refusal;
+        }
       }
       throw new Error(code);
     }

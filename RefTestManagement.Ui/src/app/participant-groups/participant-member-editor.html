@@ -1,0 +1,51 @@
+@let current = edit();
+<p class="font-semibold">{{ current.group.name }}</p>
+@if (current.action === 'add' || current.action === 'correct') {
+  <div class="mt-3 grid gap-3 sm:grid-cols-2">
+    @for (item of fields; track item.field) {
+      @let value = current.contact[item.field];
+      @let invalid = !!value && !validField(item.field, value);
+      <div class="min-w-0" [class]="item.field === 'email' ? 'sm:col-span-2' : ''">
+        <label class="block font-medium" [for]="'group-' + item.field">{{ item.label | translate }}</label>
+        <input [id]="'group-' + item.field" [type]="item.field === 'email' ? 'email' : 'text'"
+          required maxlength="256" autocomplete="off"
+          class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 focus:border-primary-600 focus:ring-2 focus:ring-primary-200"
+          [value]="value" (input)="change(item.field, $event.target.value)" [attr.aria-invalid]="invalid"
+          [attr.aria-describedby]="invalid ? 'group-error-' + item.field : null" />
+        @if (invalid) {
+          <p class="mt-1 text-xs text-red-800" [id]="'group-error-' + item.field">
+            {{ (item.field === 'email' ? 'ref_tests.detail.edit_participant.email_invalid' : 'participantGroups.invalidName') | translate }}
+          </p>
+        }
+      </div>
+    }
+  </div>
+} @else if (current.member; as member) {
+  <div class="mt-2 rounded-lg bg-neutral-50 p-3">
+    <p class="font-medium">{{ member.firstName }} {{ member.lastName }}</p>
+    <p class="text-neutral-700">{{ member.email }}</p>
+  </div>
+}
+@if (current.action === 'remove') {
+  <p class="mt-3 text-neutral-700">{{ 'participantGroups.removeHelp' | translate }}</p>
+} @else {
+  <p class="mt-3 text-neutral-700">{{ 'participantGroups.storageHelp' | translate }}</p>
+  <details class="mt-2" [open]="current.needsConfirmation">
+    <summary class="cursor-pointer rounded font-medium text-primary-700 focus-visible:ring-2 focus-visible:ring-primary-700">
+      {{ 'participantGroups.privacy' | translate }}
+    </summary>
+    <p class="mt-1 text-neutral-700">{{ 'participantGroups.privacyHelp' | translate }}</p>
+  </details>
+  <label class="mt-3 flex items-start gap-3 font-medium">
+    <input id="group-storage" type="checkbox" required class="mt-0.5 size-4 shrink-0 accent-primary-700 focus-visible:ring-2 focus-visible:ring-primary-700"
+      [checked]="current.storageAuthorized" (change)="attest('storageAuthorized', $event.target.checked)" />
+    {{ 'participantGroups.storage' | translate }}
+  </label>
+  @if (current.needsConfirmation) {
+    <label class="mt-3 flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
+      <input id="group-distinct" type="checkbox" required class="mt-0.5 size-4 shrink-0 accent-primary-700 focus-visible:ring-2 focus-visible:ring-primary-700"
+        [checked]="current.confirmDistinct" (change)="attest('confirmDistinct', $event.target.checked)" />
+      {{ 'participantGroups.distinct' | translate }}
+    </label>
+  }
+}

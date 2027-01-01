@@ -3,6 +3,18 @@ import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AuditLogFilter } from './audit-log-filter';
 
+const groupActions = {
+  ParticipantGroupCreated: 'Created',
+  ParticipantGroupRenamed: 'Renamed',
+  ParticipantGroupRetired: 'Retired',
+  ParticipantGroupAdded: 'Member added',
+  ParticipantGroupCorrected: 'Contact corrected',
+  ParticipantGroupRenewed: 'Membership renewed',
+  ParticipantGroupRemoved: 'Member removed',
+  ParticipantGroupWithdrawn: 'Consent withdrawn',
+  ParticipantGroupExpired: 'Membership expired',
+};
+
 describe('AuditLogFilter', () => {
   beforeEach(async () => {
     TestBed.configureTestingModule({
@@ -16,6 +28,7 @@ describe('AuditLogFilter', () => {
       {
         'audit-logs': {
           eventType: {
+            ...groupActions,
             ApplicationSettingsChanged: 'Application settings changed',
             RefTestTemplateCreated: 'Created',
             RefTestTemplateUpdated: 'Updated',
@@ -31,7 +44,7 @@ describe('AuditLogFilter', () => {
             PrivacyWithdrawalBatchConfirmed: 'Withdrawal processing queued',
             PrivacyWithdrawalBatchCompleted: 'Withdrawal batch processing completed',
           },
-          entityType: { RefTestTemplate: 'Template' },
+          entityType: { RefTestTemplate: 'Template', ParticipantGroup: 'Participant group' },
           filter: {
             streamIdLabel: 'Stream ID',
             typeLabel: 'Event type',
@@ -46,6 +59,22 @@ describe('AuditLogFilter', () => {
   });
 
   afterEach(() => TestBed.resetTestingModule());
+
+  it('labels the event selector and filters every participant group action by its exact type', async () => {
+    const fixture = TestBed.createComponent(AuditLogFilter);
+    await fixture.whenStable();
+    const root: HTMLElement = fixture.nativeElement;
+    const select = root.querySelector<HTMLSelectElement>('#audit-log-filter-type')!;
+    expect(select.labels?.[0].textContent?.trim()).toBe('Event type');
+    let filter: unknown;
+    fixture.componentInstance.filterChange.subscribe(value => { filter = value; });
+    for (const [type, action] of Object.entries(groupActions)) {
+      select.value = type;
+      expect(select.selectedOptions[0].textContent?.trim()).toBe('Participant group · ' + action);
+      select.dispatchEvent(new Event('change'));
+      expect(filter).toEqual({ and: [{ type: { eq: type } }] });
+    }
+  });
 
   it('filters each template action by its exact event type', async () => {
     const fixture = TestBed.createComponent(AuditLogFilter);

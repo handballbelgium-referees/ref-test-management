@@ -1,0 +1,6 @@
+query GetParticipantGroups($purpose: ParticipantGroupPurpose!, $search: String, $offset: Int!, $limit: Int!) {
+  participantGroups(purpose: $purpose, search: $search, offset: $offset, limit: $limit) {
+    items { id name version count }
+    hasMore
+  }
+}

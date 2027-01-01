@@ -10,12 +10,13 @@ internal static class RefTestTitleResolution
     public static async Task<RefTestTitle> ResolveOrCreateAsync(
         RefTestManagementContext context,
         string value,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool stageOnly = false)
     {
-        // Standalone callers still expect immediate persistence. Sessions stage the same lookup
-        // on their private context and commit it with the receipt, attempts and outbox jobs.
+        // Legacy standalone callers expect immediate persistence. Grouped submissions
+        // commit new titles with the guarded exam write or discard them with the context.
         var title = await EfExamSessionUnitOfWork.ResolveOrStageTitleAsync(context, null, value, cancellationToken);
-        if (context.Entry(title).State == EntityState.Added)
+        if (!stageOnly && context.Entry(title).State == EntityState.Added)
             await context.SaveChangesWithRetryAsync(cancellationToken);
         return title;
     }

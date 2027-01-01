@@ -31,6 +31,15 @@
       >
         {{ 'privacy.dataExport.requestAcknowledged' | translate }}
       </p>
+      <p class="mt-4 text-sm text-neutral-700">
+        {{ 'privacy.assistance.shared' | translate }}
+        <a
+          href="/privacy#privacy-assistance"
+          class="rounded-sm font-medium text-primary-700 underline hover:text-primary-800 focus:outline-none focus:ring-2 focus:ring-primary-600 focus:ring-offset-2"
+        >
+          {{ 'privacy.assistance.link' | translate }}
+        </a>
+      </p>
     </section>
   } @else {
     <section
@@ -41,6 +50,15 @@
         {{ 'privacy.dataExport.title' | translate }}
       </h1>
       <p>{{ 'privacy.dataExport.description' | translate }}</p>
+      <p class="text-sm text-neutral-700">
+        {{ 'privacy.assistance.shared' | translate }}
+        <a
+          href="/privacy#privacy-assistance"
+          class="rounded-sm font-medium text-primary-700 underline hover:text-primary-800 focus:outline-none focus:ring-2 focus:ring-primary-600 focus:ring-offset-2"
+        >
+          {{ 'privacy.assistance.link' | translate }}
+        </a>
+      </p>
 
       <form
         (submit)="requestPersonalDataExport(); $event.preventDefault()"

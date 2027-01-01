@@ -41,6 +41,7 @@ public sealed class PersonalDataExportEmailTests
         Assert.Equal(
             "Confirm your personal data export request",
             root.GetProperty("subject").GetString());
+        AssertSharedMailboxGuidance(html);
         foreach (var language in new[] { "en", "nl", "fr", "de" })
         {
             var expectedLink =
@@ -556,6 +557,7 @@ public sealed class PersonalDataExportEmailTests
             "Your personal data export",
             root.GetProperty("subject").GetString());
         var html = root.GetProperty("htmlContent").GetString()!;
+        AssertSharedMailboxGuidance(html);
         Assert.Contains(
             System.Web.HttpUtility.HtmlEncode("Your RefTest personal data"),
             html,
@@ -707,6 +709,17 @@ public sealed class PersonalDataExportEmailTests
                 Assert.NotEqual(englishPdfEventType, pdf["event.RefTestDetailsUpdated"]);
             }
         }
+    }
+
+    private static void AssertSharedMailboxGuidance(string html)
+    {
+        var text = System.Web.HttpUtility.HtmlDecode(html);
+        foreach (var phrase in new[]
+                 {
+                     "privacy team listed in the privacy notice", "via de privacyverklaring",
+                     "déclaration de confidentialité", "Datenschutzerklärung"
+                 })
+            Assert.Contains(phrase, text, StringComparison.Ordinal);
     }
 
     private static EmailService CreateService(

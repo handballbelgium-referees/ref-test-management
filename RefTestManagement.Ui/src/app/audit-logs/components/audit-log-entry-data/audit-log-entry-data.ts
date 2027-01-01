@@ -9,6 +9,39 @@ const templateFields = [
   'Name', 'Questions', 'Duration', 'Invitations', 'Results', 'Scoring', 'Publication', 'Retirement',
 ] as const;
 
+// Group events carry no free text. Their badge, stream and version are already
+// displayed by the row. Validate the reason before showing only the affected count.
+function groupChanges(data: Record<string, unknown>): ParsedChange[] {
+  const { groupId, revision, reason, count } = data;
+  if (
+    typeof groupId !== 'string' || !groupId.trim() ||
+    typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1 ||
+    typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0
+  ) return [];
+
+  switch (reason) {
+    case 'Created':
+    case 'Renamed':
+      if (count !== 0) return [];
+      break;
+    case 'Added':
+    case 'Corrected':
+    case 'Renewed':
+    case 'Removed':
+    case 'Expired':
+      if (count !== 1) return [];
+      break;
+    case 'Withdrawn':
+      if (count === 0) return [];
+      break;
+    case 'Retired':
+      break;
+    default:
+      return [];
+  }
+  return [{ property: 'groupMembersAffected', value: count }];
+}
+
 @Component({
   selector: 'app-audit-log-entry-data',
   providers: [LocalizedDate],
@@ -32,6 +65,11 @@ export class AuditLogEntryData {
     this._lang(); // track language so labels re-render on language switch
     try {
       const obj = JSON.parse(this.data()) as Record<string, unknown>;
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return [];
+      const keys = Object.keys(obj).map(key => key.toLowerCase());
+      if (keys.includes('groupid') || (keys.includes('reason') && keys.includes('revision'))) {
+        return groupChanges(obj);
+      }
       if (Object.hasOwn(obj, 'templateId')) {
         // The surrounding row already shows stream ID and version. Only display known
         // change categories, even if a future payload unexpectedly includes values.

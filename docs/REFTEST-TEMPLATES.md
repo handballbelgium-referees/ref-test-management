@@ -41,6 +41,13 @@ apply to each operation. Participants continue using their existing invitation l
 
 ## What carries over
 
+For a [group roster](PARTICIPANT-GROUPS.md#prepare-a-new-roster), apply the
+template first, then choose **Add from groups**. Applying reviewed participants
+keeps the setup. Confirming a replacement template clears all participant rows,
+pending selections and overlap decisions. Saving or updating a template never
+stores contacts, group references or membership revisions. Each workflow has
+its own permissions and switch.
+
 | Choice | Behavior when applied |
 |---|---|
 | Questions | Keep the count and selection mode. Shared random draws once at exam creation. Individual random draws separately for each participant. A fixed list retains the ordered official numbers, including punctuation and leading zeros. |

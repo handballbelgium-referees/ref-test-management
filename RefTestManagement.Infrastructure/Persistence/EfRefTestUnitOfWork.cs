@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.Events;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
@@ -17,8 +18,14 @@ namespace Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 /// </summary>
 public sealed class EfRefTestUnitOfWork(RefTestManagementContext context, IJobEnqueueService jobEnqueueService,
     TimeProvider? clock = null)
-    : IRefTestUnitOfWork, IResultDeliveryTiming
+    : IRefTestUnitOfWork, IResultDeliveryTiming, IGroupRosterAdmission
 {
+    private EfGroupRosterAdmission? _admission;
+
+    public Task PrepareGroupRosterAsync(GroupRosterSelection selection, Func<CancellationToken, Task> reauthorize,
+        CancellationToken ct) =>
+        (_admission ??= new(context, clock ?? TimeProvider.System)).PrepareAsync(selection, reauthorize, ct);
+
     public int DelayMinutes => jobEnqueueService.ResultDelayMinutes;
     public Task<int> GetDelayMinutesAsync(CancellationToken ct) => jobEnqueueService.GetResultDelayMinutesAsync(ct);
 
@@ -320,6 +327,8 @@ public sealed class EfRefTestUnitOfWork(RefTestManagementContext context, IJobEn
             if (context.Entry(session).Property(s => s.PublicationRevision).OriginalValue == session.PublicationRevision)
                 session.TouchPublication(UtcNow);
         }
-        return context.SaveChangesWithRetryAsync(cancellationToken);
+        return _admission is null
+            ? context.SaveChangesWithRetryAsync(cancellationToken)
+            : _admission.CommitAsync(cancellationToken);
     }
 }

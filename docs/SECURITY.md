@@ -423,6 +423,74 @@ with the GraphQL error code `REFTEST_BATCH_TOO_LARGE` before any database or que
 so one `ref-tests:create` holder cannot tie up the API or the external IHF service with a single
 oversized batch.
 
+### Participant groups
+
+Staff share one library. Assign `participant-groups:view` and, for managers, `participant-groups:edit`
+through Auth0 API permissions or the Keycloak client roles synchronized by the application.
+Check the live grants before enabling the [group controls](FEATURE-TOGGLES.md#participant-groups).
+`participant-groups:*` grants both. Existing explicit superadmin access applies. Exam, settings,
+template, audit and score grants on their own confer no group access.
+
+For Auth0, check that the configured API audience exposes both permissions and
+assign them through designated staff roles. For Keycloak, map the corresponding
+client roles on the configured API resource client and check composite roles
+and inherited group mappings. Synchronization registers permissions without
+assigning staff. Verify effective access in fresh sessions and after revocation.
+
+- A **group manager** needs both group grants. Edit alone fails. No exam grant is needed.
+- A **standalone organizer** needs group view and `ref-tests:create`.
+- A **session organizer** also needs `ref-tests:create-exam-session`. The
+  [browser route](#route-guards) additionally requires `ref-tests:view-list`
+  and `ref-tests:view-exam-session`.
+- A **settings operator** uses [settings grants](#assigning-settings-permissions)
+  to manage availability. A privacy contact needs separately authorized help
+  from the relevant managers to act on [individual records](PRIVACY.md#staff-assisted-requests-correction-erasure-and-export-support).
+
+| Operations | Required live permissions | Purpose and controls |
+|---|---|---|
+| `participantGroups`, `participantGroupMembers` | `participant-groups:view` and the purpose rules below | Private list or selected group at the expected revision. Maximum 50 rows per page. |
+| `createParticipantGroup`, `renameParticipantGroup`, `retireParticipantGroup` | `participant-groups:view` and `participant-groups:edit` | Management enabled. Names are organizational labels. Retirement erases the name and memberships. |
+| `addParticipantGroupMember`, `correctParticipantGroupMember`, `renewParticipantGroupMember`, `removeParticipantGroupMember` | `participant-groups:view` and `participant-groups:edit` | Management enabled. Require storage authorization for addition, correction and renewal. |
+
+Both reads check the purpose before access and again before returning names, counts, contact
+details, confirmation dates, expiry dates or identifiers. `MAINTENANCE` requires edit and
+`Features:ManageParticipantGroups`. `STANDALONE` and `SESSION` require
+`Features:ImportParticipantGroups`, `ref-tests:create` and their live creation switch.
+Staff without live `ref-tests:approve` need `Features:SubmitForApproval`.
+Group queries do not expose scores, consent or exam records. Both default to
+20 rows per page. Search accepts a group name of up to 100 characters. There is
+no public directory, lookup by member email or navigation from a member to exams.
+
+Submit one maintenance command at a time. Existing groups require the expected group revision
+and changes to individual members require their member revision too. Responses only return a group
+reference and revision or a safe error code. After an unknown outcome refresh before deciding
+whether to act again. Only non-contact change metadata enters the group audit stream.
+See [privacy, correction and removal](PRIVACY.md#reusable-participant-groups).
+
+Only `createRefTests` and `createExamSession` accept an optional `groupRoster`. Its presence
+requires live picker access to the actual destination. Standalone bindings use the original
+zero-based input index. Session bindings use the submitted row key. The server checks group
+and member revisions, expiry and the entire roster including manual rows before selecting
+questions. It checks access again before persistence and checks the sources in the same
+serializable transaction as the first exam write. Selecting contacts never updates membership.
+The independent exam holds the confirmed details, including any local corrections. The
+application cannot detect information retyped by hand into an ordinary manual request.
+
+The `ROSTER_REVIEW_REQUIRED` error can report conflict codes and submitted positions only.
+Use `inputIndex` for row-specific standalone failures. The source selection never enters
+session receipts, invitations, audit details or retry records. A lost session response can be
+reconciled by the authorized creator with the same request ID and row keys even after group
+retirement. Never automatically repeat a standalone submission with an unknown outcome.
+Adding entries and retrying an existing commitment cannot read the group library.
+
+The [picker](PARTICIPANT-GROUPS.md#prepare-a-new-roster) limits each preview
+separately. A final submission can span multiple previews. Use at most one
+binding per row and 200 overall. Distinct-person acknowledgements bind the
+specific conflict type, row set and values. The client keeps contacts and
+bindings in memory, outside URLs and persistent storage. Private group requests
+and creation with group selections bypass the client cache and automatic retries.
+Do not capture variables, responses or request bodies in logs or analytics.
+
 ### Shared RefTest templates
 
 The staff library is shared across both creators and starts disabled. Every
@@ -554,8 +622,17 @@ account or Auth0 permission. The confirmation key proves control of the mailbox 
 queued.
 
 The request mutation returns the same acknowledgement for matching and nonmatching addresses.
-Only an address already associated with a non-anonymized participant record receives a localized
-verification email. The request and confirmation operations have separate per-client-address rate
+An address must match a stored group membership or non-anonymized RefTest exactly after
+normalization. A database collation match alone never qualifies. Eligibility, challenge persistence
+and ID-only job enqueue share a serializable transaction. Issuance, confirmation, document assembly
+and final PDF handoff check for conflicting names or incomplete identity information and withhold
+automatic access when staff verification is needed. A generic verification link already queued
+can still arrive if another person is added. That link alone cannot release an ambiguous export.
+The delivery worker checks the request, member and group revisions, expiry status and permitted
+exam and audit fields again before handing over the message. An ambiguous verified delivery
+is flagged for [staff follow-up](PRIVACY.md#staff-assisted-requests-correction-erasure-and-export-support)
+and the address is cleared. These protections remain active when group controls are disabled.
+The request and confirmation operations have separate per-client-address rate
 limits; their permit counts, window, and cleanup interval are configured under
 `PrivacyChallengeConfiguration`. Export and withdrawal verification keys expire after 24 hours by
 default; deployments may set `PrivacyChallengeKeyLifetimeHours` from 1 through 168.
@@ -603,14 +680,21 @@ an account or Auth0 permission, and control of the matching mailbox is the verif
 `requestPrivacyWithdrawal` returns a payload containing only
 `privacyWithdrawalRequestAcknowledgement.acknowledged: true`, including for unmatched, duplicate,
 invalid, or rate-limited email requests. Its generated input wrapper contains a nested `input`
-object with the email. Only a matching, non-anonymized participant address is queued for a
-one-time challenge email; the response does not disclose a match or any RefTest data. The
-confirmation input wrapper carries the one-time key.
+object with the email. A retained membership alone can qualify, as can a
+non-anonymized RefTest or a live failed-entry retry. The response never identifies
+which records match. Conflicting names or incomplete identity details among matching
+memberships and exams require [staff verification](PRIVACY.md#staff-assisted-requests-correction-erasure-and-export-support).
+The service checks again at confirmation. If the address has become ambiguous,
+it consumes the key, returns false and leaves the records untouched.
+
+The confirmation input wrapper carries the one-time key.
 `confirmPrivacyWithdrawal` returns a payload containing only
 `privacyWithdrawalConfirmationResult.accepted`. It is true only after the withdrawal service
 validates and consumes the unexpired one-time key and commits the confirmation and any required
-durable processing work; invalid, expired, replayed, or rate-limited attempts return false.
-Acceptance means queued, not that anonymization has completed. The public acknowledgements contain
+durable processing work. Invalid, expired, replayed or rate-limited attempts return false.
+Confirmation removes matching memberships and handles retry data immediately.
+Only eligible RefTests require queued anonymization. An accepted response alone
+cannot establish that processing finished. The public acknowledgements contain
 only their generic `acknowledged` and `accepted` values. Withdrawal service logs omit participant
 email addresses, raw keys, and RefTest identifiers; they use fixed failure messages and aggregate
 retry counts. Request/challenge and batch audit events record lifecycle details and aggregate
@@ -793,7 +877,12 @@ Omitting the version or requesting `?version=2` preserves the original response
 with only `version`, `actions` and `reportFormats`. With `?version=3`, an eligible
 creator with library access can also receive the `Templates` action. Editing
 requires its own permission. A client reading a version 2 response must keep
-templates unavailable.
+templates unavailable. Version 4 adds `ManageParticipantGroups` and `ImportParticipantGroups`
+for eligible staff. A client on an older version must keep both unavailable.
+The current browser requests version 4. Only an unredirected empty 400 from
+that unsupported-version request allows a single retry at version 3 for the
+same viewer. A 401, 403, server error, malformed success or network failure
+keeps optional actions closed. Never cache or reuse a previous user's response.
 Action names describe the caller's available UI controls. Invitation and result requests
 are distinct from dispatch. The format list can contain `PDF` and `XLSX` only when the
 caller may request a report. The response omits administrative settings, deployment
@@ -872,6 +961,7 @@ Protected routes use `permissionGuard` after `authGuard`. The guard waits for pe
 | `/ref-tests/create` | `ref-tests:create`      |
 | `/ref-tests/:id`    | `ref-tests:view-detail` |
 | `/settings` | `settings:view` to open, plus `settings:edit` to review and save changes |
+| `/participant-groups` | `participant-groups:view`, `participant-groups:edit` and the `ManageParticipantGroups` capability |
 | `/exam-sessions` | `ref-tests:view-list` and `ref-tests:view-exam-sessions` |
 | `/exam-sessions/:id` | `ref-tests:view-list` and `ref-tests:view-exam-session` |
 | `/exam-sessions/create` | Both session detail grants, `ref-tests:create` and `ref-tests:create-exam-session` |

@@ -12,8 +12,9 @@ Use two underscores in place of each colon for environment variables.
 
 ## Defaults and restoration
 
-Of the 46 controls below, the original 45 start enabled. [Shared RefTest templates](#shared-reftest-templates)
-start disabled. Omit the deployment keys to use those defaults.
+Of the 48 controls below, the original 45 start enabled. [Shared RefTest templates](#shared-reftest-templates)
+and both [participant group controls](#participant-groups) start disabled. Omit their deployment keys
+to keep these defaults.
 A deployment lock wins over a saved choice, which wins over the inherited deployment value.
 Use the same inputs on every API and Worker. For example, set `Features__CreateSessions=false`
 to change the deployment default. To enforce that default even when an override exists, add
@@ -149,6 +150,35 @@ controls during recovery. Never restore withdrawn data to complete a send.
 | `Features:PasteParticipants` | Exam operations | On | Browser | Open and apply the existing participant text importer wherever offered. Requires an eligible destination. | Disable both entry and apply. Preserve typed rows. This is a local tool. The server independently checks batch and destination limits. |
 | `Features:SuggestTitles` | Exam operations | On | Read | Title autocomplete and the list’s title suggestions via `refTestTitles`. | Stop lookups, clear suggestions, keep manual title input, current titles and permitted filters by valid IDs. |
 | `Features:Templates` | Exam design | Off | Creation | Browse, apply or manage shared setups in an eligible standalone or session creator. Requires the destination and template grants below. | Close the library. Keep saved setups, ordinary creation, existing exams, retries and queued work. |
+| `Features:ManageParticipantGroups` | Exam operations | Off | Staff action | Maintain the shared library with view and edit permissions. | Hide management. Keep authorized picker access, retention and rights requests. |
+| `Features:ImportParticipantGroups` | Exam operations | Off | Creation | Select contacts in a permitted new standalone test or session. | Hide the picker and reject new group selections. Preserve existing exams and exact session replay. |
+
+### Participant groups
+
+Follow the [rollout and privacy cutover](DEPLOYMENT.md#participant-group-rollout)
+before storing contacts. Check catalog version 4 on API and Worker hosts and
+assign the [staff grants](SECURITY.md#participant-groups).
+
+| Management | Import | Available to authorized staff |
+| --- | --- | --- |
+| Off | Off | No library route, maintenance reads, changes or picker. The ordinary creators retain their own controls. |
+| On | Off | Maintain contacts without exam access. Picker reads and first exam submissions containing group rows are denied. |
+| Off | On | Use the picker in an eligible new creator. Management reads and writes stay closed. |
+| On | On | Both workflows, each subject to its own grants. |
+
+Import requires at least one of `CreateStandalone` or `CreateSessions`. Each
+operation checks the actual destination, creation grants and approval workflow.
+Staff without approval authority need `SubmitForApproval`. With `CreateBatch`
+off the standalone limit is one. The session limit stays at 200. Neither control
+depends on paste, templates, session additions or optional delivery.
+Unavailable settings or unverifiable grants block affected access. A rejected
+selection must be removed or selected again in the [creator](PARTICIPANT-GROUPS.md#prepare-a-new-roster).
+
+Use the settings preview, apply and reset workflow for each control. If no destination is
+available the import choice stays saved but unavailable. Switching both off leaves the contacts
+subject to withdrawal and expiry. It cannot revoke copies already made in an exam. Before retiring
+either switch, disable new use, let outstanding work finish, resolve retained data and privacy
+obligations, then follow the [retirement steps](#registering-another-capability).
 
 ### Shared RefTest templates
 
@@ -156,7 +186,7 @@ The Exam design team owns [#896](https://github.com/handballbelgium-referees/ref
 Follow the [rollout checklist](DEPLOYMENT.md#shared-template-rollout) and
 [staff guide](REFTEST-TEMPLATES.md) to verify both creators before activation.
 Review the switch after the first enabled sitting. Enable it only when API and Worker
-hosts agree on catalog version 3 and the intended staff have live grants. Use the
+hosts agree on catalog version 4 and the intended staff have live grants. Use the
 settings page to review and save a change. **Restore inherited value** follows
 `Features__Templates` or the built-in off state. Saving false pins the library off
 even when the deployment default later changes, unless an operator locks the key.
@@ -172,10 +202,10 @@ Individual draws, timed invitations, automatic mail and custom rules retain thei
 own feature and permission checks. Recheck availability after a lookup and review
 any changed defaults before confirming. The library never sends an invitation.
 
-The staff browser requests `GET /Account/Capabilities?version=3`. Older servers
-can return version 2 without Templates. Omitting the parameter or requesting
-version 2 preserves the original actions. This browser compatibility does not
-permit settings changes during host drift.
+The browser requests `GET /Account/Capabilities?version=4`. Only an unsupported-version
+400 allows one retry at version 3. That version includes eligible Templates and omits group actions.
+Version 2 and requests without a version retain the original actions. Browser compatibility never
+permits settings changes during host drift.
 
 Retire the switch only when the shared library is withdrawn or its replacement
 serves both creators, staff have reviewed saved setups and no client relies on
@@ -294,12 +324,11 @@ runtime prerequisite where the workflow actually uses it.
 
 The [template reuse boundary](REFTEST-TEMPLATES.md#reuse-by-later-features)
 separates the draft mapper and question selection specification from the staff
-library. Keep future group and import data outside these reusable settings.
+library. Keep group and import data outside these reusable settings.
 
 | Issue | What the future control must preserve |
 | --- | --- |
-| [#898](https://github.com/handballbelgium-referees/ref-test-management/issues/898) Groups | Control management and import separately from issued rosters. Preserve erasure without requiring participant accounts. |
-| [#899](https://github.com/handballbelgium-referees/ref-test-management/issues/899) File import | Separate file parsing from text paste. Check destination limits at apply time. Require group access only for group imports. |
+| [#899](https://github.com/handballbelgium-referees/ref-test-management/issues/899) File import | Separate file parsing from text paste. Reuse the [roster preview](PARTICIPANT-GROUPS.md#reuse-for-file-import) and destination limits. Keep file-only use independent of both group controls. |
 | [#907](https://github.com/handballbelgium-referees/ref-test-management/issues/907) Duplication | Reuse the draft mapper with independent grants and a separate switch. Check source and destination. Require a choice for unknown draw modes. Exclude links, answers and activation side effects. |
 | [#901](https://github.com/handballbelgium-referees/ref-test-management/issues/901) Retakes | Gate new attempts and check eligibility. Preserve linked history, prior scores, releases and attempts in progress. |
 | [#908](https://github.com/handballbelgium-referees/ref-test-management/issues/908) Delivery management | Separate inspection from retry. Respect category admission, dispatch, consent and receipt state. Keep reconciliation available. |

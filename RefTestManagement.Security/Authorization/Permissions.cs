@@ -82,6 +82,16 @@ public static class Permissions
         public const string All = "templates:*";
     }
 
+    /// <summary>Separate grants for reusable contacts, independent of exam and result permissions.</summary>
+    public static class ParticipantGroups
+    {
+        public const string View = "participant-groups:view";
+        public const string Edit = "participant-groups:edit";
+
+        /// <summary>Wildcard — grants all participant-groups:* permissions.</summary>
+        public const string All = "participant-groups:*";
+    }
+
     /// <summary>
     /// All individual (non-wildcard) permissions. Used to register authorization policies.
     /// </summary>
@@ -121,5 +131,7 @@ public static class Permissions
         Settings.Edit,
         Templates.View,
         Templates.Edit,
+        ParticipantGroups.View,
+        ParticipantGroups.Edit,
     ];
 }

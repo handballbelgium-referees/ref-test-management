@@ -2,6 +2,7 @@ using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
+using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace Handball.Belgium.RefTestManagement.Hosting.BackgroundServices;
@@ -19,7 +20,30 @@ public sealed class PrivacyRetentionService(
     protected override TimeSpan Interval => TimeSpan.FromDays(1);
 
     protected override Task RunOnceAsync(CancellationToken cancellationToken) =>
-        EraseExpiredDataAsync(cancellationToken);
+        RunDailyPassAsync(cancellationToken);
+
+    internal async Task RunDailyPassAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var scope = scopeFactory.CreateScope();
+            var service = scope.ServiceProvider.GetRequiredService<ParticipantGroupPrivacyService>();
+            var (expired, failed) = await service.ExpireAsync(cancellationToken);
+            if (expired > 0) GroupRetentionLog.Expired(logger, expired);
+            if (failed > 0) GroupRetentionLog.CandidatesFailed(logger, failed);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // A page or service failure must not suppress exam retention or expose contact data.
+            GroupRetentionLog.PassFailed(logger);
+        }
+
+        await EraseExpiredDataAsync(cancellationToken);
+    }
 
     // This pass reads and rewrites participant names and addresses, so an exception raised inside
     // it can quote them back.
@@ -121,4 +145,16 @@ public sealed class PrivacyRetentionService(
             logger,
             cancellationToken);
     }
+}
+
+internal static partial class GroupRetentionLog
+{
+    [LoggerMessage(LogLevel.Information, "Erased {count} expired participant group memberships")]
+    internal static partial void Expired(ILogger logger, int count);
+
+    [LoggerMessage(LogLevel.Error, "Failed to clean up {count} expired participant group memberships")]
+    internal static partial void CandidatesFailed(ILogger logger, int count);
+
+    [LoggerMessage(LogLevel.Error, "Participant group retention pass failed")]
+    internal static partial void PassFailed(ILogger logger);
 }

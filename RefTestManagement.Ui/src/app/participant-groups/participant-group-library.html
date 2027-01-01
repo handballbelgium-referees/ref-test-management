@@ -1,0 +1,83 @@
+<header class="bg-linear-to-r from-primary-600 to-primary-700 text-white py-12 px-4 sm:px-6 lg:px-8">
+  <div class="max-w-7xl mx-auto">
+    <h1 #heading tabindex="-1" class="mb-2 rounded text-3xl font-bold wrap-anywhere focus-visible:outline-white md:text-4xl">
+      {{ 'participantGroups.title' | translate }}
+    </h1>
+    <p class="text-lg text-primary-100">{{ 'participantGroups.subtitle' | translate }}</p>
+  </div>
+</header>
+
+<div class="mx-auto max-w-7xl px-4 py-8 wrap-anywhere sm:px-6 lg:px-8">
+  <a routerLink="/" class="group mb-6 -ml-3 inline-flex items-center gap-2 rounded-lg px-3 py-2 font-medium text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 focus-visible:ring-2 focus-visible:ring-primary-500">
+    <svg class="size-5 shrink-0 transition-transform group-hover:-translate-x-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+    </svg>
+    {{ 'ref_tests.create.back' | translate }}
+  </a>
+
+  @if (!available()) {
+    <p role="alert" class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+      {{ 'participantGroups.unavailable' | translate }}
+      @if (blocked()) {
+        <button type="button" data-action="reload" class="ml-1 font-medium underline underline-offset-2 disabled:opacity-60"
+          [disabled]="!viewer()" (click)="retry()">
+          {{ 'common.retry' | translate }}
+        </button>
+      }
+    </p>
+  } @else {
+    <app-banner [bannerManager]="notices" containerClass="mb-4" />
+    @if (group(); as current) {
+      <app-participant-group-members [group]="current" [busy]="!!edit()" [refresh]="refresh()"
+        (loaded)="ready.set(true)" (stale)="stale()" (error)="denied()" (close)="open(null)"
+        (rename)="groupAction('rename')" (retire)="groupAction('retire')" (add)="memberAction('add')"
+        (correct)="memberAction('correct', $event)" (remove)="memberAction('remove', $event)"
+        (renew)="memberAction('renew', $event)" />
+    } @else {
+      <app-participant-group-list [busy]="!!edit()" [refresh]="refresh()"
+        (loaded)="ready.set(true)" (stale)="stale()" (error)="denied()" (opened)="open($event)"
+        (create)="groupAction('create')" />
+    }
+
+    @if (edit(); as draft) {
+      @let destructive = draft.action === 'retire' || draft.action === 'remove';
+      <dialog #dialog aria-labelledby="group-action-title" (cancel)="cancel($event)"
+        class="m-auto w-[calc(100vw-2rem)] min-w-0 max-w-[32rem] rounded-xl bg-white text-neutral-900 shadow-xl backdrop:bg-black/50">
+        <form novalidate autocomplete="off" class="flex max-h-[90dvh] min-w-0 flex-col text-sm wrap-anywhere"
+          (submit)="$event.preventDefault(); confirm()">
+          <header class="flex items-center gap-3 border-b border-neutral-200 px-4 py-4 sm:px-6">
+            @if (destructive) {
+              <svg class="size-6 shrink-0 text-red-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M9 6V3h6v3m3 0-1 15H7L6 6m4 4v7m4-7v7" />
+              </svg>
+            }
+            <h2 id="group-action-title" class="min-w-0 text-xl font-bold">
+              {{ ('participantGroups.action.' + draft.action) | translate }}
+            </h2>
+          </header>
+          <div class="min-w-0 space-y-3 overflow-y-auto px-4 py-4 sm:px-6">
+            <app-banner [bannerManager]="problems" />
+            <fieldset [disabled]="saving()" class="min-w-0">
+              @if (draft.kind === 'group') {
+                <app-participant-group-editor [edit]="draft" (changed)="change($event)" />
+              } @else {
+                <app-participant-member-editor [edit]="draft" (changed)="change($event)" />
+              }
+            </fieldset>
+          </div>
+          <footer class="flex flex-wrap justify-end gap-3 border-t border-neutral-200 px-4 py-4 sm:px-6">
+            <button type="button" data-action="cancel" [disabled]="saving()" (click)="cancel()"
+              class="rounded-lg border border-neutral-300 px-4 py-2 font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-600 disabled:opacity-60">
+              {{ 'common.cancel' | translate }}
+            </button>
+            <button type="submit" data-action="confirm" [disabled]="saving() || !valid()"
+              class="rounded-lg px-4 py-2 font-medium text-white focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-2 disabled:opacity-60"
+              [class]="destructive ? 'bg-red-700 hover:bg-red-800' : 'bg-primary-600 hover:bg-primary-700'">
+              {{ (saving() ? 'common.saving' : 'participantGroups.action.' + draft.action) | translate }}
+            </button>
+          </footer>
+        </form>
+      </dialog>
+    }
+  }
+</div>
