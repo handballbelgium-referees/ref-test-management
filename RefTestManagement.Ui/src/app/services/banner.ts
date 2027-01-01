@@ -143,6 +143,13 @@ export class Banner extends BannerManagerBase {
  * Dialog-scoped banner manager
  */
 export class IsolatedBannerManager extends BannerManagerBase {
+  /** A persistent, non-dismissible status controlled by its owning view. */
+  status(message: string | null, warning = false): void {
+    this.banners.set(message ? [{
+      id: this._nextId++, message, submessage: '', type: warning ? 'warning' : 'info', dismissible: false,
+    }] : []);
+  }
+
   /**
    * Dialog-friendly defaults
    */

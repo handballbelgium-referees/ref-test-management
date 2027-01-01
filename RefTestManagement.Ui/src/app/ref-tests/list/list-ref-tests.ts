@@ -11,12 +11,13 @@ import {
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
-import { catchError, exhaustMap, map, of, startWith, Subject, tap } from 'rxjs';
+import { catchError, endWith, exhaustMap, map, of, startWith, Subject, tap } from 'rxjs';
 import {
   RefTestStatus,
   SortEnumType,
 } from '../../../../graphql/generated';
 import { Permissions } from '../../auth/models/permissions';
+import { Auth } from '../../auth/services/auth';
 import { PermissionsService } from '../../auth/services/permissions';
 import { FeatureCapabilities } from '../../services/feature-capabilities';
 import { Banner } from '../../shared/components/banner/banner';
@@ -80,11 +81,7 @@ import { IResetOptions, RefTestNode, PerformanceFilter, SortField } from './serv
   ],
   providers: [RefTestOperationManager],
   templateUrl: './list-ref-tests.html',
-  host: {
-    class: 'block',
-    '(window:focus)': 'dataService.refreshSchedules()',
-    '(window:online)': 'dataService.refreshSchedules()',
-  },
+  host: { class: 'block' },
 })
 export class ListRefTests {
   // ========================================================================
@@ -152,6 +149,7 @@ export class ListRefTests {
               }
             }
           }),
+          endWith(undefined),
           map(() => false),
           startWith(true),
           catchError((error: unknown) => {
@@ -346,6 +344,18 @@ export class ListRefTests {
   // ========================================================================
 
   constructor() {
+    const session = inject(Auth).session;
+    if (session) {
+      this._destroyRef.onDestroy(session.onSuspend(() => {
+        this.cancelSearch();
+        this.isRefreshing.set(false);
+        this.loadMoreError.set(false);
+      }));
+      this._destroyRef.onDestroy(session.onRetire(() => {
+        this._fetchMoreRequests.complete();
+        this.filterActions.setOnFilterChangeCallback(() => {});
+      }));
+    }
     this.operationManager.bindRows(this.allLoadedRefTests);
     // Subscribe to real-time updates
     this.dataService.subscribeToRefTestUpdates(this._destroyRef);
@@ -380,7 +390,7 @@ export class ListRefTests {
       }
     });
     this._destroyRef.onDestroy(() => {
-      if (this._searchDebounceTimer) clearTimeout(this._searchDebounceTimer);
+      this.cancelSearch();
       this.filterActions.setOnFilterChangeCallback(() => {});
       this.localStateManager.resetAllState();
       this.selectionManager.clearSelection();
@@ -435,14 +445,15 @@ export class ListRefTests {
     this.resetPagination();
   }
 
-  private handleSearchChange(searchTerm: string): void {
-    // Clear existing timer
-    if (this._searchDebounceTimer) {
-      clearTimeout(this._searchDebounceTimer);
-    }
+  private cancelSearch(): void {
+    if (this._searchDebounceTimer !== null) clearTimeout(this._searchDebounceTimer);
+    this._searchDebounceTimer = null;
+  }
 
-    // Set new timer
+  private handleSearchChange(searchTerm: string): void {
+    this.cancelSearch();
     this._searchDebounceTimer = setTimeout(() => {
+      this._searchDebounceTimer = null;
       this.filterActions.setSearchTerm(searchTerm);
     }, REF_TEST_CONFIG.SEARCH_DEBOUNCE_MS);
   }
@@ -479,10 +490,7 @@ export class ListRefTests {
   }
 
   protected clearFilters(): void {
-    if (this._searchDebounceTimer) {
-      clearTimeout(this._searchDebounceTimer);
-      this._searchDebounceTimer = null;
-    }
+    this.cancelSearch();
     this.filterState.reset();
     this.loadMoreError.set(false);
     this.resetPagination();

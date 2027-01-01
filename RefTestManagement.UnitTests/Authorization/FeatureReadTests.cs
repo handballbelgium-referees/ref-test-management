@@ -64,9 +64,10 @@ public sealed class FeatureReadTests
         Assert.Equal(typeof(AccountController), account);
         var routes = account.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly)
             .SelectMany(method => method.GetCustomAttributes<HttpMethodAttribute>())
-            .Select(route => Assert.IsType<HttpGetAttribute>(route).Template)
+            .Select(route => $"{Assert.Single(route.HttpMethods)} {route.Template}")
             .Order(StringComparer.Ordinal);
-        Assert.Equal(["Capabilities", "IsAuthenticated", "Login", "Logout", "Permissions", "User"], routes);
+        Assert.Equal(["GET Capabilities", "GET IsAuthenticated", "GET Login", "GET Permissions",
+            "GET Session", "GET User", "POST Logout"], routes);
     }
 
     private sealed class Factory(SqliteTestDatabase database) : IDbContextFactory<RefTestManagementContext>

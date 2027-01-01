@@ -1,28 +1,43 @@
 import { TestBed } from '@angular/core/testing';
-import { signal } from '@angular/core';
+import { Component, signal } from '@angular/core';
 import {
   ActivatedRouteSnapshot,
   CanActivateFn,
   provideRouter,
   Router,
+  RouterOutlet,
   RouterStateSnapshot,
   UrlTree,
 } from '@angular/router';
-import { firstValueFrom, Observable } from 'rxjs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { firstValueFrom, Observable, of } from 'rxjs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { routes } from '../../app.routes';
+import { FeatureCapabilities } from '../../services/feature-capabilities';
 import { Permissions } from '../models/permissions';
+import { Auth } from '../services/auth';
 import { PermissionsService } from '../services/permissions';
 import { authGuard } from './auth-guard';
 import { permissionGuard } from './permission-guard';
 
+@Component({ template: '<router-outlet />', imports: [RouterOutlet] })
+class StaffTabs {}
+
+@Component({ template: '' })
+class Destination {}
+
 describe('permissionGuard', () => {
   const permissions = signal<string[] | undefined>(undefined);
 
-  function setup(): void {
+  function setup(fresh = true) {
+    const verify = vi.fn().mockResolvedValue(fresh);
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
+        { provide: Auth, useValue: {
+          authenticationState$: of({ status: 'authenticated' }),
+          session: { verify, fresh: () => fresh, phase: () => fresh ? 'ready' : 'unavailable' },
+        } },
         {
           provide: PermissionsService,
           useValue: {
@@ -32,6 +47,7 @@ describe('permissionGuard', () => {
         },
       ],
     });
+    return verify;
   }
 
   afterEach(() => {
@@ -91,6 +107,49 @@ describe('permissionGuard', () => {
     permissions.set(['ref-tests:read']);
     setup();
     await expect(firstValueFrom(runGuard())).resolves.toBe(true);
+  });
+
+  it('does not allow retained grants on a locked document', async () => {
+    setup(false);
+    permissions.set(['ref-tests:read']);
+    expect(serialize(await firstValueFrom(runGuard()))).toBe('/');
+  });
+
+  it('rechecks the reused detail parent as well as the questions tab', async () => {
+    const parent = routes.find(route => route.path === 'ref-tests/:id')!;
+    const { ViewDetail, ViewDetailQuestions } = Permissions.RefTests;
+    permissions.set([ViewDetail, ViewDetailQuestions]);
+    const verify = setup();
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([
+          { path: '', component: Destination },
+          {
+            path: parent.path,
+            canActivate: parent.canActivate,
+            runGuardsAndResolvers: parent.runGuardsAndResolvers,
+            component: StaffTabs,
+            children: parent.children!.filter(route => route.loadComponent)
+              .map(({ path, canActivate }) => ({ path, canActivate, component: Destination })),
+          },
+        ]),
+        { provide: FeatureCapabilities, useValue: {
+          status: signal('ready'), refresh: () => Promise.resolve(), has: () => true,
+        } },
+      ],
+    });
+    const harness = await RouterTestingHarness.create('/ref-tests/item/details');
+    const router = TestBed.inject(Router);
+    expect(verify).toHaveBeenCalledOnce();
+    await harness.navigateByUrl('/ref-tests/item/questions');
+    expect(router.url).toBe('/ref-tests/item/questions');
+    expect(verify).toHaveBeenCalledTimes(2);
+    permissions.set([ViewDetailQuestions]);
+    await harness.navigateByUrl('/ref-tests/item/details');
+    expect(router.url).toBe('/');
+    permissions.set([ViewDetail]);
+    await harness.navigateByUrl('/ref-tests/item/questions');
+    expect(router.url).toBe('/');
   });
 
   it('redirects home when the user lacks the permission', async () => {

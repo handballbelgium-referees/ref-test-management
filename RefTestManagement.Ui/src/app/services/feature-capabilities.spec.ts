@@ -1,12 +1,11 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { signal } from '@angular/core';
+import { computed, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { NavigationStart, provideRouter, Router } from '@angular/router';
 import { Subject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Auth } from '../auth/services/auth';
-import { PermissionsService } from '../auth/services/permissions';
 import { FeatureCapabilities } from './feature-capabilities';
 
 describe('FeatureCapabilities', () => {
@@ -18,9 +17,15 @@ describe('FeatureCapabilities', () => {
     reportFormats: ['PDF', 'XLSX'],
   };
   const denied = { version: 2, actions: [], reportFormats: [] };
-  const user = signal<{ sub: string } | null | undefined>(undefined);
-  const state = signal({ status: 'checking' });
+  const user = signal<{ sub: string; name?: string } | null | undefined>(undefined);
+  const phase = signal('checking');
   const permissions = signal<string[] | undefined>(undefined);
+  const marker = 'A'.repeat(64);
+  const refused = vi.fn();
+  const removeVerified = vi.fn();
+  const removeSuspend = vi.fn();
+  let verified: () => Promise<void>;
+  let suspend: () => void;
   let http: HttpTestingController;
   let service: FeatureCapabilities;
   let navigation: Subject<NavigationStart>;
@@ -31,16 +36,37 @@ describe('FeatureCapabilities', () => {
     visibility = 'visible';
     vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
     user.set({ sub: 'staff-1' });
-    state.set({ status: 'authenticated' });
+    phase.set('ready');
     permissions.set(['ref-tests:*']);
+    vi.clearAllMocks();
+    const snapshot = computed(() => {
+      const current = user();
+      const grants = permissions();
+      return current && grants ? { user: current, grants } : null;
+    });
+    const session = {
+      phase,
+      viewer: computed(() => ['anonymous', 'retired'].includes(phase()) ? null : snapshot()),
+      headers: () => ({
+        'X-RTM-Staff-Session': marker, 'Cache-Control': 'no-store', 'ngsw-bypass': 'true',
+      }),
+      refused,
+      onVerified: (callback: () => Promise<void>) => {
+        verified = callback;
+        return removeVerified;
+      },
+      onSuspend: (callback: () => void) => {
+        suspend = callback;
+        return removeSuspend;
+      },
+    };
     navigation = new Subject<NavigationStart>();
     TestBed.configureTestingModule({
       providers: [
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
-        { provide: Auth, useValue: { authenticationState: state, user } },
-        { provide: PermissionsService, useValue: { permissions } },
+        { provide: Auth, useValue: { session } },
       ],
     });
     vi.spyOn(TestBed.inject(Router), 'events', 'get').mockReturnValue(navigation);
@@ -63,6 +89,8 @@ describe('FeatureCapabilities', () => {
     expect(service.refresh()).toBe(first);
     const request = http.expectOne(url);
     expect(request.request.method).toBe('GET');
+    expect(request.request.headers.getAll('X-RTM-Staff-Session')?.length).toBe(1);
+    expect(request.request.headers.get('X-RTM-Staff-Session') === marker).toBe(true);
     expect(request.request.headers.get('Cache-Control')).toBe('no-store');
     expect(request.request.headers.get('ngsw-bypass')).toBe('true');
     request.flush(allowed);
@@ -99,6 +127,7 @@ describe('FeatureCapabilities', () => {
     const pending = service.refresh();
     http.expectOne(url).flush(null, { status: 400, statusText: 'Bad Request' });
     const fallback = http.expectOne(previousUrl);
+    expect(fallback.request.headers.get('X-RTM-Staff-Session') === marker).toBe(true);
     expect(fallback.request.headers.get('Cache-Control')).toBe('no-store');
     expect(fallback.request.headers.get('ngsw-bypass')).toBe('true');
     fallback.flush({ version: 3, actions: ['CreateSessions', 'Templates'], reportFormats: [] });
@@ -110,13 +139,14 @@ describe('FeatureCapabilities', () => {
     expect(service.has('ImportParticipantGroups')).toBe(false);
   });
 
-  it.each([400, 401, 403, 503, 0])('does not negotiate on an unrelated failure (%s)', async status => {
+  it.each([400, 401, 403, 409, 503, 0])('does not negotiate on an unrelated failure (%s)', async status => {
     const pending = service.refresh();
     const request = http.expectOne(url);
     if (status === 0) request.error(new ProgressEvent('error'));
     else request.flush(status === 400 ? { error: 'invalid' } : null, { status, statusText: 'Rejected' });
     http.expectNone(previousUrl);
     await pending;
+    if (status === 401 || status === 409) expect(refused).toHaveBeenCalledWith(expect.objectContaining({ status }));
     expect(service.status()).toBe('unavailable');
   });
 
@@ -137,7 +167,7 @@ describe('FeatureCapabilities', () => {
     const pending = service.refresh();
     http.expectOne(url).flush(null, { status: 400, statusText: 'Bad Request' });
     const fallback = http.expectOne(previousUrl);
-    state.set({ status: 'unauthenticated' });
+    phase.set('anonymous');
     TestBed.tick();
     expect(fallback.cancelled).toBe(true);
     await pending;
@@ -180,7 +210,7 @@ describe('FeatureCapabilities', () => {
     await next;
     expect(service.has('AuditBrowser')).toBe(true);
     expect(service.reportFormats()).toEqual([]);
-    state.set({ status: 'unauthenticated' });
+    phase.set('anonymous');
     expect(service.status()).toBe('anonymous');
     expect(service.has('AuditBrowser')).toBe(false);
     TestBed.tick();
@@ -240,7 +270,7 @@ describe('FeatureCapabilities', () => {
     expect(service.reportFormats()).toEqual([]);
   });
 
-  it('refreshes on visible ticks, focus, online and navigation but skips hidden and participant work', async () => {
+  it('polls only when ready and visible and lets the session verify returns before refreshing', async () => {
     const complete = async () => {
       http.expectOne(url).flush(allowed);
       await Promise.resolve();
@@ -253,13 +283,26 @@ describe('FeatureCapabilities', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     http.expectNone(url);
     visibility = 'visible';
+    phase.set('checking');
     document.dispatchEvent(new Event('visibilitychange'));
     window.dispatchEvent(new Event('focus'));
+    http.expectNone(url);
+    const resumed = verified();
     await complete();
+    await resumed;
     window.dispatchEvent(new Event('offline'));
-    expect(service.status()).toBe('unavailable');
+    phase.set('unavailable');
+    suspend();
+    await vi.advanceTimersByTimeAsync(30_000);
+    http.expectNone(url);
     window.dispatchEvent(new Event('online'));
+    http.expectNone(url);
+    phase.set('checking');
+    const online = verified();
     await complete();
+    await online;
+    phase.set('ready');
+    TestBed.tick();
     navigation.next(new NavigationStart(1, '/ref-tests'));
     await complete();
     navigation.next(new NavigationStart(2, '/ref-test/take'));
@@ -269,14 +312,74 @@ describe('FeatureCapabilities', () => {
     http.expectNone(url);
   });
 
+  it('supersedes a poll while retaining the mounted draft projection on a profile-only refresh', async () => {
+    const first = service.refresh();
+    http.expectOne(url).flush(allowed);
+    await first;
+    const poll = service.refresh();
+    const outdated = http.expectOne(url);
+    phase.set('checking');
+    user.set({ sub: 'staff-1', name: 'Updated' });
+    const current = verified();
+    expect(outdated.cancelled).toBe(true);
+    await poll;
+    TestBed.tick();
+    expect(service.has('CreateStandalone')).toBe(true);
+    expect(service.reportFormats()).toEqual(allowed.reportFormats);
+    const request = http.expectOne(url);
+    await service.refresh(true);
+    http.expectNone(url);
+    request.flush(denied);
+    await current;
+    expect(service.has('CreateStandalone')).toBe(false);
+    expect(service.has('StaffLiveUpdates')).toBe(false);
+  });
+
+  it('drops a response suspended before publication and requires a new bound decision on return', async () => {
+    const first = service.refresh();
+    http.expectOne(url).flush(allowed);
+    await first;
+    const stale = service.refresh();
+    http.expectOne(url).flush(denied);
+    phase.set('unavailable');
+    suspend();
+    await stale;
+    expect(service.has('CreateStandalone')).toBe(true);
+    await service.refresh();
+    http.expectNone(url);
+    phase.set('checking');
+    const current = verified();
+    http.expectOne(url).flush(null, { status: 503, statusText: 'Unavailable' });
+    await current;
+    expect(service.status()).toBe('unavailable');
+    expect(service.has('CreateStandalone')).toBe(false);
+    expect(service.has('StaffLiveUpdates')).toBe(false);
+    http.expectNone(previousUrl);
+  });
+
+  it('passes a fallback identity refusal to the session and unregisters both hooks on disposal', async () => {
+    const pending = service.refresh();
+    http.expectOne(url).flush(null, { status: 400, statusText: 'Bad Request' });
+    http.expectOne(previousUrl).flush(null, { status: 409, statusText: 'Conflict' });
+    await pending;
+    expect(refused).toHaveBeenCalledWith(expect.objectContaining({ status: 409 }));
+    http.expectNone(url);
+    TestBed.resetTestingModule();
+    expect(removeVerified).toHaveBeenCalledOnce();
+    expect(removeSuspend).toHaveBeenCalledOnce();
+  });
+
   it('never sends a request without an identity and a current grant snapshot', async () => {
     user.set(undefined);
+    phase.set('checking');
     TestBed.tick();
     expect(service.status()).toBe('loading');
     user.set(null);
+    phase.set('unavailable');
     TestBed.tick();
     expect(service.status()).toBe('unavailable');
     user.set({ sub: 'staff-1' });
+    phase.set('ready');
     permissions.set([]);
     TestBed.tick();
     await service.refresh();

@@ -2,9 +2,8 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { computed, DestroyRef, DOCUMENT, inject, Service, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { NavigationCancel, NavigationEnd, NavigationError, NavigationStart, Router } from '@angular/router';
-import { catchError, filter, firstValueFrom, fromEvent, map, merge, of, Subject, takeUntil, timer } from 'rxjs';
+import { catchError, filter, firstValueFrom, map, of, Subject, takeUntil, tap, timer } from 'rxjs';
 import { Auth } from '../auth/services/auth';
-import { PermissionsService } from '../auth/services/permissions';
 
 // Only action IDs intentionally projected by StaffCapabilities belong in the staff client.
 const version2Actions = [
@@ -58,8 +57,7 @@ function staffPage(url: string): boolean {
 @Service()
 export class FeatureCapabilities {
   private readonly http = inject(HttpClient);
-  private readonly auth = inject(Auth);
-  private readonly permissions = inject(PermissionsService);
+  private readonly session = inject(Auth).session;
   private readonly router = inject(Router);
   private readonly document = inject(DOCUMENT);
   private readonly destroyRef = inject(DestroyRef);
@@ -67,14 +65,22 @@ export class FeatureCapabilities {
     this.router.currentNavigation()?.extractedUrl.toString() ?? this.router.url,
   ));
   private readonly viewer = computed<Viewer | 'loading' | 'anonymous' | 'unavailable'>(() => {
-    const state = this.auth.authenticationState().status;
-    if (!this.staff() || state === 'unauthenticated') return 'anonymous';
-    if (state === 'checking') return 'loading';
-    if (state !== 'authenticated') return 'unavailable';
-    const user = this.auth.user();
-    const grants = this.permissions.permissions();
-    if (user === undefined || grants === undefined) return 'loading';
-    return user?.sub && grants.length ? { subject: user.sub, grants } : 'unavailable';
+    if (!this.staff()) return 'anonymous';
+    // Keep the projection for a mounted, locked draft during identity checks. The
+    // coordinator blocks use until it has reverified the owner and refreshed access.
+    const viewer = this.session?.viewer();
+    if (viewer) {
+      const { user, grants } = viewer;
+      return user.sub && grants.length ? { subject: user.sub, grants } : 'unavailable';
+    }
+    const phase = this.session?.phase();
+    if (phase === 'anonymous' || phase === 'retired') return 'anonymous';
+    return phase === 'checking' ? 'loading' : 'unavailable';
+  }, {
+    // StaffSession retains the same grant reference on a profile-only refresh.
+    // A new sign-in retires this document even if the subject and grants match.
+    equal: (a, b) => a === b || (typeof a !== 'string' && typeof b !== 'string' &&
+      a.subject === b.subject && a.grants === b.grants),
   });
   private readonly response = signal<{ viewer: Viewer; data: CapabilityResponse | null } | null>(null);
   private pending?: { viewer: Viewer; cancel: Subject<void>; done: Promise<void> };
@@ -97,10 +103,19 @@ export class FeatureCapabilities {
   );
 
   constructor() {
-    toObservable(this.viewer).pipe(takeUntilDestroyed()).subscribe((viewer) => {
-      if (this.pending && this.pending.viewer !== viewer) this.pending.cancel.next();
+    if (!this.session) return;
+    this.destroyRef.onDestroy(this.session.onSuspend(() => this.cancelPending()));
+    this.destroyRef.onDestroy(this.session.onVerified(() => {
+      // A poll begun before the new check cannot establish current access.
+      this.cancelPending();
+      return this.load(false);
+    }));
+
+    const active = computed(() => ({ viewer: this.viewer(), ready: this.session.phase() === 'ready' }));
+    toObservable(active).pipe(takeUntilDestroyed()).subscribe(({ viewer, ready }) => {
+      if (this.pending && this.pending.viewer !== viewer) this.cancelPending();
       if (this.response()?.viewer !== viewer) this.response.set(null);
-      if (typeof viewer !== 'string' && !this.response()) void this.refresh();
+      if (ready && typeof viewer !== 'string' && !this.response()) void this.refresh();
     });
 
     this.router.events.pipe(takeUntilDestroyed()).subscribe((event) => {
@@ -112,41 +127,46 @@ export class FeatureCapabilities {
       }
     });
 
-    const window = this.document.defaultView;
-    if (!window) return;
-    merge(
-      timer(30_000, 30_000),
-      fromEvent(window, 'focus'),
-      fromEvent(window, 'online'),
-      fromEvent(this.document, 'visibilitychange'),
-    ).pipe(takeUntilDestroyed()).subscribe(() => {
-      if (this.document.visibilityState === 'visible') void this.refresh();
-    });
-    fromEvent(window, 'offline').pipe(takeUntilDestroyed()).subscribe(() => {
-      const viewer = this.viewer();
-      this.pending?.cancel.next();
-      if (typeof viewer !== 'string') this.response.set({ viewer, data: null });
-    });
+    // Focus, visibility and connectivity changes first require a fresh identity check.
+    if (this.document.defaultView) {
+      timer(30_000, 30_000).pipe(takeUntilDestroyed()).subscribe(() => {
+        if (this.document.visibilityState === 'visible') void this.refresh();
+      });
+    }
   }
 
   has(action: FeatureAction): boolean {
     return this.current()?.actions.includes(action) ?? false;
   }
 
+  private cancelPending(): void {
+    const pending = this.pending;
+    this.pending = undefined;
+    pending?.cancel.next();
+  }
+
   private request(version: 3 | 4) {
     return this.http.get<CapabilityResponse>('/Account/Capabilities', {
       params: { version },
-      headers: { 'Cache-Control': 'no-store', 'ngsw-bypass': 'true' },
+      headers: this.session.headers(),
       timeout: 10_000,
-    }).pipe(map(data => valid(data, version) ? data : null));
+    }).pipe(
+      tap({ error: (error: unknown) => this.session.refused(error) }),
+      map(data => valid(data, version) ? data : null),
+    );
   }
 
   /** Explicit invalidation after a write or refusal supersedes any pre-change request. */
   refresh(invalidate = false): Promise<void> {
+    if (this.session?.phase() !== 'ready') return Promise.resolve();
+    return this.load(invalidate);
+  }
+
+  private load(invalidate: boolean): Promise<void> {
     const viewer = this.viewer();
     if (typeof viewer === 'string') return Promise.resolve();
     if (!invalidate && this.pending?.viewer === viewer) return this.pending.done;
-    this.pending?.cancel.next();
+    this.cancelPending();
     if (invalidate) this.response.set(null);
     const cancel = new Subject<void>();
     const done = firstValueFrom(

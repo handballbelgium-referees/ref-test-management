@@ -33,6 +33,35 @@ const input = {
 };
 
 function setup(...extra: string[]) {
+  const suspend = new Subject<void>();
+  const ready = new Subject<void>();
+  const retire = new Subject<void>();
+  let requests = new AbortController();
+  const listen = (source: Subject<void>) => (callback: () => void) => {
+    const subscription = source.subscribe(callback);
+    return () => subscription.unsubscribe();
+  };
+  const staff = {
+    get lifetime() { return requests.signal; },
+    locked: signal(false),
+    onSuspend: listen(suspend),
+    onReady: listen(ready),
+    onRetire: listen(retire),
+    pause: () => {
+      staff.locked.set(true);
+      suspend.next();
+      requests.abort();
+      requests = new AbortController();
+    },
+    resume: () => {
+      staff.locked.set(false);
+      ready.next();
+    },
+    retire: () => {
+      staff.pause();
+      retire.next();
+    },
+  };
   const permissions = signal([ref.ViewList, ref.ViewExamSession, ...extra]);
   const disabled = signal<string[]>([]);
   const isAuthenticated = signal(true);
@@ -54,7 +83,7 @@ function setup(...extra: string[]) {
   TestBed.configureTestingModule({
     providers: [
       provideRouter([]),
-      { provide: Auth, useValue: { isAuthenticated, user } },
+      { provide: Auth, useValue: { isAuthenticated, user, session: staff } },
       { provide: FeatureCapabilities, useValue: {
         has: (action: string) => !disabled().includes(action), status: signal('ready'), refresh: vi.fn(),
       } },
@@ -71,7 +100,7 @@ function setup(...extra: string[]) {
       { provide: RetryExamSessionEntriesGQL, useValue: { mutate: retry } },
     ],
   });
-  return { data: TestBed.inject(ExamSessionData), permissions, isAuthenticated, user, refresh, disabled,
+  return { data: TestBed.inject(ExamSessionData), staff, permissions, isAuthenticated, user, refresh, disabled,
     operational, results, directory, subscribe, create, add, retry, invalidateSchedules, clearSchedules };
 }
 
@@ -356,9 +385,9 @@ describe('ExamSessionData', () => {
     expect(clearSchedules).toHaveBeenLastCalledWith(false);
   });
 
-  it('coalesces updates on staff pages, reacts to focus and stops when permissions disappear', () => {
+  it('coalesces updates, reconciles once on verified return and stops on permission loss', () => {
     vi.useFakeTimers();
-    const { data, permissions, subscribe, invalidateSchedules, clearSchedules } = setup();
+    const { data, staff, permissions, subscribe, invalidateSchedules, clearSchedules } = setup();
     const events = new Subject<unknown>();
     subscribe.mockReturnValue(events);
     vi.spyOn(TestBed.inject(Router), 'url', 'get').mockReturnValue('/exam-sessions/' + id);
@@ -372,14 +401,66 @@ describe('ExamSessionData', () => {
     vi.advanceTimersByTime(1);
     expect(data.invalidated()).toBe(1);
     window.dispatchEvent(new Event('focus'));
-    expect(data.invalidated()).toBe(2);
     window.dispatchEvent(new Event('online'));
-    expect(data.invalidated()).toBe(3);
-    expect(invalidateSchedules).toHaveBeenCalledTimes(4);
+    expect(data.invalidated()).toBe(1);
+    staff.pause();
+    expect(events.observed).toBe(false);
+    staff.resume();
+    staff.resume();
+    expect(data.invalidated()).toBe(2);
+    expect(invalidateSchedules).toHaveBeenCalledTimes(3);
     permissions.set([]);
     TestBed.tick();
     expect(events.observed).toBe(false);
     expect(clearSchedules).toHaveBeenCalledOnce();
+  });
+
+  it('stops fallback polling while suspended, reconciles once and never restarts after retirement', () => {
+    vi.useFakeTimers();
+    const { data, staff, disabled, invalidateSchedules, clearSchedules } = setup();
+    vi.spyOn(TestBed.inject(Router), 'url', 'get').mockReturnValue('/exam-sessions/' + id);
+    disabled.set(['StaffLiveUpdates']);
+    TestBed.tick();
+    expect(data.manualUpdates()).toBe(true);
+    staff.pause();
+    vi.advanceTimersByTime(65_000);
+    expect(data.invalidated()).toBe(0);
+    staff.resume();
+    staff.resume();
+    expect(data.invalidated()).toBe(1);
+    expect(invalidateSchedules).toHaveBeenCalledOnce();
+    staff.retire();
+    staff.resume();
+    TestBed.tick();
+    vi.advanceTimersByTime(65_000);
+    expect(data.invalidated()).toBe(1);
+    expect(data.manualUpdates()).toBe(false);
+    expect(clearSchedules).not.toHaveBeenCalled();
+    expect(invalidateSchedules).toHaveBeenCalledOnce();
+  });
+
+  it('releases pending receipts, cancels roster requests and ignores late replies on retirement', async () => {
+    const { data, staff, results, create, invalidateSchedules, refresh, clearSchedules } =
+      setup(ref.ViewDetail, ref.Create, ref.CreateExamSession);
+    await data.create(input);
+    const response = new Subject<unknown>();
+    results.mockReturnValueOnce(response);
+    create.mockReturnValueOnce(response);
+    const read = expect(data.detail(id, null)).rejects.toThrow('EXAM_SESSION_DENIED');
+    const write = expect(data.create(input)).rejects.toThrow('EXAM_SESSION_DENIED');
+    expect(response.observed).toBe(true);
+    staff.retire();
+    expect(response.observed).toBe(false);
+    response.next({ data: { createExamSession: { examSessionReceipt: receipt } } });
+    response.complete();
+    await Promise.all([read, write]);
+    TestBed.tick();
+    expect(data.accessKey()).toBe('');
+    expect(data.creationAccessKey()).toBe('');
+    expect(data.takeReceipt(id)).toBeNull();
+    expect(invalidateSchedules).toHaveBeenCalledOnce();
+    expect(clearSchedules).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it('switches to visible-page refresh on loss of live updates and revalidates on return', () => {

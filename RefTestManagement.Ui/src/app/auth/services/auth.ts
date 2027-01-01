@@ -1,8 +1,7 @@
-import { HttpClient } from '@angular/common/http';
-import { inject, Service } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { catchError, filter, map, of, shareReplay, startWith, Subject, switchMap } from 'rxjs';
-import { User } from '../models/user';
+import { computed, inject, Service, signal } from '@angular/core';
+import { toObservable } from '@angular/core/rxjs-interop';
+import { filter, map } from 'rxjs';
+import { StaffSession } from './staff-session';
 
 type AuthenticationState =
   | { status: 'checking' }
@@ -12,67 +11,53 @@ type AuthenticationState =
 
 @Service()
 export class Auth {
-  private readonly _http = inject(HttpClient);
-  private readonly _retryAuthenticationCheck$ = new Subject<void>();
+  readonly session = inject(StaffSession);
+  readonly logoutFailed = signal(false);
+  readonly signingOut = signal(false);
 
-  readonly authenticationState$ = this._retryAuthenticationCheck$.pipe(
-    startWith(undefined),
-    switchMap(() =>
-      this._http.get<boolean>('/Account/IsAuthenticated').pipe(
-        map(
-          (authenticated): AuthenticationState => ({
-            status: authenticated ? 'authenticated' : 'unauthenticated',
-          }),
-        ),
-        catchError(() => of<AuthenticationState>({ status: 'error' })),
-        startWith<AuthenticationState>({ status: 'checking' }),
-      ),
-    ),
-    shareReplay(1),
-  );
-
-  readonly authenticationState = toSignal(this.authenticationState$, {
-    initialValue: { status: 'checking' } as AuthenticationState,
+  private readonly access = computed<AuthenticationState>(() => {
+    switch (this.session.phase()) {
+      case 'ready': return { status: 'authenticated' };
+      case 'unavailable': return { status: 'error' };
+      case 'checking': return { status: 'checking' };
+      default: return { status: 'unauthenticated' };
+    }
   });
 
+  // Guards wait for verified access. Mounted forms keep their last viewer while
+  // hidden, so a transient check never looks like a logout to draft cleanup.
+  readonly authenticationState$ = toObservable(this.access);
+  readonly authenticationState = computed<AuthenticationState>(() =>
+    this.session.viewer() ? { status: 'authenticated' } : this.access());
   readonly isAuthenticated$ = this.authenticationState$.pipe(
-    filter(
-      (state) => state.status === 'authenticated' || state.status === 'unauthenticated',
-    ),
-    map((state) => state.status === 'authenticated'),
+    filter(state => state.status === 'authenticated' || state.status === 'unauthenticated'),
+    map(state => state.status === 'authenticated'),
   );
+  readonly isAuthenticated = computed(() => {
+    const status = this.authenticationState().status;
+    return status === 'authenticated' ? true : status === 'unauthenticated' ? false : undefined;
+  });
+  readonly user = computed(() => this.session.viewer()?.user ?? (this.isAuthenticated() === false ? null : undefined));
 
-  readonly isAuthenticated = toSignal(this.isAuthenticated$);
-
-  readonly user = toSignal(
-    this.isAuthenticated$.pipe(
-      switchMap((authenticated) => {
-        if (authenticated) {
-          // Fetch user data when authenticated
-          return this._http.get<User>('/Account/User').pipe(catchError(() => of(null)));
-        }
-        // Return null when not authenticated
-        return of(null);
-      }),
-    ),
-  );
-
-  /**
-   * Rechecks authentication after an authentication check fails.
-   */
+  /** Recheck a failed identity check without reloading an authorized draft. */
   retryAuthenticationCheck(): void {
-    this._retryAuthenticationCheck$.next();
+    void this.session.verify();
   }
 
   login(): void {
-    // Store full current URL to redirect back after login (including Angular dev server)
-    const returnUrl = encodeURIComponent(window.location.href);
-    window.location.href = `/Account/Login?returnUrl=${returnUrl}`;
+    // Never pass a private route, record ID or participant fragment to the provider.
+    const returnUrl = window.location.origin + '/';
+    window.location.href = '/Account/Login?returnUrl=' + encodeURIComponent(returnUrl);
   }
 
-  logout(): void {
-    // Pass the Angular app URL as returnUrl so backend redirects back here after logout
-    const returnUrl = encodeURIComponent(window.location.origin + '/');
-    window.location.href = `/Account/Logout?returnUrl=${returnUrl}`;
+  async logout(): Promise<void> {
+    this.signingOut.set(true);
+    const destination = await this.session.logout();
+    if (destination) {
+      window.location.replace(destination);
+    } else {
+      this.logoutFailed.set(true);
+      this.signingOut.set(false);
+    }
   }
 }

@@ -81,18 +81,47 @@ public class AccountController(
         return Ok(await StaffCapabilities.ForAsync(permissions, snapshot.Values.Features, version));
     }
 
+    /// <summary>Compare sign-ins without exposing account details or provider credentials.</summary>
     [Authorize]
-    [HttpGet("Logout")]
-    public async Task Logout(string returnUrl = "/")
-    {
-        if (!Url.IsLocalUrl(returnUrl)) returnUrl = "/";
+    [HttpGet("Session")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public IActionResult Session() =>
+        StaffSession.Current(HttpContext) is { } marker ? Ok(new { version = 1, marker }) : Unauthorized();
 
-        await HttpContext.SignOutAsync(AuthenticationScheme, new AuthenticationProperties { RedirectUri = returnUrl });
+    /// <summary>End the bound local session before navigating to the configured provider.</summary>
+    [Authorize]
+    [HttpPost("Logout")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Logout()
+    {
         await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        var provider = IdentityProviderSelector.Resolve(configuration);
+        var authority = IdentityProviderSelector.Authority(configuration, provider);
+        var clientId = configuration[$"{IdentityProviderSelector.SettingsPath(provider)}:ClientId"];
+        var endpoint = IdentityProviderSelector.LogoutUri(authority, clientId ?? string.Empty, provider);
+        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) || !string.IsNullOrEmpty(uri.UserInfo)
+            || (uri.Scheme != Uri.UriSchemeHttps && !(hostEnvironment.IsDevelopment() && uri.IsLoopback
+                && uri.Scheme == Uri.UriSchemeHttp)))
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        // Never forward the caller's returnUrl. Only return to a validated browser origin.
+        // The development proxy forwards the UI's original loopback origin.
+        var destination = endpoint;
+        var origin = Request.Headers.Origin.ToString();
+        if (Uri.TryCreate(origin, UriKind.Absolute, out var ui) && string.IsNullOrEmpty(ui.UserInfo)
+            && (ui.Scheme == Uri.UriSchemeHttps || (hostEnvironment.IsDevelopment() && ui.IsLoopback
+                && ui.Scheme == Uri.UriSchemeHttp)))
+        {
+            var home = ui.GetLeftPart(UriPartial.Authority) + Request.PathBase + "/";
+            destination = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(
+                endpoint, IdentityProviderSelector.LogoutReturnParameter(provider), home);
+        }
+        return Ok(new { destination });
     }
 
     [Authorize]
     [HttpGet("User")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public IActionResult GetUser()
     {
         var user = new
@@ -108,6 +137,7 @@ public class AccountController(
     }
     
     [HttpGet("IsAuthenticated")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public ActionResult IsAuthenticated()
     {
         return Ok(User.Identity is { IsAuthenticated: true });

@@ -99,6 +99,23 @@ describe('ListAuditLogs', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
+  it('releases the audit watch and local filters without refreshing on departure', async () => {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const data = fixture.debugElement.injector.get(AuditLogData);
+    data.applyFilter({ streamId: { eq: 'fixture' } });
+    data.applySort('actor');
+    expect(results.observed).toBe(true);
+    fixture.destroy();
+    expect(results.observed).toBe(false);
+    expect(data.filter()).toBeNull();
+    expect(data.sortField()).toBe('seqId');
+    data.retry();
+    data.applySort('actor');
+    expect(queryRef.refetch).not.toHaveBeenCalled();
+    expect(data.sortField()).toBe('seqId');
+  });
+
   it('keeps group actions visible to audit viewers without disclosing contacts on either layout', async () => {
     fixture.detectChanges();
     await fixture.whenStable();

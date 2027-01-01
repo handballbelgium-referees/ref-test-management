@@ -56,6 +56,7 @@ public sealed class OidcTokenRefresherTests
 
         Assert.False(result.Succeeded);
         Assert.Equal("invalid_grant", result.FailureReason);
+        Assert.False(result.Transient);
         Assert.Null(result.AccessToken);
     }
 
@@ -70,6 +71,7 @@ public sealed class OidcTokenRefresherTests
 
         Assert.False(result.Succeeded);
         Assert.Equal("missing_access_token", result.FailureReason);
+        Assert.False(result.Transient);
     }
 
     [Fact]
@@ -82,6 +84,7 @@ public sealed class OidcTokenRefresherTests
             CreateOptions(handler), IdentityProvider.Auth0, "refresh-1", CancellationToken.None);
 
         Assert.False(result.Succeeded);
+        Assert.True(result.Transient);
     }
 
     [Fact]
@@ -99,28 +102,58 @@ public sealed class OidcTokenRefresherTests
 
         Assert.False(result.Succeeded);
         Assert.Equal("timeout", result.FailureReason);
+        Assert.True(result.Transient);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, "{}", true)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "unavailable", true)]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":"temporarily_unavailable"}""", true)]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":"untrusted-provider-detail"}""", false)]
+    [InlineData(HttpStatusCode.OK, "malformed", true)]
+    [InlineData(HttpStatusCode.OK, """{"access_token":"a","expires_in":0}""", false)]
+    [InlineData(HttpStatusCode.OK, """{"access_token":"a","expires_in":-1}""", false)]
+    public async Task FailedExchangeClassifiesWithoutEchoingProviderData(HttpStatusCode status, string body, bool transient)
+    {
+        var handler = new StubHandler((_, _) => Task.FromResult(Json(status, body)));
+        using var refresher = new OidcTokenRefresher(NullLogger<OidcTokenRefresher>.Instance);
+        var result = await refresher.RefreshAsync(CreateOptions(handler), IdentityProvider.Keycloak,
+            "fixture", TestContext.Current.CancellationToken);
+        Assert.False(result.Succeeded);
+        Assert.Equal(transient, result.Transient);
+        Assert.Null(result.AccessToken);
+        Assert.Null(result.RefreshToken);
+        Assert.False(result.ToString().Contains("untrusted-provider-detail", StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task ConcurrentRefreshesWithSameTokenShareOneExchange()
     {
-        var gate = new TaskCompletionSource();
+        using var barrier = new Barrier(4);
+        var ct = TestContext.Current.CancellationToken;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
         var handler = new StubHandler(async (_, _) =>
         {
             Interlocked.Increment(ref calls);
-            await gate.Task;
+            await gate.Task.WaitAsync(ct);
             return Json(HttpStatusCode.OK, """{"access_token":"a","expires_in":300}""");
         });
         using var refresher = new OidcTokenRefresher(NullLogger<OidcTokenRefresher>.Instance);
         var options = CreateOptions(handler);
 
-        var first = refresher.RefreshAsync(options, IdentityProvider.Auth0, "same", CancellationToken.None);
-        var second = refresher.RefreshAsync(options, IdentityProvider.Auth0, "same", CancellationToken.None);
-        gate.SetResult();
-        var results = await Task.WhenAll(first, second);
+        var entered = 0;
+        var requests = Enumerable.Range(0, barrier.ParticipantCount).Select(_ => Task.Run(async () =>
+        {
+            Assert.True(barrier.SignalAndWait(TimeSpan.FromSeconds(10), ct));
+            var exchange = refresher.RefreshAsync(options, IdentityProvider.Auth0, "same", ct);
+            if (Interlocked.Increment(ref entered) == barrier.ParticipantCount) gate.SetResult();
+            return await exchange;
+        }, ct)).ToArray();
+        var results = await Task.WhenAll(requests);
 
         Assert.All(results, r => Assert.True(r.Succeeded));
+        Assert.True((await refresher.RefreshAsync(options, IdentityProvider.Auth0, "same", ct)).Succeeded);
         Assert.Equal(1, calls);
     }
 

@@ -35,6 +35,7 @@ describe('Creation feature changes', () => {
   };
 
   function render() {
+    const status = signal('ready');
     const disabled = signal<FeatureAction[]>([]);
     const denied = signal<string[]>([]);
     const lookup = new Subject<unknown>();
@@ -51,6 +52,7 @@ describe('Creation feature changes', () => {
           hasPermission: (key: string) => !denied().includes(key), refresh: vi.fn(),
         } },
         { provide: FeatureCapabilities, useValue: {
+          status,
           has: (key: FeatureAction) => !disabled().includes(key),
         } },
         { provide: GetExamCreationDefaultsGQL, useValue: {
@@ -71,10 +73,58 @@ describe('Creation feature changes', () => {
     const model = component['refTestModel'];
     model.update(current => ({ ...current, users: [row], title: { name: 'Training' } }));
     fixture.detectChanges();
-    return { fixture, element: fixture.nativeElement as HTMLElement, component, model, disabled, denied, fetch, lookup, outcome, mutate, error };
+    return { fixture, element: fixture.nativeElement as HTMLElement, component, model, disabled, denied, fetch, lookup, outcome, mutate, error, status };
   }
 
   afterEach(() => TestBed.resetTestingModule());
+
+  it('retains the open library and overrides through loading, then applies verified access loss', () => {
+    const { component, fixture, model, disabled, status, denied, mutate } = render();
+    component['openTemplates']();
+    const scoring = { ...component['scoringDraft']()!, override: { ...defaults.scoring, passingPercentage: 80 } };
+    const publication = { ...component['publicationDraft']()!, override: { score: 'MANUAL', review: 'MANUAL' } } as const;
+    component['scoringDraft'].set(scoring);
+    component['publicationDraft'].set(publication);
+    expect(component['canOpenTemplates']()).toBe(true);
+    status.set('loading');
+    disabled.set(['Templates', 'CreateStandalone', 'CustomScoring', 'CustomPublication']);
+    fixture.detectChanges();
+    expect(component['templatesOpen']()).toBe(true);
+    expect(component['scoringDraft']()).toBe(scoring);
+    expect(component['publicationDraft']()).toBe(publication);
+    denied.set([Permissions.RefTests.ConfigureScoring, Permissions.RefTests.ConfigurePublication, Permissions.Templates.View]);
+    fixture.detectChanges();
+    expect(component['templatesOpen']()).toBe(false);
+    expect(component['scoringDraft']()?.override).toBeNull();
+    expect(component['publicationDraft']()?.override).toBeNull();
+    status.set('unavailable');
+    denied.set([]);
+    fixture.detectChanges();
+    expect(component['templatesOpen']()).toBe(false);
+    expect(component['scoringDraft']()?.override).toBeNull();
+    expect(component['publicationDraft']()?.override).toBeNull();
+    expect(model().users).toEqual([row]);
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it('cancels a question import on confirmed grant loss even while feature checks are pending', () => {
+    const { component, fixture, status, lookup, denied, model, fetch } = render();
+    component['onQuestionImport']('1.1');
+    expect(lookup.observed).toBe(true);
+    status.set('loading');
+    denied.set([Permissions.Questions.View]);
+    fixture.detectChanges();
+    expect(lookup.observed).toBe(false);
+    status.set('unavailable');
+    denied.set([]);
+    fixture.detectChanges();
+    status.set('ready');
+    fixture.detectChanges();
+    component['retryQuestionImport']();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(model().specificQuestionNumbers).toBe('');
+    expect(model().users).toEqual([row]);
+  });
 
   it('offers the picker only with import, view and eligible creation access', () => {
     const { fixture, element, disabled, denied, mutate } = render();

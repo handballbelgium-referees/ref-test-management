@@ -1,4 +1,4 @@
-import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
+import { computed, DestroyRef, inject, Injectable, linkedSignal, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { filter, firstValueFrom, Observable, Subject, takeUntil } from 'rxjs';
@@ -10,7 +10,26 @@ import {
 import { ExamSessionAccess, Permissions } from '../../../auth/models/permissions';
 import { Auth } from '../../../auth/services/auth';
 import { PermissionsService } from '../../../auth/services/permissions';
-import { FeatureAction, FeatureCapabilities } from '../../../services/feature-capabilities';
+import { featureActions, FeatureAction, FeatureCapabilities } from '../../../services/feature-capabilities';
+
+/**
+ * Keep the mounted creator and library stable while the shell is locked. The
+ * retained flags are only for presentation. Commands require current access.
+ */
+export function draftFeatures(viewer: () => string | undefined, session?: Auth['session']) {
+  const capabilities = inject(FeatureCapabilities);
+  const checking = computed(() => !!session?.locked() || (capabilities.status?.() ?? 'ready') !== 'ready');
+  const actions = linkedSignal<{ owner?: string; checking: boolean }, ReadonlySet<FeatureAction>>({
+    source: () => ({ owner: viewer(), checking: checking() }),
+    computation: ({ owner, checking }, previous) => {
+      if (!owner) return new Set();
+      if (checking) return previous?.source.owner === owner ? previous.value : new Set();
+      return new Set(featureActions.filter(action => capabilities.has(action)));
+    },
+    equal: (a, b) => a.size === b.size && [...a].every(action => b.has(action)),
+  });
+  return { checking, has: (action: FeatureAction) => actions().has(action) };
+}
 
 export type TemplatePage = GetRefTestTemplatesQuery['refTestTemplates'];
 export type TemplateItem = TemplatePage['items'][number];
@@ -64,13 +83,18 @@ const relevant: readonly FeatureAction[] = [
   'LookupQuestions', 'IndividualDraw', 'CustomWindows', 'CustomScoring', 'CustomPublication',
   'NewAutoInvitations', 'NewAutoResults',
 ];
+const templateGrants = [
+  ...ExamSessionAccess.create, Permissions.RefTests.Approve,
+  Permissions.RefTests.ConfigureScoring, Permissions.RefTests.ConfigurePublication,
+  Permissions.Questions.View, Permissions.Templates.Edit,
+];
 
 /** Provided by the creator. Only explicit actions fetch data. A superseded response resolves to null. */
 @Injectable()
 export class TemplateData {
   private readonly auth = inject(Auth);
   private readonly permissions = inject(PermissionsService);
-  private readonly features = inject(FeatureCapabilities);
+  private readonly features = draftFeatures(() => this.retired() ? undefined : this.auth.user()?.sub, this.auth.session);
   private readonly destroyRef = inject(DestroyRef);
   private readonly directory = inject(GetRefTestTemplatesGQL);
   private readonly inspect = inject(PreviewRefTestTemplateGQL);
@@ -78,19 +102,35 @@ export class TemplateData {
   private readonly replace = inject(UpdateRefTestTemplateGQL);
   private readonly remove = inject(RetireRefTestTemplateGQL);
   private readonly writing = signal(false);
+  private readonly retired = signal(false);
   readonly saving = this.writing.asReadonly();
 
   // Refreshes with unchanged grants and capabilities must not interrupt a review.
   readonly accessKey = computed(() => {
     const subject = this.auth.user()?.sub;
-    const grants = this.permissions.permissions();
-    if (this.auth.authenticationState().status !== 'authenticated' || !subject || !grants?.length ||
+    if (this.retired() || this.auth.authenticationState().status !== 'authenticated' || !subject ||
         !this.permissions.hasPermission(Permissions.Templates.View) || !this.features.has('Templates')) return null;
-    return JSON.stringify([subject, [...grants].sort(), relevant.filter(key => this.features.has(key))]);
+    return JSON.stringify([subject, templateGrants.filter(key => this.permissions.hasPermission(key)),
+      relevant.filter(key => this.features.has(key))]);
   });
   private readonly changes = toObservable(this.accessKey);
   private readonly cancel = new Subject<void>();
   private sequence = 0;
+
+  constructor() {
+    const session = this.auth.session;
+    if (!session) return;
+    this.destroyRef.onDestroy(session.onSuspend(() => {
+      // Keep the initiating editor until an interrupted write is classified.
+      // Closing it here would silently leave a dispatched save ready to repeat.
+      if (this.saving()) this.cancel.next();
+      else this.close();
+    }));
+    this.destroyRef.onDestroy(session.onRetire(() => {
+      this.retired.set(true);
+      this.close();
+    }));
+  }
 
   canView(inSession: boolean): boolean {
     const required = inSession ? ExamSessionAccess.create : [Permissions.RefTests.Create];
@@ -142,7 +182,7 @@ export class TemplateData {
 
   private async request<T, R>(inSession: boolean, writing: boolean,
     send: (options: ReturnType<typeof requestOptions>) => Observable<Response<T>>, project: (data: T) => R): Promise<R | null> {
-    if (this.destroyRef.destroyed || this.saving()) return null;
+    if (this.destroyRef.destroyed || this.saving() || this.features.checking()) return null;
     this.close();
     const sequence = this.sequence;
     const key = this.accessKey();
@@ -151,6 +191,8 @@ export class TemplateData {
 
     this.writing.set(writing);
     const transport = new AbortController();
+    const session = this.auth.session;
+    const lifetime = session?.lifetime;
     const current = () => !this.destroyRef.destroyed && sequence === this.sequence && key === this.accessKey();
     try {
       const result = await firstValueFrom(send(requestOptions(transport.signal)).pipe(
@@ -161,10 +203,14 @@ export class TemplateData {
         takeUntilDestroyed(this.destroyRef),
       ), { defaultValue: null });
       if (!current()) return null;
+      if (writing && lifetime?.aborted) {
+        if (session?.notice() === 'notSent') return null;
+        throw new TemplateError('TEMPLATE_UNCONFIRMED');
+      }
       if (!result?.data || result.error) throw failure(result?.error, writing);
       return project(result.data);
     } catch (error) {
-      if (!current()) return null;
+      if (!current() || (writing && lifetime?.aborted && session?.notice() === 'notSent')) return null;
       throw failure(error, writing);
     } finally {
       // Apollo wraps its network promise. Dropping the observer alone does not stop the HTTP request.

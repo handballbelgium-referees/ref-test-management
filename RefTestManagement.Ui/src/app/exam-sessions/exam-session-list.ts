@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { Component, computed, effect, inject, linkedSignal } from '@angular/core';
+import { Component, computed, DestroyRef, effect, inject, linkedSignal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
@@ -54,6 +54,12 @@ export class ExamSessionList {
   });
 
   constructor() {
+    if (this.data.staff) {
+      inject(DestroyRef).onDestroy(this.data.staff.onRetire(() => {
+        this.directory.destroy();
+        this.isRefreshing.set(false);
+      }));
+    }
     // Keep focus on the active row during background refreshes. If an event arrives during
     // a request, wait for that request to finish and revalidate the page once more.
     let seen = this.data.invalidated();
@@ -66,20 +72,20 @@ export class ExamSessionList {
         seen = event;
         return;
       }
-      if (event === seen || this.directory.isLoading()) return;
+      if (event === seen || !this.access() || this.directory.isLoading()) return;
       seen = event;
       this.directory.reload();
     });
   }
 
   protected refresh(): void {
-    if (!this.online() || this.denied() || this.directory.isLoading()) return;
+    if (this.data.staff?.locked() || !this.online() || this.denied() || this.directory.isLoading()) return;
     this.isRefreshing.set(this.directory.reload());
   }
 
   protected openSession(event: MouseEvent, id: string): void {
     // Let the real link handle keyboard navigation, new tabs and modifier clicks.
-    if (!this.canOpen() || this.denied() || !this.online() || event.button !== 0 ||
+    if (this.data.staff?.locked() || !this.canOpen() || this.denied() || !this.online() || event.button !== 0 ||
         event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
         (event.target instanceof Element && event.target.closest('a,button'))) return;
     void this.router.navigate(['/exam-sessions', id]);

@@ -4,10 +4,15 @@ import {
   ActivatedRouteSnapshot, CanActivateFn, convertToParamMap, provideRouter, Route, Routes,
   RouterStateSnapshot, UrlTree,
 } from '@angular/router';
-import { firstValueFrom, Observable } from 'rxjs';
+import { DocumentNode, getOperationAST, parse } from 'graphql';
+import { firstValueFrom, Observable, of } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as generated from '../../../graphql/generated';
 import { routes } from '../app.routes';
-import { Permissions } from '../auth/models/permissions';
+import { authGuard } from '../auth/guards/auth-guard';
+import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
+import { Auth } from '../auth/services/auth';
+import { operationAudience, publicOperations, staffOperations } from '../auth/services/staff-transport';
 import { FeatureAction, featureActions, FeatureCapabilities } from './feature-capabilities';
 
 type RoutePolicy = { guards: number } & ({ action: FeatureAction } | { reason: string });
@@ -107,6 +112,28 @@ function exactKeys(discovered: string[], declared: string[]) {
   }
 }
 
+// Inspect the parsed definitions, including case and operation kind. The generated
+// export name can differ from the actual operation sent to the server.
+const documents = Object.entries(generated)
+  .filter(([name]) => name.endsWith('Document'))
+  .map(([, value]) => value as DocumentNode);
+
+function verifyOperations(input: readonly DocumentNode[]) {
+  const discovered = input.map(document => {
+    const operation = getOperationAST(document);
+    if (!operation?.name) throw new Error('Expected one named operation per document');
+    const name = operation.name.value;
+    const audience = operationAudience(name, operation.operation);
+    if (!audience) throw new Error('Unclassified operation ' + name);
+    return [audience, operation.operation, name].join(' ');
+  });
+  const declared = Object.entries({ public: publicOperations, staff: staffOperations })
+    .flatMap(([audience, groups]) => Object.entries(groups)
+      .flatMap(([kind, names]) => names.map(name => [audience, kind, name].join(' '))));
+  if (declared.length !== discovered.length) throw new Error('Duplicate or missing operation');
+  exactKeys(discovered, declared);
+}
+
 function verify(tree: Routes, features: readonly string[], policies: Record<string, ActionPolicy>) {
   const entries = routeEntries(tree);
   exactKeys(entries.map(([name]) => name), Object.keys(paths));
@@ -132,11 +159,67 @@ describe('Staff feature coverage', () => {
     verify(routes, featureActions, actions);
   });
 
+  it('uses the same requirements for activation and mounted staff routes only', () => {
+    const required: Record<string, readonly string[]> = {
+      '/ref-tests': [ref.ViewList],
+      '/ref-tests/create': [ref.Create],
+      '/ref-tests/:id': [ref.ViewDetail],
+      '/ref-tests/:id/questions': [ref.ViewDetailQuestions],
+      '/exam-sessions': ExamSessionAccess.directory,
+      '/exam-sessions/create': ExamSessionAccess.create,
+      '/exam-sessions/:id': ExamSessionAccess.detail,
+      '/participant-groups': [Permissions.ParticipantGroups.View, Permissions.ParticipantGroups.Edit],
+      '/audit-logs': [Permissions.AuditLogs.View],
+      '/settings': [Permissions.Settings.View],
+    };
+    for (const [path, route] of routeEntries(routes)) {
+      const policy = paths[path];
+      const access = route.data?.['staffAccess'];
+      if (required[path]) {
+        expect(access?.permissions, path).toEqual(required[path]);
+        expect(access?.feature, path).toBe('action' in policy ? policy.action : undefined);
+        // Questions reuse the parent. Every entry and child navigation must
+        // cross the sign-in check before a permission or feature decision.
+        if (path !== '/ref-tests/:id/questions') expect(route.canActivate?.[0], path).toBe(authGuard);
+        if (path === '/ref-tests/:id') expect(route.runGuardsAndResolvers).toBe('always');
+      } else {
+        expect(access, path).toBeUndefined();
+        expect(route.canActivate ?? [], path).not.toContain(authGuard);
+      }
+      if (path === '/exam-sessions/create') expect(route.data?.['examSession']).toBe(true);
+    }
+  });
+
+  it('classifies each generated operation exactly once and keeps only public flows unbound', () => {
+    expect(documents).toHaveLength(75);
+    verifyOperations(documents);
+    exactKeys(Object.values(publicOperations).flat(), [
+      'GetEnabledLanguages', 'GetIdentityProvider', 'GetScoreConfiguration', 'getResultsEmailDelayMinutes',
+      'GetPrivacyNotice', 'GetRefTestByToken', 'CreateRefTestSession', 'AcceptPrivacyNotice', 'StartRefTest',
+      'SaveRefTestProgress', 'CompleteRefTest', 'WithdrawConsent', 'RequestPersonalDataExport',
+      'ConfirmPersonalDataExport', 'RequestPrivacyWithdrawal', 'ConfirmPrivacyWithdrawal',
+      'RefTestTimeExtended', 'RefTestSessionLock',
+    ]);
+  });
+
+  it('rejects unknown, mis-cased or misclassified operations', () => {
+    expect(() => verifyOperations([...documents, parse('mutation FutureAction { __typename }')]))
+      .toThrow('Unclassified operation');
+    expect(operationAudience('sendReport', 'mutation')).toBe('staff');
+    expect(operationAudience('SendReport', 'mutation')).toBeUndefined();
+    expect(operationAudience('sendReport', 'query')).toBeUndefined();
+    expect(operationAudience('GetPrivacyNotice', 'mutation')).toBeUndefined();
+  });
+
   it('executes each optional route guard against the corresponding capability', async () => {
     const has = vi.fn(() => false);
     const refresh = vi.fn().mockResolvedValue(undefined);
     TestBed.configureTestingModule({
-      providers: [provideRouter([]), { provide: FeatureCapabilities, useValue: { status: signal('ready'), has, refresh } }],
+      providers: [
+        provideRouter([]),
+        { provide: Auth, useValue: { authenticationState$: of({ status: 'authenticated' }) } },
+        { provide: FeatureCapabilities, useValue: { status: signal('ready'), has, refresh } },
+      ],
     });
     for (const [name, route] of routeEntries(routes)) {
       const policy = paths[name];

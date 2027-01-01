@@ -55,6 +55,7 @@ describe('ExamSessionList', () => {
   const invalidated = signal(0);
   const manualUpdates = signal(false);
   const enabled = signal(true);
+  let retire: () => void;
   const directory = vi.fn<(after: string | null) => Promise<ReturnType<typeof page>>>();
 
   beforeEach(async () => {
@@ -75,6 +76,13 @@ describe('ExamSessionList', () => {
         {
           provide: ExamSessionData,
           useValue: {
+            staff: {
+              locked: () => !signedIn(),
+              onRetire: (callback: () => void) => {
+                retire = callback;
+                return () => {};
+              },
+            },
             online,
             invalidated,
             manualUpdates,
@@ -347,6 +355,24 @@ describe('ExamSessionList', () => {
     signedIn.set(true);
     await fixture.whenStable();
     expect(directory).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('table, ul[aria-label]')).toBeNull();
+  });
+
+  it('clears loaded pages synchronously and never appends or refetches after retirement', async () => {
+    directory.mockResolvedValueOnce(page([first], 'next'));
+    await fixture.whenStable();
+    let finish!: (value: ReturnType<typeof page>) => void;
+    directory.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    fixture.componentInstance['paging'].loadMore();
+    TestBed.tick();
+    expect(directory).toHaveBeenLastCalledWith('next');
+    signedIn.set(false);
+    retire();
+    expect(fixture.componentInstance['directory'].hasValue()).toBe(false);
+    finish(page([second], null, 2));
+    invalidated.update(event => event + 1);
+    await fixture.whenStable();
+    expect(directory).toHaveBeenCalledTimes(2);
     expect(root.querySelector('table, ul[aria-label]')).toBeNull();
   });
 

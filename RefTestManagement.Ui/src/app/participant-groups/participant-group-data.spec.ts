@@ -31,6 +31,27 @@ const grants = [...ExamSessionAccess.create, Permissions.ParticipantGroups.View,
 
 function setup() {
   const permissions = signal<string[]>(grants);
+  const status = signal('ready');
+  const locked = signal(false);
+  let requestsLifetime = new AbortController();
+  const retirement = new Set<() => void>();
+  const session = {
+    locked, fresh: () => !locked(),
+    get lifetime() { return requestsLifetime.signal; },
+    onRetire(listener: () => void) {
+      retirement.add(listener);
+      return () => retirement.delete(listener);
+    },
+    suspend() {
+      locked.set(true);
+      requestsLifetime.abort();
+      requestsLifetime = new AbortController();
+    },
+    retire() {
+      this.suspend();
+      for (const listener of retirement) listener();
+    },
+  };
   const user = signal({ sub: 'staff' });
   const authenticationState = signal({ status: 'authenticated' });
   const disabled = signal<string[]>([]);
@@ -47,11 +68,11 @@ function setup() {
   TestBed.configureTestingModule({
     providers: [
       ParticipantGroupData,
-      { provide: Auth, useValue: { user, authenticationState } },
+      { provide: Auth, useValue: { user, authenticationState, session } },
       { provide: PermissionsService, useValue: {
         permissions, hasPermission: (key: string) => permissions().includes(key),
       } },
-      { provide: FeatureCapabilities, useValue: { has: (key: string) => !disabled().includes(key) } },
+      { provide: FeatureCapabilities, useValue: { status, has: (key: string) => !disabled().includes(key) } },
       { provide: GetParticipantGroupsGQL, useValue: { fetch: list } },
       { provide: GetParticipantGroupMembersGQL, useValue: { fetch: read } },
       { provide: CreateParticipantGroupGQL, useValue: { mutate: create } },
@@ -65,7 +86,7 @@ function setup() {
   });
   const data = TestBed.inject(ParticipantGroupData);
   TestBed.tick();
-  return { data, user, authenticationState, permissions, disabled, requests, list, read,
+  return { data, user, session, status, authenticationState, permissions, disabled, requests, list, read,
     create, rename, retire, addMember, correct, remove, renew };
 }
 
@@ -145,14 +166,13 @@ describe('ParticipantGroupData', () => {
     const cancel = [
       () => data.close(),
       () => user.set({ sub: 'another' }),
-      () => user.set({ sub: 'another' }),
       () => disabled.set(['ImportParticipantGroups']),
       () => permissions.set([]),
       () => TestBed.resetTestingModule(),
     ];
     for (const [index, stop] of cancel.entries()) {
-      if (index === 4) disabled.set([]);
-      if (index === 5) permissions.set(grants);
+      if (index === 3) disabled.set([]);
+      if (index === 4) permissions.set(grants);
       const pending = data.members('SESSION', group);
       const signal = read.mock.calls[index][0].context.privateSignal;
       expect(requests[index].observed).toBe(true);
@@ -164,6 +184,68 @@ describe('ParticipantGroupData', () => {
     }
   });
 
+  it('permanently closes all purposes and a pending read even for the same subject and grants', async () => {
+    const { data, session, requests, user, read } = setup();
+    const pending = data.members('SESSION', group);
+    session.retire();
+    session.locked.set(false);
+    user.set({ sub: 'staff' });
+    expect(data.accessKey('SESSION')).toBeNull();
+    expect(data.accessKey('MAINTENANCE')).toBeNull();
+    expect(data.accessKey('STANDALONE')).toBeNull();
+    requests[0].next({ data: { participantGroupMembers: members } });
+    await expect(pending).resolves.toBeNull();
+    expect(read.mock.calls[0][0].context.privateSignal.aborted).toBe(true);
+    await expect(data.add(add)).rejects.toEqual(new GroupError('GROUP_FORBIDDEN'));
+    expect(requests).toHaveLength(1);
+  });
+
+  it('locks drafts through temporary checks but permanently drops only a revoked policy', async () => {
+    const { data, session, user, permissions, status, disabled, requests } = setup();
+    const manager = data.accessKey('MAINTENANCE');
+    const picker = data.accessKey('SESSION');
+    session.suspend();
+    user.set({ sub: 'staff' });
+    status.set('loading');
+    disabled.set(['ManageParticipantGroups', 'ImportParticipantGroups']);
+    expect(data.accessKey('MAINTENANCE')).toBe(manager);
+    expect(data.accessKey('SESSION')).toBe(picker);
+    session.locked.set(false);
+    status.set('unavailable');
+    expect(data.canUse('MAINTENANCE')).toBe(false);
+    await expect(data.add(add)).rejects.toEqual(new GroupError('GROUP_UNAVAILABLE'));
+    expect(requests).toHaveLength(0);
+    permissions.set(grants.filter(grant => grant !== Permissions.ParticipantGroups.Edit));
+    expect(data.accessKey('MAINTENANCE')).toBeNull();
+    disabled.set([]);
+    status.set('ready');
+    expect(data.accessKey('SESSION')).toBe(picker);
+    permissions.set(grants);
+    expect(data.accessKey('MAINTENANCE')).not.toBe(manager);
+    expect(data.canUse('MAINTENANCE')).toBe(true);
+    disabled.set(['ImportParticipantGroups']);
+    expect(data.accessKey('SESSION')).toBeNull();
+    disabled.set([]);
+    expect(data.accessKey('SESSION')).not.toBe(picker);
+  });
+
+  it('never retries a paused selection or write on return to the same session', async () => {
+    const { data, requests, session, read, addMember } = setup();
+    const selection = data.members('SESSION', group);
+    session.suspend();
+    await expect(selection).rejects.toEqual(new GroupError('GROUP_UNAVAILABLE'));
+    expect(read.mock.calls[0][0].context.privateSignal.aborted).toBe(true);
+    session.locked.set(false);
+    const pending = data.add(add);
+    session.suspend();
+    session.locked.set(false);
+    requests[1].next({ data: { addParticipantGroupMember: { id: group.id, version: '2', errorCode: null } } });
+    await expect(pending).resolves.toBeNull();
+    expect(addMember.mock.calls[0][0].context.privateSignal.aborted).toBe(true);
+    expect(data.saving()).toBe(false);
+    expect(requests).toHaveLength(2);
+  });
+
   it('drops responses when the role changes before the next render and preserves harmless refreshes', async () => {
     const { data, disabled, permissions, requests } = setup();
     const key = data.accessKey('SESSION');
@@ -173,8 +255,10 @@ describe('ParticipantGroupData', () => {
     requests[0].next({ data: { participantGroupMembers: members } });
     permissions.set(grants.filter(grant => grant !== Permissions.ParticipantGroups.Edit));
     expect(data.canUse('SESSION')).toBe(true);
-    expect(data.accessKey('SESSION')).not.toBe(key);
-    await expect(pending).resolves.toBeNull();
+    // The draft remains authorized. Its mounted panel needs a Retry action
+    // because it cannot accept this reply and the access key will not change.
+    expect(data.accessKey('SESSION')).toBe(key);
+    await expect(pending).rejects.toEqual(new GroupError('GROUP_UNAVAILABLE'));
   });
 
   it('submits each maintenance action exactly once and waits for a matching receipt', async () => {

@@ -1,3 +1,4 @@
+import { HttpClient } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
@@ -92,7 +93,7 @@ type Transport = (operation: ApolloLink.Operation) => Record<string, unknown>;
 
 /** Use real guards, routed screens, signal forms and generated Apollo operations. Only the
  * identity and transport are local substitutes. Each invocation gets a fresh client and cache. */
-async function open(url: string, respond: Transport, extra: string[] = []) {
+async function open(url: string, respond: Transport, extra: string[] = [], signIn?: { marker: string }) {
   const permissions = signal<string[]>([
     ref.ViewList, ref.ViewExamSession, ref.ViewExamSessions, ref.Create, ref.CreateExamSession,
     ref.AddExamSessionEntries, ref.RetryExamSessionEntries, ref.Approve, ...extra,
@@ -109,7 +110,15 @@ async function open(url: string, respond: Transport, extra: string[] = []) {
       provideRouter(routes),
       provideTranslateService({ fallbackLang: 'en' }),
       provideApollo(() => ({ link, cache }), { useMutationLoading: true }),
-      {
+      signIn ? {
+        provide: HttpClient,
+        useValue: { get: (path: string) => {
+          if (path === '/Account/Session') return of({ version: 1, marker: signIn.marker });
+          if (path === '/Account/User') return of({ sub: 'staff', name: 'Staff', email: null, picture: null });
+          if (path === '/Account/Permissions') return of(permissions());
+          throw new Error('Unsupported account request');
+        } },
+      } : {
         provide: Auth,
         useValue: {
           authenticationState$: of({ status: 'authenticated' }),
@@ -172,6 +181,27 @@ async function review(browser: Awaited<ReturnType<typeof open>>) {
 
 describe('Exam session workflow', () => {
   afterEach(() => vi.useRealTimers());
+
+  it('keeps a review across verification but rejects a new sign-in with the same account and grants', async () => {
+    const signIn = { marker: 'A'.repeat(64) };
+    const operations: string[] = [];
+    const browser = await open('/exam-sessions/create', op => {
+      operations.push(op.operationName ?? '');
+      return { examCreationDefaults };
+    }, [], signIn);
+    await review(browser);
+    const staff = TestBed.inject(Auth).session;
+    expect(await staff.verify()).toBe(true);
+    await browser.settle();
+    expect(browser.button('examReview.confirm')).toBeDefined();
+    signIn.marker = 'B'.repeat(64);
+    expect(await staff.verify()).toBe(false);
+    await browser.settle();
+    expect(staff.phase()).toBe('retired');
+    expect(browser.button('examReview.confirm')).toBeUndefined();
+    expect(browser.root.querySelector('app-exam-session-review')).toBeNull();
+    expect(operations).toEqual(['GetExamCreationDefaults']);
+  });
 
   it('cancels the reviewed submission after reading only fresh defaults, without retaining a draft', async () => {
     const operations: string[] = [];

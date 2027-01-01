@@ -908,6 +908,19 @@
     "copy": "Copy",
     "copied": "Copied"
   },
+  "staffSession": {
+    "checking": "Checking your sign-in…",
+    "unavailable": "We can’t verify your sign-in. Your draft stays in this tab’s memory, hidden until we confirm the same session.",
+    "ended": "Your session ended or changed. We cleared private data and drafts from this tab.",
+    "notSent": "Your request wasn’t sent. Check your access and try again.",
+    "uncertain": "Your request may have gone through. Refresh and check the result before trying again.",
+    "logoutFailed": "We cleared private data from this tab but couldn’t confirm sign-out.",
+    "signingOut": "Signing out…",
+    "signIn": "Sign in",
+    "retry": "Retry",
+    "continue": "Continue with current account",
+    "accessUnavailable": "We can’t verify access to this feature. Your draft stays locked until access is confirmed."
+  },
   "nav": {
     "language": "Language",
     "select_language": "Switch to {{language}}",
@@ -1821,8 +1834,9 @@
   "cookies": {
     "title": "Cookie policy",
     "intro": "Cookies are small text files stored by your browser. This service uses only strictly necessary cookies, which are required for sign-in and security. We do not use analytics, advertising, or tracking cookies, so no consent is needed for them.",
-    "authTitle": "Sign-in session cookie",
+    "authTitle": "Sign-in session cookies",
     "authBody": "A cookie named .AspNetCore.Cookies holds your signed-in session. It is HttpOnly, Secure, and SameSite=Strict, so scripts cannot read it and it is not sent on cross-site requests. It expires after 14 days of inactivity or when you sign out.",
+    "staffBindingBody": "The __Host-RTM-StaffBinding session cookie helps prevent an earlier staff session from becoming active again after sign-out or an account change. It cannot grant access on its own. It uses HttpOnly, Secure and SameSite=Strict and is removed when you sign out.",
     "loginTitle": "Sign-in security cookies",
     "loginBody": "During sign-in, short-lived cookies named .AspNetCore.Correlation.* and .AspNetCore.OpenIdConnect.Nonce.* protect against forged or replayed login responses. They are deleted after sign-in completes; if sign-in is abandoned, they expire shortly afterwards.",
     "storageTitle": "Browser storage",

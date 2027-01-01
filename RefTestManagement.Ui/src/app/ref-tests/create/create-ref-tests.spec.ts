@@ -107,7 +107,45 @@ interface ICreateRefTestsHarness {
   retryQuestionImport(): void;
 }
 
+function staffSession() {
+  let owner = new AbortController();
+  const locked = signal(false);
+  const listen = () => {
+    const callbacks = new Set<() => void>();
+    return {
+      register: (callback: () => void) => {
+        callbacks.add(callback);
+        return () => callbacks.delete(callback);
+      },
+      notify: () => callbacks.forEach(callback => callback()),
+    };
+  };
+  const suspend = listen();
+  const ready = listen();
+  const retire = listen();
+  return {
+    get lifetime() { return owner.signal; },
+    locked,
+    notice: signal<'notSent' | 'uncertain' | null>(null),
+    onSuspend: suspend.register,
+    onReady: ready.register,
+    onRetire: retire.register,
+    pause: () => {
+      locked.set(true);
+      suspend.notify();
+      owner.abort();
+    },
+    resume: () => {
+      owner = new AbortController();
+      locked.set(false);
+      ready.notify();
+    },
+    retire: retire.notify,
+  };
+}
+
 describe('CreateRefTests', () => {
+  let staff: ReturnType<typeof staffSession>;
   const canCreate = signal(true);
   const canViewGroups = signal(true);
   const canConfigure = signal(true);
@@ -131,6 +169,7 @@ describe('CreateRefTests', () => {
   const banner = { error: vi.fn(), success: vi.fn() };
 
   beforeEach(async () => {
+    staff = staffSession();
     user.set({ sub: 'staff' });
     canCreate.set(true);
     canViewGroups.set(true);
@@ -151,7 +190,7 @@ describe('CreateRefTests', () => {
       providers: [
         provideRouter([]),
         provideTranslateService({ fallbackLang: 'en' }),
-        { provide: Auth, useValue: { user, authenticationState: signal({ status: 'authenticated' }) } },
+        { provide: Auth, useValue: { user, authenticationState: signal({ status: 'authenticated' }), session: staff } },
         { provide: FeatureCapabilities, useValue: { has: () => true } },
         { provide: PermissionsService, useValue: {
           hasPermission: (key: string) => key === Permissions.RefTests.ConfigureScoring ? canConfigure()
@@ -249,6 +288,56 @@ describe('CreateRefTests', () => {
     }));
     return result;
   }
+
+  it.each(['notSent', 'uncertain'] as const)('handles a suspended standalone batch as %s without replay', async outcome => {
+    const { component } = prepareStandalone();
+    component.onSubmit();
+    const review = component.standaloneReview();
+    component.confirmStandalone();
+    expect(mutate).toHaveBeenCalledOnce();
+    staff.pause();
+    staff.notice.set(outcome);
+    await Promise.resolve();
+    expect(mutation.observed).toBe(false);
+    expect(component.loading()).toBe(false);
+    staff.resume();
+    mutation.next({ data: { createRefTests: { createRefTestsResult: {
+      totalRequested: 1, successfullyCreated: 1, failed: 0, errors: [],
+    } } } });
+    expect(component.standaloneReview()).toBe(outcome === 'notSent' ? review : null);
+    expect(component.submissionError()).toBe(outcome === 'notSent' ? '' : 'scoring.uncertain');
+    expect(mutate).toHaveBeenCalledOnce();
+    expect(banner.success).not.toHaveBeenCalled();
+    expect(invalidateSchedules).not.toHaveBeenCalled();
+  });
+
+  it('cancels a question lookup and clears private inputs immediately on terminal loss', () => {
+    const { component } = prepareStandalone();
+    component.onQuestionImport('1.1');
+    expect(questionImportResults[0].observed).toBe(true);
+    staff.pause();
+    expect(component.refTestModel().users[0].email).toBe(shared.email);
+    expect(questionImportResults[0].observed).toBe(false);
+    staff.retire();
+    expect(component.refTestModel().users[0].email).toBe('');
+    expect(component.refTestModel().title).toBeNull();
+    component.retryQuestionImport();
+    expect(fetchQuestions).toHaveBeenCalledOnce();
+  });
+
+  it('restarts only an interrupted defaults read after verification, preserving edited rows', () => {
+    const pending = new Subject<unknown>();
+    fetchDefaults.mockReturnValueOnce(pending);
+    const { component } = prepareStandalone();
+    expect(pending.observed).toBe(true);
+    staff.pause();
+    expect(pending.observed).toBe(false);
+    staff.resume();
+    staff.resume();
+    expect(fetchDefaults).toHaveBeenCalledTimes(2);
+    expect(component.refTestModel().users[0].email).toBe(shared.email);
+    expect(mutate).not.toHaveBeenCalled();
+  });
 
   function prepareGroups() {
     const { fixture, component } = prepareStandalone();
@@ -705,6 +794,7 @@ describe('CreateRefTests review screens', () => {
   const second = { firstName: 'Second', lastName: 'Two', email: 'row2@example.test' };
 
   function render(withTitles = false, examSession = true) {
+    const staff = staffSession();
     const create = vi.fn().mockResolvedValue({ sessionId: 'session' });
     const banner = { error: vi.fn() };
     const fetchDefaults = vi.fn(() => response(snapshot(examSession)));
@@ -728,7 +818,7 @@ describe('CreateRefTests review screens', () => {
         } },
         { provide: RefTestCacheUpdater, useValue: { invalidateSchedules: vi.fn() } },
         { provide: SearchQuestionsByNumberGQL, useValue: {} },
-        { provide: ExamSessionData, useValue: { create, accessKey, creationAccessKey: accessKey, online } },
+        { provide: ExamSessionData, useValue: { create, accessKey, creationAccessKey: accessKey, online, staff } },
         { provide: GetExamCreationDefaultsGQL, useValue: { fetch: fetchDefaults } },
         { provide: PermissionsService, useValue: {
           refresh: vi.fn(),
@@ -762,7 +852,7 @@ describe('CreateRefTests review screens', () => {
       ...model, title: { name: 'Training' }, users: [first, second],
     }));
     fixture.detectChanges();
-    return { fixture, element, component, create, navigate, mutate, result, accessKey, online, banner,
+    return { fixture, element, component, create, navigate, mutate, result, accessKey, online, banner, staff,
       canConfigure, canPublishSettings, fetchDefaults, groupAccess, groupsEnabled };
   }
 
@@ -1136,6 +1226,39 @@ describe('CreateRefTests review screens', () => {
     expect(fetchDefaults).toHaveBeenCalledOnce();
     expect(navigate).toHaveBeenCalledWith(['/exam-sessions', 'session']);
     expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('fences a delayed session receipt and its request keys after retirement = %s', async retired => {
+    const { component, create, navigate, staff } = render();
+    let acknowledge!: () => void;
+    create.mockReturnValueOnce(new Promise(resolve => {
+      acknowledge = () => resolve({ sessionId: 'earlier-session' });
+    }));
+    component.onSubmit();
+    const input = component.review()!.input;
+    const result = component.confirmSession();
+    staff.pause();
+    staff.notice.set('uncertain');
+    if (retired) staff.retire();
+    await Promise.resolve();
+    acknowledge();
+    await result;
+    expect(navigate).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledOnce();
+    expect(component.loading()).toBe(false);
+    if (retired) {
+      expect(component.review()).toBeNull();
+      expect(component.sessionName()).toBe('');
+      await component.confirmSession();
+      expect(create).toHaveBeenCalledOnce();
+    } else {
+      staff.resume();
+      expect(component.review()!.input).toBe(input);
+      expect(component.submissionError()).toBe('examReview.uncertain');
+      expect(create).toHaveBeenCalledOnce();
+      await component.confirmSession();
+      expect(create).toHaveBeenLastCalledWith(input, true);
+    }
   });
 
   it.each(questionRefusals)('reopens the session draft after %s and issues new keys for a correction', async (code, key) => {

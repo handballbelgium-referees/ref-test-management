@@ -27,8 +27,10 @@ import { provideApollo } from 'apollo-angular';
 import { HttpLink } from 'apollo-angular/http';
 import { Kind, OperationTypeNode } from 'graphql';
 import { createClient } from 'graphql-sse';
-import { EMPTY, filter, first, forkJoin, from, fromEvent, Observable, of, switchMap, takeUntil, takeWhile, tap, timeout } from 'rxjs';
+import { EMPTY, filter, first, forkJoin, from, Observable, of, switchMap, takeUntil, takeWhile, tap, timeout } from 'rxjs';
 import { routes } from './app.routes';
+import { StaffSession } from './auth/services/staff-session';
+import { audience, resumeStaffStreams, staffDispatchLink, staffSessionLink, staffStreamLink } from './auth/services/staff-transport';
 import { LanguageConfig } from './services/language-config';
 
 const participantGroupOperations = [
@@ -287,7 +289,7 @@ export const appConfig: ApplicationConfig = {
           withCredentials: true,
         });
 
-        // One shared SSE client for all subscription operations.
+        // Participant streams are independent from staff identity and capability checks.
         // retryAttempts: Infinity ensures it keeps reconnecting if the connection
         // drops (e.g. network blip or server restart).
         const sseLink = lazySseLink(async () => {
@@ -318,6 +320,12 @@ export const appConfig: ApplicationConfig = {
           attempts: (count, operation, error) => {
             if (count > 3) return false;
             if (operation.operationName === 'StartRefTest') return true;
+            if (audience(operation) === 'staff') {
+              const owner = operation.getContext()['staffOwner'];
+              const errorStatus = 'status' in error ? error.status : 'statusCode' in error ? error.statusCode : null;
+              if (!owner || owner.lifetime.aborted || errorStatus === 401 || errorStatus === 403 || errorStatus === 409) return false;
+              return operation.operationType === OperationTypeNode.QUERY;
+            }
             const definition = getMainDefinition(operation.query);
             const isQuery =
               definition.kind === Kind.OPERATION_DEFINITION &&
@@ -326,10 +334,8 @@ export const appConfig: ApplicationConfig = {
           },
         });
 
-        // Standard GraphQL and network failures pass through here on the way back up the chain, so
-        // this is the one place that knows an operation failed. It only observes — returning a
-        // value would retry the operation, which is RetryLink's job. Components still handle their
-        // own errors; this exists so a failure nobody handled is not completely invisible.
+        // Only public GraphQL and network failures pass through this observer.
+        // Components still handle their own errors. Private responses stay out of telemetry.
         //
         // The operation name is safe to record because it is developer-authored. The error itself
         // is not, so it goes through ErrorReporter, which withholds the contents in production.
@@ -357,6 +363,9 @@ export const appConfig: ApplicationConfig = {
         });
 
         // Standard transport uses SSE for subscriptions and HTTP with retry otherwise.
+        const cache = createAppApolloCache();
+        const session = inject(StaffSession);
+        const dispatch = staffDispatchLink(session);
         const transport = ApolloLink.split(
           ({ query }) => {
             const definition = getMainDefinition(query);
@@ -365,15 +374,14 @@ export const appConfig: ApplicationConfig = {
               definition.operation === OperationTypeNode.SUBSCRIPTION
             );
           },
-          sseLink,
-          ApolloLink.from([retryLink, http]),
+          ApolloLink.split(op => audience(op) === 'public', sseLink, dispatch.concat(staffStreamLink(session))),
+          ApolloLink.from([retryLink, dispatch, http]),
         );
 
         // errorLink sits above the split so subscription failures are reported too, and above
         // retryLink so an operation is reported once after its retries are exhausted rather than
         // once per failed attempt.
-        // Settings, templates, groups, exam creation and participant edits must never replay
-        // a write or report private responses.
+        // Route every staff mutation outside RetryLink, including report and bulk writes.
         // Apollo cache and query deduplication are disabled at the call site, before links run.
         const privateHttp = httpLink.create({
           uri: '/graphql',
@@ -381,20 +389,17 @@ export const appConfig: ApplicationConfig = {
           headers: new HttpHeaders({ 'Cache-Control': 'no-store', 'ngsw-bypass': 'true' }),
         });
         const link = ApolloLink.split(
-          ({ operationName }) => privateOperations.has(operationName ?? ''),
-          new ApolloLink((operation, forward) => {
-            const context = operation.getContext();
-            const signal: AbortSignal | undefined = context['privateSignal'] ?? context['templateSignal'];
-            if (signal?.aborted) return EMPTY;
-            const request = forward(operation);
-            return signal ? request.pipe(takeUntil(fromEvent(signal, 'abort'))) : request;
-          }).concat(privateHttp),
-          ApolloLink.from([errorLink, transport]),
+          operation => privateOperations.has(operation.operationName ?? '') ||
+            (operation.operationType === OperationTypeNode.MUTATION && audience(operation) === 'staff'),
+          dispatch.concat(privateHttp),
+          ApolloLink.split(op => audience(op) === 'public', errorLink.concat(transport), transport),
         );
 
         return {
-          link: ApolloLink.from([capabilityLink(injector), link]),
-          cache: createAppApolloCache(),
+          link: ApolloLink.from([
+            resumeStaffStreams(session), staffSessionLink(session, cache), capabilityLink(injector), link,
+          ]),
+          cache,
         };
       },
       {

@@ -1,6 +1,7 @@
 import {
   Component,
   computed,
+  DestroyRef,
   DOCUMENT,
   effect,
   inject,
@@ -17,6 +18,7 @@ import {
   UpdateRefTestDetailsInput,
 } from '../../../../../../../../../graphql/generated';
 import { IsolatedBannerManager } from '../../../../../../../services/banner';
+import { StaffSession } from '../../../../../../../auth/services/staff-session';
 import { PermissionsService } from '../../../../../../../auth/services/permissions';
 import { Permissions } from '../../../../../../../auth/models/permissions';
 import { FeatureCapabilities } from '../../../../../../../services/feature-capabilities';
@@ -39,7 +41,11 @@ interface IParticipantData {
   templateUrl: './update-details-dialog.html',
 })
 export class UpdateDetailsDialog {
+  private readonly session = inject(StaffSession);
   private readonly permissions = inject(PermissionsService);
+  private readonly editable = computed(() => this.session.phase() !== 'retired' &&
+    this.permissions.hasPermission(Permissions.RefTests.ViewDetail) &&
+    this.permissions.hasPermission(Permissions.RefTests.UpdateDetails));
   private readonly features = inject(FeatureCapabilities);
   private readonly operations = inject(RefTestDetailOperationManager);
   private readonly translate = inject(TranslateService);
@@ -81,7 +87,7 @@ export class UpdateDetailsDialog {
   });
   protected readonly correction = computed(() => {
     const original = this.initialData();
-    if (!this.show() || !original) return false;
+    if (!this.show() || !this.editable() || !original) return false;
     // The server's invariant casing can differ from JavaScript's Unicode expansion.
     const address = this.participantModel().email.trim();
     return !!address && (address.toUpperCase() !== original.email.trim().toUpperCase() ||
@@ -107,10 +113,14 @@ export class UpdateDetailsDialog {
       original: this.show() ? this.initialData() : undefined,
       email: this.participantModel().email,
       eligible: this.eligible(),
+      verifying: this.features.status() === 'loading' &&
+        this.permissions.hasPermission(Permissions.RefTests.SendInvitations),
     }),
     // Changing the draft must never turn a blocked request into implicit permission to defer.
     computation: (next, previous): 'none' | 'send' | 'blocked' => {
       if (!next.original || previous?.source.original !== next.original || previous.value === 'none') return 'none';
+      // A pending refresh cannot authorize a send or erase a prior opt-in.
+      if (next.verifying && next.email === previous.source.email) return previous.value;
       if (!next.eligible) return 'blocked';
       return previous.value === 'send' && next.email === previous.source.email ? 'send' : 'none';
     },
@@ -119,16 +129,18 @@ export class UpdateDetailsDialog {
 
   protected readonly canSave = computed(() => {
     return this.show() && this.initialData()?.id === this.participantModel().id &&
-      this.permissions.hasPermission(Permissions.RefTests.ViewDetail) &&
-      this.permissions.hasPermission(Permissions.RefTests.UpdateDetails) &&
+      this.editable() && !this.session.locked() &&
+      (this.replacement() !== 'send' || this.eligible()) &&
       (!this.correction() || this.confirmed()) && !this.mustDefer() &&
       this.participantForm().valid() && !this.loading();
   });
 
   constructor() {
     const body = inject(DOCUMENT).body;
+    const destroy = inject(DestroyRef);
+    destroy.onDestroy(this.session.onRetire(() => this.discard()));
     effect(onCleanup => {
-      const deadline = this.show() && this.initialData()?.schedule?.startBeforeUtc;
+      const deadline = this.show() && this.editable() && this.initialData()?.schedule?.startBeforeUtc;
       this.closed.set(false);
       if (!deadline) return;
       let timeout: ReturnType<typeof setTimeout>;
@@ -161,6 +173,11 @@ export class UpdateDetailsDialog {
     });
 
     effect(() => {
+      if (this.show() && !this.editable()) {
+        this.discard();
+        this.cancel.emit();
+        return;
+      }
       const refTest = this.show() ? this.initialData() : undefined;
       // The hidden view does not read the checkbox signals. Reset them even when reopening the same row.
       this.confirmed.set(false);
@@ -178,8 +195,15 @@ export class UpdateDetailsDialog {
     });
   }
 
+  private discard(): void {
+    this.participantModel.set({ id: '', firstName: '', lastName: '', email: '' });
+    this.confirmed.set(false);
+    this.replacement.set('none');
+    this.warning.clear();
+  }
+
   protected onConfirm(): void {
-    if (!this.canSave()) return;
+    if (!this.canSave() || !this.session.fresh()) return;
     const shown = this.initialData();
     if (!shown) return;
     const request = this.correction() && this.replacement() === 'send';

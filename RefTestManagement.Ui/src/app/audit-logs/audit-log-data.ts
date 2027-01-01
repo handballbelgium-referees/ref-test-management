@@ -1,6 +1,6 @@
-import { computed, inject, Service, signal, untracked } from '@angular/core';
+import { computed, DestroyRef, effect, inject, Service, signal, untracked } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
-import { catchError, map, of, startWith, Subject, switchMap } from 'rxjs';
+import { catchError, endWith, map, of, startWith, Subject, switchMap, takeUntil } from 'rxjs';
 import {
   AuditLogDtoFilterInput,
   AuditLogDtoSortInput,
@@ -47,10 +47,50 @@ export class AuditLogData {
     this._features.has('AuditBrowser') ? this._auth.user()?.sub : undefined);
   readonly available = computed(() => !!this._viewer());
 
+  private readonly _suspended = signal(false);
+  private readonly _stop = new Subject<void>();
+
+  constructor() {
+    const destroy = inject(DestroyRef);
+    // A grant can be revoked while the watch is already absent. Never infer
+    // revocation from a capability refresh that has not finished yet.
+    effect(() => {
+      if (!this._permissions.hasPermission(Permissions.AuditLogs.View) ||
+          (!this._features.has('AuditBrowser') && (this._features.status?.() ?? 'ready') === 'ready')) {
+        this._clearFilters();
+      }
+    });
+    const session = this._auth.session;
+    if (session) {
+      destroy.onDestroy(session.onSuspend(() => this._pause()));
+      destroy.onDestroy(session.onReady(() => this._suspended.set(false)));
+      destroy.onDestroy(session.onRetire(() => this._clearFilters()));
+    }
+    destroy.onDestroy(() => {
+      this._pause();
+      this._clearFilters();
+    });
+  }
+
+  private _pause(): void {
+    // Drop the subscription synchronously, before aborting the network request.
+    this._suspended.set(true);
+    this._stop.next();
+    this.loadingMore.set(false);
+    this.loadMoreError.set(null);
+    this._retryError.set(null);
+  }
+
+  private _clearFilters(): void {
+    this.filter.set(null);
+    this.sortField.set('seqId');
+    this.sortDirection.set('DESC');
+  }
+
   // A watch belongs to one authorized visit. Neither prior audit entries nor a late page
   // from a revoked visit may be recovered from Apollo's normalized cache.
   private readonly _watch = computed(() => {
-    if (!this._viewer()) return null;
+    if (this._suspended() || !this._viewer()) return null;
     return untracked(() => this._getAuditLogsGQL.watch({
       variables: { first: PAGE_SIZE, order: this._buildOrder(), where: this.filter() },
       fetchPolicy: 'no-cache',
@@ -64,8 +104,7 @@ export class AuditLogData {
         this.loadingMore.set(false);
         this.loadMoreError.set(null);
         this._retryError.set(null);
-        if (!watch) {
-          this.filter.set(null);
+        if (!watch || watch !== this._watch()) {
           return of(null);
         }
         return this._queryRefresh.pipe(
@@ -81,6 +120,8 @@ export class AuditLogData {
               return of({ watch, data: null, loading: false, error });
             }),
           )),
+          takeUntil(this._stop),
+          endWith(null),
         );
       }),
     ),
@@ -95,7 +136,7 @@ export class AuditLogData {
   readonly loading = computed(() => !this.queryError() && this.queryResult().loading);
 
   applyFilter(where: AuditLogDtoFilterInput | null): void {
-    if (!this.available()) return;
+    if (this._suspended() || !this.available()) return;
     this.filter.set(where);
     this._watch()?.setVariables({ first: PAGE_SIZE, order: this._buildOrder(), where });
     this.loadMoreError.set(null);
@@ -103,7 +144,7 @@ export class AuditLogData {
   }
 
   applySort(field: string): void {
-    if (!this.available()) return;
+    if (this._suspended() || !this.available()) return;
     if (this.sortField() === field) {
       this.sortDirection.update((d) => (d === 'ASC' ? 'DESC' : 'ASC'));
     } else {
@@ -120,7 +161,7 @@ export class AuditLogData {
   }
 
   applyFullSort(field: string, direction: SortEnumType): void {
-    if (!this.available()) return;
+    if (this._suspended() || !this.available()) return;
     this.sortField.set(field);
     this.sortDirection.set(direction);
     this._watch()?.setVariables({

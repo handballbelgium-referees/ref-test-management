@@ -584,6 +584,71 @@ mail privately. Repair forward or revert only the editor while keeping the safe
 server authoritative. Never restore obsolete credentials from backup, replay
 accepted mail or return to a writer that can change the address without revocation.
 
+## Staff session cutover
+
+Release the API, Angular app and service worker together. The
+[staff browser contract](SECURITY.md#staff-browser-sessions) has no migration or
+[feature switch](FEATURE-TOGGLES.md#staff-session-isolation). Older tabs cannot
+conceal a screen they have already rendered. Ask staff to save their work and
+close every old tab and installed app window before the change.
+
+### Prepare and rehearse
+
+Inventory other cookie-authenticated clients. Check the public HTTPS origin,
+trusted proxy scheme and host, provider return destinations and the
+[shared key ring](SECURITY.md#data-protection-key-ring) on every API host.
+Preserve origin and browser fetch metadata, cookies, `X-RTM-Staff-Session` and
+stream headers through the proxy. Redact sensitive headers and query strings.
+Bypass shared caches and the service worker for account calls and GraphQL.
+Verify that `/Account/`, `/graphql` and the sign-in callback cannot fall back
+to cached HTML and that private responses, including refusals, carry `private, no-store`.
+
+Use an authorized, isolated test installation with synthetic records, captured
+mail and two staff accounts A and B with identical grants. Open two tabs in
+**one browser profile** so they share cookies. Keep a separate profile as a
+control. Run the production browser build and repeat provider-specific checks
+with Auth0 and Keycloak. Use controlled delays and failures in the test setup.
+
+| Test | Action and expected result |
+|---|---|
+| S1 | Edit a roster and filter a list as A. Switch to B in the other tab. Shared tabs lock and clear A's work. The separate profile keeps its own state. |
+| S2 | Sign out and sign back in as A. Old drafts disappear. Sliding renewal, token refresh and unchanged grants keep drafts and leave the companion cookie alone. |
+| S3 | Interrupt verification with a 503 during a contact edit, settings preview and exam draft. Retry as A, then repeat as B. Only A regains authorized work and focus. Nothing submits on recovery. |
+| S4 | Drop tab hints, then disable the channel. Switch after a check. Under a controlled clock, a visible online tab checks again within 60 seconds. Test focus, visibility, online and page restoration. Each return checks before reveal. |
+| S5 | Switch before verification, before server admission and after dispatch of a correction, settings change or report. Count server effects. No action runs as B. Reconcile any admitted change as A. B receives no receipt or retry. |
+| S6 | Delay profile, permission and capability responses, page reads, timers, dialogs, streams and renewals. Repeat the query as B. Check that old handlers stop, cached results stay cleared and delayed cookies cannot restore A. |
+| S7 | Disable and lock `StaffLiveUpdates`, then interrupt settings access. Optional streams stop. Identity checks, authorized recovery and essential roster and privacy operations retain their controls. |
+| S8 | Revoke and regrant score, question, group, template and settings access separately. Removed fields and selections stay cleared. Unrelated drafts survive. |
+| S9 | Exercise Back, Forward, the browser's page cache and an offline installed app across staff and public routes. Check for stale frames, accessible text, restored inputs, cached responses and navigation loops. Retry online. |
+| S10 | In another tab start, resume, extend and submit a participant exam during staff switches and failures. Check progress, session lock and privacy requests. Expect no staff prompt or forced navigation. |
+| S11 | Test lock, retry, logout and return in English, Dutch, French and German at desktop width, 360 CSS pixels and 200% zoom. Check keyboard focus, assistive announcements and clipping. |
+| S12 | Test both mixed-version directions, two API hosts, delayed cookies, cross-origin refusals, the local proxy and both provider logout paths. Old clients cannot write, new clients stay locked against old APIs, and mismatched cookies require sign-in. Verify renewal across hosts and no false logout confirmation on provider failure. |
+
+Record scenario IDs, fixture labels, status classes, counts, timing, browser and
+build versions and outcomes only. Separate simulated checks from browser, provider
+and deployment evidence. Stop for exposure, stale writes, participant disruption,
+mixed-version bypasses, failed review or missing required evidence.
+
+### Switch hosts and recover
+
+1. Restrict staff traffic at the deployment boundary. Keep participant and public
+   operations reachable on the shared GraphQL endpoint. Drain staff streams and
+   remove all old API instances from service before admitting staff traffic.
+2. Publish the compatible app and worker. Verify the served and installed versions,
+   session checks and header enforcement through each host. Reopen staff access
+   with one fresh interactive sign-in. Direct stale clients to close and reopen
+   the updated app from home.
+3. Monitor aggregate unavailable checks, sign-in requirements, binding conflicts,
+   reconnects and request volume against the previous permission cycle. Confirm
+   local logout separately from provider logout. On suspected exposure, use the
+   private incident procedure for #933.
+4. On regression, isolate staff traffic again and retire incompatible cached
+   shells. Prefer a corrected paired build. During rollback, keep staff routes
+   and unbound staff API access closed until a verified pair enforces isolation.
+   Use approved targeted session revocation and require fresh sign-in. Preserve
+   shared keys, application storage and participant links. Repeat S1, S3, S5,
+   S10 and S12 before reopening.
+
 ## Deployment gates
 
 - Azure App Service: configured Web App names, runtime settings, database connectivity, and

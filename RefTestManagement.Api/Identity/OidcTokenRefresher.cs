@@ -21,18 +21,20 @@ internal sealed class OidcTokenRefresher : IDisposable
 
     private readonly ILogger<OidcTokenRefresher> _logger;
     private readonly TimeSpan _timeout;
+    private readonly TimeSpan _sharedResultLifetime;
     private readonly MemoryCache _results = new(new MemoryCacheOptions { SizeLimit = 1024 });
-    private readonly ConcurrentDictionary<string, Task<OidcTokenRefreshResult>> _inflight = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Lazy<Task<OidcTokenRefreshResult>>> _inflight = new(StringComparer.Ordinal);
 
     public OidcTokenRefresher(ILogger<OidcTokenRefresher> logger)
         : this(logger, DefaultTimeout)
     {
     }
 
-    internal OidcTokenRefresher(ILogger<OidcTokenRefresher> logger, TimeSpan timeout)
+    internal OidcTokenRefresher(ILogger<OidcTokenRefresher> logger, TimeSpan timeout, TimeSpan? sharedResultLifetime = null)
     {
         _logger = logger;
         _timeout = timeout;
+        _sharedResultLifetime = sharedResultLifetime ?? SharedResultLifetime;
     }
 
     public async Task<OidcTokenRefreshResult> RefreshAsync(
@@ -47,12 +49,21 @@ internal sealed class OidcTokenRefresher : IDisposable
             return shared;
 
         // The shared exchange ignores the caller's token so one cancelled request cannot fail the others.
-        var task = _inflight.GetOrAdd(key, _ => ExchangeOnceAsync(key, options, provider, refreshToken));
-        _ = task.ContinueWith(
-            _ => _inflight.TryRemove(new KeyValuePair<string, Task<OidcTokenRefreshResult>>(key, task)),
-            TaskScheduler.Default);
-
-        return await task.WaitAsync(cancellationToken);
+        // GetOrAdd can invoke its factory concurrently. Only the winning lazy starts a redemption.
+        var exchange = _inflight.GetOrAdd(key, ignored => new Lazy<Task<OidcTokenRefreshResult>>(async () =>
+        {
+            try
+            {
+                if (_results.TryGetValue(key, out OidcTokenRefreshResult? cached) && cached is not null)
+                    return cached;
+                return await ExchangeOnceAsync(key, options, provider, refreshToken);
+            }
+            finally
+            {
+                _inflight.TryRemove(key, out _);
+            }
+        }));
+        return await exchange.Value.WaitAsync(cancellationToken);
     }
 
     public void Dispose() => _results.Dispose();
@@ -66,9 +77,10 @@ internal sealed class OidcTokenRefresher : IDisposable
         var result = await ExchangeAsync(options, provider, refreshToken);
         if (result.Succeeded)
         {
+            var deadline = DateTimeOffset.UtcNow + _sharedResultLifetime;
             _results.Set(key, result, new MemoryCacheEntryOptions
             {
-                AbsoluteExpirationRelativeToNow = SharedResultLifetime,
+                AbsoluteExpiration = result.ExpiresAt < deadline ? result.ExpiresAt : deadline,
                 Size = 1,
             });
         }
@@ -103,9 +115,15 @@ internal sealed class OidcTokenRefresher : IDisposable
 
             if (!response.IsSuccessStatusCode)
             {
-                var error = ReadErrorCode(body);
+                var error = ReadErrorCode(body) switch
+                {
+                    "invalid_grant" => "invalid_grant",
+                    "temporarily_unavailable" => "temporarily_unavailable",
+                    _ => "unknown"
+                };
                 OidcTokenRefresherLog.RefreshRejected(_logger, (int)response.StatusCode, error);
-                return OidcTokenRefreshResult.Failed(error);
+                return OidcTokenRefreshResult.Failed(error,
+                    transient: error == "temporarily_unavailable" || (int)response.StatusCode is 408 or 429 or >= 500);
             }
 
             var result = ParseTokens(body, refreshToken);
@@ -118,13 +136,13 @@ internal sealed class OidcTokenRefresher : IDisposable
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
             OidcTokenRefresherLog.RefreshFailed(_logger, "timeout");
-            return OidcTokenRefreshResult.Failed("timeout");
+            return OidcTokenRefreshResult.Failed("timeout", transient: true);
         }
         catch (Exception exception)
         {
             // Fail closed: any transport or parsing problem ends the refresh attempt.
             OidcTokenRefresherLog.RefreshFailed(_logger, exception.GetType().Name);
-            return OidcTokenRefreshResult.Failed(exception.GetType().Name);
+            return OidcTokenRefreshResult.Failed(exception.GetType().Name, transient: true);
         }
     }
 
@@ -159,7 +177,7 @@ internal sealed class OidcTokenRefresher : IDisposable
             return OidcTokenRefreshResult.Failed("missing_access_token");
         }
 
-        if (!root.TryGetProperty("expires_in", out var expiresElement) || !expiresElement.TryGetInt32(out var expiresIn))
+        if (!root.TryGetProperty("expires_in", out var expiresElement) || !expiresElement.TryGetInt32(out var expiresIn) || expiresIn <= 0)
             return OidcTokenRefreshResult.Failed("missing_expires_in");
 
         // Refresh-token rotation returns a new token; without rotation the current one stays valid.
@@ -187,7 +205,7 @@ internal sealed class OidcTokenRefresher : IDisposable
         try
         {
             using var document = JsonDocument.Parse(body);
-            return document.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String
+            return document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String
                 ? error.GetString() ?? "unknown"
                 : "unknown";
         }
@@ -207,9 +225,11 @@ internal sealed record OidcTokenRefreshResult(
     string? IdToken,
     string? RefreshToken,
     DateTimeOffset ExpiresAt,
-    string? FailureReason)
+    string? FailureReason,
+    bool Transient = false)
 {
-    public static OidcTokenRefreshResult Failed(string reason) => new(false, null, null, null, default, reason);
+    public static OidcTokenRefreshResult Failed(string reason, bool transient = false) =>
+        new(false, null, null, null, default, reason, transient);
 
     public override string ToString() => Succeeded ? "refresh succeeded" : $"refresh failed: {FailureReason}";
 }

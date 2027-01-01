@@ -26,7 +26,7 @@
       <div class="flex items-center gap-3 md:gap-6">
         @if (showAuthUI() && isLoggedIn() && user(); as user) {
           <!-- User Profile & Logout -->
-          <div class="flex items-center gap-2 md:gap-4">
+          <div data-staff-private class="flex items-center gap-2 md:gap-4">
             <div class="flex items-center gap-2">
               <div
                 class="h-8 w-8 rounded-full bg-linear-to-br from-primary-500 to-primary-600 text-white flex items-center justify-center text-xs font-semibold shadow-sm"
@@ -142,7 +142,42 @@
 
   <!-- Main Content -->
   <main class="flex-1">
-    <router-outlet />
+    @if (feedbackKey(); as key) {
+      <section class="mx-auto max-w-3xl px-4 py-6" data-session-status>
+        <app-banner [bannerManager]="feedback" />
+        @if (key === 'notSent' || key === 'uncertain') {
+          <button type="button" class="mt-2 text-sm text-primary-700 underline" (click)="dismissNotice()">
+            {{ 'common.close' | translate }}
+          </button>
+        }
+        @if (key === 'unavailable' || key === 'accessUnavailable') {
+          <div class="mt-4 flex flex-wrap gap-3">
+            <button type="button" class="rounded-lg bg-primary-700 px-5 py-3 font-semibold text-white hover:bg-primary-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-700" (click)="retry()">
+              {{ 'staffSession.retry' | translate }}
+            </button>
+            @if (isLoggedIn()) {
+              <button type="button" class="rounded-lg border border-neutral-300 px-5 py-3 font-semibold text-neutral-700 hover:bg-neutral-100" (click)="logout()">
+                {{ 'nav.logout' | translate }}
+              </button>
+            }
+          </div>
+        } @else if (key === 'ended' || key === 'logoutFailed') {
+          <div class="mt-4 flex flex-wrap gap-3">
+            <button type="button" class="rounded-lg bg-primary-700 px-5 py-3 font-semibold text-white hover:bg-primary-800" (click)="continueAtHome()">
+              {{ 'staffSession.continue' | translate }}
+            </button>
+            <button type="button" class="rounded-lg border border-neutral-300 px-5 py-3 font-semibold text-neutral-700 hover:bg-neutral-100" (click)="login()">
+              {{ 'staffSession.signIn' | translate }}
+            </button>
+          </div>
+        }
+      </section>
+    }
+    @if (!protectedRoute() || (!ended() && !denied())) {
+      <div [attr.data-staff-private]="protectedRoute() ? '' : null" [hidden]="concealed()" [inert]="concealed()">
+        <router-outlet />
+      </div>
+    }
   </main>
 
   <!-- Footer -->

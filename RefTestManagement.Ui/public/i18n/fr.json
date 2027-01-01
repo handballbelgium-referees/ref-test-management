@@ -908,6 +908,19 @@
     "copy": "Copier",
     "copied": "Copié"
   },
+  "staffSession": {
+    "checking": "Vérification de votre connexion…",
+    "unavailable": "Impossible de vérifier votre connexion. Le brouillon reste en mémoire dans cet onglet, masqué jusqu’à confirmation de la même session.",
+    "ended": "Votre session a pris fin ou a changé. Nous avons effacé les données privées et les brouillons de cet onglet.",
+    "notSent": "Votre demande n’a pas été envoyée. Vérifiez vos droits d’accès et réessayez.",
+    "uncertain": "Votre demande a peut-être été traitée. Actualisez la page et vérifiez le résultat avant de réessayer.",
+    "logoutFailed": "Nous avons effacé les données privées de cet onglet, mais nous n’avons pas pu confirmer la déconnexion.",
+    "signingOut": "Déconnexion en cours…",
+    "signIn": "Se connecter",
+    "retry": "Réessayer",
+    "continue": "Continuer avec le compte actuel",
+    "accessUnavailable": "Impossible de vérifier votre accès à cette fonction. Votre brouillon reste verrouillé en attendant la vérification."
+  },
   "nav": {
     "language": "Langue",
     "select_language": "Passer à {{language}}",
@@ -1822,8 +1835,9 @@
   "cookies": {
     "title": "Politique en matière de cookies",
     "intro": "Les cookies sont de petits fichiers texte enregistrés par votre navigateur. Ce service n’utilise que des cookies strictement nécessaires, indispensables à la connexion et à la sécurité. Nous n’utilisons aucun cookie d’analyse, publicitaire ou de suivi ; aucun consentement n’est donc requis pour ceux-ci.",
-    "authTitle": "Cookie de session de connexion",
+    "authTitle": "Cookies de session",
     "authBody": "Un cookie nommé .AspNetCore.Cookies contient votre session connectée. Il est HttpOnly, Secure et SameSite=Strict : les scripts ne peuvent pas le lire et il n’est pas envoyé lors des requêtes inter-sites. Il expire après 14 jours d’inactivité ou lorsque vous vous déconnectez.",
+    "staffBindingBody": "Le cookie de session __Host-RTM-StaffBinding évite qu’une ancienne session du personnel soit réactivée après une déconnexion ou un changement de compte. Il ne suffit pas pour se connecter. Il utilise les attributs HttpOnly, Secure et SameSite=Strict. Le site le supprime à la déconnexion.",
     "loginTitle": "Cookies de sécurité de connexion",
     "loginBody": "Pendant la connexion, des cookies de courte durée nommés .AspNetCore.Correlation.* et .AspNetCore.OpenIdConnect.Nonce.* protègent contre les réponses de connexion falsifiées ou rejouées. Ils sont supprimés une fois la connexion terminée ; si la connexion est abandonnée, ils expirent peu après.",
     "storageTitle": "Stockage du navigateur",

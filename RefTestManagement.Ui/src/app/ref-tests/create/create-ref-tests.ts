@@ -42,7 +42,6 @@ import {
   validSessionText,
 } from '../../exam-sessions/exam-session-review';
 import { Banner } from '../../services/banner';
-import { FeatureCapabilities } from '../../services/feature-capabilities';
 import { ExamSchedule } from '../../shared/components/exam-schedule/exam-schedule';
 import { RefTestCacheUpdater } from '../services/ref-test-cache-updater';
 import { resolveSchedule, scheduleDraft, ScheduleDraft, seedValidity } from '../../shared/components/exam-schedule/schedule-time';
@@ -60,7 +59,7 @@ import {
 import { GroupPicker } from './groups/group-picker';
 import { GroupRosterDraft, groupRosterInput, GroupRosterSelection } from './groups/group-roster-adapter';
 import { RosterCandidate, rosterRows, serverReview } from './roster/roster-draft';
-import type { TemplatePreview } from './templates/template-data';
+import { draftFeatures, type TemplatePreview } from './templates/template-data';
 import { TemplateLibrary } from './templates/template-library';
 import { allowedPublication, newPublicationDraft, PublicationDraft, publicationInput } from './publication-draft';
 import { newScoringDraft, ScoringDraft, scoringInput, validScoring, validScoringDefaults } from './scoring-draft';
@@ -182,13 +181,18 @@ export class CreateRefTests {
   protected readonly sessionMode = inject(ActivatedRoute).snapshot.data['examSession'] === true;
   private readonly _sessions = this.sessionMode ? inject(ExamSessionData) : null;
   private readonly _standaloneAuth = this.sessionMode ? null : inject(Auth);
+  private readonly staff = this._sessions?.staff ?? this._standaloneAuth?.session;
+  private readonly cancelDefaults = new Subject<void>();
+  private resumeDefaults = false;
   private readonly standaloneSubject = computed(() =>
     this._standaloneAuth?.authenticationState().status === 'authenticated'
       ? this._standaloneAuth.user()?.sub : undefined,
   );
   private readonly _standaloneCache = this.sessionMode ? null : inject(RefTestCacheUpdater);
   private readonly _permissions = inject(PermissionsService);
-  protected readonly features = inject(FeatureCapabilities);
+  protected readonly features = draftFeatures(
+    () => this._sessions ? this._sessions.creationAccessKey() : this.standaloneSubject(), this.staff,
+  );
   private readonly cancelLookup = new Subject<void>();
   protected readonly pendingTitle = signal('');
   private _draftRevision = 0;
@@ -380,7 +384,8 @@ export class CreateRefTests {
   }
 
   protected applyTemplate({ source, revision, resets }: { source: TemplatePreview; revision: number; resets: string[] }): void {
-    if (!this.templatesOpen() || !this.canOpenTemplates() || this.offline() || revision !== this.draftRevision()) return;
+    if (this.features.checking() || !this.templatesOpen() || !this.canOpenTemplates() ||
+        this.offline() || revision !== this.draftRevision()) return;
     const defaults = source.defaults;
     const draft = projectExamConfiguration(source, defaults, this.sessionMode, this.configurationAccess());
     const next = draft && resolveConfigurationChoices(draft, resets, defaults, this.sessionMode);
@@ -408,12 +413,20 @@ export class CreateRefTests {
   }
 
   protected openTemplates(): void {
-    if (this.canOpenTemplates()) this.templatesOpen.set(true);
+    if (!this.features.checking() && this.canOpenTemplates()) this.templatesOpen.set(true);
   }
 
   protected closeTemplates(): void {
     this.templatesOpen.set(false);
-    afterNextRender(() => this.templatesButton()?.nativeElement.focus(), { injector: this._injector });
+    this.focusAfterRender(() => this.templatesButton()?.nativeElement.focus());
+  }
+
+  private focusAfterRender(focus: () => void): void {
+    const lifetime = this.staff?.lifetime;
+    const revision = this._draftRevision;
+    afterNextRender(() => {
+      if (!lifetime?.aborted && revision === this._draftRevision && !this.features.checking() && this.canCreate()) focus();
+    }, { injector: this._injector });
   }
 
   // Form field tree with validation schema
@@ -512,7 +525,7 @@ export class CreateRefTests {
   }
 
   protected openGroups(reviewOnly = false): void {
-    if (!this.canOpenGroups() || this.picker() || (reviewOnly && !this.groupState())) return;
+    if (this.features.checking() || !this.canOpenGroups() || this.picker() || (reviewOnly && !this.groupState())) return;
     this.picker.set({ draft: this.rosterDraft(true), revision: this.draftRevision(), reviewOnly });
   }
 
@@ -520,13 +533,14 @@ export class CreateRefTests {
     const current = this.picker();
     if (!current) return;
     this.picker.set(null);
-    afterNextRender(() => {
+    this.focusAfterRender(() => {
       const button = (current.reviewOnly && this.reviewGroupsButton()) || this.groupsButton();
       button?.nativeElement.focus();
-    }, { injector: this._injector });
+    });
   }
 
   protected applyGroups(selection: GroupRosterSelection): void {
+    if (this.features.checking()) return;
     if (!this.pickerValid()) return this.closeGroups();
     const { rows, bindings, resolutions, server } = selection;
     const capacity = this.canAddUsers() ? 200 : 1;
@@ -615,21 +629,39 @@ export class CreateRefTests {
   }
 
   constructor() {
+    if (this.staff) {
+      this._destroyRef.onDestroy(this.staff.onSuspend(() => this.suspend()));
+      this._destroyRef.onDestroy(this.staff.onReady(() => {
+        if (this.resumeDefaults) this.loadDefaults();
+      }));
+      this._destroyRef.onDestroy(this.staff.onRetire(() => {
+        this._denied.set(true);
+        this.clearDraft();
+      }));
+    }
     this._destroyRef.onDestroy(() => {
       if (this.groupState() || this.picker()) this.clearDraft();
     });
     effect(() => {
+      // The server verifies grants before the optional capability refresh. A
+      // delayed feature response must never postpone revocation of contacts.
+      if (!this.groupGrant()) {
+        if (this.groupState() && this.canCreate()) untracked(() => this.denyGroups());
+        else if (this.picker()) untracked(() => this.closeGroups());
+        return;
+      }
+      if (this.features.checking()) return;
       if (this.picker() && !this.pickerValid()) untracked(() => this.closeGroups());
       const state = this.groupState();
       if (!state || !this.canCreate()) return;
       // Disabling new work must not destroy the only safe way to recover a committed
       // session receipt. Revoking directory access, however, always removes contacts.
       const recovering = this.sessionMode && (this.loading() || this.submissionError() === 'examReview.uncertain');
-      if (!this.groupGrant() || (!recovering && !this.canImportGroups())) untracked(() => this.denyGroups());
+      if (!recovering && !this.canImportGroups()) untracked(() => this.denyGroups());
     });
     effect(cleanup => {
       const state = this.groupState();
-      if (!state || this.loading() || this.submissionError() === 'examReview.uncertain') return;
+      if (!state || this.staff?.locked() || this.loading() || this.submissionError() === 'examReview.uncertain') return;
       const entries = [...state.bindings].filter(([key]) => !state.blocked?.some(p => p.keys.includes(key)));
       const expiry = Math.min(...entries.map(([, item]) => Date.parse(item.expiresAtUtc)));
       if (!Number.isFinite(expiry)) return;
@@ -681,8 +713,42 @@ export class CreateRefTests {
     });
   }
 
+  private suspend(): void {
+    if (this.loadingDefaults()) {
+      this.resumeDefaults = true;
+      this.cancelDefaults.next();
+      this.loadingDefaults.set(false);
+    }
+    this.cancelCheck.next();
+    this.checkingNumbers.set(false);
+    if (this.loadingQuestions()) {
+      this.cancelLookup.next();
+      this.loadingQuestions.set(false);
+      this.questionImportError.set(true);
+    }
+    if (!this.loading()) return;
+
+    // The transport sets its dispatch outcome when the old lifetime is aborted,
+    // immediately after suspension callbacks. Never replay a standalone batch.
+    const revision = this._draftRevision;
+    queueMicrotask(() => {
+      if (this._destroyRef.destroyed || revision !== this._draftRevision || !this.loading()) return;
+      this.loading.set(false);
+      this.stopBatch.next();
+      if (this.staff?.notice() === 'notSent') return;
+      if (this.sessionMode) {
+        this.submissionError.set('examReview.uncertain');
+      } else {
+        this.clearDraft();
+        this.submissionError.set('scoring.uncertain');
+      }
+    });
+  }
+
   protected loadDefaults(): void {
     if (!this.canCreate() || this.loadingDefaults() || this.uncertainWrite()) return;
+    this.resumeDefaults = this.staff?.locked() ?? false;
+    if (this.resumeDefaults) return;
     const revision = this._draftRevision;
     const inSession = this.sessionMode;
     if (this.scoringDraft()) this.retainedScoring = this.scoringDraft()?.override ?? null;
@@ -698,6 +764,7 @@ export class CreateRefTests {
       first(),
       map(result => result.error ? null : result.data?.examCreationDefaults),
       catchError(() => of(null)),
+      takeUntil(this.cancelDefaults),
       takeUntilDestroyed(this._destroyRef),
     ).subscribe(defaults => {
       if (revision !== this._draftRevision || inSession !== this.sessionMode || !this.canCreate() || this.uncertainWrite()) return;
@@ -734,7 +801,7 @@ export class CreateRefTests {
     this.submissionError.set('');
     this.defaultsNotice.set(unavailable ? 'creationDefaults.unavailable' : 'creationDefaults.changed');
     this.loadDefaults();
-    afterNextRender(() => this.defaultsAlert()?.nativeElement.focus(), { injector: this._injector });
+    this.focusAfterRender(() => this.defaultsAlert()?.nativeElement.focus());
   }
 
   protected changePublication(draft: PublicationDraft): void {
@@ -759,7 +826,7 @@ export class CreateRefTests {
         ? 'publicationCreation.stale' : 'publicationCreation.invalid');
       this.loadDefaults();
     }
-    afterNextRender(() => this._publicationAlert()?.nativeElement.focus(), { injector: this._injector });
+    this.focusAfterRender(() => this._publicationAlert()?.nativeElement.focus());
   }
 
   private revokePublicationOverride(): void {
@@ -789,7 +856,7 @@ export class CreateRefTests {
     } else {
       this.scoringError.set('scoring.invalid');
     }
-    afterNextRender(() => this._scoringAlert()?.nativeElement.focus(), { injector: this._injector });
+    this.focusAfterRender(() => this._scoringAlert()?.nativeElement.focus());
   }
 
   private revokeOverride(): void {
@@ -799,6 +866,8 @@ export class CreateRefTests {
 
   private clearDraft(): void {
     this._draftRevision++;
+    this.cancelDefaults.next();
+    this.resumeDefaults = false;
     this.picker.set(null);
     this.groupState.set(null);
     this.stopBatch.next();
@@ -890,7 +959,7 @@ export class CreateRefTests {
   }
 
   protected onTitleSelect(title: { id?: string; name: string }): void {
-    if (title.id && !this.canSearchTitles()) return;
+    if (!this.canCreate() || this.features.checking() || (title.id && !this.canSearchTitles())) return;
     this.titlePending.set(false);
     this.pendingTitle.set('');
     const current = this.refTestModel();
@@ -901,7 +970,7 @@ export class CreateRefTests {
   }
 
   protected onQuestionSelect(question: { number: string; phrase: Record<string, string> }): void {
-    if (!this.canSearchQuestions()) return;
+    if (!this.canCreate() || this.features.checking() || !this.canSearchQuestions()) return;
     const current = this.selectedQuestions();
     if (!current.some((q) => q.number === question.number)) {
       this.selectedQuestions.set([...current, question]);
@@ -937,7 +1006,7 @@ export class CreateRefTests {
 
   /** Resolve the ordered numbers again without any dependency on the shared library. */
   protected checkNumbers(replacement?: string): void {
-    if (!this.fixedDraft() || !this.canCreate() || !this.configurationAccess().fixed ||
+    if (this.features.checking() || !this.fixedDraft() || !this.canCreate() || !this.configurationAccess().fixed ||
       this.checkingNumbers() || this.loadingQuestions() || this.loading() || this.templatesOpen()) return;
     const current = this.selectedQuestions();
     const edit = this.editingNumber();
@@ -1000,7 +1069,7 @@ export class CreateRefTests {
   }
 
   protected onQuestionImport(text: string): void {
-    if (this.picker() || this.loadingQuestions() || !this.canCreate() || !this.canPasteQuestions()) {
+    if (this.features.checking() || this.picker() || this.loadingQuestions() || !this.canCreate() || !this.canPasteQuestions()) {
       return;
     }
 
@@ -1073,7 +1142,7 @@ export class CreateRefTests {
   }
 
   protected onUserImport(text: string): void {
-    if (!this.canCreate() || !this.canPasteUsers() || this.picker()) return;
+    if (this.features.checking() || !this.canCreate() || !this.canPasteUsers() || this.picker()) return;
     const lines = text
       .split('\n')
       .map((line) => line.trim())
@@ -1178,7 +1247,7 @@ export class CreateRefTests {
   }
 
   protected onSubmit(): void {
-    if (this.templatesOpen() || this.picker() || this.uncertainWrite()) return;
+    if (this.features.checking() || this.templatesOpen() || this.picker() || this.uncertainWrite()) return;
     const scoring = this.scoringDraft();
     const publication = this.publicationDraft();
     const defaults = this.defaults();
@@ -1257,7 +1326,7 @@ export class CreateRefTests {
         ...publicationInput(publication),
       },
     });
-    afterNextRender(() => this._standaloneHeading()?.nativeElement.focus(), { injector: this._injector });
+    this.focusAfterRender(() => this._standaloneHeading()?.nativeElement.focus());
   }
 
   private validForConfirmation(): boolean {
@@ -1285,7 +1354,8 @@ export class CreateRefTests {
 
   protected confirmStandalone(): void {
     const review = this.standaloneReview();
-    if (!review || this.loading() || !this.canCreate() || !this.validForConfirmation() || this.blocked()) return;
+    if (!review || this.features.checking() || this.loading() || !this.canCreate() ||
+        !this.validForConfirmation() || this.blocked()) return;
     if (review.input.publicationOverride && !this.canConfigurePublication()) {
       this.rejectPublication('REFTEST_PUBLICATION_FORBIDDEN');
       return;
@@ -1300,16 +1370,19 @@ export class CreateRefTests {
       return;
     }
     const revision = this._draftRevision;
+    const lifetime = this.staff?.lifetime;
+    const current = () => !lifetime?.aborted && revision === this._draftRevision &&
+      this.canCreate() && this.standaloneReview() === review;
     const grouped = review.input.groupRoster ? this.rosterDraft().rows : null;
     const options = { fetchPolicy: 'no-cache', variables: { input: review.input } } as const;
     runMutation<BatchMutation, BatchResult>(
       grouped ? this._injector.get(CreateRefTestsFromGroupsGQL).mutate(options).pipe(takeUntil(this.stopBatch))
-        : this._createRefTestsGQL.mutate(options),
+        : this._createRefTestsGQL.mutate(options).pipe(takeUntil(this.stopBatch)),
       this._destroyRef,
       {
         onStart: () => this.loading.set(true),
         onSuccess: data => {
-          if (revision !== this._draftRevision || !this.canCreate() || this.standaloneReview() !== review) return;
+          if (!current()) return;
           if (data) {
             const failed = grouped && this.failedPositions(data, grouped.length);
             if (grouped && !failed) return;
@@ -1356,7 +1429,7 @@ export class CreateRefTests {
           }
         },
         onError: (err) => {
-          if (revision !== this._draftRevision || !this.canCreate() || this.standaloneReview() !== review) return;
+          if (!current()) return;
           const refusal = grouped && rosterRefusal(err, grouped.map(row => row.key));
           if (refusal) return this.refuseRoster(refusal);
           const codes = CombinedGraphQLErrors.is(err)
@@ -1400,7 +1473,7 @@ export class CreateRefTests {
           }
         },
         onComplete: () => {
-          if (revision !== this._draftRevision) return;
+          if (lifetime?.aborted || revision !== this._draftRevision) return;
           this.loading.set(false);
           // A standalone batch has no request ID. Never offer to repeat an unconfirmed write.
           if (this.standaloneReview() === review && this.canCreate() && !this._destroyRef.destroyed) {
@@ -1415,6 +1488,7 @@ export class CreateRefTests {
   }
 
   protected checkTests(): void {
+    if (this.staff?.locked() || !this.canCreate()) return;
     if (this.sessionMode) {
       this._router.navigate(['/exam-sessions']);
       return;
@@ -1427,7 +1501,7 @@ export class CreateRefTests {
     this.standaloneReview.set(null);
     this.submissionError.set('');
     this._bannerService.error(this._translate.instant(message));
-    afterNextRender(() => this._reviewButton()?.nativeElement.focus(), { injector: this._injector });
+    this.focusAfterRender(() => this._reviewButton()?.nativeElement.focus());
   }
 
   private reviewSession(schedule: RefTestScheduleInput, scoring: ScoringDraft, publication: PublicationDraft,
@@ -1490,12 +1564,12 @@ export class CreateRefTests {
     this.review.set(null);
     this.standaloneReview.set(null);
     this.submissionError.set('');
-    afterNextRender(() => this._reviewButton()?.nativeElement.focus(), { injector: this._injector });
+    this.focusAfterRender(() => this._reviewButton()?.nativeElement.focus());
   }
 
   protected async confirmSession(): Promise<void> {
     const review = this.review();
-    if (!this._sessions || !this.canCreate() || !review?.canConfirm || this.loading() ||
+    if (!this._sessions || this.features.checking() || !this.canCreate() || !review?.canConfirm || this.loading() ||
       this.offline() || this.submissionError() === 'examSchedule.invalid') {
       return;
     }
@@ -1516,16 +1590,19 @@ export class CreateRefTests {
       return;
     }
 
+    const lifetime = this.staff?.lifetime;
+    const current = () => !lifetime?.aborted && !this._destroyRef.destroyed && this.review() === review && this.canCreate();
     this.loading.set(true);
     try {
       // Reuse the exact reviewed snapshot on an uncertain outcome. A new review issues fresh keys.
       const receipt = replay ? await this._sessions.create(review.input, true) : await this._sessions.create(review.input);
-      if (this._destroyRef.destroyed || this.review() !== review || !this.canCreate()) return;
+      if (!current()) return;
       const opened = await this._router.navigate(['/exam-sessions', receipt.sessionId]);
-      if (opened && this.review() === review && this.groupState()) this.clearDraft();
-      if (!opened && this.review() === review) this.submissionError.set('examReview.uncertain');
+      if (!current()) return;
+      if (opened && this.groupState()) this.clearDraft();
+      if (!opened) this.submissionError.set('examReview.uncertain');
     } catch (error) {
-      if (this._destroyRef.destroyed || this.review() !== review) return;
+      if (!current()) return;
       const code = error instanceof Error ? error.message : '';
       if (code === 'EXAM_SESSION_DENIED') {
         this._denied.set(true);
@@ -1560,7 +1637,7 @@ export class CreateRefTests {
           : 'examReview.uncertain');
       }
     } finally {
-      this.loading.set(false);
+      if (!this._destroyRef.destroyed && !lifetime?.aborted) this.loading.set(false);
     }
   }
 

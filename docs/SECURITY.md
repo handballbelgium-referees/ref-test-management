@@ -901,10 +901,9 @@ When a snapshot expires, a Management API 429, outage, or other refresh failure 
 the cached grants. Cookie and bearer authentication fail closed if a fresh snapshot is unavailable.
 When an authenticated request reaches `/Account/Permissions` but no current snapshot is available,
 the endpoint returns an empty-body `503 Service Unavailable` rather than a permission list; a
-failure during authentication can instead reject the cookie or bearer authentication before the
-controller runs. The UI treats any permissions-request error, including 503, as an empty permission
-set and retries on its next one-minute poll while still authenticated; callers can also request an
-immediate refresh after a role change.
+failure during authentication can deny the request before the controller runs. Staff verification
+errors lock private UI until identity and access can be checked again. A confirmed loss of access
+retires the affected work. Callers can request an immediate refresh after a role change.
 
 **Staff action availability.** `GET /Account/Capabilities` requires authenticated staff,
 just like `GET /Account/Permissions`. Participant invitation and session credentials grant
@@ -935,8 +934,9 @@ exam state and feature restrictions.
 authentication cookie (`SaveTokens`, with the `offline_access` scope requested). When the access token
 is within 60 seconds of expiry, the cookie validator exchanges the refresh token at the provider's token
 endpoint (`OidcTokenRefresher`). Concurrent requests for the same session share one exchange, and a
-successful result is reused for 60 seconds. Any refresh failure, including a revoked refresh token,
-signs the user out. Provider prerequisites are listed in [CONFIGURATION.md](CONFIGURATION.md#identity-permission-freshness).
+successful result is reused for at most 60 seconds and never beyond its expiry. A rejected
+credential requires fresh sign-in. A transient provider failure denies access without extending
+the old ticket. Provider prerequisites are listed in [CONFIGURATION.md](CONFIGURATION.md#identity-permission-freshness).
 Concurrent refreshes that land on different replicas are not coordinated; with rotating refresh tokens
 a race can end a session, which the user recovers by signing in again.
 
@@ -952,8 +952,55 @@ and question IDs, and revealing question selections in session settings. Attache
 return null or an empty list when unavailable, preserving the parent record, totals and
 existing field authorization. The participant path uses its own token and publication rules.
 
+### Staff browser sessions
+
+Interactive sign-in issues an independent comparison value in the protected ticket and a
+separate HttpOnly companion cookie. Both belong to one issuer and subject. A sliding renewal,
+a token exchange or changed permissions preserve the sign-in. A second sign-in, even by the
+same staff member, starts a new one. An old ticket cannot authenticate without its matching
+companion. A late renewal can force a new login if it overwrites the active ticket.
+
+- `GET /Account/Session` verifies the cookie pair and returns only version 1 and a comparison
+  marker. Keep cookie-authenticated account calls and staff GraphQL on the same origin.
+  Keep the marker in memory only.
+  Never log or broadcast it. It cannot grant permissions or authenticate a caller on its own.
+- Send one `X-RTM-Staff-Session` header for the verified sign-in on `GET /Account/User`,
+  `GET /Account/Permissions`, `GET /Account/Capabilities`, `POST /Account/Logout` and every
+  staff GraphQL request, including each server-sent event connection. Private responses
+  and refusals use `private, no-store`. The legacy
+  `GET /Account/IsAuthenticated` boolean cannot authorize any action.
+- Without that header GraphQL ignores staff cookies before resolving the request. Public
+  configuration, privacy challenges and participant links keep their own controls. Explicit
+  bearer clients use the existing JWT verifier and grants. Mixed bearer and marker requests
+  are refused. No operation name can bypass this decision.
+- A 401 on a session check means the credentials are missing, incomplete, expired or
+  rejected. A 409 at the binding check stops execution for conflicting credentials or
+  a missing, repeated or mismatched comparison header. End the old view in either case.
+  Start again from home under a verified sign-in. A 403 at the origin check calls for
+  checking the deployment origin and proxy. A 503 during verification keeps private
+  content locked. Retry verification after recovery without replaying the command.
+- `POST /Account/Logout` uses the bound local ticket, even during a provider outage. It clears
+  both cookies and returns a configured provider destination for top-level sign-out.
+  A completed local logout does not establish that the identity provider has signed out.
+  An already accepted sign-out arriving late may clear a newer cookie pair and require sign-in.
+  GET cannot end a session. `GET /Account/Login` retains local redirect validation.
+
+**Returning to a tab.** The app hides and locks staff content while checking the session.
+Focus, visibility, reconnection and page restoration trigger checks. A same-origin
+`BroadcastChannel` can request an earlier check with a fixed hint. The hint carries no
+identity or authorization. A visible, online tab also schedules checks every 60 seconds.
+Suspension, browser throttling and network delays can extend detection time. Changing a
+cookie elsewhere cannot instantly erase a screen or revoke an already admitted request.
+
+Every staff mutation, including previews and `sendReport`, requires a new check before
+dispatch. The API compares the header with the authenticated sign-in before execution.
+If interrupted before dispatch, review the unsent draft when access returns. If the
+outcome is uncertain, check the saved record or receipt as the original authorized user
+before deciding whether to retry. Never transfer an action to the replacement account.
+See the [shared-browser rehearsal and cutover](DEPLOYMENT.md#staff-session-cutover).
+
 The only API controller routes are the account actions (Login, Logout, User,
-IsAuthenticated, Permissions and Capabilities). There is no separate REST report or
+Session, IsAuthenticated, Permissions and Capabilities). There is no separate REST report or
 download endpoint. The `sendReport` mutation requests mail. Classify any future download
 route and enforce authorization, disclosure and feature checks on the server before adding it
 to the route inventory in `FeatureReadTests`.
@@ -970,7 +1017,13 @@ These controls leave participant time-extension and session-lock signals availab
 
 ### `PermissionsService`
 
-Fetches permissions from `/Account/Permissions` when the user is authenticated and refreshes them every minute. Exposes a reactive `permissions` signal (`undefined` while loading) and a `hasPermission(permission)` helper.
+`StaffSession` checks the sign-in and reads the matching profile and permissions together.
+`PermissionsService` exposes the viewer's grants through `permissions` and
+`hasPermission(permission)`. A locked editor can retain its previous viewer in memory.
+Use the session's readiness and request lifetime for access to private work. On verified
+loss, discard affected fields, drafts and selections. On retirement, stop watches,
+timers and subscriptions, discard private cache entries and ignore late callbacks.
+Keep participant and public operations independent.
 
 ```typescript
 // Force a re-fetch after role changes (optional)
@@ -987,25 +1040,29 @@ Structural directive that conditionally renders elements based on a permission:
 
 ### Route Guards
 
-Protected routes use `permissionGuard` after `authGuard`. The guard waits for permissions to load before evaluating:
+Declare protected routes with `staff()` in `app.routes.ts`. It supplies the guards and
+the same access requirements to the mounted shell so a permission or capability change
+can close a route that is already open.
 
 ```typescript
 {
   path: 'ref-tests',
-  canActivate: [authGuard, permissionGuard(Permissions.RefTests.ViewList)],
+  ...staff({ permissions: [Permissions.RefTests.ViewList] }),
 }
 ```
 
 | Route               | Required permissions    |
 | ------------------- | ----------------------- |
 | `/ref-tests`        | `ref-tests:view-list`   |
-| `/ref-tests/create` | `ref-tests:create`      |
+| `/ref-tests/create` | `ref-tests:create` and `CreateStandalone` |
 | `/ref-tests/:id`    | `ref-tests:view-detail` |
+| `/ref-tests/:id/questions` | Detail access plus `ref-tests:view-detail-questions` and `StaffQuestionReview` |
+| `/audit-logs` | `audit-logs:view` and `AuditBrowser` |
 | `/settings` | `settings:view` to open, plus `settings:edit` to review and save changes |
 | `/participant-groups` | `participant-groups:view`, `participant-groups:edit` and the `ManageParticipantGroups` capability |
 | `/exam-sessions` | `ref-tests:view-list` and `ref-tests:view-exam-sessions` |
 | `/exam-sessions/:id` | `ref-tests:view-list` and `ref-tests:view-exam-session` |
-| `/exam-sessions/create` | Both session detail grants, `ref-tests:create` and `ref-tests:create-exam-session` |
+| `/exam-sessions/create` | Both session detail grants, `ref-tests:create`, `ref-tests:create-exam-session` and `CreateSessions` |
 
 Creation in the UI opens the saved session, so it requires detail access in addition to
 the [creation mutation's permissions](#reftests). Grant directory access separately to let
@@ -1020,7 +1077,7 @@ the visibility of a button replaces the API checks.
 
 ### Cookie notice
 
-The app's only cookies are the ASP.NET Core authentication cookie and short-lived OIDC correlation and nonce cookies, all set by the API (see [PRIVACY.md](PRIVACY.md#cookies)). The Angular `CookieBanner` is notice-only: it links to `/cookies` and records acknowledgement in `localStorage` under `cookie-notice-acknowledged`. It does not gate any security-relevant behavior.
+The app uses the ASP.NET Core authentication cookie, the staff binding cookie and short-lived OIDC correlation and nonce cookies, all set by the API (see [PRIVACY.md](PRIVACY.md#cookies)). The Angular `CookieBanner` is notice-only: it links to `/cookies` and records acknowledgement in `localStorage` under `cookie-notice-acknowledged`. It does not gate any security-relevant behavior.
 
 ## The Participant Invitation Token
 

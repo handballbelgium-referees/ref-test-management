@@ -154,7 +154,8 @@ public sealed class FeatureCoverageTests
         new("ParticipantQuestion", "id number phrase answers", "Running exams and released reviews use the participant projection"),
         new("ParticipantAnswer", "id number phrase isCorrect", "Only a released review can reveal answer correctness"),
 
-        new("GET", "Account/Login Account/Logout Account/User Account/IsAuthenticated", "Staff authentication and sign-out"),
+        new("GET", "Account/Login Account/Session Account/User Account/IsAuthenticated", "Required staff authentication and verification"),
+        new("POST", "Account/Logout", "Required sign-out for the verified staff session"),
         new("GET", "Account/Permissions Account/Capabilities", "Identity-bound authorization and capability discovery"),
         new("Job", "InvitationEmail", null, FeatureDispatchInvitations),
         new("Job", "ResultEmail", null, FeatureDispatchResults),

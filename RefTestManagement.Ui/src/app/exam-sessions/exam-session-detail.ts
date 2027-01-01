@@ -1,12 +1,12 @@
 import {
-  afterNextRender, Component, computed, effect, ElementRef, inject, Injector,
+  afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector,
   signal, untracked,
 } from '@angular/core';
 import { form, FormField } from '@angular/forms/signals';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { fromEvent, map, of, tap, timer } from 'rxjs';
+import { fromEvent, map, of, Subject, takeUntil, tap, timer } from 'rxjs';
 import {
   AddExamSessionEntriesInput, RefTestStatus, RetryExamSessionEntriesInput,
 } from '../../../graphql/generated';
@@ -50,14 +50,22 @@ export class ExamSessionDetail {
   private readonly features = inject(FeatureCapabilities);
   private readonly translate = inject(TranslateService);
   private readonly injector = inject(Injector);
+  private readonly destroy = inject(DestroyRef);
+  private readonly stop = new Subject<void>();
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly params = toSignal(inject(ActivatedRoute).paramMap, { requireSync: true });
   private readonly id = computed(() => this.params().get('id') ?? '');
-  private readonly now = toSignal(timer(0, 1000), { initialValue: 0 });
+  private readonly now = toSignal(timer(0, 1000).pipe(takeUntil(this.stop)), { initialValue: 0 });
   private readonly access = computed(() => ExamSessionAccess.detail.every(p => this.has(p))
-    ? this.data.accessKey() : '');
+    ? this.data.viewerKey() : '');
   private readonly context = computed(() => ({ id: this.id(), access: this.access() }));
-  protected readonly online = this.data.online;
+  // A new projection may discard scores without discarding a still-authorized edit.
+  private readonly projection = computed(() => [
+    this.has(grants.ViewDetail), this.has(grants.ViewDetailQuestions), this.has(grants.RescheduleExamSession),
+  ].join('|'));
+  // The shell shields a disconnected viewer. Keep the mounted editor and page
+  // while locked so a network event cannot discard the proposed changes.
+  protected readonly online = computed(() => this.data.online() || this.data.staff?.locked() === true);
   protected readonly manualUpdates = this.data.manualUpdates;
   protected readonly canList = computed(() => this.has(grants.ViewExamSessions));
   protected readonly canOpen = computed(() => this.has(grants.ViewDetail));
@@ -66,7 +74,8 @@ export class ExamSessionDetail {
     && this.features.has('AddSessionEntries') && (this.canApprove() || this.features.has('SubmitForApproval')));
   protected readonly canRetry = computed(() => this.has(grants.Create) && this.has(grants.RetryExamSessionEntries));
   protected readonly paging = sessionPaging(
-    computed(() => this.access() && this.id() ? this.context() : undefined), this.online,
+    computed(() => this.access() && this.id()
+      ? { ...this.context(), projection: this.projection() } : undefined), this.online,
     ({ id }, after) => this.data.detail(id, after),
   );
   protected readonly page = this.paging.pages;
@@ -103,6 +112,7 @@ export class ExamSessionDetail {
   private readonly compact = this.host.nativeElement.ownerDocument.defaultView?.matchMedia?.('(width < 768px)');
   protected readonly mobile = toSignal(this.compact
     ? fromEvent<MediaQueryListEvent>(this.compact, 'change').pipe(
+        takeUntil(this.stop),
         tap(() => this.retainRosterFocus()),
         map(event => event.matches),
       )
@@ -164,18 +174,23 @@ export class ExamSessionDetail {
   private origin?: HTMLElement;
 
   constructor() {
+    if (this.data.staff) {
+      this.destroy.onDestroy(this.data.staff.onSuspend(() => {
+        // Abort a background reload before its cancelled result can replace
+        // the existing editor with an error. Verified return reloads once.
+        if (this.page.isLoading() && this.page.hasValue() && !this.paging.appending()) {
+          this.page.set(this.page.value());
+        }
+      }));
+      this.destroy.onDestroy(this.data.staff.onRetire(() => {
+        this.stop.next();
+        this.page.destroy();
+        this.resetView(null);
+      }));
+    }
     effect(() => {
       const { id, access } = this.context();
-      untracked(() => {
-        this.reset();
-        this.scheduling.set(false);
-        this.rejectedDeadline.set(null);
-        this.sending.set(false);
-        this.retryPosition.set(null);
-        this.refreshAfterWrite.set(false);
-        this.notice.set('');
-        this.receipt.set(access ? this.data.takeReceipt(id) : null);
-      });
+      untracked(() => this.resetView(access ? this.data.takeReceipt(id) : null));
     });
     let seen = this.data.invalidated();
     let wasOnline = this.online();
@@ -187,13 +202,17 @@ export class ExamSessionDetail {
       }
       // Resource.reload() can decline during another read. Wait for any pre-write
       // snapshot to finish and then fetch the committed page and summary together.
-      if ((!this.refreshAfterWrite() && event === seen) || !wasOnline ||
+      if ((!this.refreshAfterWrite() && event === seen) || !wasOnline || !this.access() ||
           this.page.isLoading() || this.sending()) return;
       seen = event;
       this.refreshAfterWrite.set(false);
       this.page.reload();
     });
     effect(() => {
+      if (this.editing() && !this.mayEditRoster()) {
+        this.resetView(null);
+        return;
+      }
       if (this.denied()) {
         this.reset();
         this.scheduling.set(false);
@@ -234,6 +253,11 @@ export class ExamSessionDetail {
     return this.permissions.hasPermission(grant);
   }
 
+  private mayEditRoster(): boolean {
+    return this.has(grants.Create) &&
+      this.has(this.target() ? grants.RetryExamSessionEntries : grants.AddExamSessionEntries);
+  }
+
   protected percent(value: number | null): string {
     return value == null ? '—' : new Intl.NumberFormat(this.translate.getCurrentLang() ?? 'en', {
       style: 'percent', maximumFractionDigits: 2,
@@ -262,12 +286,14 @@ export class ExamSessionDetail {
   }
 
   protected scheduleSaved(): void {
+    if (this.destroy.destroyed || this.data.staff?.locked()) return;
     this.scheduling.set(false);
     this.refreshAfterWrite.set(true);
     this.data.invalidateSchedules();
   }
 
   protected refreshSchedule(): void {
+    if (this.destroy.destroyed || this.data.staff?.locked()) return;
     // Let the dialog discard its previous preview but keep the proposed dates for review.
     this.refreshAfterWrite.set(true);
   }
@@ -337,23 +363,25 @@ export class ExamSessionDetail {
 
   protected async confirm(): Promise<void> {
     const action = this.reviewed();
-    if (!action || this.sending() || !this.online() || this.denied()) return;
+    if (!action || !this.mayEditRoster() || this.data.staff?.locked() || this.sending() || !this.online() || this.denied()) return;
     // Unknown outcomes must still be replayable with the original keys after the cutoff.
     if (!this.uncertain() && (this.windowClosed() || !this.policy() || this.additionBlocked())) return;
-    if (action.kind === 'retry' && !this.canRetry()) return;
     const context = this.context();
+    const lifetime = this.data.staff?.lifetime;
+    const current = () => !this.destroy.destroyed && context === this.context() && !lifetime?.aborted
+      && this.reviewed() === action && this.mayEditRoster();
     const deadline = this.session()?.settings.schedule.startBeforeUtc ?? null;
     this.sending.set(true);
     this.notice.set('');
     try {
       const receipt = await (action.kind === 'add'
         ? this.data.add(action.input, this.uncertain()) : this.data.retry(action.input));
-      if (context !== this.context() || this.denied()) return;
+      if (!current() || this.denied()) return;
       this.retryPosition.set(this.target()?.position ?? null);
       this.receipt.set(receipt);
       this.close();
     } catch (error) {
-      if (context !== this.context()) return;
+      if (!current()) return;
       const code = error instanceof Error ? error.message : '';
       switch (code) {
         case 'EXAM_SESSION_DENIED': this.close('denied'); break;
@@ -393,9 +421,12 @@ export class ExamSessionDetail {
           this.focus('[data-editor]');
       }
     } finally {
-      if (context === this.context()) {
+      if (!this.destroy.destroyed && context === this.context() && this.sending()) {
         this.sending.set(false);
-        this.refreshAfterWrite.set(true);
+        // A verified return already reconciles the roster. Preserve the request
+        // keys if transmission may have started, without replaying the command.
+        if (lifetime?.aborted) this.uncertain.set(this.data.staff.notice() !== 'notSent');
+        else this.refreshAfterWrite.set(true);
       }
     }
   }
@@ -404,7 +435,7 @@ export class ExamSessionDetail {
     const trigger = this.origin;
     this.reset();
     this.notice.set(message);
-    afterNextRender(() => {
+    this.afterRender(() => {
       // A breakpoint change while editing can replace the original row with a card.
       const origin = trigger?.id && !trigger.isConnected
         ? this.host.nativeElement.ownerDocument.getElementById(trigger.id) : trigger;
@@ -414,7 +445,18 @@ export class ExamSessionDetail {
         if (origin.ownerDocument.activeElement === origin) return;
       }
       this.host.nativeElement.querySelector('h1')?.focus();
-    }, { injector: this.injector });
+    });
+  }
+
+  private resetView(receipt: SessionReceipt | null): void {
+    this.reset();
+    this.scheduling.set(false);
+    this.rejectedDeadline.set(null);
+    this.sending.set(false);
+    this.retryPosition.set(null);
+    this.refreshAfterWrite.set(false);
+    this.notice.set('');
+    this.receipt.set(receipt);
   }
 
   private reset(): void {
@@ -431,18 +473,24 @@ export class ExamSessionDetail {
     const doc = this.host.nativeElement.ownerDocument;
     const active = doc.activeElement;
     if (!active?.id || !active.closest('section[aria-labelledby="roster"], section[aria-labelledby="editor"]')) return;
-    afterNextRender(() => {
+    this.afterRender(() => {
       if (!active.isConnected && doc.activeElement === doc.body) {
         doc.getElementById(active.id)?.focus();
       } else if (active === doc.activeElement) {
         // The editor survives the switch, but its focused field may move below the fold.
         active.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
       }
-    }, { injector: this.injector });
+    });
   }
 
   private focus(selector: string): void {
-    afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>(selector)?.focus(),
-      { injector: this.injector });
+    this.afterRender(() => this.host.nativeElement.querySelector<HTMLElement>(selector)?.focus());
+  }
+
+  private afterRender(action: () => void): void {
+    const lifetime = this.data.staff?.lifetime;
+    afterNextRender(() => {
+      if (!this.destroy.destroyed && !lifetime?.aborted && !this.data.staff?.locked()) action();
+    }, { injector: this.injector });
   }
 }

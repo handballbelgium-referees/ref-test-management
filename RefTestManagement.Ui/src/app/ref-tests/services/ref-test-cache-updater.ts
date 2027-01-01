@@ -1,4 +1,4 @@
-import { inject, Service, signal, untracked } from '@angular/core';
+import { DestroyRef, inject, Service, signal, untracked } from '@angular/core';
 import { ApolloCache, ApolloLink } from '@apollo/client';
 import { Apollo } from 'apollo-angular';
 import {
@@ -7,11 +7,12 @@ import {
 } from '../../../../graphql/generated';
 import { MutationCallbacks } from '../../shared/utils/apollo-utils';
 import { Permissions } from '../../auth/models/permissions';
+import { Auth } from '../../auth/services/auth';
 import { PermissionsService } from '../../auth/services/permissions';
 import { FeatureCapabilities } from '../../services/feature-capabilities';
 import { RefTestLocalStateManager } from '../list/services/ref-test-local-state-manager';
 import { RefTestSelectionManager } from '../list/services/ref-test-selection-manager';
-import { defer, from, Observable, Subject, tap } from 'rxjs';
+import { defer, from, Observable, Subject, takeUntil, tap } from 'rxjs';
 import {
   getRefTestCacheStatus,
   invalidatesResult,
@@ -75,6 +76,10 @@ const CREATED_AT_REPLACING_EVENTS: ReadonlySet<string> = new Set([
 /** Applies RefTest subscription and deletion events to the production Apollo cache policy. */
 @Service()
 export class RefTestCacheUpdater {
+  private readonly _session = inject(Auth).session;
+  private readonly _discarded = new Subject<void>();
+  private _suspended = false;
+  private _retired = false;
   private readonly _apollo = inject(Apollo);
   private readonly _cacheWriter = inject(RefTestCacheWriter);
   private readonly _permissions = inject(PermissionsService);
@@ -111,6 +116,36 @@ export class RefTestCacheUpdater {
 
   public readonly refreshRequests = this._refreshRequests.asObservable();
 
+  constructor() {
+    if (!this._session) return;
+    const destroy = inject(DestroyRef);
+    destroy.onDestroy(this._session.onSuspend(() => {
+      this._suspended = true;
+      this._discarded.next();
+      this._scheduleRefreshPending = false;
+      this._deferredRefresh = null;
+      this._listQueryLoading = this._countsQueryLoading = false;
+      this._listReadsInFlight = this._countsReadsInFlight = 0;
+      this._detailQueriesLoading.clear();
+      this._pendingDeleteIds.clear();
+      this._processedSubscriptionDeleteIds.clear();
+      this.discardEvents();
+    }));
+    destroy.onDestroy(this._session.onReady(() => {
+      if (!this._suspended || this._retired) return;
+      this._suspended = false;
+      // Watches restart with authoritative first pages. Never append an older page to them.
+      this._localState.resetAllState();
+    }));
+    destroy.onDestroy(this._session.onRetire(() => {
+      if (this._retired) return;
+      this._retired = true;
+      this._refreshRequests.complete();
+      this._selection.clearSelection();
+      this.discardPages();
+    }));
+  }
+
   /** A request already running at invalidation cannot certify a new result. */
   public readRevision(): number {
     return this._scheduleRefreshPending ? -1 : untracked(this.revision);
@@ -119,12 +154,23 @@ export class RefTestCacheUpdater {
   /** Clear all retained snapshots. A permission poll can leave existing watches authorized
    * with unchanged variables, so refresh those explicitly. A denial must never retry itself. */
   public clearSchedules(revalidate = false): void {
+    if (this._retired) return;
     this._scheduleRefreshPending = false;
     this._deferredRefresh = null;
     this._selection.clearSelection();
     this.discardEvents();
     if (revalidate) this.invalidateSchedules();
     else this.discardPages();
+  }
+
+  /** A list-only grant change must not reset an authorized editor's revision. */
+  public clearListPages(): void {
+    this._selection.clearSelection();
+    this._localState.resetAllState();
+    this.discardEvents();
+    const cache = this._apollo.client.cache;
+    cache.evict({ id: 'ROOT_QUERY', fieldName: 'refTests', broadcast: false });
+    cache.gc();
   }
 
   private discardEvents(): void {
@@ -141,6 +187,7 @@ export class RefTestCacheUpdater {
   }
 
   public invalidateSchedules(): void {
+    if (this._suspended) return;
     this.discardPages();
     // A pre-change response (including fetchMore) could otherwise repopulate stale pages.
     if (this.hasListOrCountsReadInFlight() || this._detailQueriesLoading.size > 0) {
@@ -161,7 +208,8 @@ export class RefTestCacheUpdater {
 
   /** Transition events omit the version and permission-dependent eligibility fields. */
   public refreshActiveDetail(): void {
-    if (!this._permissions.hasPermission(Permissions.RefTests.ViewDetail)) return;
+    if (this._suspended || !this._permissions.hasPermission(Permissions.RefTests.ViewDetail)) return;
+    const lifetime = this._session?.lifetime;
     for (const query of this._apollo.client.getObservableQueries('active')) {
       if (query.queryName === 'GetRefTestById') {
         // A refresh may narrow the active watch. Only a fresh no-cache watch can
@@ -172,12 +220,15 @@ export class RefTestCacheUpdater {
             !this._features.has('StaffQuestionReview'),
           includeScheduleAction: this._permissions.hasPermission(Permissions.RefTests.Reschedule) &&
             this._features.has('MoveAttemptWindow'),
-        }).catch(() => this.clearSchedules());
+        }).catch(() => {
+          if (!lifetime?.aborted) this.clearSchedules();
+        });
       }
     }
   }
 
   public markPendingDeletes(ids: readonly string[]): void {
+    if (this._suspended) return;
     for (const id of ids) this._pendingDeleteIds.add(id);
   }
 
@@ -198,9 +249,10 @@ export class RefTestCacheUpdater {
     eventType: RefTestTransitionEventType,
     ids: readonly string[],
   ): RefTestTransition {
+    const lifetime = this._session?.lifetime;
     const cache = this._apollo.client.cache;
     const started = new Map<string, PendingRefTestTransition>();
-    for (const id of ids) {
+    for (const id of this._suspended ? [] : ids) {
       const { snapshot } = this._cacheWriter.readSnapshot(cache, id);
       if (!snapshot) continue;
 
@@ -217,6 +269,7 @@ export class RefTestCacheUpdater {
 
     return {
       confirm: (rows) => {
+        if (lifetime?.aborted) return;
         const confirmed = new Set<string>();
         for (const row of rows ?? []) {
           confirmed.add(row.id);
@@ -240,6 +293,7 @@ export class RefTestCacheUpdater {
     cache: ApolloCache,
     { data }: ApolloLink.Result<DeleteRefTestsMutation>,
   ): void {
+    if (this._suspended) return;
     const deleted = data?.deleteRefTests?.deleteRefTestsResult?.deletedRefTests ?? [];
 
     for (const item of deleted) {
@@ -258,6 +312,7 @@ export class RefTestCacheUpdater {
     detailBefore?: unknown,
     source: RefTestSubscriptionSource = 'detail',
   ): boolean {
+    if (this._suspended) return false;
     if (invalidatesResult(event.__typename)) {
       this.invalidateResults();
       return true;
@@ -278,6 +333,7 @@ export class RefTestCacheUpdater {
   }
 
   public setDetailQueryLoading(id: string, loading: boolean): void {
+    if (this._suspended) return;
     if (loading) this._detailQueriesLoading.add(id);
     else this._detailQueriesLoading.delete(id);
   }
@@ -300,7 +356,7 @@ export class RefTestCacheUpdater {
 
   /** Replays events received before query data was available or while a read was in flight. */
   public replayPendingEvents(): void {
-    if (this.hasListOrCountsReadInFlight()) return;
+    if (this._suspended || this.hasListOrCountsReadInFlight()) return;
     if (this._scheduleRefreshPending && this._detailQueriesLoading.size === 0) {
       this.invalidateSchedules();
       return;
@@ -344,13 +400,19 @@ export class RefTestCacheUpdater {
     start: () => void,
     finish: () => void,
   ): Observable<T> {
+    const lifetime = this._session?.lifetime;
     return new Observable<T>((subscriber) => {
+      if (this._suspended || lifetime?.aborted) return subscriber.complete();
       const revision = this.readRevision();
       start();
       let finished = false;
       const finishRead = () => {
         if (finished) return;
         finished = true;
+        if (lifetime?.aborted) {
+          if (this._retired) this._cacheWriter.evictSchedules(this._apollo.client.cache);
+          return;
+        }
         finish();
         if (revision !== this.readRevision()) this._cacheWriter.evictSchedules(this._apollo.client.cache);
         this.replayPendingEvents();
@@ -370,7 +432,7 @@ export class RefTestCacheUpdater {
           error: (error) => subscriber.error(error),
           complete: () => subscriber.complete(),
         });
-    });
+    }).pipe(takeUntil(this._discarded));
   }
 
   private hasListOrCountsReadInFlight(): boolean {
