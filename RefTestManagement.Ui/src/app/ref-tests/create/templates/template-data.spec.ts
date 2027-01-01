@@ -31,6 +31,17 @@ const options = {
 const grants = [...ExamSessionAccess.create, Permissions.Templates.View, Permissions.Templates.Edit];
 
 function setup() {
+  const status = signal('ready');
+  let suspend!: () => void;
+  let end!: () => void;
+  const lifetime = new AbortController();
+  const session = {
+    lifetime: lifetime.signal,
+    notice: signal(''),
+    locked: signal(false),
+    onSuspend: (callback: () => void) => { suspend = callback; return () => {}; },
+    onRetire: (callback: () => void) => { end = callback; return () => {}; },
+  };
   const permissions = signal<string[]>(grants);
   const user = signal({ sub: 'staff' });
   const authenticationState = signal({ status: 'authenticated' });
@@ -51,11 +62,11 @@ function setup() {
   TestBed.configureTestingModule({
     providers: [
       TemplateData,
-      { provide: Auth, useValue: { user, authenticationState } },
+      { provide: Auth, useValue: { user, authenticationState, session } },
       { provide: PermissionsService, useValue: {
         permissions, hasPermission: (key: string) => permissions().includes(key),
       } },
-      { provide: FeatureCapabilities, useValue: { has: (key: string) => !disabled().includes(key) } },
+      { provide: FeatureCapabilities, useValue: { status, has: (key: string) => !disabled().includes(key) } },
       { provide: GetRefTestTemplatesGQL, useValue: { fetch: list } },
       { provide: PreviewRefTestTemplateGQL, useValue: { fetch: preview } },
       { provide: CreateRefTestTemplateGQL, useValue: { mutate: create } },
@@ -65,10 +76,64 @@ function setup() {
   });
   const data = TestBed.inject(TemplateData);
   TestBed.tick();
-  return { data, user, authenticationState, permissions, disabled, requests, list, preview, create, update, retire };
+  return { data, user, authenticationState, permissions, disabled, requests, list, preview, create, update, retire,
+    status, session, suspend, end, lifetime };
 }
 
 describe('TemplateData', () => {
+  it('keeps an authorized draft during a capability outage but does not use a suspended preview', async () => {
+    const { data, status, permissions, disabled, session, suspend, requests, preview } = setup();
+    const owner = data.accessKey();
+    const pending = data.preview(false, item);
+    session.locked.set(true);
+    suspend();
+    permissions.set([...grants, Permissions.AuditLogs.View]);
+    status.set('loading');
+    disabled.set(['Templates']);
+    expect(data.accessKey()).toBe(owner);
+    expect(requests[0].observed).toBe(false);
+    await expect(pending).resolves.toBeNull();
+    expect(preview.mock.calls[0][0].context.templateSignal.aborted).toBe(true);
+    session.locked.set(false);
+    status.set('unavailable');
+    expect(data.accessKey()).toBe(owner);
+    await expect(data.preview(false, item)).resolves.toBeNull();
+    expect(preview).toHaveBeenCalledOnce();
+    status.set('ready');
+    expect(data.accessKey()).toBeNull();
+  });
+
+  it.each(['uncertain', 'notSent'])('classifies a suspended template save as %s without replay', async notice => {
+    const { data, session, suspend, create, requests, lifetime } = setup();
+    const pending = data.create(save);
+    session.locked.set(true);
+    suspend();
+    session.notice.set(notice);
+    lifetime.abort();
+    requests[0].next({ data: { createRefTestTemplate: success } });
+    if (notice === 'uncertain') {
+      await expect(pending).rejects.toEqual(new TemplateError('TEMPLATE_UNCONFIRMED'));
+    } else {
+      await expect(pending).resolves.toBeNull();
+    }
+    session.locked.set(false);
+    TestBed.tick();
+    expect(data.saving()).toBe(false);
+    expect(create.mock.calls[0][0].context.templateSignal.aborted).toBe(true);
+    expect(create).toHaveBeenCalledOnce();
+  });
+
+  it('cannot accept a completed template save after retirement with unchanged grants', async () => {
+    const { data, end, requests, create } = setup();
+    const pending = data.create(save);
+    requests[0].next({ data: { createRefTestTemplate: success } });
+    end();
+    expect(data.accessKey()).toBeNull();
+    await expect(pending).resolves.toBeNull();
+    expect(data.saving()).toBe(false);
+    expect(create).toHaveBeenCalledOnce();
+  });
+
   it('does nothing on setup and requires the destination, approval, view and edit grants separately', async () => {
     const { data, permissions, disabled, requests, authenticationState } = setup();
     expect(data.canEdit(true)).toBe(true);

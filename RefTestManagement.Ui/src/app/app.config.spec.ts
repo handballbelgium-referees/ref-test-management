@@ -1,13 +1,15 @@
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { FactoryProvider, LOCALE_ID } from '@angular/core';
+import { FactoryProvider, LOCALE_ID, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ApolloClient, ApolloLink, InMemoryCache } from '@apollo/client';
 import { Apollo } from 'apollo-angular';
 import { parse } from 'graphql';
 import { createClient } from 'graphql-sse';
-import { of } from 'rxjs';
+import { firstValueFrom, of } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { appConfig, createSseLink, lazySseLink } from './app.config';
+import { StaffSession } from './auth/services/staff-session';
+import { staffOperations, StaffRequestInterrupted } from './auth/services/staff-transport';
 import { ErrorReporter } from './services/error-reporter';
 import { FeatureCapabilities } from './services/feature-capabilities';
 import { LanguageConfig } from './services/language-config';
@@ -163,10 +165,30 @@ describe('private GraphQL transport', () => {
   function privateTransport() {
     const report = vi.fn();
     const refresh = vi.fn().mockResolvedValue(undefined);
+    const lifetime = new AbortController();
+    const phase = signal('ready');
+    const beforeWrite = vi.fn<() => Promise<boolean>>().mockResolvedValue(true);
+    const session = {
+      viewer: signal({ user: { sub: 'staff' }, grants: ['ref-tests:*'] }),
+      fresh: () => phase() === 'ready',
+      phase,
+      lifetime: lifetime.signal,
+      headers: () => ({
+        'X-RTM-Staff-Session': 'A'.repeat(64), 'Cache-Control': 'no-store', 'ngsw-bypass': 'true',
+      }),
+      beforeWrite,
+      onRetire: () => () => {},
+      onSuspend: () => () => {},
+      onVerified: () => () => {},
+      onReady: () => () => {},
+      refused: vi.fn(),
+      notice: signal<string | null>(null),
+    };
     TestBed.configureTestingModule({
       providers: [
         ...appConfig.providers,
         provideHttpClientTesting(),
+        { provide: StaffSession, useValue: session },
         { provide: FeatureCapabilities, useValue: { refresh } },
         { provide: ErrorReporter, useValue: { report } },
         {
@@ -180,31 +202,117 @@ describe('private GraphQL transport', () => {
       ],
     });
     const http = TestBed.inject(HttpTestingController);
-    return { http, report, refresh };
+    return { http, report, refresh, session, lifetime };
   }
 
-  function startOperation(document: string) {
-    const { http, report, refresh } = privateTransport();
+  async function startOperation(document: string) {
+    const { http, report, refresh, session } = privateTransport();
     const client = TestBed.inject(Apollo).client;
     const error = vi.fn();
     ApolloLink.execute(client.link, { query: parse(document) }, { client }).subscribe({ error });
-    return { http, request: http.expectOne('/graphql'), report, error, refresh };
+    const request = await vi.waitFor(() => http.expectOne('/graphql'), { interval: 1 });
+    expect(session.beforeWrite).toHaveBeenCalledTimes(document.startsWith('mutation ') ? 1 : 0);
+    const expectedHeaders = request.request.body.operationName === 'GetEnabledLanguages' ? 0 : 1;
+    expect(request.request.headers.getAll('X-RTM-Staff-Session')?.length ?? 0).toBe(expectedHeaders);
+    return { http, request, report, error, refresh, session };
   }
 
-  it.each(['CreateRefTests', 'CreateRefTestsFromGroups', 'CreateExamSession', 'AddParticipantGroupMember'])(
-    'surfaces a dropped %s response once without replaying the submission', name => {
-      const { request, error, report, http } = startOperation(`mutation ${name} { __typename }`);
+  it('requires a separate successful preflight before dispatching any staff mutation', async () => {
+    const { http, session, report } = privateTransport();
+    const client = TestBed.inject(Apollo).client;
+    session.beforeWrite.mockResolvedValue(false);
+    for (const name of staffOperations['mutation']) {
+      const request = ApolloLink.execute(client.link, {
+        query: parse('mutation ' + name + ' { __typename }'),
+      }, { client });
+      await expect(firstValueFrom(request), name).rejects.toBeInstanceOf(StaffRequestInterrupted);
+      http.expectNone('/graphql');
+    }
+    expect(session.beforeWrite).toHaveBeenCalledTimes(34);
+    expect(report).not.toHaveBeenCalled();
+    http.verify();
+  });
+
+  it.each([false, true])('settles private Apollo writes cancelled after dispatch (%s)', async sent => {
+    const { http, session, report } = privateTransport();
+    const client = TestBed.inject(Apollo).client;
+    const controller = new AbortController();
+    if (!sent) session.beforeWrite.mockReturnValue(new Promise<boolean>(() => {}));
+    const result = client.mutate({
+      mutation: parse('mutation UpdateRefTestDetails { updateRefTestDetails { id } }'),
+      context: { privateSignal: controller.signal },
+      optimisticResponse: { updateRefTestDetails: { __typename: 'RefTest', id: 'temporary' } },
+    }).then(() => 'saved', () => 'interrupted');
+    await vi.waitFor(() => expect(session.beforeWrite).toHaveBeenCalledOnce());
+    const request = sent ? http.expectOne('/graphql') : undefined;
+    controller.abort();
+    expect(await result).toBe('interrupted');
+    if (request) expect(request.cancelled).toBe(true);
+    expect(session.notice()).toBe(sent ? 'uncertain' : 'notSent');
+    expect(client.cache.extract(true)).not.toHaveProperty('RefTest:temporary');
+    expect(report).not.toHaveBeenCalled();
+    http.verify();
+  });
+
+  it.each(['denied', 'retired'])('does not send an edit if its fresh session check is %s', async decision => {
+    const { http, report, session, lifetime } = privateTransport();
+    const client = TestBed.inject(Apollo).client;
+    let resolve!: (approved: boolean) => void;
+    session.beforeWrite.mockReturnValueOnce(new Promise<boolean>(done => { resolve = done; }));
+    const next = vi.fn();
+    const request = ApolloLink.execute(client.link, {
+      query: parse('mutation UpdateRefTestDetails { __typename }'),
+    }, { client }).subscribe({ next, error: () => undefined });
+    await vi.waitFor(() => expect(session.beforeWrite).toHaveBeenCalledOnce());
+    http.expectNone('/graphql');
+    if (decision === 'retired') {
+      session.phase.set('retired');
+      lifetime.abort();
+    }
+    resolve(decision === 'retired');
+    await vi.waitFor(() => expect(request.closed).toBe(true));
+    http.expectNone('/graphql');
+    expect(session.notice()).toBe(decision === 'retired' ? null : 'notSent');
+    expect(next).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+    http.verify();
+  });
+
+  it.each(['query GetEnabledLanguages', 'mutation StartRefTest', 'mutation ConfirmPrivacyWithdrawal'])(
+    'keeps %s independent of a retired staff session', async operation => {
+      const { http, session, lifetime } = privateTransport();
+      session.phase.set('retired');
+      lifetime.abort();
+      const client = TestBed.inject(Apollo).client;
+      const next = vi.fn();
+      const subscription = ApolloLink.execute(client.link, {
+        query: parse(`${operation} { __typename }`),
+      }, { client }).subscribe({ next });
+      const request = http.expectOne('/graphql');
+      expect(request.request.headers.has('X-RTM-Staff-Session')).toBe(false);
+      expect(session.beforeWrite).not.toHaveBeenCalled();
+      request.flush({ data: { __typename: 'SyntheticResult' } });
+      await vi.waitFor(() => expect(subscription.closed).toBe(true));
+      expect(next).toHaveBeenCalledOnce();
+      http.verify();
+    },
+  );
+
+  it.each(['CreateRefTests', 'CreateRefTestsFromGroups', 'CreateExamSession', 'AddParticipantGroupMember', 'sendReport'])(
+    'surfaces a dropped %s response once without replaying the submission', async name => {
+      const { request, error, report, http, session } = await startOperation(`mutation ${name} { __typename }`);
       expect(request.request.headers.get('Cache-Control')).toBe('no-store');
       expect(request.request.headers.get('ngsw-bypass')).toBe('true');
       request.error(new ProgressEvent('error'));
-      expect(error).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(error).toHaveBeenCalledOnce());
+      expect(session.notice()).toBe('uncertain');
       expect(report).not.toHaveBeenCalled();
       http.verify();
     },
   );
 
   it.each(['received', 'dropped'])('sends one private participant edit when the response is %s', async outcome => {
-    const { http, report } = privateTransport();
+    const { http, report, session } = privateTransport();
     const cache = TestBed.inject(Apollo).client.cache;
     const before = cache.extract();
     const next = vi.fn();
@@ -217,8 +325,10 @@ describe('private GraphQL transport', () => {
       variables: { input }, fetchPolicy: 'no-cache', useMutationLoading: false,
     }).subscribe({ next, error });
 
-    const request = http.expectOne(req => req.method === 'POST' && req.url === '/graphql' &&
-      req.body.operationName === 'UpdateRefTestDetails');
+    const request = await vi.waitFor(() => http.expectOne(req => req.method === 'POST' && req.url === '/graphql' &&
+      req.body.operationName === 'UpdateRefTestDetails'));
+    expect(session.beforeWrite).toHaveBeenCalledOnce();
+    expect(request.request.headers.getAll('X-RTM-Staff-Session')?.length).toBe(1);
     expect(request.request.withCredentials).toBe(true);
     expect(request.request.headers.get('Cache-Control')).toBe('no-store');
     expect(request.request.headers.get('ngsw-bypass')).toBe('true');
@@ -271,9 +381,37 @@ describe('private GraphQL transport', () => {
   });
 
   it('invalidates access after an HTTP refusal without exposing a response or retrying', async () => {
-    const { request, report, refresh, http } = startOperation('query GetParticipantGroups { __typename }');
+    const { request, report, refresh, http } = await startOperation('query GetParticipantGroups { __typename }');
     request.flush('PrivateMarker', { status: 403, statusText: 'Forbidden' });
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledWith(true));
+    expect(report).not.toHaveBeenCalled();
+    http.verify();
+  });
+
+  it('does not dispatch a scheduled read retry after suspension', async () => {
+    vi.useFakeTimers();
+    try {
+      const { http, lifetime } = privateTransport();
+      const client = TestBed.inject(Apollo).client;
+      const error = vi.fn();
+      ApolloLink.execute(client.link, { query: parse('query GetRefTests { __typename }') },
+        { client }).subscribe({ error });
+      http.expectOne('/graphql').error(new ProgressEvent('error'));
+      lifetime.abort();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(error).toHaveBeenCalledOnce();
+      http.expectNone('/graphql');
+      http.verify();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([401, 409])('stops a standard staff read on HTTP %s without retrying or reporting', async status => {
+    const { request, error, report, http, session } = await startOperation('query GetRefTests { __typename }');
+    request.flush(null, { status, statusText: 'Rejected' });
+    await vi.waitFor(() => expect(error).toHaveBeenCalledOnce());
+    expect(session.refused).toHaveBeenCalledOnce();
     expect(report).not.toHaveBeenCalled();
     http.verify();
   });
@@ -291,7 +429,7 @@ describe('private GraphQL transport', () => {
       : TestBed.inject(GetRefTestTemplatesGQL).fetch({
         context, fetchPolicy: 'no-cache', variables: { inSession: false, offset: 0, limit: 20 },
       }).subscribe({ error: () => undefined });
-    const request = http.expectOne('/graphql');
+    const request = await vi.waitFor(() => http.expectOne('/graphql'));
     expect(request.cancelled).toBe(false);
     subscription.unsubscribe();
     controller.abort();
@@ -311,7 +449,7 @@ describe('private GraphQL transport', () => {
       response: { data: { sendReport: { sendReportResult: { errorCode: 'REPORT_FORMATS_STALE' } } } },
     },
     {
-      document: 'query StaffLookup { __typename }',
+      document: 'query GetRefTests { __typename }',
       response: { errors: [{ message: 'Unavailable', extensions: { code: 'FEATURE_DISABLED' } }] },
     },
     {
@@ -327,10 +465,11 @@ describe('private GraphQL transport', () => {
       response: { data: { correctParticipantGroupMember: { errorCode: 'GROUP_FORBIDDEN' } } },
     },
   ])('invalidates capabilities on $document', async ({ document, response }) => {
-    const { request, refresh, http } = startOperation(document);
+    const { request, refresh, http, report } = await startOperation(document);
     request.flush(response);
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledWith(true));
     expect(refresh).toHaveBeenCalledTimes(1);
+    expect(report).not.toHaveBeenCalled();
     http.verify();
   });
 
@@ -357,8 +496,8 @@ describe('private GraphQL transport', () => {
     'mutation RenewParticipantGroupMember',
     'mutation CreateRefTestsFromGroups',
     'mutation CreateExamSession',
-  ])('delivers the first network failure of %s without retrying or reporting', (operation) => {
-    const { request, error, report, http } = startOperation(`${operation} { __typename }`);
+  ])('delivers the first network failure of %s without retrying or reporting', async (operation) => {
+    const { request, error, report, http } = await startOperation(`${operation} { __typename }`);
     expect(request.request.withCredentials).toBe(true);
     expect(request.request.headers.get('Cache-Control')).toBe('no-store');
     expect(request.request.headers.get('ngsw-bypass')).toBe('true');
@@ -371,19 +510,21 @@ describe('private GraphQL transport', () => {
   it.each(['query GetApplicationSettings', 'query PreviewRefTestTemplate', 'mutation UpdateRefTestTemplate',
     'query GetParticipantGroupMembers', 'mutation AddParticipantGroupMember', 'mutation CreateRefTestsFromGroups',
     'mutation CreateExamSession', 'mutation UpdateRefTestDetails'])(
-    'keeps %s error details private while retaining unrelated reporting', (operation) => {
-      const { request, report, http } = startOperation(`${operation} { __typename }`);
+    'keeps %s error details private while retaining unrelated reporting', async (operation) => {
+      const { request, report, http } = await startOperation(`${operation} { __typename }`);
       const failure = { errors: [{ message: 'Synthetic validation error' }] };
       request.flush(failure);
       expect(report).not.toHaveBeenCalled();
       const client = TestBed.inject(Apollo).client;
       ApolloLink.execute(
         client.link,
-        { query: parse('query OrdinaryQuery { __typename }') },
+        { query: parse('query GetPrivacyNotice { __typename }') },
         { client },
       ).subscribe();
-      http.expectOne('/graphql').flush(failure);
-      expect(report).toHaveBeenCalledWith('graphql:OrdinaryQuery', expect.any(Error));
+      const notice = http.expectOne('/graphql');
+      expect(notice.request.headers.has('X-RTM-Staff-Session')).toBe(false);
+      notice.flush(failure);
+      expect(report).toHaveBeenCalledWith('graphql:GetPrivacyNotice', expect.any(Error));
       http.verify();
     },
   );

@@ -1,6 +1,7 @@
 import { DestroyRef, Signal, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Apollo } from 'apollo-angular';
+import { StaffRequestInterrupted } from '../../auth/services/staff-transport';
 import { catchError, EMPTY, finalize, Observable, tap } from 'rxjs';
 
 /**
@@ -43,6 +44,7 @@ export function runMutation<TData, TResult>(
     onComplete = () => {},
   } = callbacks;
 
+  let interrupted = false;
   onStart();
 
   mutation$
@@ -57,15 +59,16 @@ export function runMutation<TData, TResult>(
         onSuccess(mapped);
         error.set(null);
       }),
-      catchError((err) => {
-        onError(err);
+      catchError((err: unknown) => {
+        interrupted = err instanceof StaffRequestInterrupted;
+        if (!interrupted && !destroyRef.destroyed) onError(err);
         error.set(err);
         success.set(false);
         return EMPTY;
       }),
       finalize(() => {
         loading.set(false);
-        onComplete();
+        if (!interrupted && !destroyRef.destroyed) onComplete();
       }),
       takeUntilDestroyed(destroyRef),
     )

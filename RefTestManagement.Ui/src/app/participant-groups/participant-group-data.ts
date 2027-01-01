@@ -1,7 +1,7 @@
-import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
+import { computed, DestroyRef, inject, Injectable, linkedSignal, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
-import { filter, firstValueFrom, fromEvent, Observable, takeUntil } from 'rxjs';
+import { filter, firstValueFrom, fromEvent, NEVER, Observable, takeUntil } from 'rxjs';
 import {
   AddParticipantGroupMemberGQL, AddParticipantGroupMemberInput,
   CorrectParticipantGroupMemberGQL, CorrectParticipantGroupMemberInput,
@@ -15,7 +15,8 @@ import {
 import { ExamSessionAccess, Permissions } from '../auth/models/permissions';
 import { Auth } from '../auth/services/auth';
 import { PermissionsService } from '../auth/services/permissions';
-import { FeatureCapabilities } from '../services/feature-capabilities';
+import { StaffRequestInterrupted } from '../auth/services/staff-transport';
+import { CapabilityStatus, FeatureAction, FeatureCapabilities } from '../services/feature-capabilities';
 
 export type GroupPage = GetParticipantGroupsQuery['participantGroups'];
 export type GroupItem = GroupPage['items'][number];
@@ -98,25 +99,51 @@ export class ParticipantGroupData {
   readonly saving = this.writing.asReadonly();
   private readonly pending = new Map<RequestKind, AbortController>();
 
-  // Capture identity by snapshot. Even a new sign-in to the same account has a new lifetime.
-  private readonly viewer = computed(() => this.auth.authenticationState().status === 'authenticated' &&
-    this.auth.user()?.sub && this.permissions.permissions()?.length ? {} : null);
+  // A sign-in ends permanently in this document. A profile refresh or unrelated
+  // grant change can interrupt requests without changing ownership of a draft.
+  private readonly retired = signal(false);
+  private readonly viewer = computed(() => !this.retired() &&
+    this.auth.authenticationState().status === 'authenticated' && this.permissions.permissions()?.length
+    ? this.auth.user()?.sub : null);
+  private readonly status = computed(() => this.features.status?.() ?? 'ready');
+  // Only preserve the last verified projection behind the shell's lock. Current
+  // permission loss still invalidates the relevant editor or picker immediately.
+  private readonly actions = linkedSignal<
+    { viewer: string | null | undefined; status: CapabilityStatus }, ReadonlySet<FeatureAction> | null
+  >({
+    source: () => ({ viewer: this.viewer(), status: this.status() }),
+    computation: ({ viewer, status }, previous) => {
+      if (!viewer || status === 'anonymous') return null;
+      if (status !== 'ready') return previous?.source.viewer === viewer ? previous.value : null;
+      return new Set((['ManageParticipantGroups', 'ImportParticipantGroups', 'CreateSessions',
+        'CreateStandalone', 'SubmitForApproval'] as const).filter(action => this.features.has(action)));
+    },
+  });
   private readonly policies = {
     MAINTENANCE: this.policy('MAINTENANCE'),
     STANDALONE: this.policy('STANDALONE'),
     SESSION: this.policy('SESSION'),
   };
 
+  constructor() {
+    const session = this.auth.session;
+    if (session) this.destroyRef.onDestroy(session.onRetire(() => {
+      this.retired.set(true);
+      this.close();
+    }));
+  }
+
   private policy(purpose: ParticipantGroupPurpose) {
     const allowed = computed(() => {
-      if (!this.permissions.hasPermission(Permissions.ParticipantGroups.View)) return false;
-      if (purpose === 'MAINTENANCE') return this.features.has('ManageParticipantGroups') &&
+      const actions = this.actions();
+      if (!actions || !this.permissions.hasPermission(Permissions.ParticipantGroups.View)) return false;
+      if (purpose === 'MAINTENANCE') return actions.has('ManageParticipantGroups') &&
         this.permissions.hasPermission(Permissions.ParticipantGroups.Edit);
       const required = purpose === 'SESSION' ? ExamSessionAccess.create : [Permissions.RefTests.Create];
-      return this.features.has('ImportParticipantGroups') &&
-        this.features.has(purpose === 'SESSION' ? 'CreateSessions' : 'CreateStandalone') &&
+      return actions.has('ImportParticipantGroups') &&
+        actions.has(purpose === 'SESSION' ? 'CreateSessions' : 'CreateStandalone') &&
         required.every(key => this.permissions.hasPermission(key)) &&
-        (this.permissions.hasPermission(Permissions.RefTests.Approve) || this.features.has('SubmitForApproval'));
+        (this.permissions.hasPermission(Permissions.RefTests.Approve) || actions.has('SubmitForApproval'));
     });
     const key = computed(() => this.viewer() && allowed() ? {} : null);
     return { key, changes: toObservable(key) };
@@ -127,7 +154,7 @@ export class ParticipantGroupData {
   }
 
   canUse(purpose: ParticipantGroupPurpose): boolean {
-    return !!this.accessKey(purpose);
+    return !!this.accessKey(purpose) && !this.auth.session?.locked() && this.status() === 'ready';
   }
 
   list(purpose: ParticipantGroupPurpose, search = '', offset = 0, limit = 20): Promise<GroupPage | null> {
@@ -204,6 +231,10 @@ export class ParticipantGroupData {
     const key = this.accessKey(purpose);
     if (!key) throw new GroupError('GROUP_FORBIDDEN');
     const writing = kind === 'write';
+    const session = this.auth.session;
+    if (!this.canUse(purpose) || (session && !session.fresh())) throw new GroupError('GROUP_UNAVAILABLE');
+    const lifetime = session?.lifetime;
+    const grants = this.permissions.permissions();
     if (writing) {
       this.close();
       this.writing.set(true);
@@ -217,16 +248,28 @@ export class ParticipantGroupData {
     try {
       const response = await firstValueFrom(send(options(controller.signal)).pipe(
         filter(value => !value.loading),
+        takeUntil(lifetime ? fromEvent(lifetime, 'abort') : NEVER),
         takeUntil(fromEvent(controller.signal, 'abort')),
         takeUntil(this.policies[purpose].changes.pipe(filter(() => this.accessKey(purpose) !== key))),
         takeUntilDestroyed(this.destroyRef),
       ), { defaultValue: null });
       if (!current()) return null;
+      if (lifetime?.aborted || grants !== this.permissions.permissions() || this.status() !== 'ready') {
+        throw new StaffRequestInterrupted();
+      }
       if (response?.error || !response?.data) throw failure(response?.error, writing);
       return project(response.data);
     } catch (error) {
       if (!current()) return null;
-      throw failure(error, writing);
+      // An interrupted panel read needs its existing manual Retry path. Never
+      // resume a selection, accept a receipt or resend a command on reconnect.
+      if (lifetime?.aborted || grants !== this.permissions.permissions() || error instanceof StaffRequestInterrupted) {
+        if (writing) return null;
+        throw new GroupError('GROUP_UNAVAILABLE');
+      }
+      const refusal = failure(error, writing);
+      if (!writing && refusal.code === 'SETTINGS_UNAVAILABLE') throw new GroupError('GROUP_UNAVAILABLE');
+      throw refusal;
     } finally {
       // Unsubscribing from Apollo's promise alone does not abort HTTP.
       controller.abort();

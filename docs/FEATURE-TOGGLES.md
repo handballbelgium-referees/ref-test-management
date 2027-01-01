@@ -60,11 +60,26 @@ the original eligible slot, grants and seven-day window.
 | `REPORT_FORMATS_STALE` | Inspect the current attachment list and submit a fresh confirmation. |
 | Interrupted connection | Check the authoritative result or original receipt before repeating a command. A missing response does not prove a failed send. |
 
-The staff client refreshes on navigation, permission change, focus, reconnection, a
-settings save or a refusal, and every 30 seconds in active use. During a stream pause
+The staff client refreshes capabilities on navigation, permission change, focus,
+reconnection, a settings save or a refusal, and every 30 seconds in active use. During a stream pause
 the visible list, detail and roster refresh periodically. Server checks apply immediately
 even to a tab that still shows a button. A staff stream pause leaves the participant's
 timer and session lock connected.
+
+### Staff session isolation
+
+[Staff session checks](SECURITY.md#staff-browser-sessions) are always on. There is no
+catalog entry, release switch or operator override. Turning `Features:StaffLiveUpdates`
+off or locking it off stops optional staff streams. Session checks on tab return,
+the visible-tab check every 60 seconds, verification before writes and private cleanup
+continue independently. A capabilities version fallback still requires session binding.
+
+If settings are unavailable, keep affected drafts locked. Restore them only for the same
+verified sign-in with current access. Preserve authorized settings recovery. On verified
+loss of a grant or feature, discard affected work even if the feature is later restored.
+For example, losing `ManageParticipantGroups` closes the contact editor. Evaluate
+`ImportParticipantGroups` separately for the destination. Restoring a feature must never
+replay a pending write.
 
 ## Before pausing email
 
@@ -330,6 +345,8 @@ and this guide together. Review activation only after all consuming hosts have c
 3. Inventory GraphQL roots and revealing fields, HTTP routes, links, actions,
    streams, attachments, jobs and retries. Enforce each boundary in the API and
    worker. Only add an action to `StaffCapabilities` when its caller needs the hint.
+   Classify each client operation by name and kind in `staff-transport.ts`. Use the
+   shared [staff route declaration](SECURITY.md#route-guards) for private views.
    Keep local tools paired with enforceable server checks.
 4. Extend `FeatureCoverageTests`, `FeatureDocumentationTests` and
    `feature-coverage.spec.ts` with executable cases. Include authorized and denied
@@ -352,6 +369,7 @@ library. Keep group and import data outside these reusable settings.
 
 | Issue | What the future control must preserve |
 | --- | --- |
+| [#930](https://github.com/handballbelgium-referees/ref-test-management/issues/930) Cross-device updates | Reuse the verified viewer, cancellable request lifetime, stream cleanup and operation inventory. Extend stale-response tests to cross-device events, Redis, worker delivery and latency. Keep sign-in values out of events. Session isolation must work even when delivery stops. |
 | [#899](https://github.com/handballbelgium-referees/ref-test-management/issues/899) File import | Separate file parsing from text paste. Reuse the [roster preview](PARTICIPANT-GROUPS.md#reuse-for-file-import) and destination limits. Keep file-only use independent of both group controls. |
 | [#907](https://github.com/handballbelgium-referees/ref-test-management/issues/907) Duplication | Reuse the draft mapper with independent grants and a separate switch. Check source and destination. Require a choice for unknown draw modes. Exclude links, answers and activation side effects. |
 | [#901](https://github.com/handballbelgium-referees/ref-test-management/issues/901) Retakes | Gate new attempts and check eligibility. Preserve linked history, prior scores, releases and attempts in progress. |

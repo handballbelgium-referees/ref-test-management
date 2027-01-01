@@ -1,4 +1,4 @@
-import { computed, signal } from '@angular/core';
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
@@ -95,8 +95,12 @@ describe('ExamSessionDetail', () => {
   const takeReceipt = vi.fn();
   const invalidateSchedules = vi.fn();
   const mutate = vi.fn();
+  let retire: () => void;
+  let suspend: () => void;
+  let owner: AbortController;
 
   beforeEach(async () => {
+    owner = new AbortController();
     permissions.set([ref.ViewExamSession, ref.ViewList, ref.ViewDetail, ref.Create,
       ref.AddExamSessionEntries, ref.RetryExamSessionEntries]);
     online.set(true);
@@ -120,7 +124,19 @@ describe('ExamSessionDetail', () => {
         { provide: RescheduleExamSessionGQL, useValue: { mutate } },
         { provide: RescheduleRefTestGQL, useValue: { mutate } },
         { provide: ExamSessionData, useValue: { detail, takeReceipt, add, retry, invalidateSchedules,
-          online, invalidated, manualUpdates: signal(false), accessKey: computed(() => permissions().join('|')) } },
+          staff: {
+            get lifetime() { return owner.signal; },
+            locked: () => owner.signal.aborted,
+            onSuspend: (callback: () => void) => {
+              suspend = callback;
+              return () => {};
+            },
+            onRetire: (callback: () => void) => {
+              retire = callback;
+              return () => {};
+            },
+          },
+          online, invalidated, manualUpdates: signal(false), viewerKey: signal('staff') } },
       ],
     });
     const translate = TestBed.inject(TranslateService);
@@ -193,6 +209,31 @@ describe('ExamSessionDetail', () => {
     expect(add).not.toHaveBeenCalled();
     await click('examDetail.confirm');
     expect(add).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the mounted review through an interrupted background reload and reconciles once', async () => {
+    await fixture.whenStable();
+    await click('examDetail.add');
+    await fill();
+    const form = root.querySelector('#editor');
+    let reject!: () => void;
+    detail.mockReturnValueOnce(new Promise((_, fail) => { reject = () => fail(new Error('interrupted')); }));
+    invalidated.update(event => event + 1);
+    TestBed.tick();
+    expect(detail).toHaveBeenCalledTimes(2);
+    suspend();
+    owner.abort();
+    online.set(false);
+    reject();
+    await fixture.whenStable();
+    expect(root.querySelector('#editor')).toBe(form);
+    owner = new AbortController();
+    online.set(true);
+    invalidated.update(event => event + 1);
+    await fixture.whenStable();
+    expect(detail).toHaveBeenCalledTimes(3);
+    expect(root.textContent).toContain('row@example.invalid');
+    expect(add).not.toHaveBeenCalled();
   });
 
   it.each(['FEATURE_DISABLED', 'SETTINGS_UNAVAILABLE'])('preserves editable additions after a definite %s', async code => {
@@ -670,6 +711,34 @@ describe('ExamSessionDetail', () => {
     expect(add).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { action: 'examDetail.add', required: ref.AddExamSessionEntries, other: ref.RetryExamSessionEntries },
+    { action: 'examDetail.retry', required: ref.RetryExamSessionEntries, other: ref.AddExamSessionEntries },
+  ])('keeps the $action review until its own grant is lost', async ({ action, required, other }) => {
+    permissions.update(list => [...list, Permissions.AuditLogs.View]);
+    await fixture.whenStable();
+    await click(action);
+    await fill();
+    const component = fixture.componentInstance;
+    const reviewed = component['reviewed']();
+    expect(reviewed).not.toBeNull();
+    permissions.update(list => list.filter(grant => grant !== Permissions.AuditLogs.View && grant !== other));
+    await fixture.whenStable();
+    expect(component['reviewed']()).toBe(reviewed);
+    expect(root.textContent).toContain('row@example.invalid');
+    expect(button('examDetail.confirm')).toBeDefined();
+    permissions.update(list => list.filter(grant => grant !== required));
+    await fixture.whenStable();
+    expect(component['reviewed']()).toBeNull();
+    expect(component['target']()).toBeNull();
+    // The form adds a symbol for row identity. Check every participant field.
+    expect(component['people']().map(row => Object.fromEntries(Object.entries(row))))
+      .toEqual([{ firstName: '', lastName: '', email: '' }]);
+    expect(root.querySelector('#editor')).toBeNull();
+    expect(add).not.toHaveBeenCalled();
+    expect(retry).not.toHaveBeenCalled();
+  });
+
   it('focuses the first invalid field and associates only that field with its error', async () => {
     await fixture.whenStable();
     await click('examDetail.add');
@@ -771,6 +840,31 @@ describe('ExamSessionDetail', () => {
     await fixture.whenStable();
     expect(root.querySelector('#editor')).toBeNull();
     expect(root.textContent).toContain('Saved 1, failed 0');
+  });
+
+  it('purges the editor and roster immediately and ignores a retired confirmation', async () => {
+    let finish!: (value: typeof receipt) => void;
+    add.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await fixture.whenStable();
+    await click('examDetail.add');
+    await fill();
+    button('examDetail.confirm')!.click();
+    TestBed.tick();
+    expect(add).toHaveBeenCalledOnce();
+    owner.abort();
+    permissions.set([]);
+    retire();
+    const component = fixture.componentInstance;
+    expect(component['reviewed']()).toBeNull();
+    expect(component['people']()).toEqual([{ firstName: '', lastName: '', email: '' }]);
+    expect(component['entries']()).toEqual([]);
+    finish(receipt);
+    await fixture.whenStable();
+    expect(component['receipt']()).toBeNull();
+    expect(component['notice']()).toBe('');
+    expect(component['sending']()).toBe(false);
+    expect(detail).toHaveBeenCalledOnce();
+    expect(root.querySelector('#editor')).toBeNull();
   });
 
   it('offers only the existing failed row after lock and preserves its position on another failure', async () => {

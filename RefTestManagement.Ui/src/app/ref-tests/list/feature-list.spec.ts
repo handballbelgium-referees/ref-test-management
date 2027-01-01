@@ -6,6 +6,7 @@ import { of, Subject } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GetRefTestTitlesGQL } from '../../../../graphql/generated';
 import { Permissions } from '../../auth/models/permissions';
+import { Auth } from '../../auth/services/auth';
 import { PermissionsService } from '../../auth/services/permissions';
 import { Banner } from '../../services/banner';
 import { FeatureAction, FeatureCapabilities, ReportFormat } from '../../services/feature-capabilities';
@@ -22,6 +23,15 @@ const row: RefTestNode = {
 };
 
 function render() {
+  const lifecycle = new EventTarget();
+  const on = (name: string) => (listener: () => void) => {
+    lifecycle.addEventListener(name, listener);
+    return () => lifecycle.removeEventListener(name, listener);
+  };
+  const retire = () => {
+    lifecycle.dispatchEvent(new Event('suspend'));
+    lifecycle.dispatchEvent(new Event('retire'));
+  };
   const rows = signal<RefTestNode[]>([row, { ...row, id: 'two', status: 'PENDING_APPROVAL' }]);
   const denied = signal<string[]>([]);
   const disabled = signal<FeatureAction[]>([]);
@@ -44,6 +54,7 @@ function render() {
     imports: [ListRefTests],
     providers: [
       provideRouter([]), provideTranslateService({ fallbackLang: 'en' }),
+      { provide: Auth, useValue: { session: { onSuspend: on('suspend'), onRetire: on('retire') } } },
       { provide: LanguageConfig, useValue: { getAvailableLanguages: () => of([]) } },
       { provide: PermissionsService, useValue: {
         hasPermission: (key: string) => !denied().includes(key), refresh: vi.fn(),
@@ -63,13 +74,40 @@ function render() {
   const selection = component['selectionManager'];
   const select = (id: string) => component['toggleRefTestSelection'](id);
   fixture.detectChanges();
-  return { fixture, root, component, manager, selection, select, data, rows, disabled, denied, reportFormats, watch, titles };
+  return { fixture, root, component, manager, selection, select, data, rows, disabled, denied, reportFormats, watch, titles, retire };
 }
 
 describe('List feature boundaries', () => {
   afterEach(() => {
     TestBed.resetTestingModule();
     document.body.style.overflow = '';
+  });
+
+  it('discards the open report, isolated messages and pending search on retirement', () => {
+    vi.useFakeTimers();
+    try {
+      const { component, manager, data, retire, fixture, root } = render();
+      component['toggleSelectAll']();
+      const dialog = manager.generateReportDialog;
+      dialog.initiate();
+      expect(dialog.show()).toBe(true);
+      dialog.bannerManager().error('previous');
+      fixture.detectChanges();
+      expect(root.querySelector('app-generate-report-dialog dd')).not.toBeNull();
+      component['onSearchInput']({ target: { value: 'previous' } } as unknown as Event);
+      retire();
+      component['confirmGenerateReport']();
+      vi.advanceTimersByTime(1_000);
+      fixture.detectChanges();
+      expect(dialog.show()).toBe(false);
+      expect(dialog.initialData()).toBeUndefined();
+      expect(dialog.bannerManager().banners()).toEqual([]);
+      expect(manager.reportFormats()).toEqual([]);
+      expect(component['filterState'].filter().searchTerm).toBe('');
+      expect(data.generateReport).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('guards empty, toolbar and direct creation, keeping manual refresh and ordinary list access', () => {

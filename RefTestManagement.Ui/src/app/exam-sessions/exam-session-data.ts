@@ -1,11 +1,11 @@
 import { DOCUMENT } from '@angular/common';
-import { computed, inject, linkedSignal, Service, signal } from '@angular/core';
+import { computed, DestroyRef, inject, linkedSignal, Service, signal } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router } from '@angular/router';
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import {
-  auditTime, catchError, combineLatest, concat, defer, EMPTY, filter, firstValueFrom, fromEvent, ignoreElements, map,
-  merge, Observable, of, pairwise, scan, startWith, switchMap, takeUntil, tap, timer,
+  auditTime, BehaviorSubject, catchError, combineLatest, concat, defer, EMPTY, filter, firstValueFrom, fromEvent,
+  ignoreElements, map, merge, Observable, of, pairwise, scan, startWith, Subject, switchMap, takeUntil, tap, timer,
 } from 'rxjs';
 import {
   AddExamSessionEntriesGQL,
@@ -112,6 +112,11 @@ export class ExamSessionData {
   private readonly permissions = inject(PermissionsService);
   private readonly features = inject(FeatureCapabilities);
   private readonly auth = inject(Auth);
+  readonly staff = this.auth.session;
+  private readonly retired = signal(false);
+  private readonly stop = new Subject<void>();
+  private readonly paused = new BehaviorSubject(false);
+  private readonly resumed = new Subject<void>();
   private readonly router = inject(Router);
   private readonly listQuery = inject(GetExamSessionsGQL);
   private readonly rosterQuery = inject(GetExamSessionGQL);
@@ -127,17 +132,20 @@ export class ExamSessionData {
   private readonly fallback = signal(false);
   readonly manualUpdates = this.fallback.asReadonly();
 
-  // A routine refresh with unchanged grants must not destroy an in-progress review.
+  // Sign-in replacement permanently retires this service, even for the same subject.
+  readonly viewerKey = computed(() => this.retired() || !this.auth.isAuthenticated()
+    ? '' : this.auth.user()?.sub ?? '');
   readonly accessKey = computed(() => {
-    if (!this.auth.isAuthenticated() || !this.auth.user()?.sub) return '';
+    const subject = this.viewerKey();
+    if (!subject) return '';
     const permissions = [...(this.permissions.permissions() ?? [])];
-    return JSON.stringify([this.auth.user()?.sub, permissions.sort()]);
+    return JSON.stringify([subject, permissions.sort()]);
   });
   // Keep the exact request available while this viewer retains creation access.
   // The creator handles withdrawn group or override grants separately.
   readonly creationAccessKey = computed(() => {
-    const subject = this.auth.user()?.sub;
-    if (!this.auth.isAuthenticated() || !subject) return '';
+    const subject = this.viewerKey();
+    if (!subject) return '';
     return JSON.stringify([subject, ExamSessionAccess.create.map(grant => this.permissions.hasPermission(grant))]);
   });
 
@@ -146,8 +154,8 @@ export class ExamSessionData {
     source: this.accessKey, computation: () => null,
   });
   readonly online = toSignal(this.view
-    ? merge(fromEvent(this.view, 'online'), fromEvent(this.view, 'offline')).pipe(
-        map(() => this.view!.navigator.onLine))
+    ? merge(this.resumed, fromEvent(this.view, 'offline')).pipe(
+        map(() => this.view!.navigator.onLine), takeUntil(this.stop))
     : EMPTY, { initialValue: this.view?.navigator.onLine ?? true });
 
   // Subscribe only on the directory or a session. An event contains no row data and
@@ -158,10 +166,11 @@ export class ExamSessionData {
     this.router.events.pipe(filter(e => e instanceof NavigationEnd), startWith(null)),
     toObservable(this.online),
     this.live$,
+    this.paused,
   ]).pipe(
-    switchMap(([key, , online, live]) => {
+    switchMap(([key, , online, live, paused]) => {
       this.fallback.set(false);
-      if (!key || !online || !this.onSessionPage() || !this.permissions.hasPermission(grants.ViewList)
+      if (paused || !key || key !== this.accessKey() || !online || !this.onSessionPage() || !this.permissions.hasPermission(grants.ViewList)
           || !(this.permissions.hasPermission(grants.ViewExamSession)
             || this.permissions.hasPermission(grants.ViewExamSessions))) return EMPTY;
 
@@ -191,17 +200,39 @@ export class ExamSessionData {
     // same variables and need to revalidate their snapshots after the shared cache is cleared.
     this.access$.pipe(pairwise(), filter(([previous]) => !!previous),
       tap(([, current]) => this.cache.clearSchedules(!!current)), ignoreElements()),
-    this.view ? merge(fromEvent(this.view, 'focus'), fromEvent(this.view, 'online')).pipe(
+    this.resumed.pipe(
       filter(() => !!this.accessKey() && this.onSessionPage()),
       tap(() => this.invalidateSchedules()),
-    ) : EMPTY,
-  ).pipe(scan(n => n + 1, 0)), { initialValue: 0 });
+    ),
+  ).pipe(
+    filter(() => !this.paused.value && !this.staff?.locked()),
+    scan(n => n + 1, 0),
+    takeUntil(this.stop),
+  ), { initialValue: 0 });
+
+  constructor() {
+    if (!this.staff) return;
+    const destroy = inject(DestroyRef);
+    destroy.onDestroy(this.staff.onSuspend(() => this.paused.next(true)));
+    destroy.onDestroy(this.staff.onReady(() => {
+      if (!this.paused.value || this.retired()) return;
+      this.paused.next(false);
+      this.resumed.next();
+    }));
+    destroy.onDestroy(this.staff.onRetire(() => {
+      this.retired.set(true);
+      this.stop.next();
+      this.pending.set(null);
+      this.fallback.set(false);
+    }));
+  }
 
   private onSessionPage(): boolean {
     return /^\/exam-sessions(?:[/?#]|$)/.test(this.router.url) && !/^\/exam-sessions\/create(?:[/?#]|$)/.test(this.router.url);
   }
 
   invalidateSchedules(): void {
+    if (this.retired() || this.paused.value) return;
     this.cache.invalidateSchedules();
   }
 
@@ -227,6 +258,7 @@ export class ExamSessionData {
   }
 
   async create(input: CreateExamSessionInput, replay = false): Promise<SessionReceipt> {
+    const lifetime = this.staff?.lifetime;
     const identity = this.creationAccessKey();
     const required: string[] = [...ExamSessionAccess.create];
     if (input.scoringOverride) required.push(grants.ConfigureScoring);
@@ -240,7 +272,7 @@ export class ExamSessionData {
       replay ? undefined : 'CreateSessions', input.groupRoster ? input.rows.map(row => row.rowKey) : undefined);
     // The caller can change while the shared list is invalidated after the response.
     // Never install a receipt in a different identity's linked signal.
-    if (identity !== this.creationAccessKey()) throw new Error(denied);
+    if (lifetime?.aborted || identity !== this.creationAccessKey()) throw new Error(denied);
     this.pending.set(receipt);
     return receipt;
   }
@@ -267,7 +299,9 @@ export class ExamSessionData {
     feature?: 'CreateSessions' | 'AddSessionEntries',
     rosterKeys?: readonly string[],
   ): Promise<SessionReceipt> {
+    const lifetime = this.staff?.lifetime;
     const receipt = await this.request(required, send, identity, feature, rosterKeys);
+    if (lifetime?.aborted) throw new Error(denied);
     // The RefTests list is not subscribed while staff are working on a session.
     this.invalidateSchedules();
     return receipt;
@@ -281,7 +315,9 @@ export class ExamSessionData {
     rosterKeys?: readonly string[],
   ): Promise<T> {
     const key = identity();
+    const lifetime = this.staff?.lifetime;
     if (!key || !required.every(p => this.permissions.hasPermission(p))) throw new Error(denied);
+    if (this.staff?.locked()) throw new Error(retryable);
     // The server checks authorization and committed request keys before admitting any
     // new work. A lost response must still be recoverable after a capability changes.
     if (feature && (!this.features.has(feature) ||
@@ -289,10 +325,16 @@ export class ExamSessionData {
       throw new Error(this.features.status() === 'ready' ? 'FEATURE_DISABLED' : 'SETTINGS_UNAVAILABLE');
     }
     try {
-      const result = await firstValueFrom(send().pipe(takeUntil(this.access$.pipe(filter(() => identity() !== key)))));
+      const result = await firstValueFrom(send().pipe(
+        takeUntil(this.access$.pipe(filter(() => identity() !== key))),
+        takeUntil(lifetime ? fromEvent(lifetime, 'abort') : EMPTY),
+      ));
+      if (lifetime?.aborted) throw new Error(denied);
       if (key !== identity() || result === undefined) throw new Error();
       return result;
     } catch (error) {
+      // The coordinator owns recovery. Never refresh or report a retired request.
+      if (lifetime?.aborted || this.retired()) throw new Error(key === identity() ? retryable : denied);
       const code = key === identity() ? errorCode(error) : denied;
       if (code === denied) {
         this.pending.set(null);

@@ -4,10 +4,11 @@ import {
   ActivatedRouteSnapshot, CanActivateFn, convertToParamMap, provideRouter, Router,
   RouterStateSnapshot, UrlTree,
 } from '@angular/router';
-import { firstValueFrom, Observable } from 'rxjs';
+import { firstValueFrom, Observable, of } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { routes } from '../../app.routes';
 import { CapabilityStatus, FeatureCapabilities } from '../../services/feature-capabilities';
+import { Auth } from '../services/auth';
 import { featureGuard } from './feature-guard';
 
 describe('featureGuard', () => {
@@ -17,9 +18,14 @@ describe('featureGuard', () => {
     const current = signal(status);
     const refresh = vi.fn().mockResolvedValue(undefined);
     const has = vi.fn().mockReturnValue(allowed);
+    const owner = new AbortController();
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
+        { provide: Auth, useValue: {
+          authenticationState$: of({ status: 'authenticated' }),
+          session: { phase: () => 'ready', fresh: () => true, lifetime: owner.signal },
+        } },
         { provide: FeatureCapabilities, useValue: { status: current, refresh, has } },
       ],
     });
@@ -27,7 +33,7 @@ describe('featureGuard', () => {
       const route = { parent: { paramMap: convertToParamMap({ id: 'item' }) } } as ActivatedRouteSnapshot;
       return firstValueFrom(guard(route, {} as RouterStateSnapshot) as Observable<boolean | UrlTree>);
     });
-    return { current, refresh, has, check, router: TestBed.inject(Router) };
+    return { current, refresh, has, owner, check, router: TestBed.inject(Router) };
   }
 
   it('waits for the fresh authenticated action and retains permission guards', async () => {
@@ -74,5 +80,16 @@ describe('featureGuard', () => {
     TestBed.tick();
     expect(router.serializeUrl(await result as UrlTree)).toBe('/ref-tests/item/details');
     expect(routes.find(({ path }) => path === 'settings')!.canActivate).toHaveLength(2);
+  });
+
+  it('drops the old detail URL and delayed grant if the viewer changes during review admission', async () => {
+    const { current, check, router, has, owner, refresh } = setup('loading', true);
+    const result = check(featureGuard('StaffQuestionReview'));
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    owner.abort();
+    current.set('ready');
+    TestBed.tick();
+    expect(router.serializeUrl(await result as UrlTree)).toBe('/');
+    expect(has).not.toHaveBeenCalled();
   });
 });

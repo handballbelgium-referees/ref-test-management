@@ -46,7 +46,7 @@ function response(revision: string, canEdit = true): GetApplicationSettingsQuery
   };
 }
 
-function setup(grants: string[] = [View, Edit]) {
+function setup(grants: string[] = [View, Edit], session?: object) {
   const permissions = signal(grants);
   const isAuthenticated = signal(true);
   const user = signal<{ sub: string } | null>({ sub: 'first' });
@@ -63,7 +63,7 @@ function setup(grants: string[] = [View, Edit]) {
   TestBed.configureTestingModule({
     providers: [
       SettingsData,
-      { provide: Auth, useValue: { isAuthenticated, user } },
+      { provide: Auth, useValue: { isAuthenticated, user, session } },
       { provide: PermissionsService, useValue: {
         permissions, hasPermission: (key: string) => permissions().includes(key),
       } },
@@ -78,6 +78,47 @@ function setup(grants: string[] = [View, Edit]) {
 }
 
 describe('SettingsData', () => {
+  it('resumes an unfinished read once and discards a pending preview without replay', async () => {
+    let owner = new AbortController();
+    const suspension = new Subject<void>();
+    const ready = new Subject<void>();
+    const on = (event: Subject<void>) => (callback: () => void) => {
+      const next = event.subscribe(callback);
+      return () => next.unsubscribe();
+    };
+    const session = {
+      get lifetime() { return owner.signal; },
+      locked: () => owner.signal.aborted,
+      onSuspend: on(suspension), onReady: on(ready), onRetire: on(new Subject<void>()),
+    };
+    const { service, requests, preview, sendPreview, sendApply } = setup([View, Edit], session);
+    suspension.next();
+    owner.abort();
+    expect(requests[0].observed).toBe(false);
+    requests[0].next({ data: response('old') });
+    expect(service.data()).toBeNull();
+    expect(service.failed()).toBe(false);
+    owner = new AbortController();
+    ready.next();
+    TestBed.tick();
+    requests[1].next({ data: response('1') });
+    const pending = service.preview(draft);
+    expect(preview.observed).toBe(true);
+    suspension.next();
+    owner.abort();
+    expect(preview.observed).toBe(false);
+    preview.next({ data: reviewed });
+    expect(await pending).toBeNull();
+    expect(await service.apply(save)).toBeNull();
+    owner = new AbortController();
+    ready.next();
+    TestBed.tick();
+    expect(service.data()?.revision).toBe('1');
+    expect(requests).toHaveLength(2);
+    expect(sendPreview).toHaveBeenCalledOnce();
+    expect(sendApply).not.toHaveBeenCalled();
+  });
+
   it('never edits an incomplete feature projection but permits an unavailable queue estimate', () => {
     const { service, requests } = setup();
     const snapshot = response('1');
@@ -133,6 +174,11 @@ describe('SettingsData', () => {
     TestBed.tick();
     expect(requests).toHaveLength(2);
     expect(service.data()?.revision).toBe('2');
+    const owner = service.accessKey();
+    permissions.set([Edit, View, Permissions.RefTests.ViewTitles]);
+    TestBed.tick();
+    expect(service.accessKey()).toBe(owner);
+    expect(requests).toHaveLength(2);
     permissions.set([View]);
     expect(service.canEdit()).toBe(false);
     expect(service.data()).toBeNull();

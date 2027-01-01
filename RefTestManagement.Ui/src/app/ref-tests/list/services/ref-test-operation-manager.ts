@@ -1,6 +1,7 @@
 import { computed, DestroyRef, effect, inject, Service, Signal, signal, untracked, WritableSignal } from '@angular/core';
 import { TranslateService } from '@ngx-translate/core';
 import { Permissions } from '../../../auth/models/permissions';
+import { Auth } from '../../../auth/services/auth';
 import { PermissionsService } from '../../../auth/services/permissions';
 import { Banner, IsolatedBannerManager } from '../../../services/banner';
 import { FeatureCapabilities, ReportFormat } from '../../../services/feature-capabilities';
@@ -34,6 +35,24 @@ export class RefTestOperationManager {
   });
   private readonly reviewedFormats = signal<readonly ReportFormat[]>([]);
   readonly reportFormats = this.reviewedFormats.asReadonly();
+
+  constructor() {
+    const session = inject(Auth).session;
+    if (!session) return;
+    this._destroyRef.onDestroy(session.onSuspend(() => {
+      // Interrupted mutations deliberately suppress their normal completion callbacks.
+      for (const ids of [this._deletingRefTestIds, this._sendingInvitationIds, this._sendingResultsIds,
+        this._resettingRefTestIds, this._revivingRefTestIds, this._approvingRefTestIds, this._rejectingRefTestIds]) {
+        ids.set(new Set());
+      }
+    }));
+    this._destroyRef.onDestroy(session.onRetire(() => {
+      this.cancelDialogs();
+      this.reviewedFormats.set([]);
+      this.resultRequest.clear();
+      this.rows.set(undefined);
+    }));
+  }
 
   /** Include locally paged rows when rechecking the exact targets reviewed by the organizer. */
   bindRows(source: Signal<RefTestNode[]>): void {
@@ -175,14 +194,11 @@ export class RefTestOperationManager {
   }
 
   cancelDialogs(): void {
-    this.deleteDialog.cancel();
-    this.sendInvitationsDialog.cancel();
-    this.sendResultsDialog.cancel();
-    this.generateReportDialog.cancel();
-    this.resetDialog.cancel();
-    this.reviveDialog.cancel();
-    this.approveDialog.cancel();
-    this.rejectDialog.cancel();
+    for (const dialog of [this.deleteDialog, this.sendInvitationsDialog, this.sendResultsDialog,
+      this.generateReportDialog, this.resetDialog, this.reviveDialog, this.approveDialog, this.rejectDialog]) {
+      dialog.cancel();
+      dialog.bannerManager().clear?.();
+    }
   }
 
   private showBatchFailure(message: string, count: number, errorCode?: string): void {

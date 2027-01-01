@@ -1,9 +1,10 @@
 import {
-  afterNextRender, Component, computed, DOCUMENT, effect, ElementRef, inject, Injector,
+  afterNextRender, Component, computed, DestroyRef, DOCUMENT, effect, ElementRef, inject, Injector,
   linkedSignal, signal, untracked, viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
+import { Auth } from '../auth/services/auth';
 import { IsolatedBannerManager } from '../services/banner';
 import { Banner } from '../shared/components/banner/banner';
 import { GroupError, GroupItem, GroupMember, GroupReceipt, ParticipantGroupData } from './participant-group-data';
@@ -23,6 +24,8 @@ type Edit = GroupEdit | MemberEdit;
 })
 export class ParticipantGroupLibrary {
   private readonly data = inject(ParticipantGroupData);
+  private readonly session = inject(Auth).session;
+  private readonly destroyRef = inject(DestroyRef);
   private readonly translate = inject(TranslateService);
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
@@ -32,6 +35,7 @@ export class ParticipantGroupLibrary {
   protected readonly viewer = computed(() => this.data.accessKey('MAINTENANCE'));
   protected readonly blocked = signal(false);
   protected readonly available = computed(() => !!this.viewer() && !this.blocked());
+  private readonly editable = computed(() => this.available() && this.data.canUse('MAINTENANCE'));
   protected readonly group = linkedSignal({ source: this.viewer, computation: (): GroupItem | null => null });
   protected readonly edit = linkedSignal({ source: this.viewer, computation: (): Edit | null => null });
   protected readonly ready = linkedSignal({ source: this.viewer, computation: () => false });
@@ -41,10 +45,14 @@ export class ParticipantGroupLibrary {
   protected readonly problems = new IsolatedBannerManager();
   protected readonly valid = computed(() => {
     const draft = this.edit();
-    return draft && (draft.kind === 'group' ? validGroupEdit(draft) : validMemberEdit(draft));
+    return this.editable() && draft && (draft.kind === 'group' ? validGroupEdit(draft) : validMemberEdit(draft));
   });
 
   constructor() {
+    if (this.session) this.destroyRef.onDestroy(this.session.onRetire(() => {
+      this.blocked.set(true);
+      this.clear();
+    }));
     // Drop every open draft on a viewer change, even if the new account is also a manager.
     effect(cleanup => {
       if (!this.viewer()) return;
@@ -67,7 +75,7 @@ export class ParticipantGroupLibrary {
   }
 
   protected open(group: GroupItem | null): void {
-    if (!this.available() || this.edit() || this.saving()) return;
+    if (!this.editable() || this.edit() || this.saving()) return;
     this.clear();
     this.group.set(group);
     if (!group) this.focusHeading();
@@ -90,7 +98,7 @@ export class ParticipantGroupLibrary {
   }
 
   private begin(draft: Edit): void {
-    if (!this.available() || !this.ready() || this.edit() || this.saving()) return;
+    if (!this.editable() || !this.ready() || this.edit() || this.saving()) return;
     this.notices.clear();
     const active = this.document.activeElement;
     this.opener = active instanceof HTMLElement ? active : null;
@@ -101,18 +109,18 @@ export class ParticipantGroupLibrary {
   }
 
   protected change(draft: Edit): void {
-    if (this.saving() || !this.edit()) return;
+    if (!this.editable() || this.saving() || !this.edit()) return;
     this.problems.clear();
     this.edit.set(draft);
   }
 
   protected cancel(event?: Event): void {
     event?.preventDefault();
-    if (this.saving()) return;
+    if (this.saving() || !this.editable()) return;
     const opener = this.opener;
     this.dismiss();
     afterNextRender(() => {
-      if (this.available() && !this.edit() && opener?.isConnected) opener.focus();
+      if (this.editable() && !this.edit() && opener?.isConnected) opener.focus();
     }, { injector: this.injector });
   }
 
@@ -132,10 +140,17 @@ export class ParticipantGroupLibrary {
     }
     this.saving.set(true);
     this.problems.clear();
+    const lifetime = this.session?.lifetime;
+    const current = () => {
+      if (this.destroyRef.destroyed || this.edit() !== draft) return false;
+      if (!lifetime?.aborted && this.editable()) return true;
+      this.interrupted();
+      return false;
+    };
     try {
       const result = await this.write(draft);
-      if (this.edit() !== draft) return;
-      if (!result) return this.reload('GROUP_OUTCOME_UNKNOWN');
+      if (!current()) return;
+      if (!result) return this.interrupted();
       this.clear();
       if (draft.action !== 'retire') {
         const name = draft.kind === 'group' ? draft.name.trim().normalize() : draft.group.name;
@@ -145,19 +160,35 @@ export class ParticipantGroupLibrary {
       this.notices.success(this.translate.instant('participantGroups.success.' + draft.action));
       this.focusHeading();
     } catch (reason) {
-      if (this.edit() !== draft) return;
+      if (!current()) return;
       this.saving.set(false);
       const code = reason instanceof GroupError ? reason.code : 'GROUP_OUTCOME_UNKNOWN';
       if (code === 'GROUP_STALE' || code === 'GROUP_OUTCOME_UNKNOWN') return this.reload(code);
-      if (code === 'GROUP_FORBIDDEN' || code === 'FEATURE_DISABLED' || code === 'SETTINGS_UNAVAILABLE')
-        return this.denied();
+      if (code === 'GROUP_FORBIDDEN' || code === 'FEATURE_DISABLED') return this.denied();
+      if (code === 'SETTINGS_UNAVAILABLE') {
+        this.problems.error(this.translate.instant('featureAccess.unavailable'), '', 0);
+        return;
+      }
       if (code === 'GROUP_CONFIRM_DISTINCT' && draft.kind === 'member') {
         this.edit.set({ ...draft, needsConfirmation: true, confirmDistinct: false });
-        afterNextRender(() => this.dialog()?.nativeElement.querySelector<HTMLElement>('#group-distinct')?.focus(),
-          { injector: this.injector });
+        const review = this.edit();
+        afterNextRender(() => {
+          if (this.edit() === review && this.editable()) {
+            this.dialog()?.nativeElement.querySelector<HTMLElement>('#group-distinct')?.focus();
+          }
+        }, { injector: this.injector });
       }
       this.problems.error(this.translate.instant('participantGroups.errors.' + code), '', 0);
     }
+  }
+
+  private interrupted(): void {
+    this.saving.set(false);
+    // Keep an unsent proposal, but require an explicit reload if the server may
+    // already have committed. The session banner explains the interrupted write.
+    if (this.session?.notice() === 'notSent') return;
+    this.blocked.set(true);
+    this.clear();
   }
 
   private write(draft: Edit): Promise<GroupReceipt | null> {
@@ -196,10 +227,13 @@ export class ParticipantGroupLibrary {
   }
 
   protected retry(): void {
-    if (this.viewer()) this.blocked.set(false);
+    if (this.data.canUse('MAINTENANCE')) this.blocked.set(false);
   }
 
   private focusHeading(): void {
-    afterNextRender(() => this.heading()?.nativeElement.focus(), { injector: this.injector });
+    const viewer = this.viewer();
+    afterNextRender(() => {
+      if (viewer && viewer === this.viewer() && !this.session?.locked()) this.heading()?.nativeElement.focus();
+    }, { injector: this.injector });
   }
 }

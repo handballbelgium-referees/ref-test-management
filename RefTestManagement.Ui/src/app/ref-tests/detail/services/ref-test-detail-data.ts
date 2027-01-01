@@ -1,9 +1,9 @@
 import { computed, DestroyRef, DOCUMENT, inject, Service, Signal, signal } from '@angular/core';
-import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { Apollo, QueryRef } from 'apollo-angular';
-import { catchError, concat, defer, EMPTY, filter, finalize, ignoreElements, Observable, of, startWith, switchMap, tap, throwError, timer } from 'rxjs';
+import { catchError, concat, defer, EMPTY, filter, finalize, ignoreElements, Observable, startWith, Subject, switchMap, takeUntil, tap, throwError, timer } from 'rxjs';
 import {
   ExtendRefTestTimeGQL,
   ExtendRefTestTimeInput,
@@ -32,6 +32,7 @@ import {
 import { Permissions } from '../../../auth/models/permissions';
 import { Auth } from '../../../auth/services/auth';
 import { PermissionsService } from '../../../auth/services/permissions';
+import { StaffRequestInterrupted } from '../../../auth/services/staff-transport';
 import { ErrorReporter } from '../../../services/error-reporter';
 import { FeatureCapabilities } from '../../../services/feature-capabilities';
 import { MutationCallbacks, runMutation } from '../../../shared/utils/apollo-utils';
@@ -41,8 +42,14 @@ import { featureErrorKey, refTestAccessDenied } from '../../services/ref-test-da
 
 type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
 
+/** Fields safe to retain in an ordinary editor while field-specific grants change. */
+export function detailBase(row: RefTest): RefTest {
+  return { ...row, questions: undefined, selectedAnswerIds: undefined, publication: null, canReschedule: undefined };
+}
+
 // Never pass transport messages, field values or exception details to the editor.
 function correctionError(error: unknown): Error {
+  if (error instanceof StaffRequestInterrupted) return error;
   if (refTestAccessDenied(error)) {
     // A field resolver can lose authorization after the parent has committed.
     if (CombinedGraphQLErrors.is(error) && error.errors.some(e => (e.path?.length ?? 0) > 1)) {
@@ -105,6 +112,10 @@ export class RefTestDetailData {
   private readonly _cacheUpdater = inject(RefTestCacheUpdater);
 
   private readonly _refTestId = signal<string>('');
+  private readonly stop = new Subject<void>();
+  private readonly resume = signal(0);
+  private paused = false;
+  readonly retired = signal(false);
   private targetGeneration = 0;
   readonly refTestId = this._refTestId.asReadonly();
 
@@ -114,30 +125,64 @@ export class RefTestDetailData {
 
   private _queryRef?: QueryRef<GetRefTestByIdQuery, GetRefTestByIdQueryVariables>;
 
-  private readonly _canViewSession = computed(() =>
+  readonly canViewSession = computed(() =>
     this._permissions.hasPermission(Permissions.RefTests.ViewExamSession) &&
     this._permissions.hasPermission(Permissions.RefTests.ViewList));
   private readonly _variables = computed(() => ({
     id: this._permissions.hasPermission(Permissions.RefTests.ViewDetail) ? this._refTestId() : '',
     skipQuestions: !this.canReview(),
     includeScheduleAction: this.features.has('MoveAttemptWindow') && this._permissions.hasPermission(Permissions.RefTests.Reschedule),
-    sessionAccess: this._canViewSession(),
+    sessionAccess: this.canViewSession(),
   }), {
     equal: (a, b) => a.id === b.id && a.skipQuestions === b.skipQuestions &&
       a.includeScheduleAction === b.includeScheduleAction && a.sessionAccess === b.sessionAccess,
   });
 
-  private readonly _accepted = signal<{ variables: GetRefTestByIdQueryVariables; revision: number } | null>(null);
+  private readonly _accepted = signal<{
+    variables: GetRefTestByIdQueryVariables; revision: number; row: RefTest; redacted?: boolean;
+  } | null>(null);
 
-  private readonly _queryResult = toSignal(
-    toObservable(this._variables).pipe(
-      switchMap((variables) => {
+  constructor() {
+    const destroy = inject(DestroyRef);
+    const session = this.auth.session;
+    if (session) {
+      destroy.onDestroy(session.onSuspend(() => {
+        this.paused = true;
+        this.stop.next();
+        this._queryRef = undefined;
+      }));
+      destroy.onDestroy(session.onReady(() => {
+        if (!this.paused || this.retired()) return;
+        this.paused = false;
+        this.resume.update(epoch => epoch + 1);
+      }));
+      destroy.onDestroy(session.onRetire(() => {
+        // The shell owns navigation. Never evict with revalidation or follow an old ID.
+        this.retired.set(true);
+        this.setRefTestId('');
+        this._accepted.set(null);
+        this.manualUpdates.set(false);
+      }));
+    }
+
+    toObservable(computed(() => ({ variables: this._variables(), epoch: this.resume() }))).pipe(
+      switchMap(({ variables }) => {
         const { id, skipQuestions, includeScheduleAction } = variables;
-        if (skipQuestions && this._accepted()?.variables.skipQuestions === false) {
+        if (this.retired()) return EMPTY;
+        const accepted = this._accepted();
+        const sameTarget = accepted && id && accepted.row.id === id &&
+          accepted.revision === this._cacheUpdater.revision();
+        if (skipQuestions && accepted?.variables.skipQuestions === false) {
           this._cacheUpdater.clearSchedules();
         }
-        this._accepted.set(null);
-        if (!id) return of(null);
+        // A field-only change must not destroy the outlet or its unrelated drafts.
+        // Never allow this redacted fallback to authorize a command.
+        if (accepted && accepted.variables !== variables) {
+          this._accepted.set(sameTarget
+            ? { variables, row: detailBase(accepted.row), revision: this._cacheUpdater.readRevision(), redacted: true }
+            : null);
+        }
+        if (!id || !this.canStartWatch()) return EMPTY;
 
         const ref = this._getRefTestByIdGQL.watch({
           variables: { id, skipQuestions, includeScheduleAction },
@@ -155,50 +200,65 @@ export class RefTestDetailData {
         return ref.valueChanges.pipe(
           tap((result) => {
             this._cacheUpdater.setDetailQueryLoading(id, result.loading);
-            const row = result.data?.refTest;
+            const row = result.dataState === 'partial' ? undefined : result.data?.refTest;
             const denied = result.error && !(row?.__typename === 'RefTest' &&
               row.publication === null && missingSessionAccess(result.error));
-            if (!result.loading && !denied && variables === this._variables()) {
-              this._accepted.set({ variables, revision: this._cacheUpdater.readRevision() });
+            if (!result.loading && !denied && variables === this._variables() && row?.__typename === 'RefTest' && row.id === id) {
+              // Never keep a previously normalized answer key or session publication
+              // behind a projection after losing the corresponding field permission.
+              this._accepted.set({
+                variables, revision: this._cacheUpdater.readRevision(),
+                row: {
+                  ...row,
+                  ...(skipQuestions ? { questions: undefined, selectedAnswerIds: undefined } : {}),
+                  ...(!includeScheduleAction ? { canReschedule: undefined } : {}),
+                  ...(row.publication?.examSessionId && !variables.sessionAccess ? { publication: null } : {}),
+                },
+              });
             }
             this._cacheUpdater.replayPendingEvents();
-            if (denied || (!result.loading && row?.__typename !== 'RefTest')) {
+            if (denied || (!result.loading && (row?.__typename !== 'RefTest' || row.id !== id))) {
               throw result.error ?? new Error('Ref Test not found');
             }
           }),
           catchError(error => {
-            if (variables !== this._variables()) return of(null);
+            if (variables !== this._variables() || error instanceof StaffRequestInterrupted) return EMPTY;
             if (!skipQuestions && featureErrorKey(error)) {
               this._cacheUpdater.clearSchedules();
               void this.features.refresh(true);
-              return of(null);
+              return EMPTY;
             }
             this.clearDetail();
-            return of(null);
+            return EMPTY;
           }),
           finalize(() => {
+            if (this._queryRef === ref) this._queryRef = undefined;
+            if (this.paused || this.retired()) return;
             this._cacheUpdater.setDetailQueryLoading(id, false);
             this._cacheUpdater.replayPendingEvents();
           }),
+          takeUntil(this.stop),
         );
       }),
-    ),
-    { initialValue: null },
-  );
+      takeUntilDestroyed(destroy),
+    ).subscribe();
+  }
+
+  private canStartWatch(): boolean {
+    if (this.auth.session?.locked()) this.paused = true;
+    return !this.paused && !this.retired();
+  }
 
   readonly loading = computed(() => {
     const accepted = this._accepted();
-    if (!accepted || accepted.variables !== this._variables() ||
-      accepted.revision !== this._cacheUpdater.revision()) return true;
-    const refTest = this._queryResult()?.data?.refTest;
-    return refTest?.__typename !== 'RefTest' || refTest.id !== this._refTestId();
+    return !accepted || accepted.row.id !== this._variables().id ||
+      accepted.revision !== this._cacheUpdater.revision();
   });
+  readonly reconcilingFields = computed(() => this._accepted()?.redacted || this._accepted()?.variables !== this._variables());
   readonly refTestData = computed(() => {
-    let row = (this.loading() ? undefined : this._queryResult()?.data?.refTest) as RefTest;
-    // A previous watch may have normalized both fields. Never expose them from cache
-    // when the current request deliberately skipped them.
-    if (row && !this.canReview()) row = { ...row, questions: undefined, selectedAnswerIds: undefined };
-    return row?.publication?.examSessionId && !this._canViewSession() ? { ...row, publication: null } : row;
+    const row = (this.loading() ? undefined : this._accepted()?.row) as RefTest;
+    // Narrow synchronously, before the next watch or even the next render starts.
+    return row && this.reconcilingFields() ? detailBase(row) : row;
   });
 
   /* ------------------------------------------------------------------------ */
@@ -206,22 +266,24 @@ export class RefTestDetailData {
   /* ------------------------------------------------------------------------ */
 
   setRefTestId(id: string): void {
+    if (id && this.retired()) return;
     if (this._refTestId() !== id) this.targetGeneration++;
     this._refTestId.set(id);
   }
 
   clearDetail(): void {
+    if (this.retired()) return;
     this.setRefTestId('');
     this._cacheUpdater.clearSchedules();
     void this._router.navigate(['/ref-tests']);
   }
 
   refreshSchedules(): void {
-    if (this._refTestId()) this._cacheUpdater.invalidateSchedules();
+    if (this._refTestId() && !this.paused) this._cacheUpdater.invalidateSchedules();
   }
 
   refreshDetail(): void {
-    if (this._refTestId()) this._cacheUpdater.refreshActiveDetail();
+    if (this._refTestId() && !this.paused) this._cacheUpdater.refreshActiveDetail();
   }
 
   // The existing edit mutations return partial rows without the new concurrency version.
@@ -235,8 +297,27 @@ export class RefTestDetailData {
   /* Mutations (Public API)                                                   */
   /* ------------------------------------------------------------------------ */
 
+  // The transport classifies a dispatched write as uncertain when interrupted.
+  // Also reject callbacks already queued by Apollo before that cancellation.
+  private mutate<TData, TResult>(
+    request: Observable<Apollo.MutateResult<TData>>,
+    destroy: DestroyRef,
+    callbacks: MutationCallbacks<TResult>,
+    mapResult?: (result: Apollo.MutateResult<TData>) => TResult,
+  ) {
+    const lifetime = this.auth.session?.lifetime;
+    const guard = () => {
+      if (lifetime?.aborted || this.paused || this.retired()) throw new StaffRequestInterrupted();
+    };
+    const guarded = defer(() => {
+      guard();
+      return request.pipe(tap({ next: guard, error: guard, complete: guard }));
+    });
+    return runMutation(guarded, destroy, callbacks, mapResult);
+  }
+
   private unavailable<T>(destroyRef: DestroyRef, callbacks: MutationCallbacks<T>) {
-    return runMutation(throwError(() => new Error('FEATURE_DISABLED')), destroyRef, callbacks);
+    return this.mutate(throwError(() => new Error('FEATURE_DISABLED')), destroyRef, callbacks);
   }
 
   private canReplace(schedule: ResetRefTestsInput['replacementSchedule']): boolean {
@@ -257,7 +338,7 @@ export class RefTestDetailData {
     if (!this.features.has('RequestInvitations') || !this.features.has('DispatchInvitations')) {
       return this.unavailable(destroyRef, callbacks);
     }
-    return runMutation(
+    return this.mutate(
       this._sendInvitationsGQL.mutate({ variables: { input: { ids: [this._refTestId()] } } }),
       destroyRef,
       callbacks,
@@ -271,7 +352,7 @@ export class RefTestDetailData {
     requestId: string = crypto.randomUUID(),
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     if (!this.features.has('RequestResults')) return this.unavailable(destroyRef, callbacks);
-    return runMutation(
+    return this.mutate(
       this._sendResultsGQL.mutate({
         variables: { input: { ids: [this._refTestId()], requestId } }, fetchPolicy: 'no-cache',
       }),
@@ -296,12 +377,13 @@ export class RefTestDetailData {
       return this.unavailable(destroyRef, callbacks);
     }
     const ids = [this._refTestId()];
-    return runMutation(
+    const lifetime = this.auth.session?.lifetime;
+    return this.mutate(
       this._resetRefTestsGQL.mutate({
         variables: { input: { ...input, ids }, includeResults: this._cacheUpdater.canViewResults() },
         fetchPolicy: 'no-cache',
         update: (_, { data }) => {
-          if (data?.resetRefTests?.resetRefTestsResult?.successfullyReset) this._cacheUpdater.invalidateResults();
+          if (!lifetime?.aborted && data?.resetRefTests?.resetRefTestsResult?.successfullyReset) this._cacheUpdater.invalidateResults();
         },
       }),
       destroyRef,
@@ -328,7 +410,7 @@ export class RefTestDetailData {
     }
     const ids = [this._refTestId()];
     const transition = this._cacheUpdater.beginTransition('RefTestRevived', ids);
-    return runMutation(
+    return this.mutate(
       this._reviveRefTestsGQL.mutate({
         variables: { input: { ...input, ids } },
         update: (_, { data }) =>
@@ -363,7 +445,7 @@ export class RefTestDetailData {
     const target = this._refTestId();
     const generation = this.targetGeneration;
     const current = () => generation === this.targetGeneration && allowed();
-    const reject = (code: string) => runMutation<UpdateRefTestDetailsMutation, RecipientCorrectionOutcome>(
+    const reject = (code: string) => this.mutate<UpdateRefTestDetailsMutation, RecipientCorrectionOutcome>(
       throwError(() => new Error(code)), destroyRef, callbacks,
     );
     if (!allowed()) return reject('REFTEST_FORBIDDEN');
@@ -380,15 +462,16 @@ export class RefTestDetailData {
     }
 
     // The server may have committed even if the response or the initiating view disappears.
+    const lifetime = this.auth.session?.lifetime;
     let refresh = true;
     const request = defer(() => this._updateRefTestDetailsGQL.mutate({
       variables: { input }, fetchPolicy: 'no-cache',
     })).pipe(
       catchError(error => throwError(() => correctionError(error))),
       startWith({ loading: true } as Apollo.MutateResult<UpdateRefTestDetailsMutation>),
-      finalize(() => { if (refresh) this._cacheUpdater.invalidateSchedules(); }),
+      finalize(() => { if (refresh && !lifetime?.aborted && !this.paused && !this.retired()) this._cacheUpdater.invalidateSchedules(); }),
     );
-    return runMutation<UpdateRefTestDetailsMutation, RecipientCorrectionOutcome>(
+    return this.mutate<UpdateRefTestDetailsMutation, RecipientCorrectionOutcome>(
       request, destroyRef, {
         ...callbacks,
         onSuccess: outcome => { if (current()) callbacks.onSuccess?.(outcome); },
@@ -422,7 +505,7 @@ export class RefTestDetailData {
       (input.specificQuestionNumbers && !this.features.has('ChooseQuestions'))) {
       return this.unavailable(destroyRef, callbacks);
     }
-    return runMutation(
+    return this.mutate(
       this._updateRefTestConfigurationGQL.mutate({ variables: { input }, fetchPolicy: 'no-cache' }),
       destroyRef,
       callbacks,
@@ -442,7 +525,7 @@ export class RefTestDetailData {
       (invite && !this.features.has('NewAutoInvitations')) || (results && !this.features.has('NewAutoResults')))) {
       return this.unavailable(destroyRef, callbacks);
     }
-    return runMutation(
+    return this.mutate(
       this._updateRefTestNotificationSettingsGQL.mutate({ variables: { input } }),
       destroyRef,
       callbacks,
@@ -456,7 +539,7 @@ export class RefTestDetailData {
     callbacks: MutationCallbacks<void> = {},
   ): { loading: Signal<boolean>; success: Signal<boolean> } {
     if (!this.features.has('GrantExtraTime')) return this.unavailable(destroyRef, callbacks);
-    return runMutation(
+    return this.mutate(
       this._extendRefTestTimeGQL.mutate({ variables: { input } }),
       destroyRef,
       callbacks,
@@ -472,7 +555,7 @@ export class RefTestDetailData {
     if (!this.canRotateLink() || !this._permissions.hasPermission(Permissions.RefTests.RegenerateToken)) {
       return this.unavailable(destroyRef, callbacks);
     }
-    return runMutation(
+    return this.mutate(
       this._regenerateRefTestTokenGQL.mutate({ variables: { input } }),
       destroyRef,
       callbacks,
@@ -487,15 +570,17 @@ export class RefTestDetailData {
   public subscribeToRefTestUpdates(
     destroyRef: DestroyRef,
   ): Observable<Apollo.SubscribeResult<RefTestUpdatedSubscription>> {
-    const stream = computed(() => ({ id: this._variables().id, live: this.features.has('StaffLiveUpdates') }),
-      { equal: (a, b) => a.id === b.id && a.live === b.live });
+    const stream = computed(() => ({ id: this._variables().id, live: this.features.has('StaffLiveUpdates'), epoch: this.resume() }),
+      { equal: (a, b) => a.id === b.id && a.live === b.live && a.epoch === b.epoch });
     let previousId = '';
+    let previousEpoch = 0;
     return toObservable(stream).pipe(
-      switchMap(({ id, live }) => {
+      switchMap(({ id, live, epoch }) => {
         this.manualUpdates.set(false);
-        const restarting = previousId === id;
+        const restarting = previousId === id && epoch === previousEpoch;
         previousId = id;
-        if (!id) return EMPTY;
+        previousEpoch = epoch;
+        if (!id || !this.canStartWatch()) return EMPTY;
         if (restarting) this._cacheUpdater.clearSchedules(true);
         const updates = !live ? EMPTY : this._refTestUpdatedGQL.subscribe({ variables: { id }, fetchPolicy: 'no-cache' }).pipe(
           tap((result) => {
@@ -557,7 +642,7 @@ export class RefTestDetailData {
             tap(() => this.refreshDetail()),
             ignoreElements(),
           );
-        }));
+        })).pipe(takeUntil(this.stop));
       }),
       takeUntilDestroyed(destroyRef),
     );

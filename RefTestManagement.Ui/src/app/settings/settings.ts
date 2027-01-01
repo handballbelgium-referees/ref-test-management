@@ -1,4 +1,4 @@
-import { Component, computed, ElementRef, inject, linkedSignal, signal, viewChild } from '@angular/core';
+import { Component, computed, DestroyRef, ElementRef, inject, linkedSignal, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { Banner } from '../shared/components/banner/banner';
@@ -20,6 +20,7 @@ type Review = PreviewApplicationSettingsMutation['previewApplicationSettings'];
 })
 export class Settings {
   protected readonly store = inject(SettingsData);
+  private readonly destroy = inject(DestroyRef);
   private readonly translate = inject(TranslateService);
   protected readonly draft = linkedSignal({ source: this.store.accessKey, computation: (): Draft => new Map() });
   protected readonly preview = linkedSignal({ source: this.store.accessKey, computation: (): Review | null => null });
@@ -36,14 +37,31 @@ export class Settings {
   protected readonly warnings = computed(() => [...new Set(this.issues().values())]);
   protected readonly editable = computed(() => this.store.canEdit() && !this.busy() && !this.reconcile());
 
+  constructor() {
+    const session = this.store.session;
+    if (!session) return;
+    this.destroy.onDestroy(session.onSuspend(() => {
+      if (!this.busy()) return;
+      this.busy.set(false);
+      // An interrupted review needs another explicit click. An interrupted Apply
+      // may have committed. Compare against a fresh read before accepting a retry.
+      if (this.preview()) {
+        this.preview.set(null);
+        this.reconcile.set(true);
+        this.store.refresh();
+      }
+    }));
+  }
+
   protected edit(entry: SettingEntry, action: ApplicationSettingChangeInput | null) {
-    if (!this.editable()) return;
+    if (this.store.session?.locked() || !this.editable()) return;
     this.preview.set(null);
     this.notices().clear();
     this.draft.update(draft => amend(draft, entry, action));
   }
 
   protected discard() {
+    if (this.store.session?.locked()) return;
     this.preview.set(null);
     this.draft.set(new Map());
     this.notices().clear();
@@ -51,13 +69,13 @@ export class Settings {
   }
 
   protected cancel() {
-    if (this.busy()) return;
+    if (this.store.session?.locked() || this.busy()) return;
     this.preview.set(null);
     this.reviewButton()?.nativeElement.focus();
   }
 
   protected reload() {
-    if (this.busy()) return;
+    if (this.store.session?.locked() || this.busy()) return;
     this.preview.set(null);
     if (this.draft().size) {
       this.reconcile.set(true);
@@ -78,7 +96,7 @@ export class Settings {
   });
 
   protected compareAgain() {
-    if (!this.store.canEdit() || !this.reconcile()) return;
+    if (this.store.session?.locked() || !this.store.canEdit() || !this.reconcile()) return;
     const pending = new Map(this.draft());
     const changes = this.outstanding();
     this.discard();
@@ -88,11 +106,12 @@ export class Settings {
   protected async review() {
     const data = this.store.data();
     const key = this.store.accessKey();
-    if (!this.editable() || !data || !this.draft().size || this.issues().size || this.preview()) return;
+    const lifetime = this.store.session?.lifetime;
+    if (this.store.session?.locked() || !this.editable() || !data || !this.draft().size || this.issues().size || this.preview()) return;
     this.busy.set(true);
     this.notices().clear();
     const response = await this.store.preview({ revision: data.revision, changes: [...this.draft().values()] });
-    if (key !== this.store.accessKey()) return;
+    if (this.destroy.destroyed || lifetime?.aborted || key !== this.store.accessKey()) return;
     this.busy.set(false);
     if (!response?.confirmation || response.errorCode) {
       this.problem(response?.errorCode);
@@ -109,12 +128,13 @@ export class Settings {
 
   protected async apply() {
     const key = this.store.accessKey();
+    const lifetime = this.store.session?.lifetime;
     const data = this.store.data();
     const confirmation = this.preview()?.confirmation;
-    if (!this.editable() || !data || !confirmation) return;
+    if (this.store.session?.locked() || !this.editable() || !data || !confirmation) return;
     this.busy.set(true);
     const response = await this.store.apply({ revision: data.revision, changes: [...this.draft().values()], confirmation });
-    if (key !== this.store.accessKey()) return;
+    if (this.destroy.destroyed || lifetime?.aborted || key !== this.store.accessKey()) return;
     this.busy.set(false);
     this.preview.set(null);
     if (response?.revision && !response.errorCode) {
@@ -149,7 +169,7 @@ export class Settings {
   }
 
   protected readonly search = linkedSignal({ source: this.store.accessKey, computation: () => '' });
-  protected readonly selected = signal('exams');
+  protected readonly selected = linkedSignal({ source: this.store.accessKey, computation: () => 'exams' });
   protected readonly groups = computed(() => {
     this.translate.currentLang();
     return settingGroups(this.store.data()?.entries ?? [], this.search().trim(), key => this.translate.instant(key));

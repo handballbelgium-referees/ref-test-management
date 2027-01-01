@@ -35,6 +35,7 @@ async function setup(session: boolean, existing: IUserData[] = [person(0)]) {
   const subject = signal('staff');
   const disabled = signal<FeatureAction[]>(['ManageParticipantGroups', 'SuggestTitles']);
   const denied = signal<string[]>([]);
+  const status = signal('ready');
   const permissions = signal([Permissions.ParticipantGroups.View, Permissions.RefTests.Create]);
   const response = new Subject<unknown>();
   const grouped = vi.fn(() => response);
@@ -62,7 +63,7 @@ async function setup(session: boolean, existing: IUserData[] = [person(0)]) {
       { provide: PermissionsService, useValue: {
         permissions, hasPermission: (key: string) => !denied().includes(key), refresh: vi.fn(),
       } },
-      { provide: FeatureCapabilities, useValue: { has: (key: FeatureAction) => !disabled().includes(key), refresh: vi.fn() } },
+      { provide: FeatureCapabilities, useValue: { status, has: (key: FeatureAction) => !disabled().includes(key), refresh: vi.fn() } },
       { provide: GetExamCreationDefaultsGQL, useValue: { fetch: () => of({ data: { examCreationDefaults: defaults } }) } },
       { provide: CreateRefTestsGQL, useValue: { mutate: manual } },
       { provide: CreateRefTestsFromGroupsGQL, useValue: { mutate: grouped } },
@@ -144,7 +145,7 @@ async function setup(session: boolean, existing: IUserData[] = [person(0)]) {
     } } } });
     response.complete();
   };
-  return { component, root, model, grouped, manual, response, create, subject, disabled, denied, list, members,
+  return { component, root, model, grouped, manual, response, create, subject, disabled, denied, status, list, members,
     navigate, error, invalidateSchedules, click, control, flush, propose, apply, keep, replace, populate, outcome };
 }
 
@@ -236,6 +237,52 @@ describe('Group selection in the exam creator', () => {
     await flush();
     expect(model().users[0].email).toBe('');
     expect(model().title).toBeNull();
+    expect(create).not.toHaveBeenCalled();
+    expect(grouped).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes an unavailable group check from verified loss, with no reselection on regrant', async () => {
+    const { component, apply, model, status, disabled, flush, create } = await setup(true);
+    await apply();
+    component['onSubmit']();
+    const review = component['review']();
+    expect(review?.input.groupRoster).toBeDefined();
+    status.set('unavailable');
+    disabled.set(['ImportParticipantGroups']);
+    await flush();
+    expect(component['review']()).toBe(review);
+    await component['confirmSession']();
+    expect(create).not.toHaveBeenCalled();
+    status.set('ready');
+    await flush();
+    expect(model().users).toMatchObject([person(0)]);
+    expect(component['review']()).toBeNull();
+    disabled.set([]);
+    await flush();
+    expect(component['groupState']()).toBeNull();
+    expect(model().users).toMatchObject([person(0)]);
+  });
+
+  it.each([false, true])('forgets revoked contacts before capabilities return (session %s)', async session => {
+    const { component, apply, model, status, denied, flush, create, grouped } = await setup(session);
+    await apply();
+    component['onSubmit']();
+    expect(component['review']() ?? component['standaloneReview']()).not.toBeNull();
+    status.set('loading');
+    denied.set([Permissions.ParticipantGroups.View]);
+    await flush();
+    expect(component['groupState']()).toBeNull();
+    expect(component['review']() ?? component['standaloneReview']()).toBeNull();
+    expect(model().users).toMatchObject([person(0)]);
+    status.set('unavailable');
+    denied.set([]);
+    await flush();
+    status.set('ready');
+    await flush();
+    expect(model().users).toMatchObject([person(0)]);
+    expect(component['groupState']()).toBeNull();
+    await component['confirmSession']();
+    component['confirmStandalone']();
     expect(create).not.toHaveBeenCalled();
     expect(grouped).not.toHaveBeenCalled();
   });

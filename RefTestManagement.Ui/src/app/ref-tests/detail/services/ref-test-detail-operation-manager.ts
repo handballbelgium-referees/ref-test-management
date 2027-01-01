@@ -1,4 +1,4 @@
-import { DestroyRef, inject, Service, signal } from '@angular/core';
+import { DestroyRef, effect, inject, Service, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { TranslateService } from '@ngx-translate/core';
 import {
@@ -13,15 +13,32 @@ import {
   UpdateRefTestNotificationSettingsInput,
 } from '../../../../../graphql/generated';
 import { PermissionsService } from '../../../auth/services/permissions';
+import { Auth } from '../../../auth/services/auth';
 import { Permissions } from '../../../auth/models/permissions';
 import { FeatureAction, FeatureCapabilities } from '../../../services/feature-capabilities';
 import { Banner, IsolatedBannerManager } from '../../../services/banner';
-import { createDialogOperation } from '../../../shared/utils/dialog-utils';
+import { createDialogOperation, DialogOperationCallback } from '../../../shared/utils/dialog-utils';
 import { ResultEmailRequest } from '../../list/services/types';
 import { featureErrorKey, refTestAccessDenied, RefTestData } from '../../services/ref-test-data';
-import { RefTestDetailData } from './ref-test-detail-data';
+import { detailBase, RefTestDetailData } from './ref-test-detail-data';
 
 type RefTest = Extract<GetRefTestByIdQuery['refTest'], { __typename: 'RefTest' }>;
+
+// Editors keep a stable snapshot so a change to an unrelated field permission
+// cannot reset a draft. Retain the protected fields each editor actually uses.
+function editor<T>(callback: DialogOperationCallback<T>, targets: () => string[], include?: 'questions' | 'publication') {
+  const dialog = createDialogOperation<T, RefTest>(callback, targets);
+  return {
+    ...dialog,
+    initiate(row?: RefTest) {
+      dialog.initiate(row && {
+        ...detailBase(row),
+        ...(include === 'questions' ? { questions: row.questions } : {}),
+        ...(include === 'publication' ? { publication: row.publication } : {}),
+      });
+    },
+  };
+}
 
 export interface RetakeWarning {
   request: Omit<ReviveRefTestsInput, 'ids'> | undefined;
@@ -44,10 +61,43 @@ export class RefTestDetailOperationManager {
   private readonly _destroyRef = inject(DestroyRef);
   private readonly resultRequest = new ResultEmailRequest();
 
+  constructor() {
+    const session = inject(Auth).session;
+    effect(() => {
+      if (!this._detailDataService.canReview() && this.updateRefTestConfigurationDialog.initialData()?.questions) {
+        this.updateRefTestConfigurationDialog.cancel();
+      }
+      if (!this._detailDataService.canViewSession()) {
+        for (const dialog of [this.resetDialog, this.reviveDialog, this.updateRefTestNotificationSettingsDialog]) {
+          if (dialog.initialData()?.publication?.examSessionId) {
+            dialog.cancel();
+            this.reopening.set(null);
+            this.replacementRequired.set(false);
+          }
+        }
+      }
+    });
+    if (session) this._destroyRef.onDestroy(session.onRetire(() => {
+      this.resultRequest.clear();
+      this.replacementRequired.set(false);
+      this.reopening.set(null);
+      this.correctionFailure.set(null);
+      for (const dialog of [
+        this.deleteDialog, this.sendResultDialog, this.sendInvitationDialog, this.resetDialog,
+        this.reviveDialog, this.approveDialog, this.rejectDialog, this.updateRefTestDetailsDialog,
+        this.updateRefTestConfigurationDialog, this.updateRefTestNotificationSettingsDialog,
+        this.extendRefTestTimeDialog, this.regenerateRefTestTokenDialog,
+      ]) {
+        dialog.cancel();
+        dialog.bannerManager().clear?.();
+      }
+    }));
+  }
+
   // createDialogOperation evaluates its target getter on both open and confirmation.
   private targets(permission: string, ...actions: FeatureAction[]): string[] {
     const test = this._detailDataService.refTestData();
-    return test && this.permissions.hasPermission(permission) &&
+    return test && !this._detailDataService.reconcilingFields() && this.permissions.hasPermission(permission) &&
       actions.every(action => this.features.has(action)) ? [test.id] : [];
   }
 
@@ -187,7 +237,7 @@ export class RefTestDetailOperationManager {
     manager?.error(this._translateService.instant(key));
   }
 
-  readonly resetDialog = createDialogOperation<Omit<ResetRefTestsInput, 'ids'>, RefTest>(
+  readonly resetDialog = editor<Omit<ResetRefTestsInput, 'ids'>>(
     (_, options, bannerManager) =>
       this._detailDataService.resetRefTests(
         options,
@@ -200,9 +250,10 @@ export class RefTestDetailOperationManager {
         },
       ),
     () => this.targets(Permissions.RefTests.Reset),
+    'publication',
   );
 
-  readonly reviveDialog = createDialogOperation<Omit<ReviveRefTestsInput, 'ids'> | undefined, RefTest>(
+  readonly reviveDialog = editor<Omit<ReviveRefTestsInput, 'ids'> | undefined>(
     (_, options, bannerManager) =>
       this._detailDataService.reviveRefTests(this._destroyRef, {
         onSuccess: () => this._bannerService.success(
@@ -211,6 +262,7 @@ export class RefTestDetailOperationManager {
         onError: error => this.retakeError(error, 'ref_tests.list.revive_error', options, bannerManager),
       }, options),
     () => this.targets(Permissions.RefTests.Revive, 'Revive'),
+    'publication',
   );
 
   readonly approveDialog = createDialogOperation(
@@ -271,7 +323,7 @@ export class RefTestDetailOperationManager {
     return this._translateService.instant('ref_tests.detail.edit_participant.' + key);
   }
 
-  readonly updateRefTestDetailsDialog = createDialogOperation<UpdateRefTestDetailsInput, RefTest>(
+  readonly updateRefTestDetailsDialog = editor<UpdateRefTestDetailsInput>(
     (_, updatedData, bannerManager) =>
       this._detailDataService.editParticipantDetails(updatedData, this._destroyRef, {
         onStart: () => {
@@ -310,10 +362,7 @@ export class RefTestDetailOperationManager {
     () => this.targets(Permissions.RefTests.UpdateDetails),
   );
 
-  readonly updateRefTestConfigurationDialog = createDialogOperation<
-    UpdateRefTestConfigurationInput,
-    RefTest
-  >((_, updatedData, bannerManager) =>
+  readonly updateRefTestConfigurationDialog = editor<UpdateRefTestConfigurationInput>((_, updatedData, bannerManager) =>
     this._detailDataService.updateRefTestConfiguration(updatedData, this._destroyRef, {
       onSuccess: () => {
         this._bannerService.success(
@@ -328,12 +377,10 @@ export class RefTestDetailOperationManager {
       },
     }),
     () => this.targets(Permissions.RefTests.UpdateConfiguration, 'ChangeConfiguration'),
+    'questions',
   );
 
-  readonly updateRefTestNotificationSettingsDialog = createDialogOperation<
-    UpdateRefTestNotificationSettingsInput,
-    RefTest
-  >((_, updatedData, bannerManager) =>
+  readonly updateRefTestNotificationSettingsDialog = editor<UpdateRefTestNotificationSettingsInput>((_, updatedData, bannerManager) =>
     this._detailDataService.updateRefTestNotificationSettings(updatedData, this._destroyRef, {
       onSuccess: () => {
         this._bannerService.success(
@@ -351,9 +398,10 @@ export class RefTestDetailOperationManager {
       },
     }),
     () => this.targets(Permissions.RefTests.UpdateNotifications),
+    'publication',
   );
 
-  readonly extendRefTestTimeDialog = createDialogOperation<ExtendRefTestTimeInput, RefTest>(
+  readonly extendRefTestTimeDialog = editor<ExtendRefTestTimeInput>(
     (_, updatedData, bannerManager) =>
       this._detailDataService.extendRefTestTime(updatedData, this._destroyRef, {
         onSuccess: () => {
@@ -371,7 +419,7 @@ export class RefTestDetailOperationManager {
     () => this.targets(Permissions.RefTests.ExtendTime, 'GrantExtraTime'),
   );
 
-  readonly regenerateRefTestTokenDialog = createDialogOperation<RegenerateRefTestTokenInput, RefTest>(
+  readonly regenerateRefTestTokenDialog = editor<RegenerateRefTestTokenInput>(
     (_, updatedData, bannerManager) =>
       this._detailDataService.regenerateRefTestToken(updatedData, this._destroyRef, {
         onSuccess: () => {

@@ -8,8 +8,7 @@ using Handball.Belgium.RefTestManagement.Hosting;
 using Handball.Belgium.RefTestManagement.Hosting.Azure;
 using Handball.Belgium.RefTestManagement.Hosting.Configurations;
 using Handball.Belgium.RefTestManagement.Infrastructure.Extensions;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Handball.Belgium.RefTestManagement.Api.Identity;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.HttpsPolicy;
 using Handball.Belgium.RefTestManagement.Api.Graphql;
@@ -30,6 +29,7 @@ var hostingProvider = HostingProviderConfiguration.Create(
     ]);
 
 services.AddSecurityConfiguration(configuration);
+services.AddStaffSessionBinding();
 services.AddTaskBasedAuthorization();
 services.AddControllersWithViews();
 services.Configure<HstsOptions>(options => options.MaxAge = TimeSpan.FromDays(365));
@@ -135,15 +135,7 @@ graphQlBuilder
     .AddDefaultNodeIdSerializer(useUrlSafeBase64: true)
     .AddGlobalObjectIdentification(false)
     .AddAuthorization()
-    .AddJsonTypeConverter()
-    .AddHttpRequestInterceptor(async (ctx, _, _, _) =>
-    {
-        var result = await ctx.AuthenticateAsync(JwtBearerDefaults.AuthenticationScheme);
-        if (result is { Succeeded: true, Principal: not null })
-            ctx.User = result.Principal;
-
-        await Task.CompletedTask;
-    });
+    .AddJsonTypeConverter();
 
 var app = builder.Build();
 
@@ -252,20 +244,16 @@ app.UseHttpsRedirection();
 
 app.UseStaticFiles();
 
-// Enable CORS for development
-if (app.Environment.IsDevelopment())
-{
-    app.UseCors("DevelopmentCors");
-}
-
 app.UseRouting();
 
-if (graphQlLimitsConfig.EnableRateLimiting)
+// Account checks and sign-out are same-origin even in development.
+if (app.Environment.IsDevelopment())
 {
-    app.UseRateLimiter();
+    app.UseWhen(context => !StaffSessionBinding.IsAccount(context),
+        branch => branch.UseCors("DevelopmentCors"));
 }
 
-app.UseAuthentication();
+app.UseStaffSessionBinding(graphQlLimitsConfig.EnableRateLimiting);
 app.UseAuthorization();
 
 app.MapControllerRoute(
@@ -273,7 +261,7 @@ app.MapControllerRoute(
     "{controller}/{action=Index}/{id?}"
 );
 
-var graphQlEndpoint = app.MapGraphQL();
+var graphQlEndpoint = app.MapGraphQL().WithMetadata(StaffSessionBinding.GraphQL);
 
 if (graphQlLimitsConfig.EnableRateLimiting)
 {

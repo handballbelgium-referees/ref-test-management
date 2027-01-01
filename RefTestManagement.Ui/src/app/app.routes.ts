@@ -10,6 +10,24 @@ import {
   refTestTakeGuard,
 } from './ref-test/guards/ref-test-token.guard';
 import { refTestGuard } from './ref-test/take/guards/can-deactivate-ref-test.guard';
+import type { FeatureAction } from './services/feature-capabilities';
+
+export interface StaffAccess {
+  readonly permissions: readonly string[];
+  readonly feature?: FeatureAction;
+}
+
+/** Activation and the mounted shell must enforce the same route requirements. */
+function staff(access: StaffAccess, options: { child?: boolean; examSession?: boolean } = {}) {
+  return {
+    data: { staffAccess: access, ...(options.examSession ? { examSession: true } : {}) },
+    canActivate: [
+      ...(options.child ? [] : [authGuard]),
+      ...access.permissions.map(permissionGuard),
+      ...(access.feature ? [featureGuard(access.feature)] : []),
+    ],
+  };
+}
 
 export const routes: Routes = [
   {
@@ -62,44 +80,37 @@ export const routes: Routes = [
     path: 'exam-sessions',
     loadComponent: () =>
       import('./exam-sessions/exam-session-list').then((m) => m.ExamSessionList),
-    canActivate: [authGuard, ...ExamSessionAccess.directory.map(permissionGuard)],
+    ...staff({ permissions: ExamSessionAccess.directory }),
   },
   {
     path: 'exam-sessions/create',
     loadComponent: () =>
       import('./ref-tests/create/create-ref-tests').then((m) => m.CreateRefTests),
-    data: { examSession: true },
-    canActivate: [
-      authGuard,
-      ...ExamSessionAccess.create.map(permissionGuard),
-      featureGuard('CreateSessions'),
-    ],
+    ...staff({ permissions: ExamSessionAccess.create, feature: 'CreateSessions' }, { examSession: true }),
   },
   {
     path: 'exam-sessions/:id',
     loadComponent: () =>
       import('./exam-sessions/exam-session-detail').then((m) => m.ExamSessionDetail),
-    canActivate: [authGuard, ...ExamSessionAccess.detail.map(permissionGuard)],
+    ...staff({ permissions: ExamSessionAccess.detail }),
   },
   {
     path: 'ref-tests',
     loadComponent: () => import('./ref-tests/list/list-ref-tests').then((m) => m.ListRefTests),
-    canActivate: [authGuard, permissionGuard(Permissions.RefTests.ViewList)],
+    ...staff({ permissions: [Permissions.RefTests.ViewList] }),
   },
   {
     path: 'ref-tests/create',
     loadComponent: () =>
       import('./ref-tests/create/create-ref-tests').then((m) => m.CreateRefTests),
-    canActivate: [
-      authGuard,
-      permissionGuard(Permissions.RefTests.Create),
-      featureGuard('CreateStandalone'),
-    ],
+    ...staff({ permissions: [Permissions.RefTests.Create], feature: 'CreateStandalone' }),
   },
   {
     path: 'ref-tests/:id',
     loadComponent: () => import('./ref-tests/detail/ref-test-detail').then((m) => m.RefTestDetail),
-    canActivate: [authGuard, permissionGuard(Permissions.RefTests.ViewDetail)],
+    ...staff({ permissions: [Permissions.RefTests.ViewDetail] }),
+    // Angular reuses the parent when switching between details and questions.
+    runGuardsAndResolvers: 'always',
     children: [
       {
         path: '',
@@ -119,10 +130,10 @@ export const routes: Routes = [
           import('./ref-tests/detail/components/ref-test-questions-tab/ref-test-questions-tab').then(
             (m) => m.RefTestQuestionsTab,
           ),
-        canActivate: [
-          permissionGuard(Permissions.RefTests.ViewDetailQuestions),
-          featureGuard('StaffQuestionReview'),
-        ],
+        ...staff({
+          permissions: [Permissions.RefTests.ViewDetailQuestions],
+          feature: 'StaffQuestionReview',
+        }, { child: true }),
       },
     ],
   },
@@ -130,22 +141,20 @@ export const routes: Routes = [
     path: 'participant-groups',
     loadComponent: () =>
       import('./participant-groups/participant-group-library').then((m) => m.ParticipantGroupLibrary),
-    canActivate: [
-      authGuard,
-      permissionGuard(Permissions.ParticipantGroups.View),
-      permissionGuard(Permissions.ParticipantGroups.Edit),
-      featureGuard('ManageParticipantGroups'),
-    ],
+    ...staff({
+      permissions: [Permissions.ParticipantGroups.View, Permissions.ParticipantGroups.Edit],
+      feature: 'ManageParticipantGroups',
+    }),
   },
   {
     path: 'audit-logs',
     loadComponent: () => import('./audit-logs/list-audit-logs').then((m) => m.ListAuditLogs),
-    canActivate: [authGuard, permissionGuard(Permissions.AuditLogs.View), featureGuard('AuditBrowser')],
+    ...staff({ permissions: [Permissions.AuditLogs.View], feature: 'AuditBrowser' }),
   },
   {
     path: 'settings',
     loadComponent: () => import('./settings/settings').then((m) => m.Settings),
-    canActivate: [authGuard, permissionGuard(Permissions.Settings.View)],
+    ...staff({ permissions: [Permissions.Settings.View] }),
   },
   {
     path: 'ref-test',

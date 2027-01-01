@@ -46,13 +46,40 @@ public static class SecurityStartup
                 options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
                 options.Cookie.SameSite = SameSiteMode.Strict;
                 options.Cookie.HttpOnly = true;
+                options.Events.OnSigningIn = context =>
+                {
+                    StaffSession.Issue(context.HttpContext, context.Properties, context.Principal!, authority);
+                    return Task.CompletedTask;
+                };
+                options.Events.OnSigningOut = context =>
+                {
+                    StaffSession.Clear(context.HttpContext);
+                    return Task.CompletedTask;
+                };
+                // The cookie handler schedules sliding renewal before validating the principal.
+                // Delay it until both the protected pair and the current permissions are verified.
+                options.Events.OnCheckSlidingExpiration = context =>
+                {
+                    if (context.ShouldRenew)
+                        context.HttpContext.Items[StaffSession.SlidingRenewal] = true;
+                    context.ShouldRenew = false;
+                    return Task.CompletedTask;
+                };
                 options.Events.OnValidatePrincipal = async context =>
                 {
-                    var tokenOutcome = await RefreshTokensIfExpiringAsync(context, provider, schemeName);
-                    if (tokenOutcome == TokenRefreshOutcome.Failed)
+                    if (!StaffSession.Matches(context.HttpContext, context.Properties, context.Principal, authority))
                     {
                         context.RejectPrincipal();
-                        await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                        return;
+                    }
+
+                    var tokenOutcome = await RefreshTokensIfExpiringAsync(context, provider, schemeName);
+                    if (tokenOutcome is TokenRefreshOutcome.Failed or TokenRefreshOutcome.Unavailable)
+                    {
+                        // A delayed rejection must not delete another tab's fresh sign-in.
+                        if (tokenOutcome == TokenRefreshOutcome.Unavailable)
+                            StaffSession.MarkUnavailable(context.HttpContext);
+                        context.RejectPrincipal();
                         return;
                     }
 
@@ -65,11 +92,14 @@ public static class SecurityStartup
                         forceRefresh: tokenOutcome == TokenRefreshOutcome.Refreshed);
                     if (!refresh.Succeeded)
                     {
+                        StaffSession.MarkUnavailable(context.HttpContext);
                         context.RejectPrincipal();
                         return;
                     }
 
-                    if (tokenOutcome == TokenRefreshOutcome.Refreshed || refresh.ClaimsChanged)
+                    StaffSession.Accept(context.HttpContext, context.Properties);
+                    if (tokenOutcome == TokenRefreshOutcome.Refreshed || refresh.ClaimsChanged ||
+                        context.HttpContext.Items.ContainsKey(StaffSession.SlidingRenewal))
                         context.ShouldRenew = true;
                 };
             })
@@ -125,7 +155,9 @@ public static class SecurityStartup
             var refresher = services.GetRequiredService<OidcTokenRefresher>();
             var result = await refresher.RefreshAsync(oidcOptions, provider, refreshToken, context.HttpContext.RequestAborted);
             if (!result.Succeeded || result.AccessToken is null || result.RefreshToken is null)
-                return TokenRefreshOutcome.Failed;
+                return result.Transient ? TokenRefreshOutcome.Unavailable : TokenRefreshOutcome.Failed;
+            if (result.ExpiresAt <= DateTimeOffset.UtcNow)
+                return TokenRefreshOutcome.Unavailable;
 
             properties.UpdateTokenValue(AccessTokenName, result.AccessToken);
             properties.UpdateTokenValue(RefreshTokenName, result.RefreshToken);
@@ -137,7 +169,7 @@ public static class SecurityStartup
         }
         catch (Exception)
         {
-            return TokenRefreshOutcome.Failed;
+            return TokenRefreshOutcome.Unavailable;
         }
     }
 
@@ -274,6 +306,7 @@ public static class SecurityStartup
     {
         NotNeeded,
         Refreshed,
+        Unavailable,
         Failed,
     }
 }

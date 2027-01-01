@@ -45,6 +45,13 @@ const row = { firstName: 'First', lastName: 'Fixture', email: 'row@example.inval
 
 async function setup(session = false) {
   const subject = signal('staff');
+  let retire!: () => void;
+  const staff = {
+    locked: signal(false),
+    onSuspend: () => () => {},
+    onReady: () => () => {},
+    onRetire: (callback: () => void) => { retire = callback; return () => {}; },
+  };
   const disabled = signal<FeatureAction[]>([]);
   const denied = signal<string[]>([]);
   const lookup = new Subject<unknown>();
@@ -58,12 +65,12 @@ async function setup(session = false) {
     providers: [
       provideRouter([]), provideTranslateService({ fallbackLang: 'en' }),
       { provide: ActivatedRoute, useValue: { snapshot: { data: { examSession: session } } } },
-      { provide: Auth, useValue: { user: () => ({ sub: subject() }), authenticationState: () => ({ status: 'authenticated' }) } },
+      { provide: Auth, useValue: { user: () => ({ sub: subject() }), authenticationState: () => ({ status: 'authenticated' }), session: staff } },
       { provide: PermissionsService, useValue: { hasPermission: (key: string) => !denied().includes(key), refresh: vi.fn() } },
       { provide: FeatureCapabilities, useValue: { has: (key: FeatureAction) => !disabled().includes(key) } },
       { provide: GetExamCreationDefaultsGQL, useValue: { fetch: () => of({ data: { examCreationDefaults: source.defaults } }) } },
       { provide: CreateRefTestsGQL, useValue: { mutate } },
-      { provide: ExamSessionData, useValue: { create, accessKey: subject, creationAccessKey: subject, online: () => true } },
+      { provide: ExamSessionData, useValue: { create, accessKey: subject, creationAccessKey: subject, online: () => true, staff } },
       { provide: GetQuestionsByNumberGQL, useValue: { fetch } },
       { provide: SearchQuestionsByNumberGQL, useValue: {} },
       { provide: GetRefTestTitlesGQL, useValue: { watch: () => ({ valueChanges: titles }) } },
@@ -88,11 +95,27 @@ async function setup(session = false) {
     component['openTemplates']();
     component['applyTemplate']({ source, revision: component['draftRevision'](), resets });
   };
-  return { component, fixture, model, apply, source, create, mutate, lookup, titles, fetch, disabled, subject, denied };
+  return { component, fixture, model, apply, source, create, mutate, lookup, titles, fetch, disabled, subject, denied, retire };
 }
 
 describe('Detached template drafts', () => {
   afterEach(() => TestBed.resetTestingModule());
+
+  it('clears a detached template and pending lookup on same-subject retirement', async () => {
+    const { component, model, apply, lookup, retire, mutate } = await setup();
+    apply();
+    expect(model().specificQuestionNumbers).toBeTruthy();
+    component['checkNumbers']();
+    expect(lookup.observed).toBe(true);
+    retire();
+    expect(lookup.observed).toBe(false);
+    expect(model().specificQuestionNumbers).toBe('');
+    expect(component['selectedQuestions']()).toEqual([]);
+    expect(component['scoringDraft']()).toBeNull();
+    expect(component['publicationDraft']()).toBeNull();
+    component['confirmStandalone']();
+    expect(mutate).not.toHaveBeenCalled();
+  });
 
   it.each([true, false])('confirms only the final edited copy after template access is removed (session %s)', async session => {
     const { component, model, apply, source, disabled, fixture, create, mutate } = await setup(session);

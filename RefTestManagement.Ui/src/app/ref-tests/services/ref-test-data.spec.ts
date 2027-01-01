@@ -359,9 +359,37 @@ function makeRefTest(
   };
 }
 
+function listSession() {
+  const phase = signal('ready');
+  let requests = new AbortController();
+  const events = new EventTarget();
+  const on = (name: string) => (listener: () => void) => {
+    events.addEventListener(name, listener);
+    return () => events.removeEventListener(name, listener);
+  };
+  return {
+    phase,
+    locked: () => phase() !== 'ready',
+    get lifetime() { return requests.signal; },
+    onSuspend: on('suspend'), onRetire: on('retire'), onReady: on('ready'),
+    stop(retire = false) {
+      phase.set(retire ? 'retired' : 'checking');
+      events.dispatchEvent(new Event('suspend'));
+      requests.abort();
+      if (retire) events.dispatchEvent(new Event('retire'));
+      else requests = new AbortController();
+    },
+    ready() {
+      phase.set('ready');
+      events.dispatchEvent(new Event('ready'));
+    },
+  };
+}
+
 function createHarness(
   filter: Partial<IRefTestFilter> = {},
   detailTest = makeRefTest('detail'),
+  session?: ReturnType<typeof listSession>,
 ): TestHarness {
   const cache = createAppApolloCache();
   const permissions = signal<string[]>([Permissions.RefTests.ViewList, Permissions.RefTests.ViewDetail]);
@@ -464,7 +492,7 @@ function createHarness(
         provide: PermissionsService,
         useValue: { permissions, hasPermission: (permission: string) => permissions().includes(permission) },
       },
-      { provide: Auth, useValue: { user: signal({ sub: 'staff' }), isAuthenticated: () => true } },
+      { provide: Auth, useValue: { session, user: signal({ sub: 'staff' }), isAuthenticated: () => true } },
       { provide: FeatureCapabilities, useValue: {
         has: (action: string) => !features().includes(action), status: signal('ready'),
         reportFormats: signal(['PDF', 'XLSX']), refresh: vi.fn().mockResolvedValue(undefined),
@@ -905,6 +933,125 @@ function expectTransitionedOnce(harness: TestHarness, transition: TransitionCase
 describe('RefTestCacheUpdater subscription reconciliation', () => {
   afterEach(() => TestBed.resetTestingModule());
 
+  it('silently retires filtered pages, counts, pending work and selection even with unchanged grants', async () => {
+    const session = listSession();
+    const h = createHarness({ searchTerm: 'previous', titleValue: 'title-1' }, undefined, session);
+    const { data, listQueryResults, countsQueryResults, cacheUpdater, listQueryRef, countsQueryRef } = h;
+    data.subscribeToRefTestUpdates(testDestroyRef());
+    TestBed.tick();
+    const row = makeRefTest('previous');
+    const selection = TestBed.inject(RefTestSelectionManager);
+    const local = TestBed.inject(RefTestLocalStateManager);
+    selection.toggleSelection(row.id);
+    local.addLoadedRefTests([{ ...row, questionTotal: 10, schedule: null }]);
+    local.markInvitationsSent([row.id]);
+    seedList(h, undefined, [{ cursor: 'old', node: row }]);
+    seedCounts(h, { all: 4 });
+    const page = { data: { refTests: readList(h) }, loading: false };
+    const counts = { data: readCounts(h)!, loading: false };
+    listQueryResults.next(page);
+    countsQueryResults.next(counts);
+    expect(data.hasData()).toBe(true);
+    expect(data.statusCounts().all).toBe(4);
+    let finish!: (value: ListQueryResult) => void;
+    const pending = new Promise<ListQueryResult>(resolve => { finish = resolve; });
+    listQueryRef.fetchMore.mockReturnValue(pending);
+    const more = vi.fn();
+    data.fetchMore().subscribe(more);
+    cacheUpdater.markPendingDeletes([row.id]);
+    cacheUpdater.beginTransition('RefTestApproved', [row.id]);
+    cacheUpdater.updateCacheFromSubscription({ __typename: 'RefTestApproved', id: row.id }, undefined, 'list');
+    session.stop(true);
+    session.stop(true);
+    TestBed.tick();
+    expect(h.listEvents.observed).toBe(false);
+    expect(selection.selectedCount()).toBe(0);
+    expect(local.getAdditionalLoadedRefTests()).toEqual([]);
+    expect(h.filterState.filter().searchTerm).toBe('');
+    expect(h.filterState.filter().titleValue).toBeUndefined();
+    expect(cacheUpdater['_pendingDeleteIds'].size).toBe(0);
+    expect(cacheUpdater['_pendingTransitions'].size).toBe(0);
+    expect(cacheUpdater['_pendingSubscriptionEvents']).toEqual([]);
+    listQueryResults.next(page);
+    countsQueryResults.next(counts);
+    seedList(h, undefined, [{ cursor: 'old', node: row }]);
+    finish(page);
+    await pending;
+    TestBed.tick();
+    expect(more).not.toHaveBeenCalled();
+    expect(data.queryResult()).toBeUndefined();
+    expect(data.statusCounts().all).toBe(0);
+    expect(data.loading()).toBe(false);
+    expect(JSON.stringify(h.cache.extract())).not.toContain(row.id);
+    expect(listQueryRef.refetch).not.toHaveBeenCalled();
+    expect(countsQueryRef.refetch).not.toHaveBeenCalled();
+  });
+
+  it('restarts each disabled-stream watch once after a hard lock and never while away', () => {
+    vi.useFakeTimers();
+    try {
+      const session = listSession();
+      const h = createHarness({ searchTerm: 'keep' }, undefined, session);
+      h.features.set(['StaffLiveUpdates']);
+      const list = TestBed.inject(GetRefTestsGQL).watch;
+      const counts = TestBed.inject(GetRefTestsAllCountsGQL).watch;
+      const visit = createEnvironmentInjector([], TestBed.inject(EnvironmentInjector));
+      h.data.subscribeToRefTestUpdates(visit.get(DestroyRef));
+      TestBed.tick();
+      session.ready();
+      expect(h.data.manualUpdates()).toBe(true);
+      expect(list).toHaveBeenCalledOnce();
+      expect(counts).toHaveBeenCalledOnce();
+      h.listQueryRef.refetch.mockClear();
+      session.stop();
+      vi.advanceTimersByTime(60_000);
+      expect(h.listQueryRef.refetch).not.toHaveBeenCalled();
+      session.ready();
+      session.ready();
+      expect(h.filterState.filter().searchTerm).toBe('keep');
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(counts).toHaveBeenCalledTimes(2);
+      visit.destroy();
+      session.stop();
+      session.ready();
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(counts).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['success', 'failure', 'complete'])('ignores a late report %s after suspension', outcome => {
+    const session = listSession();
+    const { data } = createHarness({}, undefined, session);
+    const service = TestBed.inject(SendReportGQL);
+    const response = new Subject<unknown>();
+    vi.mocked(service.mutate).mockImplementation(() => response as ReturnType<typeof service.mutate>);
+    const receipt = vi.fn();
+    data.generateReport(['one'], testDestroyRef(), { onSuccess: receipt, onComplete: receipt, onError: receipt });
+    session.stop();
+    session.ready();
+    if (outcome === 'success') response.next({ data: { sendReport: { sendReportResult: { success: true } } } });
+    if (outcome === 'failure') response.error(new Error('interrupted'));
+    response.complete();
+    expect(receipt).not.toHaveBeenCalled();
+  });
+
+  it('does not unmount the detail editor on loss of title suggestions alone', () => {
+    const row = makeRefTest('editable');
+    const { permissions, detailData, cacheUpdater, detailWatch } = createHarness({}, row);
+    permissions.update(grants => [...grants, Permissions.RefTests.ViewTitles]);
+    detailData.setRefTestId(row.id);
+    TestBed.tick();
+    const revision = cacheUpdater.revision();
+    permissions.update(grants => grants.filter(grant => grant !== Permissions.RefTests.ViewTitles));
+    TestBed.tick();
+    expect(cacheUpdater.revision()).toBe(revision);
+    expect(detailData.loading()).toBe(false);
+    expect(detailData.refTestData().id).toBe(row.id);
+    expect(detailWatch).toHaveBeenCalledOnce();
+  });
+
   it('keeps only the authorized detail on loss of session access and rejects other errors', () => {
     const row = { ...makeRefTest('child'), publication: { examSessionId: 'session' } };
     const { permissions, detailData, detailQueryResults, detailWatch } = createHarness({}, row);
@@ -913,7 +1060,10 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
     TestBed.tick();
     expect(detailData.refTestData().publication?.examSessionId).toBe('session');
     permissions.set([Permissions.RefTests.ViewDetail]);
-    expect(detailData.loading()).toBe(true);
+    expect(detailData.loading()).toBe(false);
+    expect(detailData.refTestData().id).toBe(row.id);
+    expect(detailData.refTestData().publication).toBeNull();
+    expect(detailData.reconcilingFields()).toBe(true);
     TestBed.tick();
     expect(detailWatch).toHaveBeenCalledTimes(2);
     expect(detailData.refTestData().publication).toBeNull();
@@ -1027,6 +1177,60 @@ describe('RefTestCacheUpdater subscription reconciliation', () => {
     const reset = makeRefTest(previous.id, { status: 'PENDING', scoringOutcome: 'UNGRADED' });
     harness.listQueryResults.next({ data: rows(reset), loading: false });
     expect(harness.data.queryResult()?.data?.refTests?.edges?.[0].node.scoringOutcome).toBe('UNGRADED');
+  });
+
+  it.each(['list', 'results', 'titles'])('forgets revoked %s filters while away, including after a regrant', loss => {
+    const session = listSession();
+    const h = createHarness({
+      searchTerm: 'previous', titleValue: 'title-1', sortField: 'percentage', minQuestionScore: 4,
+      pagingInfo: { first: 20, after: 'old-page' },
+    }, undefined, session);
+    const visit = createEnvironmentInjector([], TestBed.inject(EnvironmentInjector));
+    const ref = Permissions.RefTests;
+    h.permissions.update(grants => [...grants, ref.ViewTitles]);
+    h.data.subscribeToRefTestUpdates(visit.get(DestroyRef));
+    TestBed.tick();
+    seedList(h, undefined, [{ cursor: 'old-page', node: makeRefTest('previous') }]);
+    seedCounts(h, { all: 4 });
+    h.listQueryResults.next({ loading: false, data: { refTests: readList(h) } });
+    h.countsQueryResults.next({ loading: false, data: readCounts(h)! });
+    expect(h.data.hasData()).toBe(true);
+    expect(h.data.statusCounts().all).toBe(4);
+    for (const first of [1, 2]) {
+      h.cache.writeQuery({
+        query: gql`query Titles($first: Int!) { refTestTitles(first: $first) { id value } }`,
+        variables: { first },
+        data: { refTestTitles: [{ __typename: 'RefTestTitleDto', id: 'old-' + first, value: 'previous-title' }] },
+      });
+    }
+    const grants = h.permissions();
+    visit.destroy();
+    session.stop();
+    const revoked = loss === 'list' ? ref.ViewList : loss === 'results' ? ref.ViewDetail : ref.ViewTitles;
+    h.permissions.set(grants.filter(grant => grant !== revoked));
+    TestBed.tick();
+    session.ready();
+    expect(h.filterState.filter().searchTerm).toBe(loss === 'list' ? '' : 'previous');
+    expect(h.filterState.filter().titleValue).toBe(loss === 'results' ? 'title-1' : undefined);
+    expect(h.filterState.filter().minQuestionScore).toBe(loss === 'titles' ? 4 : undefined);
+    expect(h.filterState.filter().pagingInfo.after).toBeUndefined();
+    expect(h.data['_queryResult']()).toBeUndefined();
+    expect(h.data['_counts']()).toBeUndefined();
+    expect(JSON.stringify(h.cache.extract())).not.toMatch(/refTestTitles|previous-title/);
+    expect(h.data['_activeFilter']).toBeUndefined();
+    session.stop();
+    h.permissions.set(grants);
+    TestBed.tick();
+    session.ready();
+    expect(TestBed.inject(GetRefTestsGQL).watch).toHaveBeenCalledOnce();
+    expect(h.data.statusCounts().all).toBe(0);
+    h.data.subscribeToRefTestUpdates(testDestroyRef());
+    TestBed.tick();
+    const variables = JSON.stringify([h.listQueryRef.setVariables.mock.lastCall, h.countsQueryRef.setVariables.mock.lastCall]);
+    if (loss !== 'titles') expect(variables).not.toMatch(/percentage|questionScore|old-page/i);
+    if (loss !== 'results') expect(variables).not.toContain('title-1');
+    if (loss === 'list') expect(variables).not.toContain('previous');
+    else expect(variables).toContain('previous');
   });
 
   it('switches projection, counts, filters, reset fields and subscriptions with current grants', () => {

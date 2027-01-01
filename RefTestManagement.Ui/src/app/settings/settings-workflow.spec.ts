@@ -2,7 +2,7 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
-import { firstValueFrom, of } from 'rxjs';
+import { firstValueFrom, of, Subject } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { GetApplicationSettingsGQL, PreviewApplicationSettingsGQL, ApplyApplicationSettingsGQL } from '../../../graphql/generated';
 import { Auth } from '../auth/services/auth';
@@ -44,6 +44,111 @@ function libraryRow(name: keyof typeof libraryIds, source: 'SAVED' | 'CODE' | 'L
 }
 
 describe('Settings workflow', () => {
+  it.each(['same session', 'edit revoked', 'logout during Apply', 'interrupted Apply'])(
+    'binds an impact preview to its verified settings owner for %s', async scenario => {
+      const grants = signal<string[]>([Permissions.Settings.View, Permissions.Settings.Edit]);
+      const suspension = new Subject<void>();
+      const ready = new Subject<void>();
+      const retirement = new Subject<void>();
+      const on = (event: Subject<void>) => (callback: () => void) => {
+        const handle = event.subscribe(callback);
+        return () => handle.unsubscribe();
+      };
+      let owner = new AbortController();
+      const session = {
+        get lifetime() { return owner.signal; },
+        locked: () => owner.signal.aborted,
+        onSuspend: on(suspension), onReady: on(ready), onRetire: on(retirement),
+      };
+      const initial = libraryRow('Templates', 'CODE');
+      const saved = libraryRow('Templates', 'SAVED');
+      let committed = false;
+      const fetch = vi.fn(() => of({ data: { applicationSettings: {
+        entries: [committed ? saved : initial], revision: committed ? '1' : '0', requiredLanguage: 'en', hosts,
+      } } }));
+      const preview = vi.fn(() => of({ data: { previewApplicationSettings: {
+        confirmation: 'local-review', expiresAtUtc: new Date(Date.now() + 300000).toISOString(),
+        featureChanges: [{ id: initial.id, direct: true, before: initial.feature, after: saved.feature }],
+        queues: null, errorCode: null, changes: [{
+          id: initial.id, operation: 'SET', current: initial.effective, projected: saved.effective,
+          source: saved.source, impact: initial.impact, consumer: initial.consumer, pinsInheritedValue: false,
+        }],
+      } } }));
+      const reply = new Subject<unknown>();
+      const apply = vi.fn(() => reply);
+      TestBed.configureTestingModule({
+        imports: [Settings],
+        providers: [
+          provideRouter([]), provideTranslateService(),
+          { provide: Auth, useValue: { isAuthenticated: signal(true), user: signal({ sub: 'editor' }), session } },
+          { provide: PermissionsService, useValue: {
+            permissions: grants, hasPermission: (key: string) => grants().includes(key),
+          } },
+          { provide: GetApplicationSettingsGQL, useValue: { fetch } },
+          { provide: PreviewApplicationSettingsGQL, useValue: { mutate: preview } },
+          { provide: ApplyApplicationSettingsGQL, useValue: { mutate: apply } },
+        ],
+      });
+      const fixture = TestBed.createComponent(Settings);
+      const root: HTMLElement = fixture.nativeElement;
+      const button = (action: string) => root.querySelector<HTMLButtonElement>('[data-action=' + action + ']')!;
+      async function settle() {
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+      }
+      await settle();
+      root.querySelector('summary')!.click();
+      root.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
+      await settle();
+      button('review').click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      await settle();
+      const dialog = root.querySelector('dialog');
+      expect(dialog?.querySelector('app-feature-impact')).toBeTruthy();
+      const writing = scenario.endsWith('Apply');
+      if (writing) {
+        button('confirm').click();
+        expect(reply.observed).toBe(true);
+        committed = true;
+      }
+
+      suspension.next();
+      owner.abort();
+      if (scenario === 'logout during Apply') retirement.next();
+      if (scenario === 'edit revoked') grants.set([Permissions.Settings.View]);
+      await settle();
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(reply.observed).toBe(false);
+      reply.next({ data: { applyApplicationSettings: { revision: '1', errorCode: null } } });
+      owner = new AbortController();
+      ready.next();
+      await settle();
+      grants.set([Permissions.Settings.View, Permissions.Settings.Edit, Permissions.RefTests.ViewTitles]);
+      await settle();
+      if (scenario === 'same session') {
+        expect(root.querySelector('dialog')).toBe(dialog);
+        expect(button('confirm').disabled).toBe(false);
+        expect(fetch).toHaveBeenCalledOnce();
+      } else {
+        expect(root.querySelector('dialog')).toBeNull();
+        expect(button('review')).toBeNull();
+        expect(root.textContent).not.toContain('settingsEdit.saved');
+        if (scenario === 'interrupted Apply') {
+          expect(fetch).toHaveBeenCalledTimes(2);
+          expect(root.textContent).toContain('settingsEdit.matched');
+        }
+        if (scenario === 'logout during Apply') {
+          expect(fetch).toHaveBeenCalledOnce();
+          expect(root.querySelector('app-setting-field')).toBeNull();
+        }
+        if (scenario === 'edit revoked') expect(root.querySelector('app-setting-field')).toBeTruthy();
+      }
+      expect(preview).toHaveBeenCalledOnce();
+      expect(apply).toHaveBeenCalledTimes(writing ? 1 : 0);
+    },
+  );
+
   it.each(['CODE', 'SAVED', 'LOCKED', 'MIXED_HOSTS'] as const)('shows library provenance and editability for %s', async scenario => {
     const mixed = scenario === 'MIXED_HOSTS';
     const source = mixed ? 'CODE' : scenario;

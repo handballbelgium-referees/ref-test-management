@@ -26,6 +26,7 @@ export class Home {
   private readonly _permissions = inject(PermissionsService);
   private readonly _features = inject(FeatureCapabilities);
 
+  protected readonly retired = computed(() => this._auth.session?.phase() === 'retired');
   protected readonly Permissions = Permissions;
   protected readonly canBrowseSessions = computed(() =>
     ExamSessionAccess.directory.every((grant) => this._permissions.hasPermission(grant)),

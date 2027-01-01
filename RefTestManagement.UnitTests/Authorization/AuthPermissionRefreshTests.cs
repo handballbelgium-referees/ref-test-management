@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Handball.Belgium.RefTestManagement.Api;
 using Handball.Belgium.RefTestManagement.Api.Controllers;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Subscriptions;
+using Handball.Belgium.RefTestManagement.Api.Identity;
 using Handball.Belgium.RefTestManagement.Api.Services;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
@@ -36,6 +37,7 @@ public sealed class AuthPermissionRefreshTests
         await options.Events.OnValidatePrincipal(firstContext);
 
         Assert.True(firstContext.ShouldRenew);
+        Assert.NotNull(StaffSession.Current(firstContext.HttpContext));
         Assert.Equal(
             new[] { Permissions.RefTests.ViewList },
             firstContext.Principal!.FindAll("permissions").Select(claim => claim.Value));
@@ -62,6 +64,8 @@ public sealed class AuthPermissionRefreshTests
 
         Assert.Null(context.Principal);
         Assert.False(context.ShouldRenew);
+        Assert.True(StaffSession.Unavailable(context.HttpContext));
+        Assert.True(StaffSession.Current(context.HttpContext) is null);
     }
 
     [Fact]
@@ -86,6 +90,8 @@ public sealed class AuthPermissionRefreshTests
         await options.Events.OnTokenValidated(context);
 
         Assert.Null(context.Result);
+        Assert.True(StaffSession.Current(httpContext) is null);
+        Assert.False(httpContext.Response.Headers.ContainsKey("Set-Cookie"));
         Assert.Equal(
             new[] { Permissions.RefTests.ViewList },
             context.Principal!.FindAll("permissions").Select(claim => claim.Value));
@@ -127,7 +133,11 @@ public sealed class AuthPermissionRefreshTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IPermissionSnapshotService>(snapshotService);
-        services.AddSecurityConfiguration(new ConfigurationBuilder().Build());
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Identity:Auth0:Domain"] = "tenant.example.test"
+        }).Build();
+        services.AddSecurityConfiguration(configuration);
         return services.BuildServiceProvider();
     }
 
@@ -163,10 +173,11 @@ public sealed class AuthPermissionRefreshTests
             CookieAuthenticationDefaults.AuthenticationScheme,
             typeof(CookieAuthenticationHandler));
         var httpContext = new DefaultHttpContext { RequestServices = provider };
-        var ticket = new AuthenticationTicket(
-            principal,
-            new AuthenticationProperties(),
-            CookieAuthenticationDefaults.AuthenticationScheme);
+        var properties = new AuthenticationProperties();
+        var signIn = new DefaultHttpContext();
+        StaffSession.Issue(signIn, properties, principal, "https://tenant.example.test");
+        httpContext.Request.Headers.Cookie = signIn.Response.Headers.SetCookie.ToString().Split(';')[0];
+        var ticket = new AuthenticationTicket(principal, properties, CookieAuthenticationDefaults.AuthenticationScheme);
         return new CookieValidatePrincipalContext(httpContext, scheme, options, ticket);
     }
 

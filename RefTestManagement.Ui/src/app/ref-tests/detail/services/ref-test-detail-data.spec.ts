@@ -100,6 +100,27 @@ describe('Participant correction transport', () => {
     expect(fields).toEqual(['updateRefTestDetails', 'refTest', 'id', 'recipientCorrectionOutcome', 'errors', '__typename']);
   });
 
+  it('drops the accepted answer projection when only the question grant is revoked', () => {
+    const row = { ...snapshot, questions: [{ number: '1' }], selectedAnswerIds: ['selection'] };
+    features.update(actions => [...actions, 'StaffQuestionReview']);
+    permissions.update(grants => [...grants, Permissions.RefTests.ViewDetailQuestions]);
+    reads.next({ data: { refTest: row }, loading: false });
+    TestBed.tick();
+    expect(detail.refTestData().selectedAnswerIds).toEqual(['selection']);
+    const old = reads;
+    reads = new BehaviorSubject<unknown>({ data: { refTest: row }, loading: false });
+    permissions.set([ViewDetail, UpdateDetails, SendInvitations]);
+    expect(detail.loading()).toBe(false);
+    expect(detail.refTestData().questions).toBeUndefined();
+    expect(detail.refTestData().selectedAnswerIds).toBeUndefined();
+    TestBed.tick();
+    expect(old.observed).toBe(false);
+    expect(detail.refTestData().id).toBe('target');
+    expect(detail.refTestData().questions).toBeUndefined();
+    expect(detail.refTestData().selectedAnswerIds).toBeUndefined();
+    expect(TestBed.inject(Router).navigate).not.toHaveBeenCalled();
+  });
+
   it('submits the reviewed version once without caching and reports the committed outcome', () => {
     const state = submit({ resendInvitation: true });
     expect(state.loading()).toBe(true);

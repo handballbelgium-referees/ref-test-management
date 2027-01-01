@@ -908,6 +908,19 @@
     "copy": "Kopieren",
     "copied": "Kopiert"
   },
+  "staffSession": {
+    "checking": "Anmeldung wird gepr\u00fcft\u2026",
+    "unavailable": "Wir k\u00f6nnen Ihre Anmeldung nicht pr\u00fcfen. Der Entwurf bleibt im Speicher dieses Tabs. Er wird erst nach Best\u00e4tigung derselben Sitzung wieder sichtbar.",
+    "ended": "Ihre Sitzung wurde beendet oder hat sich ge\u00e4ndert. Wir haben private Daten und Entw\u00fcrfe aus diesem Tab entfernt.",
+    "notSent": "Ihre Anfrage wurde nicht gesendet. Pr\u00fcfen Sie Ihre Zugriffsrechte und versuchen Sie es erneut.",
+    "uncertain": "Ihre Anfrage wurde m\u00f6glicherweise verarbeitet. Aktualisieren Sie die Seite und pr\u00fcfen Sie das Ergebnis vor einem erneuten Versuch.",
+    "logoutFailed": "Wir haben die privaten Daten aus diesem Tab entfernt, konnten die Abmeldung aber nicht best\u00e4tigen.",
+    "signingOut": "Sie werden abgemeldet\u2026",
+    "signIn": "Anmelden",
+    "retry": "Erneut versuchen",
+    "continue": "Mit aktuellem Konto weiter",
+    "accessUnavailable": "Wir k\u00f6nnen Ihren Zugriff auf diese Funktion nicht pr\u00fcfen. Ihr Entwurf bleibt bis zur Pr\u00fcfung gesperrt."
+  },
   "nav": {
     "language": "Sprache",
     "select_language": "Zu {{language}} wechseln",
@@ -1821,8 +1834,9 @@
   "cookies": {
     "title": "Cookie-Richtlinie",
     "intro": "Cookies sind kleine Textdateien, die Ihr Browser speichert. Dieser Dienst verwendet nur unbedingt erforderliche Cookies, die für Anmeldung und Sicherheit notwendig sind. Wir verwenden keine Analyse-, Werbe- oder Tracking-Cookies; daher ist dafür keine Einwilligung erforderlich.",
-    "authTitle": "Anmelde-Sitzungscookie",
+    "authTitle": "Sitzungscookies f\u00fcr die Anmeldung",
     "authBody": "Ein Cookie namens .AspNetCore.Cookies enthält Ihre angemeldete Sitzung. Es ist HttpOnly, Secure und SameSite=Strict: Skripte können es nicht lesen, und es wird bei websiteübergreifenden Anfragen nicht gesendet. Es läuft nach 14 Tagen Inaktivität oder bei Abmeldung ab.",
+    "staffBindingBody": "Das Sitzungscookie __Host-RTM-StaffBinding hilft zu verhindern, dass eine fr\u00fchere Sitzung nach der Abmeldung oder einem Kontowechsel wieder aktiv wird. Es allein gew\u00e4hrt keinen Zugriff. Es verwendet HttpOnly, Secure und SameSite=Strict und wird bei der Abmeldung gel\u00f6scht.",
     "loginTitle": "Sicherheits-Cookies bei der Anmeldung",
     "loginBody": "Während der Anmeldung schützen kurzlebige Cookies namens .AspNetCore.Correlation.* und .AspNetCore.OpenIdConnect.Nonce.* vor gefälschten oder wiederverwendeten Anmeldeantworten. Sie werden nach Abschluss der Anmeldung gelöscht; wird die Anmeldung abgebrochen, laufen sie kurz danach ab.",
     "storageTitle": "Browser-Speicher",

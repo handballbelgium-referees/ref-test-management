@@ -467,7 +467,7 @@ public class AuthorizationSchemaTests
         return services.BuildServiceProvider();
     }
 
-    private static void AddApiGraphQl(IServiceCollection services) =>
+    internal static void AddApiGraphQl(IServiceCollection services) =>
         services
             .AddGraphQLServer()
             .AddQueryType()

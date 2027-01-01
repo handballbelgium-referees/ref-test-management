@@ -24,6 +24,7 @@ import { RefTestDetailData } from './services/ref-test-detail-data';
 
 describe('Staff detail capabilities', () => {
   const disabled = signal<string[]>([]);
+  const revoked = signal<string[]>([]);
   const features = { has: (action: string) => !disabled().includes(action), refresh: vi.fn() };
   const snapshot = {
     __typename: 'RefTest', id: 'target', version: 7, invitationSent: true, sendResultsAutomatically: true,
@@ -31,7 +32,7 @@ describe('Staff detail capabilities', () => {
   };
   const response = { data: { refTest: snapshot }, loading: false };
   const cache = {
-    revision: signal(1), readRevision: () => 1,
+    revision: signal(1), readRevision: (): number => cache.revision(),
     clearSchedules: vi.fn(), invalidateSchedules: vi.fn(), refreshActiveDetail: vi.fn(),
     setDetailQueryLoading: vi.fn(), replayPendingEvents: vi.fn(), updateCacheFromSubscription: vi.fn(() => true),
   };
@@ -43,9 +44,25 @@ describe('Staff detail capabilities', () => {
   let destroy: DestroyRef;
   let events: Subject<unknown>;
   let reads: BehaviorSubject<unknown>;
+  let lifetime: AbortController;
+  const suspend = new Subject<void>();
+  const ready = new Subject<void>();
+  const retire = new Subject<void>();
+  const on = (event: Subject<void>) => (callback: () => void) => {
+    const subscription = event.subscribe(callback);
+    return () => subscription.unsubscribe();
+  };
+  const session = {
+    get lifetime() { return lifetime.signal; },
+    locked: () => lifetime.signal.aborted,
+    onSuspend: on(suspend), onReady: on(ready), onRetire: on(retire),
+  };
 
   beforeEach(() => {
     vi.clearAllMocks();
+    lifetime = new AbortController();
+    revoked.set([]);
+    cache.revision.set(1);
     disabled.set([]);
     reads = new BehaviorSubject<unknown>(response);
     events = new Subject();
@@ -59,8 +76,10 @@ describe('Staff detail capabilities', () => {
         { provide: TranslateService, useValue: { instant: (key: string) => key } },
         { provide: RefTestData, useValue: {} },
         { provide: FeatureCapabilities, useValue: features },
-        { provide: Auth, useValue: { user: signal({ sub: 'staff' }), authenticationState: signal({ status: 'authenticated' }) } },
-        { provide: PermissionsService, useValue: { hasPermission: () => true, permissions: signal(['ref-tests:*']) } },
+        { provide: Auth, useValue: { session, user: signal({ sub: 'staff' }), authenticationState: signal({ status: 'authenticated' }) } },
+        { provide: PermissionsService, useValue: {
+          hasPermission: (key: string) => !revoked().includes(key), permissions: signal(['ref-tests:*']),
+        } },
         { provide: Router, useValue: { navigate } },
         { provide: ErrorReporter, useValue: { report: vi.fn() } },
         { provide: RefTestCacheUpdater, useValue: cache },
@@ -90,7 +109,9 @@ describe('Staff detail capabilities', () => {
     const stale = reads;
     reads = new BehaviorSubject<unknown>(response);
     disabled.set(['StaffQuestionReview', 'MoveAttemptWindow']);
-    expect(detail.refTestData()).toBeUndefined();
+    expect(detail.refTestData().questions).toBeUndefined();
+    expect(detail.refTestData().selectedAnswerIds).toBeUndefined();
+    expect(detail.refTestData().canReschedule).toBeUndefined();
     TestBed.tick();
     expect(stale.observed).toBe(false);
     expect(cache.clearSchedules).toHaveBeenCalled();
@@ -199,6 +220,135 @@ describe('Staff detail capabilities', () => {
 
   const edit = { id: 'target', expectedVersion: 7, firstName: 'Test', lastName: 'Fixture',
     email: 'test@example.invalid', confirmSameParticipant: true };
+
+  it.each([true, false])('disposes private reads and dialogs without replay or navigation, live %s', live => {
+    vi.useFakeTimers();
+    if (!live) disabled.set(['StaffLiveUpdates']);
+    TestBed.runInInjectionContext(() => detail.subscribeToRefTestUpdates(destroy).subscribe());
+    TestBed.tick();
+    const manager = TestBed.inject(RefTestDetailOperationManager);
+    const operation = manager.updateRefTestDetailsDialog;
+    const pending = new Subject();
+    mutate.mockReturnValueOnce(pending);
+    operation.initiate(detail.refTestData());
+    operation.confirm(edit);
+    manager.reopening.set({ fingerprint: 'old', request: undefined, answerKeyExposed: false });
+    expect(reads.observed).toBe(true);
+    expect(events.observed).toBe(live);
+
+    suspend.next();
+    lifetime.abort();
+    retire.next();
+    retire.next();
+    expect(reads.observed).toBe(false);
+    expect(events.observed).toBe(false);
+    expect(operation.show()).toBe(false);
+    expect(operation.initialData()).toBeUndefined();
+    expect(manager.reopening()).toBeNull();
+    expect(detail.refTestData()).toBeUndefined();
+    expect(detail.refTestId()).toBe('');
+    detail.setRefTestId('target');
+    detail.clearDetail();
+    events.next({ data: { refTestUpdated: { __typename: 'RefTestDeleted', id: 'target' } } });
+    reads.error(new Error('late'));
+    pending.next({ data: { updateRefTestDetails: { refTest: { id: 'target', recipientCorrectionOutcome: 'REVOKED' } } } });
+    pending.complete();
+    TestBed.tick();
+    vi.advanceTimersByTime(60_000);
+    expect(watch).toHaveBeenCalledOnce();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(cache.invalidateSchedules).not.toHaveBeenCalled();
+    expect(cache.refreshActiveDetail).not.toHaveBeenCalled();
+    expect(cache.clearSchedules).not.toHaveBeenCalled();
+    expect(TestBed.inject(Banner).banners()).toEqual([]);
+    expect(manager.correctionFailure()).toBeNull();
+    expect(detail.refTestId()).toBe('');
+  });
+
+  it('keeps publication for result notification opt-out and drops a revoked session snapshot', () => {
+    const publication = { examSessionId: 'session', scorePublishedAtUtc: '2026-01-01T10:00:00Z' };
+    const row = { ...snapshot, status: 'COMPLETED', resultsSent: true, publication };
+    reads.next({ loading: false, data: { refTest: row } });
+    TestBed.tick();
+    const editor = TestBed.inject(RefTestDetailOperationManager).updateRefTestNotificationSettingsDialog;
+    editor.initiate(detail.refTestData());
+    expect(editor.initialData()?.publication?.scorePublishedAtUtc).toBe(publication.scorePublishedAtUtc);
+    expect(editor.initialData()?.questions).toBeUndefined();
+    revoked.set(['ref-tests:view-exam-session']);
+    TestBed.tick();
+    expect(editor.show()).toBe(false);
+    expect(editor.initialData()).toBeUndefined();
+    expect(detail.refTestData().publication).toBeNull();
+  });
+
+  it.each(['ref-tests:view-detail-questions', 'ref-tests:reschedule', 'ref-tests:view-exam-session'])(
+    'keeps the recipient draft mounted with a redacted projection while rechecking %s', permission => {
+      const row = { ...snapshot, canReschedule: true, publication: { examSessionId: 'session' } };
+      reads.next({ loading: false, data: { refTest: row } });
+      TestBed.tick();
+      const editor = TestBed.inject(RefTestDetailOperationManager).updateRefTestDetailsDialog;
+      editor.initiate(detail.refTestData());
+      const original = editor.initialData();
+      expect(original?.questions).toBeUndefined();
+      expect(original?.selectedAnswerIds).toBeUndefined();
+      expect(original?.publication).toBeNull();
+      expect(original?.canReschedule).toBeUndefined();
+      cache.clearSchedules.mockImplementationOnce(() => cache.revision.update(value => value + 1));
+      suspend.next();
+      lifetime.abort();
+      revoked.set([permission]);
+      reads = new BehaviorSubject<unknown>({ loading: true });
+      expect(detail.loading()).toBe(false);
+      expect(detail.refTestData().questions).toBeUndefined();
+      expect(detail.refTestData().publication).toBeNull();
+      TestBed.tick();
+      lifetime = new AbortController();
+      ready.next();
+      TestBed.tick();
+      expect(detail.loading()).toBe(false);
+      expect(detail.refTestData().id).toBe('target');
+      expect(detail.refTestData().selectedAnswerIds).toBeUndefined();
+      expect(detail.refTestData().canReschedule).toBeUndefined();
+      expect(editor.show()).toBe(true);
+      expect(editor.initialData()).toBe(original);
+      editor.confirm(edit);
+      expect(mutate).not.toHaveBeenCalled();
+      reads.next({ loading: false, data: { refTest: row } });
+      expect(detail.reconcilingFields()).toBe(false);
+      expect(editor.initialData()).toBe(original);
+      if (permission.endsWith('questions')) expect(detail.refTestData().questions).toBeUndefined();
+      if (permission.endsWith('reschedule')) expect(detail.refTestData().canReschedule).toBeUndefined();
+      if (permission.endsWith('session')) expect(detail.refTestData().publication).toBeNull();
+      cache.clearSchedules.mockReset();
+    },
+  );
+
+  it('restarts one watch after a hard suspension and keeps the editor mounted during reconciliation', () => {
+    disabled.set(['StaffLiveUpdates']);
+    TestBed.runInInjectionContext(() => detail.subscribeToRefTestUpdates(destroy).subscribe());
+    TestBed.tick();
+    const editor = TestBed.inject(RefTestDetailOperationManager).updateRefTestDetailsDialog;
+    editor.initiate(detail.refTestData());
+    ready.next();
+    TestBed.tick();
+    expect(watch).toHaveBeenCalledOnce();
+    suspend.next();
+    lifetime.abort();
+    expect(reads.observed).toBe(false);
+    reads = new BehaviorSubject<unknown>({ loading: true });
+    lifetime = new AbortController();
+    ready.next();
+    ready.next();
+    TestBed.tick();
+    expect(watch).toHaveBeenCalledTimes(2);
+    expect(cache.clearSchedules).not.toHaveBeenCalled();
+    expect(detail.refTestData().id).toBe('target');
+    expect(editor.show()).toBe(true);
+    expect(detail.manualUpdates()).toBe(true);
+    reads.next({ loading: false, data: { refTest: { ...snapshot, version: 8 } } });
+    expect(detail.refTestData().version).toBe(8);
+    expect(mutate).not.toHaveBeenCalled();
+  });
 
   it.each([
     ['UNCHANGED', 'success'], ['REVOKED', 'revoked'], ['REQUESTED', 'requested'],

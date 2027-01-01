@@ -4,6 +4,7 @@ import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UpdateRefTestDetailsInput } from '../../../../../../../../../graphql/generated';
 import { Permissions } from '../../../../../../../auth/models/permissions';
+import { StaffSession } from '../../../../../../../auth/services/staff-session';
 import { PermissionsService } from '../../../../../../../auth/services/permissions';
 import { Banner, IsolatedBannerManager } from '../../../../../../../services/banner';
 import { FeatureCapabilities } from '../../../../../../../services/feature-capabilities';
@@ -14,6 +15,7 @@ describe('UpdateDetailsDialog', () => {
   const { ViewDetail, UpdateDetails, SendInvitations } = Permissions.RefTests;
   const permissions = signal<string[]>([]);
   const features = signal<string[]>([]);
+  const status = signal('ready');
   const correctionFailure = signal<{ dialog: IsolatedBannerManager; code: string } | null>(null);
   const corrected = 'corrected@example.invalid';
   const participant = { id: 'target', firstName: 'Test', lastName: 'Fixture', email: 'shared@example.invalid' };
@@ -29,6 +31,7 @@ describe('UpdateDetailsDialog', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    status.set('ready');
     permissions.set([ViewDetail, UpdateDetails, SendInvitations]);
     // Neither discretionary rotation nor live updates is needed to correct an address.
     features.set(['RequestInvitations', 'DispatchInvitations']);
@@ -38,7 +41,10 @@ describe('UpdateDetailsDialog', () => {
       providers: [
         provideTranslateService({ fallbackLang: 'en' }),
         { provide: PermissionsService, useValue: { hasPermission: (key: string) => permissions().includes(key) } },
-        { provide: FeatureCapabilities, useValue: { has: (key: string) => features().includes(key) } },
+        { provide: StaffSession, useValue: {
+          phase: () => 'ready', onRetire: () => () => {}, locked: () => false, fresh: () => true,
+        } },
+        { provide: FeatureCapabilities, useValue: { status, has: (key: string) => features().includes(key) } },
         { provide: RefTestDetailOperationManager, useValue: { correctionFailure } },
       ],
     });
@@ -238,12 +244,50 @@ describe('UpdateDetailsDialog', () => {
     expect(field('confirmSameParticipant').checked).toBe(false);
   });
 
+  it('retains the request through capability verification without allowing a send while unresolved', () => {
+    requestReplacement();
+    status.set('loading');
+    features.set([]);
+    fixture.detectChanges();
+    expect(save().disabled).toBe(true);
+    save().click();
+    expect(confirmed).not.toHaveBeenCalled();
+    features.set(['RequestInvitations', 'DispatchInvitations']);
+    status.set('ready');
+    fixture.detectChanges();
+    expect(field('confirmSameParticipant').checked).toBe(true);
+    expect(field('resendInvitation').checked).toBe(true);
+  });
+
+  it('forgets a revoked send choice even while capabilities are still loading', () => {
+    requestReplacement();
+    status.set('loading');
+    features.set([]);
+    fixture.detectChanges();
+    permissions.update(current => current.filter(grant => grant !== SendInvitations));
+    fixture.detectChanges();
+    expect(root.querySelector('#saveWithoutInvitation')).not.toBeNull();
+    permissions.update(current => [...current, SendInvitations]);
+    status.set('ready');
+    features.set(['RequestInvitations', 'DispatchInvitations']);
+    fixture.detectChanges();
+    expect(field('confirmSameParticipant').checked).toBe(true);
+    expect(field('resendInvitation').checked).toBe(false);
+    expect(confirmed).not.toHaveBeenCalled();
+  });
+
   it.each([ViewDetail, UpdateDetails])('rechecks %s on confirmation', lost => {
     requestReplacement();
     permissions.update(current => current.filter(grant => grant !== lost));
     save().click();
     fixture.detectChanges();
     expect(save().disabled).toBe(true);
+    expect(cancelled).toHaveBeenCalledOnce();
+    expect(field('participantEmail').value).toBe('');
+    permissions.update(current => [...current, lost]);
+    fixture.detectChanges();
+    expect(field('participantEmail').value).toBe(participant.email);
+    expect(field('resendInvitation')).toBeNull();
     expect(confirmed).not.toHaveBeenCalled();
   });
 

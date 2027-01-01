@@ -64,11 +64,27 @@ The public cookie policy lives on its own page (`/cookies`), with a summary and 
 
 | Cookie | Purpose | Set by | Attributes | Lifetime |
 |---|---|---|---|---|
-| `.AspNetCore.Cookies` | Authentication session | Management API (`RefTestManagement.Api/Identity/SecurityStartup.cs`) | `HttpOnly`, `Secure`, `SameSite=Strict` | ASP.NET Core defaults (14-day sliding expiry); removed on sign-out |
+| `.AspNetCore.Cookies` | Protected staff authentication ticket | Management API (`RefTestManagement.Api/Identity/SecurityStartup.cs`) | `HttpOnly`, `Secure`, `SameSite=Strict` | 14-day sliding ticket expiry, cleared on successful local sign-out |
+| `__Host-RTM-StaffBinding` | Pairs the ticket with the current interactive sign-in so a delayed renewal cannot restore a previous sign-in | Management API (`RefTestManagement.Api/Identity/StaffSession.cs`) | Host-only, path `/`, `HttpOnly`, `Secure`, `SameSite=Strict` | Browser session, replaced at interactive sign-in and cleared on successful local sign-out |
 | `.AspNetCore.Correlation.*` | OIDC sign-in correlation | Management API (OIDC handler) | ASP.NET Core defaults | Short-lived; sign-in only |
 | `.AspNetCore.OpenIdConnect.Nonce.*` | OIDC nonce replay protection | Management API (OIDC handler) | ASP.NET Core defaults | Short-lived; sign-in only |
 
-Strictly necessary cookies do not require consent under GDPR/ePrivacy, so there is no optional-cookie setting. The language preference (`app-language`) is stored in `localStorage`, not a cookie. Auth0 may set its own cookies on its domain during login. The policy text requires legal review before publication.
+These cookies serve necessary authentication and security purposes. The app has no
+optional-cookie setting. The identity provider may set its own cookies on its domain.
+The policy text requires legal review before publication.
+
+The browser stores the language preference (`app-language`) and notice acknowledgement
+in `localStorage`. Keep the [staff session](SECURITY.md#staff-browser-sessions) comparison
+marker and private drafts in application memory only. Tabs exchange a fixed request to
+recheck access. Never copy an identity, marker, contact, record ID or draft into that
+message, recovery URLs, saved browser state, telemetry or support evidence.
+
+During an outage the app hides private work until the same sign-in and required access
+are verified. Signing out or changing accounts discards local staff work, including
+contact selections and unsubmitted authorizations. This does not erase saved records
+or cancel an accepted operation. If sign-out cannot be confirmed, keep the browser
+private until sign-out is verified. Protect ongoing participant exams and public privacy
+requests when recovering staff access.
 
 ## Retention and Erasure
 

@@ -43,10 +43,6 @@ import { RefTestDetailOperationManager } from './services/ref-test-detail-operat
     HasPermission,
   ],
   providers: [RefTestDetailData, RefTestDetailOperationManager],
-  host: {
-    '(window:focus)': 'refresh()',
-    '(window:online)': 'refresh()',
-  },
   templateUrl: './ref-test-detail.html',
 })
 export class RefTestDetail {
@@ -90,6 +86,7 @@ export class RefTestDetail {
     });
 
     effect(() => {
+      if (this._dataService.retired()) return;
       if (!this.permissions.hasPermission(Permissions.RefTests.ViewDetail)) {
         this._dataService.clearDetail();
       } else if (!this.canReview() && this._route.firstChild?.snapshot.routeConfig?.path === 'questions') {
@@ -106,6 +103,10 @@ export class RefTestDetail {
       if (!current || !this.canReject()) manager.rejectDialog.cancel();
     });
     effect(() => {
+      if (this._dataService.retired()) {
+        this.notices.clear();
+        return;
+      }
       this.translate.currentLang();
       const fallback = this._dataService.manualUpdates();
       const unavailable = this.features.status() === 'unavailable';

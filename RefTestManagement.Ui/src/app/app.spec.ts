@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { PermissionsService } from './auth/services/permissions';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
@@ -5,6 +7,7 @@ import { of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Auth } from './auth/services/auth';
 import { App } from './app';
+import { CookieBanner } from './cookie-banner/cookie-banner';
 import { LanguageConfig } from './services/language-config';
 import { PwaUpdate } from './services/pwa-update';
 
@@ -21,6 +24,10 @@ describe('App language selector', () => {
         {
           provide: Auth,
           useValue: {
+            session: {
+              phase: () => 'anonymous', viewer: () => null, notice: () => null, locked: () => true,
+              onShield: () => () => {}, onRetire: () => () => {},
+            },
             isAuthenticated: () => false,
             user: () => null,
             login: vi.fn(),
@@ -138,4 +145,155 @@ describe('App language selector', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(toggle);
   }, 15_000);
+});
+
+describe('Staff view isolation', () => {
+  const phase = signal<'ready' | 'unavailable' | 'retired' | 'checking'>('ready');
+  let shield: (locked: boolean) => void;
+  let retire: () => void;
+  let fixture: ComponentFixture<App>;
+  let router: Router;
+  let root: HTMLElement;
+  const retry = vi.fn();
+  const allowed = signal(true);
+  const marker = 'data-staff-private';
+
+  beforeEach(async () => {
+    allowed.set(true);
+    phase.set('ready');
+    retry.mockClear();
+    const session = {
+      phase, viewer: () => phase() === 'retired' ? null : {}, notice: signal(null),
+      locked: () => phase() !== 'ready', fresh: () => phase() === 'ready',
+      onShield: (callback: typeof shield) => { shield = callback; return () => {}; },
+      onRetire: (callback: typeof retire) => { retire = callback; return () => {}; },
+    };
+    TestBed.configureTestingModule({
+      imports: [App],
+      providers: [
+        provideRouter([
+          { path: '', children: [] },
+          { path: 'settings', data: { staffAccess: { permissions: ['settings:view'] } }, children: [] },
+          { path: 'privacy/export-request', component: CookieBanner },
+          { path: 'ref-test/take', component: CookieBanner, canDeactivate: [() => false] },
+        ]),
+        provideTranslateService({ fallbackLang: 'en' }),
+        { provide: Auth, useValue: {
+          session, isAuthenticated: () => phase() !== 'retired',
+          user: () => phase() === 'retired' ? null : { name: 'Synthetic' },
+          signingOut: () => false, logoutFailed: () => false, retryAuthenticationCheck: retry,
+        } },
+        { provide: PermissionsService, useValue: { hasPermission: () => allowed() } },
+        { provide: LanguageConfig, useValue: {
+          initialLanguage: 'en', getAvailableLanguages: () => of([{ code: 'en', name: 'English' }]),
+        } },
+        { provide: PwaUpdate, useValue: { initializeUpdateCheck: vi.fn() } },
+      ],
+    });
+    TestBed.inject(TranslateService).use('en').subscribe();
+    fixture = TestBed.createComponent(App);
+    root = fixture.nativeElement;
+    router = TestBed.inject(Router);
+    fixture.detectChanges();
+    await router.navigateByUrl('/settings');
+    await fixture.whenStable();
+  });
+
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('releases the native modal trap immediately and restores the same form only after verification', async () => {
+    const view = root.querySelector<HTMLElement>('main [' + marker + ']')!;
+    const dialog = document.createElement('dialog');
+    const input = document.createElement('input');
+    input.value = 'Synthetic draft';
+    dialog.append(input);
+    view.append(dialog);
+    dialog.open = true;
+    dialog.close = vi.fn(() => { dialog.open = false; });
+    dialog.showModal = vi.fn(() => { dialog.open = true; });
+    input.focus();
+    phase.set('unavailable');
+    shield(true);
+    expect(view.hidden && view.inert).toBe(true);
+    expect(root.querySelector<HTMLElement>('header [' + marker + ']')!.hidden).toBe(true);
+    expect(dialog.open).toBe(false);
+    await fixture.whenStable();
+    const retryButton = root.querySelector<HTMLButtonElement>('[data-session-status] button')!;
+    retryButton.click();
+    expect(retry).toHaveBeenCalledOnce();
+    expect(dialog.open).toBe(false);
+    phase.set('ready');
+    shield(false);
+    await fixture.whenStable();
+    expect(view.hidden || view.inert).toBe(false);
+    expect(dialog.showModal).toHaveBeenCalledOnce();
+    expect(input.value).toBe('Synthetic draft');
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('destroys a retired private view, replaces the route and never restores the old profile', async () => {
+    const old = root.querySelector<HTMLElement>('main [' + marker + ']')!;
+    phase.set('retired');
+    shield(true);
+    retire();
+    await fixture.whenStable();
+    expect(router.url).toBe('/');
+    expect(old.isConnected).toBe(false);
+    expect(root.textContent).not.toContain('Synthetic');
+    expect(root.textContent).toContain('staffSession.ended');
+  });
+
+  it('drops the protected route on verified access loss', async () => {
+    const view = root.querySelector<HTMLElement>('main [' + marker + ']')!;
+    allowed.set(false);
+    await fixture.whenStable();
+    expect(router.url).toBe('/');
+    expect(view.isConnected).toBe(false);
+  });
+
+  it('blocks stale private input synchronously before rendering the shield', () => {
+    const view = root.querySelector<HTMLElement>('main [' + marker + ']')!;
+    const input = document.createElement('input');
+    view.append(input);
+    const receive = vi.fn();
+    phase.set('checking');
+    for (const type of ['keydown', 'beforeinput', 'click', 'copy', 'submit']) {
+      input.addEventListener(type, receive);
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      expect(input.dispatchEvent(event), type).toBe(false);
+    }
+    expect(receive).not.toHaveBeenCalled();
+  });
+
+  it('keeps a privacy request usable while the staff identity is unavailable or retired', async () => {
+    await router.navigateByUrl('/privacy/export-request');
+    await fixture.whenStable();
+    const outlet = root.querySelector('router-outlet');
+    for (const next of ['unavailable', 'retired'] as const) {
+      phase.set(next);
+      shield(true);
+      if (next === 'retired') retire();
+      await fixture.whenStable();
+      expect(router.url).toBe('/privacy/export-request');
+      expect(root.querySelector('router-outlet')).toBe(outlet);
+      expect(outlet?.closest('[inert], [hidden]')).toBeNull();
+      expect(root.querySelector('[data-session-status]')).toBeNull();
+    }
+  });
+
+  it('keeps an active public exam visible during a staff sign-out', async () => {
+    await router.navigateByUrl('/ref-test/take');
+    await fixture.whenStable();
+    const outlet = root.querySelector('router-outlet');
+    expect(await router.navigateByUrl('/settings')).toBe(false);
+    expect(router.url).toBe('/ref-test/take');
+    phase.set('retired');
+    shield(true);
+    retire();
+    await fixture.whenStable();
+    expect(router.url).toBe('/ref-test/take');
+    expect(root.querySelector('router-outlet')).toBe(outlet);
+    expect(outlet?.closest('[inert], [hidden]')).toBeNull();
+    expect(root.querySelector('[data-session-status]')).toBeNull();
+  });
 });
