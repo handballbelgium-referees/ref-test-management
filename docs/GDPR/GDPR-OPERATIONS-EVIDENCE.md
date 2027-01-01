@@ -38,24 +38,36 @@ This file captures operational evidence that cannot be proven from application s
 
 ## 3) Data subject rights (DSAR) operations
 
-### DSAR register
+**Never enter requests, case references, access instructions or supporting evidence here
+or elsewhere in Git or GitHub.** Follow the [privacy request procedure](GDPR-DSAR-PROCEDURE.md)
+for intake, verification, response deadlines, escalation and disposal. Ask the designated
+privacy owner or authorized deputy for the private instructions for the controller-approved
+external register.
 
-| Request ID | Right invoked | Received | Identity verified | Systems checked | Completed | Outcome | Notes |
-|---|---|---|---|---|---|---|---|
-| No DSAR records logged yet | — | — | — | — | — | — | Add rows when first DSAR is received. |
+### Controls to verify privately
 
-### DSAR evidence checklist
+Use this checklist during the operational review. Keep results and sign-off in the
+controller's restricted system. The procedure documents the intended controls. Their
+implementation and effectiveness require separate confirmation.
 
-- [x] Identity verification procedure documented — see `docs/GDPR-DSAR-PROCEDURE.md`.
-- [x] One-month SLA tracking visible — defined in `docs/GDPR-DSAR-PROCEDURE.md`.
-- [ ] Processor escalation path documented (Azure/Auth0/Brevo/etc.) — pending.
-- [x] Refusal/extension rationale template available — see `docs/GDPR-DSAR-PROCEDURE.md`.
+- Confirm owner and deputy coverage, handover arrangements and the private escalation route.
+- Check access records, periodic reviews, case-specific permissions and timely revocation.
+  Test that contributors cannot see unrelated cases.
+- Verify protection of stored and transmitted evidence, including temporary copies.
+- Exercise identity checks, response reminders, extension and refusal notices, missed
+  deadlines and follow-up on failed or uncertain delivery.
+- Check the secure processor referral route and how staff track separate recipient tasks
+  until each outcome is established.
+- Confirm the approved retention schedule, individual review or deletion dates, exception
+  approvals, subsequent reviews and evidence of disposal.
+- Rehearse restricted intake during an outage, reconciliation without duplicate cases and
+  retirement of temporary copies. Have a second operator review the synthetic walkthroughs.
 
 ## 4) Periodic compliance review
 
 | Date | Reviewer | Scope | Findings | Actions |
 |---|---|---|---|---|
-| 2026-09-22 | Kristof Gilis | Initialized operational evidence with known platform defaults and known regions. | Fill portal-backed retention/RBAC values and add DSAR procedure records. |
+| 2026-09-22 | Kristof Gilis | Initialized operational evidence with known platform defaults and known regions. | Fill portal-backed retention/RBAC values. The former DSAR recording action is superseded by section 3. |
 
 ## Remaining inputs to fully close this file
 
@@ -63,4 +75,5 @@ This file captures operational evidence that cannot be proven from application s
 2. Exact App Service log retention settings.
 3. RBAC identities/roles allowed to access restore operations and logs.
 4. Confirmation whether logs are exported to storage/SIEM and retention there.
-5. DSAR process owner, verification steps, and tracking method. ✅ documented in `docs/GDPR-DSAR-PROCEDURE.md`; register tracking remains in this file.
+5. Private confirmation that the restricted register, access arrangements, retention schedule
+   and fallback are ready for use under the [privacy request procedure](GDPR-DSAR-PROCEDURE.md).

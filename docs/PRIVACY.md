@@ -304,6 +304,12 @@ A participant can request withdrawal of consent using only their invitation link
 
 ### Staff-assisted requests (correction, erasure, and export support)
 
+Follow the [privacy request procedure](GDPR/GDPR-DSAR-PROCEDURE.md) for all assisted cases.
+Forward the request privately to the designated privacy owner or authorized deputy. Preserve
+the original receipt time and requested scope, even during an outage. Use the approved
+restricted register or its temporary fallback. Keep only the necessary private reference
+for contacting the requester. Never put case details or access instructions in Git or GitHub.
+
 A shared address can involve several people. The self-service response deliberately
 does not identify a match or open a support ticket. Direct anyone sharing an address,
 or unable to complete verification, to the controller contact on the privacy notice.
@@ -315,14 +321,48 @@ changes, reused mailboxes and requests made by representatives individually.
 Document the decision and follow up on related records without copying unrelated contacts.
 See the [EDPB guidance on identification and authentication](https://www.edpb.europa.eu/system/files/documents/2023-04/edpb_guidelines_202201_data_subject_rights_access_v2_en.pdf#page=24).
 
-1. Record the request date, requester contact details, requested right, and RefTest identifier if available.
-2. For requests handled by staff, verify the requester's identity using a proportionate method before disclosing, correcting, or erasing data. Do not ask for more personal data than necessary.
-3. Locate any RefTests using the relevant `ref-tests` permissions. For reusable contacts, work with an authorized [group manager](PARTICIPANT-GROUPS.md#maintain-the-library). Check each relevant group separately. There is no global member search. If management is off, coordinate authorized access for corrections with the settings operator. Keep selection closed if appropriate.
-4. If the participant cannot use self-service or asks for information outside its scope, prepare a secure copy of the relevant data and send it only after identity verification.
-5. Correct only the necessary fields. Each group correction requires renewed authority for storage and starts a fresh retention period. A linked exam participant's name and email are fixed even before the first start. Refer corrections for linked identities to the controller instead of substituting a participant.
-6. For an authorized erasure, remove each verified membership separately. Leave other people's entries intact. Handle exam erasure separately through the administration interface. A staff delete anonymizes and removes the RefTest in one action, retaining a redacted audit trail. When automated processing is unsafe or records are unavailable in the interface, escalate remaining work to the controller and track it to resolution.
-7. Reply without undue delay and normally within one month. Record the action taken and any lawful reason for a refusal or extension.
-8. Where a processor received relevant data, follow the processor's documented deletion or request-handling process.
+1. **Verify before acting.** Use a proportionate check before disclosing, changing or erasing
+   data. Recheck the intended recipient and any new ambiguity before handoff. Verify a
+   representative's authority separately. Escalate uncertainty through the private route.
+2. **Locate the relevant records.** Use the appropriate `ref-tests` permissions for exams.
+   Someone with only a reusable contact needs no exam identifier. Work with an authorized
+   [group manager](PARTICIPANT-GROUPS.md#maintain-the-library) to check each relevant group.
+   There is no global member search. Check failed roster entries separately where applicable.
+3. **Support access.** If the request goes beyond self-service, arrange a secure response
+   limited to the verified person's data. Check delivery and refer omitted or withheld
+   material for a decision. A pending result stays protected. For an updated self-service
+   copy after publication, the participant makes a new request and confirms a fresh challenge.
+4. **Correct only the necessary fields.** Each group correction requires renewed authority
+   for storage and starts a fresh retention period. A linked exam participant's name and
+   email are fixed even before the first start. Refer linked identity corrections to the
+   controller. Never substitute another participant.
+5. **Check erasure by scope.** Remove each verified membership separately when authorized.
+   Leave other people's entries intact. Handle exam erasure separately. A permitted staff
+   delete anonymizes and removes the RefTest in one action, retaining a redacted audit trail.
+   A confirmed invitation withdrawal covers one exam only. Verify each queued outcome.
+   Escalate exhausted retries and keep unfinished work open even if the batch is terminal.
+6. **Follow through.** Assign processor referrals and any required recipient notifications
+   separately. Check each outcome and escalate delays. Follow the procedure's
+   [response deadlines](GDPR/GDPR-DSAR-PROCEDURE.md#response-deadlines) for replies,
+   extensions and refusals. Record the response and resolve outstanding tasks before closure.
+
+**When a control is off**, keep the request assigned and the original deadline in force.
+[Feature toggles](FEATURE-TOGGLES.md) restrict staff actions. They cannot grant permission.
+Record unavailable checks privately and escalate them to the controller and the responsible
+operator. Never bypass a denial or assume a hidden screen means there are no records.
+
+- Group management and import are independent. If management is off, the picker cannot
+  serve as a search or correction tool. If import is off, authorized maintenance can still
+  proceed when enabled. With both off, withdrawal, expiry and privacy duties continue.
+- Disabling discretionary staff deletion leaves protected privacy processing in place.
+  Where no permitted route covers the request, escalate the outstanding scope.
+- Disabling audit browsing leaves recording and redaction active. A
+  [follow-up flag](SECURITY.md#export-follow-up) can precede failed delivery. It supplies
+  neither an assigned case nor proof of delivery. Report any inability to detect or reconcile
+  exceptions through the private escalation route.
+- Optional invitation, result and report mail controls and staff attachment formats do not
+  control privacy challenges, privacy mail or the privacy PDF. A provider outage can still
+  prevent delivery. Keep uncertain outcomes open.
 
 ## Release Checklist
 
@@ -331,6 +371,7 @@ Before releasing a privacy-related change, confirm:
 - the published controller contact details and notice version are correct in `PrivacyConfiguration`
 - the database migrations are applied
 - the privacy notice is complete in all four supported languages
+- the owner and deputy have verified the restricted register, private escalation channel and outage fallback using the [operations checklist](GDPR/GDPR-OPERATIONS-EVIDENCE.md)
 - before enabling groups, prior-scope challenges have completed or expired, pending verified exports are resolved and a private staff-verification channel is available
 - the invitation email includes a link to the public privacy notice
 - processor agreements and international-transfer safeguards are current
@@ -343,11 +384,10 @@ The application does not itself determine the controller's legal basis, execute 
 
 ## Operational compliance records
 
-Controller-owned operational evidence sits outside application source code and is not kept in
-this repository. The controller maintains these records in its own document system:
+This repository provides the [privacy request procedure](GDPR/GDPR-DSAR-PROCEDURE.md)
+and an [operations checklist](GDPR/GDPR-OPERATIONS-EVIDENCE.md). The controller keeps the
+actual register, access instructions and operational evidence outside source control.
+Request the private instructions from the privacy owner or authorized deputy.
 
-- GDPR processor and DPA register
-- GDPR operations evidence (backups, logging, DSAR)
-- GDPR record of processing activities (RoPA)
-- GDPR legal-basis record
-- GDPR DSAR operating procedure
+The controller also maintains private records for processor agreements, backup and logging
+controls, processing activities (RoPA) and legal basis.
