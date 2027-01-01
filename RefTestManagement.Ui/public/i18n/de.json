@@ -1323,6 +1323,21 @@
       "name": "Name",
       "email": "E-Mail",
       "edit_participant": {
+        "revoke": "Beim Speichern wird der alte Link ung\u00fcltig und jede offene Sitzung beendet. Die Person muss die Datenschutzhinweise erneut akzeptieren.",
+        "queued": "Eine noch g\u00fcltige Einladung in der Warteschlange beh\u00e4lt den geplanten Zeitpunkt und verwendet die neue Adresse. Sie m\u00fcssen keine weitere anfordern.",
+        "confirm": "Ich habe gepr\u00fcft, dass es dieselbe Person ist. Eine gemeinsame E-Mail-Adresse allein reicht daf\u00fcr nicht aus.",
+        "request": "Neue Einladung f\u00fcr die korrigierte Adresse anfordern",
+        "unavailable": "Eine neue Einladung ist nicht m\u00f6glich. Es wurde nichts gespeichert. Sie k\u00f6nnen ohne neue Einladung fortfahren.",
+        "defer": "Ohne neue Einladung fortfahren",
+        "revoked": "Adresse gespeichert. Der alte Link ist ung\u00fcltig. Keine neue Einladung angefordert. Verwenden Sie bei Bedarf \u201eSenden\u201c.",
+        "requested": "Adresse gespeichert. Die neue Einladung steht in der Warteschlange.",
+        "carried": "Adresse gespeichert. Der urspr\u00fcngliche Versandzeitpunkt bleibt bestehen. Sie m\u00fcssen keine weitere Einladung anfordern.",
+        "approval": "Adresse gespeichert. Vor dem Versand ist eine Genehmigung erforderlich.",
+        "closed": "Adresse gespeichert. Die Startfrist ist abgelaufen. Pr\u00fcfen Sie vor der Einladung den Pr\u00fcfungszeitraum.",
+        "reconcile": "Adresse gespeichert. Die fr\u00fchere Zustellung ist unklar. Lassen Sie sie vor erneutem Versand von der zust\u00e4ndigen Datenschutzstelle pr\u00fcfen.",
+        "stale": "Diese Pr\u00fcfung wurde ge\u00e4ndert. Pr\u00fcfen Sie die aktualisierten Angaben vor einer weiteren \u00c4nderung.",
+        "unknown": "Das Speichern konnte nicht best\u00e4tigt werden. Pr\u00fcfen Sie zuerst die aktualisierten Angaben und den Einladungsstatus.",
+        "review": "Es wurde nichts gespeichert. Der alte Link kann noch g\u00fcltig sein. Wenden Sie sich vertraulich an die zust\u00e4ndige Datenschutzstelle.",
         "title": "Teilnehmer bearbeiten",
         "subtitle": "Name und E-Mail-Adresse des Teilnehmers aktualisieren",
         "edit_button": "Teilnehmerdaten bearbeiten",
@@ -1597,7 +1612,7 @@
     "recheck": "Die Pr\u00fcfung konnte nicht ge\u00f6ffnet werden. Pr\u00fcfen Sie die aktuellen Zeiten und versuchen Sie es erneut.",
     "offline": "Stellen Sie die Internetverbindung wieder her, um zu pr\u00fcfen, wann Sie beginnen k\u00f6nnen.",
     "check": "Erneut pr\u00fcfen",
-    "link": "Diese Pr\u00fcfung konnte nicht ge\u00f6ffnet werden. \u00d6ffnen Sie den urspr\u00fcnglichen Link in Ihrer Einladung erneut. Wenn das Problem weiterhin besteht, wenden Sie sich an die Pr\u00fcfungsleitung."
+    "link": "Diese Pr\u00fcfung konnte nicht ge\u00f6ffnet werden. Verwenden Sie den Link in Ihrer letzten Einladung oder wenden Sie sich an die Pr\u00fcfungsleitung."
   },
   "participantPublication": {
     "completed": "Test abgeschlossen",

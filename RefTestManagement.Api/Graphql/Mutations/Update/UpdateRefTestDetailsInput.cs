@@ -7,7 +7,9 @@ public record UpdateRefTestDetailsInput(
     string FirstName,
     string LastName,
     string Email,
-    bool ResendInvitation = false
+    bool ResendInvitation = false,
+    long? ExpectedVersion = null,
+    bool ConfirmSameParticipant = false
 );
 
 

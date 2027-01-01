@@ -48,6 +48,7 @@ const privateOperations = new Set([
   'GetEnabledLanguages',
   'GetExamCreationDefaults',
   'CreateRefTests',
+  'UpdateRefTestDetails',
   'CreateExamSession',
   ...participantGroupOperations,
   'GetApplicationSettings',
@@ -371,7 +372,8 @@ export const appConfig: ApplicationConfig = {
         // errorLink sits above the split so subscription failures are reported too, and above
         // retryLink so an operation is reported once after its retries are exhausted rather than
         // once per failed attempt.
-        // Settings, templates, groups and exam creation must never replay a write or report private responses.
+        // Settings, templates, groups, exam creation and participant edits must never replay
+        // a write or report private responses.
         // Apollo cache and query deduplication are disabled at the call site, before links run.
         const privateHttp = httpLink.create({
           uri: '/graphql',

@@ -45,7 +45,8 @@ public sealed class RefTestUpdateHandlerTests
         var ct = TestContext.Current.CancellationToken;
         var attempt = Pending(sendInvitations: true);
         var work = new FakeUnitOfWork(attempt);
-        await RefTestUpdateHandler.UpdateDetailsAsync(attempt.Id, "Test", "Correction", attempt.Email, false, work, ct);
+        await RefTestUpdateHandler.UpdateDetailsAsync(
+            new(attempt.Id, "Test", "Correction", attempt.Email, attempt.Version, false, false), work, ct);
         await RefTestUpdateHandler.UpdateNotificationSettingsAsync(attempt.Id, false, false, work, ct, Policy());
         Assert.False(attempt.SendInvitationsAutomatically);
         Assert.Equal(["save", "save"], work.Log);
@@ -89,8 +90,9 @@ public sealed class RefTestUpdateHandlerTests
         var ct = TestContext.Current.CancellationToken;
         var refusal = await Assert.ThrowsAsync<SettingsValidationException>(() => rotation
             ? RefTestUpdateHandler.RegenerateTokenAsync(attempt.Id, work, ct, Policy(), Disabled(feature))
-            : RefTestUpdateHandler.UpdateDetailsAsync(attempt.Id, "Test", "Changed", "changed@example.invalid",
-                true, work, ct, Policy(), Disabled(feature)));
+            : RefTestUpdateHandler.UpdateDetailsAsync(
+                new(attempt.Id, "Test", "Changed", "changed@example.invalid", attempt.Version, true, true),
+                work, ct, Policy().CanSend, Disabled(feature)));
         Assert.Equal(feature, refusal.Id);
         Assert.Equal(original, (attempt.Token, attempt.Email, attempt.InvitationSentAt));
         Assert.Empty(work.Log);
@@ -177,10 +179,11 @@ public sealed class RefTestUpdateHandlerTests
         var policy = Policy(allow: closed);
         var ct = TestContext.Current.CancellationToken;
 
-        Task<RefTest> Change() => operation switch
+        Task Change() => operation switch
         {
-            "details" => RefTestUpdateHandler.UpdateDetailsAsync(attempt.Id, "Test", "Changed",
-                "changed@example.invalid", true, work, ct, policy, FeatureCreationTests.Access()),
+            "details" => RefTestUpdateHandler.UpdateDetailsAsync(
+                new(attempt.Id, "Test", "Changed", "changed@example.invalid", attempt.Version, true, true),
+                work, ct, policy.CanSend, FeatureCreationTests.Access()),
             "enable" => RefTestUpdateHandler.UpdateNotificationSettingsAsync(attempt.Id, true, null, work, ct,
                 policy, FeatureCreationTests.Access()),
             _ => RefTestUpdateHandler.RegenerateTokenAsync(attempt.Id, work, ct, policy, FeatureCreationTests.Access())
@@ -196,27 +199,67 @@ public sealed class RefTestUpdateHandlerTests
     }
 
     [Fact]
-    public async Task ChangingTheEmailClearsOldExportsAndReinvitesWhenAsked()
+    public async Task ChangingTheEmailReinvitesOnceWhenAsked()
     {
         var refTest = Pending(invitationSent: true);
+        refTest.ClearDomainEvents();
         var unitOfWork = new FakeUnitOfWork(refTest);
 
-        await RefTestUpdateHandler.UpdateDetailsAsync(refTest.Id, "Ada", "Byron", "new@example.org",
-            resendInvitation: true, unitOfWork, CancellationToken.None, Policy(), FeatureCreationTests.Access());
+        var result = await RefTestUpdateHandler.UpdateDetailsAsync(
+            new(refTest.Id, "Ada", "Byron", "new@example.org", refTest.Version, true, true),
+            unitOfWork, CancellationToken.None, Policy().CanSend, FeatureCreationTests.Access());
 
+        Assert.Equal(RecipientCorrectionOutcome.Requested, result.Outcome);
         Assert.Equal("new@example.org", refTest.Email);
-        Assert.Equal(["clear-exports:ada@example.org", $"invitation:{refTest.Id}", "save"], unitOfWork.Log);
+        Assert.Single(refTest.DomainEvents.OfType<Domain.RefTests.Events.RefTestTokenRegeneratedEvent>());
+        Assert.Equal([$"invitation:{refTest.Id}", "save"], unitOfWork.Log);
     }
 
-    [Fact]
-    public async Task KeepingTheEmailNeitherClearsExportsNorReinvites()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DeferringDeliveryStillRenewsAccessExactlyOnce(bool sent)
+    {
+        var attempt = Pending(invitationSent: sent);
+        var previous = attempt.Token;
+        attempt.ClearDomainEvents();
+        var work = new FakeUnitOfWork(attempt);
+
+        await RefTestUpdateHandler.UpdateDetailsAsync(
+            new(attempt.Id, "Ada", "Lovelace", "new@example.org", attempt.Version, true, false),
+            work, CancellationToken.None, Policy(false).CanSend, Disabled(SettingId.FeatureRotateLink));
+
+        Assert.False(previous == attempt.Token);
+        Assert.Null(attempt.InvitationSentAt);
+        Assert.Equal(2, attempt.DomainEvents.Count);
+        Assert.Equal(["save"], work.Log);
+
+        var deferred = attempt.Token;
+        var result = await RefTestEmailHandler.SendInvitationsAsync([attempt.Id], work,
+            TestContext.Current.CancellationToken, new FixedTime(Now));
+        Assert.Empty(result.Failures);
+        Assert.Same(attempt, Assert.Single(result.Sent));
+        Assert.Equal(InvitationIntent.Manual, work.Invitation?.Intent);
+        Assert.False(deferred == attempt.Token || previous == attempt.Token);
+        Assert.True(RefTest.HashToken(attempt.GetIssuedToken()) == attempt.Token);
+    }
+
+    [Theory]
+    [InlineData("ada@example.org")]
+    [InlineData("  ADA@example.ORG ")]
+    public async Task KeepingTheEmailNeitherClearsExportsNorReinvites(string email)
     {
         var refTest = Pending(invitationSent: true);
         var unitOfWork = new FakeUnitOfWork(refTest);
 
-        await RefTestUpdateHandler.UpdateDetailsAsync(refTest.Id, "Ada", "Byron", "ada@example.org",
-            resendInvitation: true, unitOfWork, CancellationToken.None);
+        var previous = refTest.Token;
+        var result = await RefTestUpdateHandler.UpdateDetailsAsync(
+            new(refTest.Id, "Ada", "Byron", email, refTest.Version, false, false), unitOfWork, CancellationToken.None);
+        Assert.Equal(RecipientCorrectionOutcome.Unchanged, result.Outcome);
 
+        Assert.True(previous == refTest.Token);
+        Assert.NotNull(refTest.InvitationSentAt);
+        Assert.Equal("ada@example.org", refTest.Email);
         Assert.Equal(["save"], unitOfWork.Log);
     }
 
@@ -313,7 +356,7 @@ public sealed class RefTestUpdateHandlerTests
         Assert.Equal([$"invitation:{invited.Id}", "save", "save"], unitOfWork.Log);
     }
 
-    private sealed class FakeUnitOfWork(params RefTest[] stored) : IRefTestUnitOfWork
+    private sealed class FakeUnitOfWork(params RefTest[] stored) : IRefTestUnitOfWork, IRecipientCorrectionUnitOfWork
     {
         public List<string> Log { get; } = [];
         public (InvitationIntent Intent, DateTime? Dispatch)? Invitation { get; private set; }
@@ -321,10 +364,16 @@ public sealed class RefTestUpdateHandlerTests
         public Task<IReadOnlyList<RefTest>> GetRefTestsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<RefTest>>([.. stored.Where(refTest => ids.Contains(refTest.Id))]);
 
-        public Task ClearPersonalDataExportRequestsAsync(string email, CancellationToken cancellationToken)
+        public async Task<RecipientCorrectionResult> ExecuteAsync(RecipientCorrection command, CancellationToken ct)
         {
-            Log.Add($"clear-exports:{email}");
-            return Task.CompletedTask;
+            var attempt = stored.Single(t => t.Id == command.Id);
+            var changed = command.Validate(attempt, Now, TimeSpan.FromDays(7));
+            attempt.UpdateBasicDetails(command.FirstName, command.LastName, command.Email);
+            if (command.ResendInvitation)
+                await StageInvitationEmailAsync(attempt, null, ct, InvitationIntent.Manual);
+            await SaveChangesAsync(ct);
+            return new(attempt, command.ResendInvitation ? RecipientCorrectionOutcome.Requested :
+                changed ? RecipientCorrectionOutcome.Revoked : RecipientCorrectionOutcome.Unchanged);
         }
 
         public Task StageInvitationEmailAsync(RefTest refTest, DateTime? executeAfter, CancellationToken cancellationToken,

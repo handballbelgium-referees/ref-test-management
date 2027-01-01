@@ -165,6 +165,22 @@ public class Job
         ProtectedRecipientKey = key;
     }
 
+    /// <summary>
+    /// A corrected invitation gets a fresh dispatch scope, but no earlier due time or fresh
+    /// retry budget. Apply every duplicate's restrictions before retiring the originals.
+    /// </summary>
+    public void PreserveInvitationLimits(int attempts, DateTime? heldUntil)
+    {
+        if (JobType != JobType.InvitationEmail || Status != JobStatus.Pending ||
+            ProtectedRecipientKey != null || attempts < Attempts)
+            throw new InvalidOperationException("Invalid invitation replacement.");
+        Attempts = attempts;
+        // A carried retry has never handed off in this scope. It must not look like a legacy
+        // retry from before receipt-backed dispatch was introduced.
+        if (attempts > 0) Disposition = JobDisposition.AwaitingDispatch;
+        if (heldUntil is { } check) Hold(check);
+    }
+
     /// <summary>Release a claim while keeping the semantic due time and retry budget intact.</summary>
     public void Hold(DateTime nextCheck)
     {

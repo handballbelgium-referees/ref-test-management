@@ -215,7 +215,7 @@ export class RefTestFacade {
                 this._store.error.set(null);
                 this._store.loading.set(false);
               }
-            } else if (status === 'BLOCKED') this.blockSession();
+            } else if (status === 'BLOCKED') this.checkBlockedSession(token);
             else this.returnToWelcome(token);
           },
           // A server-side lease loss or revocation completes the stream without an error.
@@ -244,6 +244,29 @@ export class RefTestFacade {
         takeUntilDestroyed(this._destroyRef),
       )
       .subscribe();
+  }
+
+  private recheckAccess(token: string) {
+    return this.lookup(token).pipe(
+      catchError((error: unknown) => of(accessDenied(error) ? 'denied' as const : null)),
+    );
+  }
+
+  private checkBlockedSession(token: string): void {
+    // Both a competing tab and a correction during refresh grace can produce BLOCKED.
+    // Stop the stream before its completion can trigger another acquisition.
+    this._releaseSession.next();
+    this._store.loading.set(true);
+    this.recheckAccess(token).pipe(
+      takeUntil(this._releaseSession),
+      takeUntilDestroyed(this._destroyRef),
+    ).subscribe(test => {
+      if (test === 'denied' || (test && test.__typename !== 'ParticipantRefTest')) {
+        this.discardResult(token);
+      } else {
+        this.blockSession();
+      }
+    });
   }
 
   private blockSession(): void {
@@ -320,13 +343,14 @@ export class RefTestFacade {
       fromEvent(this._document, 'visibilitychange'),
     ).pipe(filter(() => !this._document.hidden && !this._store.loading()));
     merge(refresh, this._lockEnded).pipe(
-      switchMap(() => this.lookup(token).pipe(catchError(() => of(null)))),
+      switchMap(() => this.recheckAccess(token)),
       takeUntil(this._releaseSession),
       takeUntilDestroyed(this._destroyRef),
     ).subscribe(test => {
       // Transport failures carry no decision. A submission owns its own reconciliation.
       if (this._submissionInProgress || this._submissionReconciliationInProgress ||
           this._store.completed() || this._store.withdrawalQueued()) return;
+      if (test === 'denied') return this.discardResult(token);
       if (!test) {
         if (this._lockRecovery) {
           this._store.error.set('general');
@@ -343,10 +367,7 @@ export class RefTestFacade {
           Date.parse(test.startedAt ?? '') !== started) {
         // A typed expiry is final, after the submission grace. A revoked credential or
         // a different attempt must not retain this attempt's questions or timer either.
-        this._store.reset();
-        this._submission = undefined;
-        this._store.loading.set(true);
-        this.returnToWelcome(token);
+        this.discardResult(token);
         return;
       }
       const now = Date.parse(test.serverTimeUtc);

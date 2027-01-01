@@ -332,7 +332,8 @@ See the [EDPB guidance on identification and authentication](https://www.edpb.eu
    limited to the verified person's data. Check delivery and refer omitted or withheld
    material for a decision. A pending result stays protected. For an updated self-service
    copy after publication, the participant makes a new request and confirms a fresh challenge.
-4. **Correct only the necessary fields.** Each group correction requires renewed authority
+4. **Correct only the necessary fields.** Follow the [standalone exam process](#correcting-a-standalone-exam-address)
+   for an individual invitation. Each group correction requires renewed authority
    for storage and starts a fresh retention period. A linked exam participant's name and
    email are fixed even before the first start. Refer linked identity corrections to the
    controller. Never substitute another participant.
@@ -363,6 +364,41 @@ operator. Never bypass a denial or assume a hidden screen means there are no rec
 - Optional invitation, result and report mail controls and staff attachment formats do not
   control privacy challenges, privacy mail or the privacy PDF. A provider outage can still
   prevent delivery. Keep uncertain outcomes open.
+
+### Correcting a standalone exam address
+
+1. **Verify the person and destination privately.** A matching name, a shared mailbox
+   or possession of the old link alone cannot establish identity. If unsure, stop
+   and use the [privacy request procedure](GDPR/GDPR-DSAR-PROCEDURE.md). Refer linked
+   exams, previous starts, resets and gaps in the history to the privacy owner.
+   [#949](https://github.com/handballbelgium-referees/ref-test-management/issues/949)
+   is future work for linked and historical corrections. Never substitute a participant.
+2. **Check eligibility.** An editor with live `ref-tests:update-details` can correct
+   a never-started standalone exam in `Pending`, `PendingApproval`, `Rejected` or
+   `Expired`. In **Edit Participant**, confirm it is the same person. A name-only
+   edit or equivalent address leaves access intact. The change applies to this
+   exam only. Check reusable contacts and other exams separately.
+3. **Review the invitation choice.** Saving a different address invalidates the old
+   link and browser sessions because anyone holding them could otherwise see the
+   corrected details. The participant must accept the current notice again before
+   starting. Historical evidence and exam dates remain intact. Only an eligible
+   pending exam can queue mail now. An [existing invitation](FEATURE-TOGGLES.md#correcting-an-invitation-address)
+   may still go to the corrected address even if the replacement box is unchecked.
+4. **Check the outcome.** A committed correction retires unverified export and
+   withdrawal challenges for both addresses. Anyone still needing one can make a
+   fresh request. Previously displayed details and mail in transit cannot be recalled.
+   If a message may have reached the wrong person, escalate privately at once.
+   Ask anyone using an obsolete link to open their latest invitation or contact
+   the organizer. Never disclose the corrected address to the old link holder.
+
+**Private review required** means the edit saved nothing and the old link may
+still work. An unresolved verified withdrawal for this exam or an outstanding
+verified export for either mailbox blocks the change, even after retries stop.
+Immediately refer the access risk and any outstanding obligations to the privacy
+owner or deputy under the [restricted procedure](GDPR/GDPR-DSAR-PROCEDURE.md).
+Keep the original deadlines. Never redirect, cancel or mark an owed response
+complete to permit an edit. After authorized resolution, reopen the current
+record and verify eligibility again.
 
 ## Release Checklist
 

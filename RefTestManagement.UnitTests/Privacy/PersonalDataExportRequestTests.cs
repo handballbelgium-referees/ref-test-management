@@ -7,6 +7,7 @@ using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Update;
 using Handball.Belgium.RefTestManagement.Api.Services;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
@@ -14,6 +15,7 @@ using Handball.Belgium.RefTestManagement.Domain.Privacy.Events;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure;
+using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.AspNetCore.DataProtection;
@@ -129,15 +131,18 @@ public sealed class PersonalDataExportRequestTests
     }
 
     [Fact]
-    public async Task UpdatingRefTestEmailInvalidatesPendingExportForPreviousOwner()
+    public async Task VerifiedExportPreventsCorrectionAndRemainsActionable()
     {
         using var database = SqliteTestDatabase.Create();
         var cancellationToken = TestContext.Current.CancellationToken;
         Guid refTestId;
+        long version;
         var request = NewRequest(Now, Now.AddHours(24), key: ChallengeKey);
         Assert.True(request.TryConfirm(ChallengeKey, Now.AddMinutes(1)));
 
-        await using (var seed = database.CreateContext())
+        var factory = new SettingsTestFactory(() => database.CreateContext(
+            new AuditSaveChangesInterceptor(new HttpContextAccessor(), new AuditLogOptions())));
+        await using (var seed = factory.CreateDbContext())
         {
             var title = RefTestTitle.Create("Email Mutation");
             seed.RefTestTitles.Add(title);
@@ -156,32 +161,27 @@ public sealed class PersonalDataExportRequestTests
             seed.RefTests.Add(refTest);
             seed.PersonalDataExportRequests.Add(request);
             await seed.SaveChangesAsync(cancellationToken);
+            version = refTest.Version;
         }
 
-        await using (var context = database.CreateContext())
-        {
-            var tokenProtection = new RefTestInvitationTokenProtection(
-                new EphemeralDataProtectionProvider());
-            var jobs = new JobEnqueueService(
-                context,
-                tokenProtection,
-                NullLogger<JobEnqueueService>.Instance);
-            await RefTestUpdateMutations.UpdateRefTestDetailsAsync(
-                new UpdateRefTestDetailsInput(
-                    refTestId,
-                    "Ada",
-                    "Lovelace",
-                    "new-owner@example.org"),
-                context,
-                jobs,
-                cancellationToken);
-        }
+        var keys = new EphemeralDataProtectionProvider();
+        var work = new EfRecipientCorrectionUnitOfWork(factory, new RefTestInvitationTokenProtection(keys),
+            keys, TimeProvider.System, new(), new());
+        var conflict = await Assert.ThrowsAsync<HotChocolate.GraphQLException>(() =>
+            RefTestUpdateMutations.UpdateRefTestDetailsAsync(new(refTestId, "Ada", "Lovelace",
+                "corrected@example.org", ExpectedVersion: version, ConfirmSameParticipant: true), work, cancellationToken));
+        var error = Assert.Single(conflict.Errors);
+        Assert.Equal(RecipientCorrectionException.Review, error.Code);
+        Assert.DoesNotContain("export", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(ParticipantEmail, error.Message);
 
         await using var verification = database.CreateContext();
         var persistedRequest = await verification.PersonalDataExportRequests
             .SingleAsync(candidate => candidate.Id == request.Id, cancellationToken);
-        Assert.Equal(string.Empty, persistedRequest.Email);
-        Assert.Null(persistedRequest.KeyHash);
+        Assert.Equal(request.Email, persistedRequest.Email);
+        Assert.NotEmpty(persistedRequest.Email);
+        Assert.Equal(request.KeyHash, persistedRequest.KeyHash);
+        Assert.Equal(ParticipantEmail, (await verification.RefTests.SingleAsync(cancellationToken)).Email);
         Assert.Equal(Now.AddMinutes(1), persistedRequest.VerifiedAt);
     }
 

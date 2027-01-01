@@ -4,6 +4,7 @@ import { TranslateService } from '@ngx-translate/core';
 import {
   ExtendRefTestTimeInput,
   GetRefTestByIdQuery,
+  RecipientCorrectionOutcome,
   RegenerateRefTestTokenInput,
   ResetRefTestsInput,
   ReviveRefTestsInput,
@@ -255,19 +256,55 @@ export class RefTestDetailOperationManager {
     () => this.targets(Permissions.RefTests.Approve),
   );
 
+  readonly correctionFailure = signal<{ dialog?: IsolatedBannerManager; code: string } | null>(null);
+  private readonly participantMessages: Record<RecipientCorrectionOutcome, string> = {
+    UNCHANGED: 'success',
+    REVOKED: 'revoked',
+    REQUESTED: 'requested',
+    CARRIED: 'carried',
+    AWAITING_APPROVAL: 'approval',
+    INELIGIBLE: 'closed',
+    RECONCILIATION: 'reconcile',
+  };
+
+  private participantMessage(key: string): string {
+    return this._translateService.instant('ref_tests.detail.edit_participant.' + key);
+  }
+
   readonly updateRefTestDetailsDialog = createDialogOperation<UpdateRefTestDetailsInput, RefTest>(
     (_, updatedData, bannerManager) =>
       this._detailDataService.editParticipantDetails(updatedData, this._destroyRef, {
-        onSuccess: () => {
-          this._bannerService.success(
-            this._translateService.instant('ref_tests.detail.edit_participant.success'),
-          );
+        onStart: () => {
+          bannerManager?.clear();
+        },
+        onSuccess: outcome => {
+          this.correctionFailure.set(null);
+          const message = this.participantMessage(this.participantMessages[outcome]);
+          if (outcome === 'RECONCILIATION') this._bannerService.warning(message, '', 0);
+          else this._bannerService.success(message);
         },
         onError: error => {
-          if (this.handleDenial(error)) return;
-          bannerManager?.error(
-            this._translateService.instant('ref_tests.detail.edit_participant.error'),
-          );
+          const code = error instanceof Error ? error.message : 'REFTEST_OUTCOME_UNKNOWN';
+          this.correctionFailure.set({ dialog: bannerManager, code });
+          // A refresh unmounts the editor. Keep the next step visible on the page.
+          if (code === 'REFTEST_OUTCOME_UNKNOWN' || code === 'RECIPIENT_STALE') {
+            this._bannerService.warning(this.participantMessage(code === 'RECIPIENT_STALE' ? 'stale' : 'unknown'), '', 0);
+          } else if (code === 'REFTEST_FORBIDDEN') {
+            this.handleDenial(error);
+          } else if (code === 'RECIPIENT_REVIEW_REQUIRED') {
+            bannerManager?.error(this.participantMessage('review'), '', 0);
+          } else if (code === 'RECIPIENT_CONFIRMATION_REQUIRED') {
+            bannerManager?.warning(this.participantMessage('confirm'), '', 0);
+          } else if (updatedData.resendInvitation && featureErrorKey(error)) {
+            // The capability link may already have unmounted the editor.
+            this._bannerService.warning(this.participantMessage('unavailable'), '', 0);
+          } else if (updatedData.resendInvitation &&
+            (code === 'REFTEST_WINDOW_CLOSED' || code === 'RECIPIENT_INVITATION_UNAVAILABLE')) {
+            // Preserve the draft. The dialog offers an explicit choice to proceed without mail.
+            return;
+          } else {
+            bannerManager?.error(this.participantMessage('error'));
+          }
         },
       }),
     () => this.targets(Permissions.RefTests.UpdateDetails),

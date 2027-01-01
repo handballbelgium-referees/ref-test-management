@@ -6,6 +6,8 @@ using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Privacy;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Types;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
@@ -25,6 +27,49 @@ public class AuthorizationSchemaTests
     private const string ResultQuestionId = "result-question-id";
     private const string ResultAnswerId = "result-answer-id";
     private const string SelectedAnswerId = "selected-answer-id";
+
+    [Fact]
+    public async Task RecipientOutcomeRequiresBothStaffPoliciesAndHasNoCredentialProjection()
+    {
+        await using var provider = BuildApiSchemaProvider();
+        var executors = provider.GetRequiredService<IRequestExecutorProvider>();
+        var schema = (await executors.GetExecutorAsync(Assert.Single(executors.SchemaNames),
+            TestContext.Current.CancellationToken)).Schema;
+        var mutations = Assert.IsAssignableFrom<IComplexTypeDefinition>(schema.MutationType);
+        var update = Assert.Single(mutations.Fields, field => field.Name == "updateRefTestDetails");
+        Assert.DoesNotContain(update.Name, AnonymousFields(mutations));
+        var input = Assert.IsAssignableFrom<InputObjectType>(Assert.Single(update.Arguments).Type.NamedType());
+        Assert.Equal(["confirmSameParticipant", "email", "expectedVersion", "firstName", "id", "lastName",
+            "resendInvitation"], input.Fields.Select(f => f.Name).Order());
+        var version = input.Fields.Single(f => f.Name == "expectedVersion");
+        Assert.Equal("Long", version.Type.NamedType().Name);
+        Assert.IsNotType<NonNullType>(version.Type);
+        var staff = schema.Types.GetType<IComplexTypeDefinition>("RefTest");
+        var field = Assert.Single(staff.Fields, f => f.Name == "recipientCorrectionOutcome");
+        Assert.Equal(2, field.Directives.Count(d => d.Definition.Name == "authorize"));
+        Assert.Equal("RecipientCorrectionOutcome", field.Type.NamedType().Name);
+        Assert.IsNotType<NonNullType>(field.Type);
+        var participant = schema.Types.GetType<IComplexTypeDefinition>("ParticipantRefTest");
+        Assert.DoesNotContain(participant.Fields, f => f.Name == field.Name);
+        foreach (var type in new[] { staff, participant })
+            Assert.DoesNotContain(type.Fields, f => f.Name.Contains("token", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void DetailsMappingDiscardsIssuedCredentialsAndDoesNotPersistTheOutcome()
+    {
+        var attempt = RefTest.Create(Guid.NewGuid(), "Test", "Fixture", "test@example.invalid", 1, 30,
+            ["q1"], false, false);
+        attempt.UpdateBasicDetails(attempt.FirstName, attempt.LastName, "corrected@example.invalid");
+        Assert.NotNull(attempt.IssuedToken);
+        foreach (var outcome in Enum.GetValues<RecipientCorrectionOutcome>())
+        {
+            var response = new RecipientCorrectionResult(attempt, outcome).ToDto();
+            Assert.Null(response.Token);
+            Assert.Equal(outcome, response.RecipientCorrectionOutcome);
+        }
+        Assert.Null(attempt.ToDto().RecipientCorrectionOutcome);
+    }
 
     [Fact]
     public void PrivacyWithdrawalResolversArePublicMutationFields()

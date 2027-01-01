@@ -1,10 +1,17 @@
 ﻿using Handball.Belgium.RefTestManagement.Domain.RefTests;
 
+using Handball.Belgium.RefTestManagement.Application.RefTests;
+
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 
 public static class RefTestExtensions
 {
-    public static RefTestDto ToDto(this RefTest refTest)
+    public static RefTestDto ToDto(this RefTest refTest) => Map(refTest, null);
+
+    public static RefTestDto ToDto(this RecipientCorrectionResult correction) =>
+        Map(correction.Attempt, correction.Outcome);
+
+    private static RefTestDto Map(RefTest refTest, RecipientCorrectionOutcome? correction)
     {
         return new RefTestDto
         {
@@ -23,7 +30,8 @@ public static class RefTestExtensions
             Email = refTest.Email,
             CanEditParticipantDetails = refTest.ExamSessionEntryId == null && !refTest.IsAnonymized
                 && refTest.Status is not (RefTestStatus.InProgress or RefTestStatus.Completed),
-            Token = refTest.IssuedToken,
+            RecipientCorrectionOutcome = correction,
+            Token = correction.HasValue ? null : refTest.IssuedToken,
             SendInvitationsAutomatically = refTest.SendInvitationsAutomatically,
             InvitationSent = refTest.InvitationSentAt.HasValue,
             NumberOfQuestions = refTest.NumberOfQuestions,

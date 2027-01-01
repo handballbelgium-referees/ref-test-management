@@ -76,8 +76,9 @@ Identify approaching last-start deadlines and outstanding release obligations fi
 - To stop new requests, disable the relevant opt-in, request or notification control.
   Existing work stays queued and remains eligible for dispatch.
 - To pause provider handoff, disable dispatch for that category. An email already handed
-  to the provider cannot be recalled. Do not rotate a working invitation if the replacement
-  would be blocked.
+  to the provider cannot be recalled. Defer discretionary rotation if the replacement
+  would be blocked. A [recipient correction](#correcting-an-invitation-address) still
+  revokes the old link.
 - On resume, only still-valid invitations, results and approval notices may send.
   Review uncertain handoffs before retrying. Never resend a confirmed delivery.
 - Staff reports require a fresh selection after a dispatch pause. Outstanding unsent
@@ -235,7 +236,7 @@ before removing its definition.
 | `Features:MoveAttemptWindow` | Exam operations | On | Staff action | Reschedule one attempt and supply replacement dates on reset or revival. | Stop discretionary date changes. Do not invalidate an attempt’s current dates. Preserve the existing deadline extension and timer rules. |
 | `Features:MoveSessionWindow` | Exam operations | On | Staff action | Reschedule an existing session before first start under the required grants. | Block group moves. Leave eligible individual corrections to `MoveAttemptWindow`. Never bypass the post-start freeze. |
 | `Features:GrantExtraTime` | Exam operations | On | Staff action | Staff `extendRefTestTime` for a new extension. | Block new discretionary extensions only. Keep the approved extra time, grace and live time notifications. Existing accessibility commitments must be served before switching off. |
-| `Features:RotateLink` | Exam operations | On | Staff action | Optional `regenerateRefTestToken` and optional soft-reset rotation. | Block discretionary rotation. Keep the current link valid. Mandatory rotation within a permitted secure recovery still applies, subject to safe delivery. |
+| `Features:RotateLink` | Exam operations | On | Staff action | Optional `regenerateRefTestToken` and optional soft-reset rotation. | Block discretionary rotation. A mailbox correction still revokes old access. Mandatory rotation within a permitted secure recovery still applies, subject to safe delivery. |
 | `Features:SoftReset` | Exam operations | On | Staff action | Soft reset in list, detail or batch. | Reject this reset type only. Keep publication protection, replacement-date rules and the authorized recovery path. |
 | `Features:HardReset` | Exam operations | On | Staff action | Hard reset in list, detail or batch. | Reject this type only. If enabled, retain required token rotation, the reopening warning and the ban on erasing a published attempt. |
 | `Features:Revive` | Exam operations | On | Staff action | Revive expired attempts in list or detail. | Block revival, including replacement-window variants. Existing started attempts and prior releases remain intact. |
@@ -252,10 +253,33 @@ before removing its definition.
 | --- | --- | --- | --- | --- | --- |
 | `Features:NewAutoInvitations` | Delivery operations | On | Admission | Opt into automatic invitation delivery on a new exam or newly enable it through a notification edit. | Reject new opt-ins. Existing session settings and promised automatic invitations survive approval and rescheduling. |
 | `Features:RequestInvitations` | Delivery operations | On | Admission | Manual `sendInvitations`, explicit resends and resend options on edits. | Reject new explicit sends before any token changes. Honor previously committed invitations. |
-| `Features:DispatchInvitations` | Delivery operations | On | Dispatch | Actual invitation handoff for both automatic and explicit work. | Hold eligible mail. Refuse new manual invitations and replacements of delivered or pending links. Revalidate expiry and current token before resuming. |
+| `Features:DispatchInvitations` | Delivery operations | On | Dispatch | Actual invitation handoff for both automatic and explicit work. | Hold eligible mail. Refuse new manual invitations and discretionary replacements. Preserve mandatory revocation on correction. Revalidate expiry and current token before resuming. |
 | `Features:NewAutoResults` | Delivery operations | On | Admission | Opt into automated results on a new exam or a new notification choice. | Reject new opt-ins only. Honor stored automatic score and review obligations. |
 | `Features:RequestResults` | Delivery operations | On | Admission | Manual `sendResults` and staff’s explicit send option wherever supported. | Stop new manual sends. Continue eligible release operations and automated stage planning. |
 | `Features:DispatchResults` | Delivery operations | On | Dispatch | Actual score or full review provider handoff. | Hold sends, retain due times and reconcile accepted work. Continue release, coalescing, protected participant access and recovery planning. |
+
+### Correcting an invitation address
+
+To [correct a standalone recipient](SECURITY.md#correcting-a-standalone-recipient),
+staff need live `ref-tests:update-details` and must verify the same participant.
+Saving a different address always revokes old access, even when `RotateLink`,
+`ChangeNotifications` or optional mail is off.
+
+- **Previously sent.** The default save requests no new mail. A replacement needs
+  live `ref-tests:send-invitations`, both `RequestInvitations` and `DispatchInvitations`,
+  and an eligible pending attempt. Unverified settings block a replacement request.
+  If a requested replacement is refused, the whole edit fails. Review the current
+  details and choose **Continue without a new invitation** to save the correction.
+  Use **Send Invitation** later when eligible.
+- **Already queued.** One valid, demonstrably unsent invitation can still go to
+  the corrected address. It keeps its manual or automatic intent, hold and
+  remaining retry budget. The due time cannot move earlier.
+  Disabling `NewAutoInvitations` or `RequestInvitations`
+  leaves that commitment in place. Automation alone creates no new commitment.
+  Paused or unverified dispatch holds eligible work. The worker checks dispatch,
+  current access and the exclusive start deadline again before handoff.
+- **Prior handoff unclear.** Follow [delivery reconciliation](#resolve-a-partial-or-uncertain-send)
+  before requesting mail. A late acceptance belongs to the old invitation.
 
 ## Approvals and staff reports
 

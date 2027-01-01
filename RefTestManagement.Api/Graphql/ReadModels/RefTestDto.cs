@@ -1,5 +1,6 @@
 ﻿using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
 
 namespace Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
@@ -44,6 +45,8 @@ public sealed class RefTestDto
     public required string Email { get; init; }
     /// <summary>Whether the current record allows an identity edit, subject to staff permissions.</summary>
     public bool CanEditParticipantDetails { get; init; }
+    /// <summary>Transient response to a successful details mutation. Null on reads and other operations.</summary>
+    public RecipientCorrectionOutcome? RecipientCorrectionOutcome { get; init; }
     /// <summary>Plaintext token, available only in the response that issues or rotates it.</summary>
     public string? Token { get; init; }
 

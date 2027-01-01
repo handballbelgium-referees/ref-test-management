@@ -1,6 +1,8 @@
 import { DestroyRef, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
+import { TranslateService } from '@ngx-translate/core';
+import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { visit } from 'graphql';
 import { BehaviorSubject, of, Subject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,9 +12,13 @@ import {
   UpdateRefTestConfigurationDocument, UpdateRefTestConfigurationGQL, UpdateRefTestDetailsGQL,
   UpdateRefTestNotificationSettingsGQL,
 } from '../../../../graphql/generated';
+import { Auth } from '../../auth/services/auth';
 import { PermissionsService } from '../../auth/services/permissions';
 import { ErrorReporter } from '../../services/error-reporter';
 import { FeatureCapabilities } from '../../services/feature-capabilities';
+import { Banner } from '../../services/banner';
+import { RefTestData } from '../services/ref-test-data';
+import { RefTestDetailOperationManager } from './services/ref-test-detail-operation-manager';
 import { RefTestCacheUpdater } from '../services/ref-test-cache-updater';
 import { RefTestDetailData } from './services/ref-test-detail-data';
 
@@ -20,7 +26,7 @@ describe('Staff detail capabilities', () => {
   const disabled = signal<string[]>([]);
   const features = { has: (action: string) => !disabled().includes(action), refresh: vi.fn() };
   const snapshot = {
-    __typename: 'RefTest', id: 'target', invitationSent: true, sendResultsAutomatically: true,
+    __typename: 'RefTest', id: 'target', version: 7, invitationSent: true, sendResultsAutomatically: true,
     questions: [{ number: '1' }], selectedAnswerIds: ['selection'], percentage: 80,
   };
   const response = { data: { refTest: snapshot }, loading: false };
@@ -48,8 +54,13 @@ describe('Staff detail capabilities', () => {
     TestBed.configureTestingModule({
       providers: [
         RefTestDetailData,
+        RefTestDetailOperationManager,
+        Banner,
+        { provide: TranslateService, useValue: { instant: (key: string) => key } },
+        { provide: RefTestData, useValue: {} },
         { provide: FeatureCapabilities, useValue: features },
-        { provide: PermissionsService, useValue: { hasPermission: () => true } },
+        { provide: Auth, useValue: { user: signal({ sub: 'staff' }), authenticationState: signal({ status: 'authenticated' }) } },
+        { provide: PermissionsService, useValue: { hasPermission: () => true, permissions: signal(['ref-tests:*']) } },
         { provide: Router, useValue: { navigate } },
         { provide: ErrorReporter, useValue: { report: vi.fn() } },
         { provide: RefTestCacheUpdater, useValue: cache },
@@ -167,17 +178,88 @@ describe('Staff detail capabilities', () => {
     const input = { id: 'target', title: { id: 'title' }, numberOfQuestions: 20, maxTimeInMinutes: 45 };
     mutate.mockReturnValueOnce(of({ data: { updateRefTestConfiguration: { refTest: snapshot } } }))
       .mockReturnValueOnce(of({ data: { updateRefTestNotificationSettings: { refTest: snapshot } } }))
-      .mockReturnValueOnce(of({ data: { updateRefTestDetails: { refTest: snapshot } } }));
+      .mockReturnValueOnce(of({ data: { updateRefTestDetails: {
+        refTest: { id: 'target', recipientCorrectionOutcome: 'UNCHANGED' },
+      } } }));
     detail.updateRefTestConfiguration(input, destroy);
     expect(mutate).toHaveBeenCalledWith({ variables: { input }, fetchPolicy: 'no-cache' });
     detail.updateRefTestNotificationSettings({ id: 'target', sendResultsAutomatically: false }, destroy);
-    detail.editParticipantDetails({ id: 'target', firstName: '', lastName: '', email: '' }, destroy);
-    expect(cache.refreshActiveDetail).toHaveBeenCalledTimes(2);
-    expect(cache.invalidateSchedules).toHaveBeenCalledOnce();
+    const onSuccess = vi.fn();
+    detail.editParticipantDetails({
+      id: 'target', expectedVersion: snapshot.version, firstName: 'Test', lastName: 'Changed', email: 'test@example.invalid',
+    }, destroy, { onSuccess });
+    expect(onSuccess).toHaveBeenCalledWith('UNCHANGED');
+    expect(cache.refreshActiveDetail).toHaveBeenCalledOnce();
+    expect(cache.invalidateSchedules).toHaveBeenCalledTimes(2);
     detail.updateRefTestConfiguration({ ...input, randomQuestions: true }, destroy);
     detail.updateRefTestConfiguration({ ...input, specificQuestionNumbers: ['1'] }, destroy);
     detail.updateRefTestNotificationSettings({ id: 'target', sendInvitationsAutomatically: true }, destroy);
     expect(mutate).toHaveBeenCalledTimes(3);
+  });
+
+  const edit = { id: 'target', expectedVersion: 7, firstName: 'Test', lastName: 'Fixture',
+    email: 'test@example.invalid', confirmSameParticipant: true };
+
+  it.each([
+    ['UNCHANGED', 'success'], ['REVOKED', 'revoked'], ['REQUESTED', 'requested'],
+    ['CARRIED', 'carried'], ['AWAITING_APPROVAL', 'approval'], ['INELIGIBLE', 'closed'],
+    ['RECONCILIATION', 'reconcile'],
+  ])('announces only the returned %s outcome after a double click', (outcome, key) => {
+    TestBed.tick();
+    const operation = TestBed.inject(RefTestDetailOperationManager).updateRefTestDetailsDialog;
+    const pending = new Subject();
+    mutate.mockReturnValueOnce(pending);
+    operation.initiate(detail.refTestData());
+    operation.confirm(edit);
+    operation.confirm(edit);
+    TestBed.tick();
+    expect(operation.loading()).toBe(true);
+    expect(mutate).toHaveBeenCalledOnce();
+    pending.next({ data: { updateRefTestDetails: { refTest: { id: 'target', recipientCorrectionOutcome: outcome } } } });
+    pending.complete();
+    TestBed.tick();
+    expect(operation.show()).toBe(false);
+    expect(TestBed.inject(Banner).banners()).toEqual([expect.objectContaining({
+      message: 'ref_tests.detail.edit_participant.' + key,
+      type: outcome === 'RECONCILIATION' ? 'warning' : 'success',
+    })]);
+  });
+
+  it.each(['RECIPIENT_INVITATION_UNAVAILABLE', 'REFTEST_WINDOW_CLOSED', 'FEATURE_DISABLED', 'SETTINGS_UNAVAILABLE'])(
+    'leaves the choice to the operator after %s', code => {
+      TestBed.tick();
+      const manager = TestBed.inject(RefTestDetailOperationManager);
+      const operation = manager.updateRefTestDetailsDialog;
+      const pending = new Subject();
+      mutate.mockReturnValueOnce(pending);
+      operation.initiate(detail.refTestData());
+      operation.confirm({ ...edit, resendInvitation: true });
+      pending.error(new CombinedGraphQLErrors({ errors: [{ message: 'Unavailable', extensions: { code } }] }));
+      TestBed.tick();
+      expect(mutate).toHaveBeenCalledOnce();
+      expect(operation.show()).toBe(true);
+      expect(manager.correctionFailure()).toEqual({ dialog: operation.bannerManager(), code });
+      expect(features.refresh).not.toHaveBeenCalled();
+      if (code === 'FEATURE_DISABLED' || code === 'SETTINGS_UNAVAILABLE') {
+        expect(TestBed.inject(Banner).banners()[0]?.message).toBe('ref_tests.detail.edit_participant.unavailable');
+      }
+    },
+  );
+
+  it('keeps lost-response guidance visible after refreshing the editor', () => {
+    TestBed.tick();
+    const operation = TestBed.inject(RefTestDetailOperationManager).updateRefTestDetailsDialog;
+    const pending = new Subject();
+    mutate.mockReturnValueOnce(pending);
+    operation.initiate(detail.refTestData());
+    operation.confirm(edit);
+    pending.error(new Error('Connection interrupted'));
+    operation.cancel();
+    TestBed.tick();
+    expect(cache.invalidateSchedules).toHaveBeenCalledOnce();
+    expect(TestBed.inject(Banner).banners()).toEqual([expect.objectContaining({
+      message: 'ref_tests.detail.edit_participant.unknown', type: 'warning',
+    })]);
   });
 
   it('blocks stale optional commands at the detail service before invoking GraphQL', () => {

@@ -1,3 +1,5 @@
+using System.Data;
+using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
@@ -42,6 +44,233 @@ public sealed class JobEnqueueUnitOfWorkTests
             queue.GetResultDelayMinutesAsync(TestContext.Current.CancellationToken));
         Assert.Equal("SETTINGS_UNAVAILABLE", error.Code);
         Assert.DoesNotContain("synthetic-provider-canary", error.ToString());
+    }
+
+    private static readonly DateTime CorrectionTime = new(2035, 3, 10, 12, 0, 0, DateTimeKind.Utc);
+
+    private static RefTest SeedRecipient(RefTestManagementContext db, RefTestInvitationTokenProtection protection,
+        bool scheduled = false, bool automatic = true)
+    {
+        var title = RefTestTitle.Create("Test");
+        var now = CorrectionTime;
+        var schedule = scheduled ? new RefTestSchedule(InvitationMode.Scheduled, now.AddDays(1),
+            now.AddDays(2), now.AddDays(7), "UTC") : null;
+        var attempt = RefTest.Create(title.Id, "Test", "Fixture", "first@example.invalid", 1, 30, ["q"],
+            automatic, false, now: now.AddHours(-1), schedule: schedule);
+        attempt.StoreProtectedInvitationToken(protection.Protect(attempt.GetIssuedToken()));
+        db.AddRange(title, attempt);
+        return attempt;
+    }
+
+    private static Job Invitation(RefTest attempt, InvitationIntent? intent = InvitationIntent.Automatic,
+        bool indexed = true) =>
+        Job.Create(JobType.InvitationEmail, JsonSerializer.Serialize(
+                new InvitationEmailPayload(attempt.Id, attempt.Token, attempt.ScheduleRevision, intent),
+                JsonSerializerOptions.Web),
+            now: CorrectionTime.AddMinutes(-10), refTestId: indexed ? attempt.Id : null);
+
+    private static MailDispatchReceipt ReserveSlot(Job job)
+    {
+        job.MarkAsProcessing(TimeSpan.FromMinutes(1), CorrectionTime.AddMinutes(-5));
+        // These terminal or in-flight slots are never eligible for a new handoff.
+        job.ProtectRecipientKey(Guid.NewGuid().ToString("N"));
+        var receipt = MailDispatchReceipt.Create(job.Id, new string('A', 64), CorrectionTime.AddMinutes(-5));
+        receipt.Transition(DispatchState.Reserved, CorrectionTime.AddMinutes(-5));
+        return receipt;
+    }
+
+    private static async Task<RecipientInvitationOutcome> CorrectAsync(SqliteTestDatabase database,
+        RefTestInvitationTokenProtection protection, CancellationToken ct, DateTime? at = null)
+    {
+        var now = at ?? CorrectionTime;
+        await using var db = database.CreateContext();
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var attempt = await db.RefTests.SingleAsync(ct);
+        var work = await RecipientInvitationWork.RetireAsync(db, attempt, now, ct);
+        attempt.UpdateBasicDetails(attempt.FirstName, attempt.LastName, "corrected@example.invalid");
+        var result = work.Stage(db, attempt, protection, now, TimeSpan.FromDays(7), 3, request: false);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return result;
+    }
+
+    [Theory]
+    [InlineData(InvitationIntent.Automatic, 0, 1)]
+    [InlineData(InvitationIntent.Manual, 2, 2)]
+    [InlineData(null, 0, 0)]
+    public async Task CorrectionCarriesOnePromiseWithItsIntentHoldAndRemainingBudget(
+        InvitationIntent? intent, int retryDay, int expectedDay)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var seed = database.CreateContext();
+        var protection = TokenProtection();
+        var attempt = SeedRecipient(seed, protection, scheduled: intent == InvitationIntent.Automatic,
+            automatic: intent != InvitationIntent.Manual);
+        var job = Invitation(attempt, intent, indexed: false);
+        // A retry can also be held before the first provider reservation.
+        job.MarkAsProcessing(TimeSpan.FromMinutes(1), CorrectionTime.AddMinutes(-5));
+        job.MarkAsFailed("Retry", 3, CorrectionTime.AddMinutes(-4));
+        job.DeferUntil(CorrectionTime.AddDays(retryDay));
+        job.Hold(CorrectionTime.AddDays(3));
+        seed.Add(job);
+        if (intent.HasValue)
+            seed.Add(Invitation(attempt, intent));
+        await seed.SaveChangesAsync(ct);
+
+        Assert.Equal(RecipientInvitationOutcome.Carried, await CorrectAsync(database, protection, ct));
+
+        await using var observer = database.CreateContext();
+        var saved = await observer.RefTests.SingleAsync(ct);
+        var successor = await observer.Jobs.SingleAsync(j => j.Status == JobStatus.Pending, ct);
+        Assert.Equal(intent.HasValue ? 2 : 1, await observer.Jobs.CountAsync(j => j.Status == JobStatus.Cancelled, ct));
+        Assert.NotEqual(job.Id, successor.Id);
+        Assert.Equal(attempt.Id, successor.RefTestId);
+        Assert.Equal(CorrectionTime.AddDays(expectedDay), successor.ExecuteAfter);
+        Assert.Equal(job.HeldUntil, successor.HeldUntil);
+        Assert.Equal(JobDisposition.Held, successor.Disposition);
+        Assert.Equal(1, successor.Attempts);
+        Assert.Null(successor.ProtectedRecipientKey);
+        Assert.False(await observer.MailDispatchReceipts.AnyAsync(ct));
+        var payload = JsonSerializer.Deserialize<InvitationEmailPayload>(successor.Payload, JsonSerializerOptions.Web)!;
+        Assert.Equal(attempt.Id, payload.RefTestId);
+        Assert.Equal(intent ?? InvitationIntent.Automatic, payload.Intent);
+        Assert.Equal(attempt.ScheduleRevision, payload.ScheduleRevision);
+        Assert.True(saved.Token != attempt.Token && saved.Token == payload.TokenHash);
+        Assert.True(saved.Token == RefTest.HashToken(protection.Unprotect(saved.ProtectedInvitationToken!)));
+    }
+
+    [Theory]
+    [InlineData("deadline")]
+    [InlineData("late-retry")]
+    [InlineData("exhausted")]
+    [InlineData("expired-lease")]
+    [InlineData("retimed")]
+    [InlineData("missing-intent")]
+    public async Task CorrectionRetiresIneligibleWorkWithoutStartingANewPromise(string reason)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var seed = database.CreateContext();
+        var protection = TokenProtection();
+        var attempt = SeedRecipient(seed, protection, scheduled: true);
+        var job = Invitation(attempt, reason == "missing-intent" ? null : InvitationIntent.Automatic);
+        if (reason == "late-retry")
+            job.DeferUntil(attempt.StartBeforeUtc!.Value);
+        if (reason == "retimed")
+            attempt.ReplaceSchedule(new RefTestSchedule(InvitationMode.AtOpening, attempt.ScheduledAt,
+                attempt.ScheduledAt!.Value, attempt.StartBeforeUtc!.Value, "UTC"));
+        if (reason == "exhausted")
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                job.MarkAsProcessing(TimeSpan.FromMinutes(1), CorrectionTime);
+                job.MarkAsFailed("Retry under a previously higher limit", 4, CorrectionTime);
+            }
+        }
+        if (reason == "expired-lease")
+        {
+            for (var i = 0; i < 3; i++)
+                job.MarkAsProcessing(TimeSpan.FromMinutes(1), CorrectionTime.AddMinutes(i - 3));
+        }
+        seed.Add(job);
+        await seed.SaveChangesAsync(ct);
+
+        var now = reason == "deadline" ? attempt.StartBeforeUtc!.Value : CorrectionTime;
+        Assert.Equal(RecipientInvitationOutcome.Deferred, await CorrectAsync(database, protection, ct, now));
+        await using var observer = database.CreateContext();
+        Assert.Equal(JobStatus.Cancelled, (await observer.Jobs.SingleAsync(ct)).Status);
+        Assert.Null((await observer.RefTests.SingleAsync(ct)).ProtectedInvitationToken);
+    }
+
+    [Theory]
+    [InlineData("malformed")]
+    [InlineData("quoted-revision")]
+    [InlineData("legacy-retry")]
+    [InlineData("legacy-completed")]
+    public async Task CorrectionReconcilesUnverifiableWorkAndLeavesUnrelatedJobsAlone(string reason)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var seed = database.CreateContext();
+        var protection = TokenProtection();
+        var attempt = SeedRecipient(seed, protection, scheduled: reason == "quoted-revision");
+        var uncertain = reason switch
+        {
+            "malformed" => Job.Create(JobType.InvitationEmail, "{", refTestId: attempt.Id),
+            // JsonSerializerOptions.Web accepts quoted numbers that the job worker rejects.
+            "quoted-revision" => Job.Create(JobType.InvitationEmail, JsonSerializer.Serialize(new
+            {
+                refTestId = attempt.Id, tokenHash = attempt.Token, scheduleRevision = attempt.ScheduleRevision.ToString(),
+                intent = InvitationIntent.Automatic
+            }), refTestId: attempt.Id),
+            _ => Invitation(attempt, indexed: false)
+        };
+        if (reason == "legacy-retry")
+            uncertain.MarkAsFailed("Prior dispatcher without receipt support", 3, CorrectionTime);
+        if (reason == "legacy-completed")
+            uncertain.MarkAsCompleted(CorrectionTime);
+        var unaffected = new[]
+        {
+            Job.Create(JobType.InvitationEmail, "{"),
+            Job.Create(JobType.InvitationEmail, "{}", refTestId: Guid.NewGuid()),
+            Job.Create(JobType.ResultEmail, "{}", refTestId: attempt.Id),
+            Job.Create(JobType.RefTestExpiration, "{}", refTestId: attempt.Id)
+        };
+        seed.AddRange(uncertain, Invitation(attempt));
+        seed.Jobs.AddRange(unaffected);
+        await seed.SaveChangesAsync(ct);
+
+        Assert.Equal(RecipientInvitationOutcome.Reconciliation, await CorrectAsync(database, protection, ct));
+        await using var observer = database.CreateContext();
+        var jobs = await observer.Jobs.ToListAsync(ct);
+        var prior = jobs.Single(j => j.Id == uncertain.Id);
+        if (reason == "legacy-completed")
+            Assert.Equal(JobStatus.Completed, prior.Status);
+        else
+            Assert.Equal(JobDisposition.ReconciliationRequired, prior.Disposition);
+        Assert.Equal(unaffected.Select(j => j.Id).Order(), jobs.Where(j => j.Status == JobStatus.Pending)
+            .Select(j => j.Id).Order());
+    }
+
+    [Theory]
+    [InlineData(DispatchState.Uncertain, false, false)]
+    [InlineData(DispatchState.Reserved, true, false)]
+    [InlineData(DispatchState.Accepted, true, false)]
+    [InlineData(DispatchState.Uncertain, true, true)]
+    [InlineData(DispatchState.Uncertain, true, false, true)]
+    public async Task TerminalDeliveryEvidenceOverridesDuplicatesOnlyForItsOwnCredential(
+        DispatchState state, bool duplicate, bool olderGeneration, bool unreadable = false)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var seed = database.CreateContext();
+        var protection = TokenProtection();
+        var attempt = SeedRecipient(seed, protection);
+        var job = unreadable ? Job.Create(JobType.InvitationEmail, "{", refTestId: attempt.Id)
+            : Invitation(attempt, indexed: false);
+        var receipt = ReserveSlot(job);
+        if (state != DispatchState.Reserved)
+            receipt.Transition(state, CorrectionTime);
+        if (state == DispatchState.Accepted)
+            job.MarkAsCompleted(CorrectionTime);
+        else
+            job.RetireDelivery(JobDisposition.ReconciliationRequired, CorrectionTime);
+        seed.AddRange(job, receipt);
+        if (olderGeneration)
+        {
+            attempt.RegenerateToken();
+            attempt.StoreProtectedInvitationToken(protection.Protect(attempt.GetIssuedToken()));
+        }
+        if (duplicate)
+            seed.Add(Invitation(attempt));
+        await seed.SaveChangesAsync(ct);
+
+        var expected = olderGeneration ? RecipientInvitationOutcome.Carried : RecipientInvitationOutcome.Reconciliation;
+        Assert.Equal(expected, await CorrectAsync(database, protection, ct));
+        await using var observer = database.CreateContext();
+        Assert.Equal(state, (await observer.MailDispatchReceipts.SingleAsync(ct)).State);
+        Assert.Equal(olderGeneration ? 1 : 0, await observer.Jobs.CountAsync(j => j.Status == JobStatus.Pending, ct));
     }
 
     private static RefTestInvitationTokenProtection TokenProtection() =>

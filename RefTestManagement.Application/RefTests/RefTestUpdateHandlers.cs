@@ -31,44 +31,23 @@ public sealed record InvitationUpdatePolicy(
 /// </summary>
 public static class RefTestUpdateHandler
 {
-    /// <summary>
-    /// Updates name and email. A changed email clears pending data-export requests for the old
-    /// address and, when asked and an invitation was already sent, re-invites with a new token.
-    /// </summary>
-    public static async Task<RefTest> UpdateDetailsAsync(
-        Guid id, string firstName, string lastName, string email, bool resendInvitation,
-        IRefTestUnitOfWork unitOfWork, CancellationToken cancellationToken,
-        InvitationUpdatePolicy? invitation = null, FeatureAccess? features = null)
+    /// <summary>Only a new replacement request requires live mail authorization. Existing
+    /// promises and mandatory revocation are handled atomically by the correction transaction.</summary>
+    public static async Task<RecipientCorrectionResult> UpdateDetailsAsync(
+        RecipientCorrection command, IRecipientCorrectionUnitOfWork work, CancellationToken cancellationToken,
+        Func<Task<bool>>? canSend = null, FeatureAccess? features = null)
     {
-        var refTest = await LoadAsync(id, unitOfWork, cancellationToken);
-        // A staff edit must not substitute a different participant for a confirmed roster place.
-        if (refTest.ExamSessionEntryId.HasValue)
-            throw new InvalidRefTestStatusException("Participant details are fixed for an exam session.");
-
-        var previousEmail = refTest.Email;
-        var emailChanged = previousEmail != email;
-        var willSend = emailChanged && resendInvitation && refTest.InvitationSentAt.HasValue;
-        if (willSend)
-            await (invitation ?? throw new UnauthorizedAccessException()).EnsureEligibleAsync(refTest, true,
-                async () => FeatureAccess.Require(await ReadFeaturesAsync(features, cancellationToken),
-                    FeatureRequestInvitations, FeatureDispatchInvitations));
-
-        return await SaveUpdateAsync(refTest, unitOfWork, cancellationToken, async () =>
+        if (command.ExpectedVersion is null)
+            throw new RecipientCorrectionException(RecipientCorrectionException.Stale);
+        if (command.ResendInvitation)
         {
-            refTest.UpdateBasicDetails(firstName, lastName, email);
+            if (canSend == null || !await canSend())
+                throw new UnauthorizedAccessException();
+            FeatureAccess.Require(await ReadFeaturesAsync(features, cancellationToken),
+                FeatureRequestInvitations, FeatureDispatchInvitations);
+        }
 
-            if (emailChanged)
-                await unitOfWork.ClearPersonalDataExportRequestsAsync(previousEmail, cancellationToken);
-
-            if (willSend)
-            {
-                // Clearing earlier export requests can cross the deadline.
-                RefTestSchedulePolicy.EnsureCanInvite(refTest, invitation!.Clock.GetUtcNow().UtcDateTime, invitation.DefaultValidity);
-                refTest.RegenerateToken();
-                await unitOfWork.StageInvitationEmailAsync(refTest, RefTestWindow.PlannedInvitationAt(refTest),
-                    cancellationToken, InvitationIntent.Manual);
-            }
-        });
+        return await work.ExecuteAsync(command, cancellationToken);
     }
 
     /// <summary>

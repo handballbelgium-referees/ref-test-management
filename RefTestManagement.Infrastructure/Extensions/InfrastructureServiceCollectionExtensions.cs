@@ -98,6 +98,7 @@ public static class InfrastructureServiceCollectionExtensions
         // A single GraphQL request can contain multiple submissions. Each needs its own context.
         services.AddTransient<IExamSessionUnitOfWork, EfExamSessionUnitOfWork>();
         services.AddTransient<IRefTestScheduleUnitOfWork, EfRefTestScheduleUnitOfWork>();
+        services.AddTransient<IRecipientCorrectionUnitOfWork, EfRecipientCorrectionUnitOfWork>();
         services.AddTransient<IPublicationUnitOfWork, EfPublicationUnitOfWork>();
         return services;
     }

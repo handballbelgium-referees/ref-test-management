@@ -131,6 +131,7 @@ public sealed class InvitationEmailJobHandlerTests
     [InlineData("expired")]
     [InlineData("deadline")]
     [InlineData("address")]
+    [InlineData("name")]
     public async Task RechecksTheClaimAndCurrentAttemptAfterRendering(string change)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -156,7 +157,8 @@ public sealed class InvitationEmailJobHandlerTests
                 case "rotate": current.RegenerateToken(); break;
                 case "expired": current.Expire(clock.Now); break;
                 case "deadline": clock.Now = Schedule.StartBeforeUtc; break;
-                case "address": current.UpdateBasicDetails("Test", "Updated", "updated@example.invalid"); break;
+                case "address": current.UpdateBasicDetails(current.FirstName, current.LastName, "updated@example.invalid"); break;
+                case "name": current.UpdateBasicDetails("Test", "Updated", current.Email); break;
             }
             await other.SaveChangesAsync(ct);
         };
@@ -171,14 +173,21 @@ public sealed class InvitationEmailJobHandlerTests
         Assert.Null((await db.RefTests.AsNoTracking().SingleAsync(ct)).InvitationSentAt);
         if (change == "address")
         {
+            Assert.Equal(JobDisposition.Obsolete, job.Disposition);
+            Assert.False(await db.MailDispatchReceipts.AnyAsync(ct));
+        }
+        if (change == "name")
+        {
             Assert.Equal(JobStatus.Pending, job.Status);
             Assert.Equal(0, job.Attempts);
             job.MarkAsProcessing(TimeSpan.FromMinutes(2), clock.Now);
             await db.SaveChangesAsync(ct);
             spy.BeforeCheck = null;
             await handler.HandleAsync(job, ct);
+            Assert.Equal(2, spy.Preparations);
             Assert.Equal(1, spy.Submissions);
-            Assert.Equal("updated@example.invalid", spy.Recipient);
+            Assert.Equal("Test Updated", spy.Name);
+            Assert.Equal("ada@example.org", spy.Recipient);
         }
     }
 
@@ -206,9 +215,10 @@ public sealed class InvitationEmailJobHandlerTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task OldPayloadIgnoresRecipientSnapshotAndCannotSurviveRescheduling(bool rescheduled)
+    [InlineData("name", true)]
+    [InlineData("address", false)]
+    [InlineData("schedule", false)]
+    public async Task OldPayloadUsesTheCurrentNameOnlyForTheOriginalBindingAndSchedule(string change, bool sent)
     {
         var ct = TestContext.Current.CancellationToken;
         using var database = SqliteTestDatabase.Create();
@@ -218,8 +228,8 @@ public sealed class InvitationEmailJobHandlerTests
         await using (var other = database.CreateContext())
         {
             var current = await other.RefTests.SingleAsync(ct);
-            current.UpdateBasicDetails("Test", "Changed", "current@example.invalid");
-            if (rescheduled)
+            current.UpdateBasicDetails("Test", "Changed", change == "address" ? "current@example.invalid" : current.Email);
+            if (change == "schedule")
                 current.ReplaceSchedule(Schedule);
             await other.SaveChangesAsync(ct);
         }
@@ -230,9 +240,13 @@ public sealed class InvitationEmailJobHandlerTests
         await handler.HandleAsync(job, ct);
 
         var spy = (EmailServiceProxy)(object)mail;
-        Assert.Equal(rescheduled ? 0 : 1, spy.Preparations);
-        Assert.Equal(rescheduled ? null : "current@example.invalid", spy.Recipient);
-        Assert.Equal(!rescheduled, attempt.InvitationSentAt.HasValue);
+        Assert.Equal(sent ? 1 : 0, spy.Preparations);
+        Assert.Equal(sent ? 1 : 0, spy.Submissions);
+        Assert.Equal(sent ? "Test Changed" : null, spy.Name);
+        Assert.Equal(sent ? attempt.Email : null, spy.Recipient);
+        Assert.Equal(sent, (await db.RefTests.AsNoTracking().SingleAsync(ct)).InvitationSentAt.HasValue);
+        if (!sent)
+            Assert.Equal(JobDisposition.Obsolete, job.Disposition);
     }
 
     [Fact]
@@ -451,6 +465,7 @@ public sealed class InvitationEmailJobHandlerTests
         public Exception? Failure { get; set; }
         public int Preparations { get; private set; }
         public int Submissions { get; private set; }
+        public string? Name { get; private set; }
         public string? Recipient { get; private set; }
         public RefTestWindow? Window { get; private set; }
         public Func<Task>? BeforeCheck { get; set; }
@@ -472,6 +487,7 @@ public sealed class InvitationEmailJobHandlerTests
             if (!await check((CancellationToken)args[8]!))
                 return false;
             Submissions++;
+            Name = (string)args[1]!;
             Recipient = (string)args[2]!;
             Window = (RefTestWindow)args[6]!;
             if (Failure is not null)
