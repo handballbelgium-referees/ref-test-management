@@ -1,0 +1,129 @@
+@if (access()) {
+  @let result = page();
+  <section #panel tabindex="-1" class="space-y-4 rounded-xl border border-neutral-200 bg-white p-4 text-sm text-neutral-800 shadow-sm wrap-anywhere focus-visible:ring-2 focus-visible:ring-primary-700 sm:p-6"
+    [attr.aria-label]="group().name">
+    <button type="button" data-action="close" (click)="close.emit()" [disabled]="busy()"
+      class="inline-flex items-center gap-1 rounded py-1 font-medium text-primary-700 hover:underline focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+      <svg class="size-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M20 12H4m7-7-7 7 7 7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      {{ 'groupPanels.back' | translate }}
+    </button>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="min-w-0">
+        <h2 #heading tabindex="-1" class="rounded text-lg font-semibold text-neutral-900 focus-visible:ring-2 focus-visible:ring-primary-700">
+          {{ group().name }}
+        </h2>
+        <p class="text-neutral-600">
+          {{ 'groupPanels.count' | translate: { count: group().count } }}
+          @if (!maintenance()) {
+            · {{ 'groupPanels.version' | translate: { version: group().version } }}
+          }
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        @if (maintenance()) {
+          <button type="button" data-action="rename" [disabled]="disabled()" (click)="manage('rename')"
+            class="rounded-lg border border-neutral-300 px-3 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+            {{ 'groupPanels.rename' | translate }}
+          </button>
+          <button type="button" data-action="retire" [disabled]="disabled()" (click)="manage('retire')"
+            class="rounded-lg border border-red-200 px-3 py-2 font-medium text-red-700 hover:bg-red-50 focus-visible:ring-2 focus-visible:ring-red-700 disabled:opacity-60">
+            {{ 'groupPanels.retire' | translate }}
+          </button>
+          <button type="button" data-action="add" [disabled]="disabled()" (click)="manage('add')"
+            class="inline-flex items-center gap-2 rounded-lg bg-primary-700 px-4 py-2 font-semibold text-white hover:bg-primary-800 focus-visible:ring-2 focus-visible:ring-primary-700 focus-visible:ring-offset-2 disabled:opacity-60">
+            <svg class="size-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="9" cy="8" r="3" stroke-width="2" />
+              <path d="M3 20v-1a6 6 0 0 1 12 0v1H3ZM19 6v6m-3-3h6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            {{ 'groupPanels.add' | translate }}
+          </button>
+        } @else {
+          <p role="status" class="font-medium">{{ 'groupPanels.selected' | translate: { count: selectedIds().size } }}</p>
+          <button type="button" data-action="whole" [disabled]="disabled() || !group().count" (click)="chooseAll()"
+            class="rounded-lg border border-primary-300 px-3 py-2 font-medium text-primary-700 hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+            {{ (group().count && selectedIds().size === group().count ? 'groupPanels.clear' : 'groupPanels.whole') | translate }}
+          </button>
+        }
+      </div>
+    </div>
+
+    @if (failed()) {
+      <app-banner [bannerManager]="notices" />
+      <button type="button" data-action="retry" (click)="retry()" [disabled]="data.saving()"
+        class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700">
+        {{ 'groupPanels.retry' | translate }}
+      </button>
+    } @else if (!result) {
+      <p role="status" class="py-4 text-center text-neutral-600">{{ 'groupPanels.loading' | translate }}</p>
+    } @else if (!result.items.length) {
+      <p role="status" class="py-6 text-center text-neutral-600">{{ 'groupPanels.noMembers' | translate }}</p>
+    } @else {
+      <table class="block w-full text-left md:table md:table-fixed">
+        <caption class="sr-only">{{ 'groupPanels.members' | translate }}</caption>
+        <thead class="sr-only bg-neutral-50 text-xs font-medium text-neutral-600 md:not-sr-only md:table-header-group">
+          <tr>
+            <th scope="col" class="px-3 py-3">{{ 'groupPanels.contact' | translate }}</th>
+            <th scope="col" class="px-3 py-3">{{ 'groupPanels.expires' | translate }}</th>
+            <th scope="col" class="px-3 py-3 text-right">{{ 'groupPanels.actions' | translate }}</th>
+          </tr>
+        </thead>
+        <tbody class="block space-y-3 md:table-row-group md:divide-y md:divide-neutral-200 md:space-y-0">
+          @for (member of result.items; track member.id) {
+            <tr class="block space-y-2 rounded-lg border border-neutral-200 p-3 md:table-row md:space-y-0 md:rounded-none md:border-0 md:p-0">
+              <th scope="row" class="block min-w-0 text-left font-semibold text-neutral-900 md:table-cell md:px-3 md:py-3">
+                {{ member.firstName }} {{ member.lastName }}
+                <span class="block font-normal text-neutral-600">{{ member.email }}</span>
+              </th>
+              <td class="block text-neutral-600 md:table-cell md:px-3 md:py-3">
+                <span class="mr-1 md:hidden">{{ 'groupPanels.expires' | translate }}</span>
+                <time [attr.datetime]="member.expiresAtUtc" class="tabular-nums">{{ member.expiresAtUtc | localizedDate }}</time>
+              </td>
+              <td class="block md:table-cell md:px-3 md:py-3">
+                <div role="group" [attr.aria-label]="member.firstName + ' ' + member.lastName + ' · ' + member.email"
+                  class="flex flex-wrap items-center gap-1 md:justify-end">
+                  @if (maintenance()) {
+                    @for (action of actions; track action) {
+                      <button type="button" [attr.data-action]="action" [disabled]="disabled()" (click)="edit(action, member)"
+                        class="rounded-lg px-2 py-2 font-medium focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60"
+                        [class]="action === 'remove' ? 'text-red-700 hover:bg-red-50' : 'text-primary-700 hover:bg-primary-50'">
+                        {{ 'groupPanels.' + action | translate }}
+                      </button>
+                    }
+                  } @else {
+                    @let selected = selectedIds().has(member.id);
+                    <button type="button" data-action="pick" [disabled]="disabled()" [attr.aria-pressed]="selected"
+                      (click)="pick(member, $index)"
+                      class="inline-flex items-center gap-2 rounded-lg border border-primary-300 px-3 py-2 font-medium text-primary-800 hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60"
+                      [class.bg-primary-100]="selected">
+                      @if (selected) {
+                        <svg class="size-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="m5 12 4 4L19 6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                      }
+                      {{ 'groupPanels.pick' | translate }}
+                    </button>
+                  }
+                </div>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+      @if (offset() || result.hasMore) {
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <button type="button" data-action="previous" (click)="move(-1)" [disabled]="busy() || !offset()"
+            class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+            {{ 'common.previous' | translate }}
+          </button>
+          <p role="status" class="text-neutral-600 tabular-nums">{{ offset() + 1 }}–{{ offset() + result.items.length }}</p>
+          <button type="button" data-action="next" (click)="move(1)" [disabled]="busy() || !result.hasMore"
+            class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+            {{ 'common.next' | translate }}
+          </button>
+        </div>
+      }
+    }
+  </section>
+}

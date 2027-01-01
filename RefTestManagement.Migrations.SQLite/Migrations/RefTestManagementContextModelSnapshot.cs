@@ -15,7 +15,7 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261231161555_AddRefTestTemplates";
+    public override string LastMigrationId => "20270101132152_AddParticipantGroups";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -377,6 +377,99 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.HasKey("JobId", "Slot");
 
                 b.ToTable("MailDispatchReceipts");
+            });
+
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.ParticipantGroups.ParticipantGroup", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("CreatedAtUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("NameKey")
+                    .IsRequired()
+                    .HasMaxLength(66)
+                    .IsUnicode(false)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("RetiredAtUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("SearchName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("UpdatedAtUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("Version")
+                    .IsConcurrencyToken()
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NameKey")
+                    .IsUnique();
+
+                b.HasIndex("RetiredAtUtc", "SearchName", "Id");
+
+                b.ToTable("ParticipantGroups");
+            });
+
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.ParticipantGroups.ParticipantGroupMember", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("ConfirmedAtUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Email")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("TEXT");
+
+                b.Property<byte[]>("EmailLookupKey")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("BLOB");
+
+                b.Property<long>("ExpiresAtUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("FirstName")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid>("GroupId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("LastName")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("Version")
+                    .IsConcurrencyToken()
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("EmailLookupKey");
+
+                b.HasIndex("ExpiresAtUtc", "Id");
+
+                b.HasIndex("GroupId", "Id");
+
+                b.ToTable("ParticipantGroupMembers");
             });
 
         modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.Privacy.PersonalDataExportRequest", b =>
@@ -1122,6 +1215,15 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .IsRequired();
             });
 
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.ParticipantGroups.ParticipantGroupMember", b =>
+            {
+                b.HasOne("Handball.Belgium.RefTestManagement.Domain.ParticipantGroups.ParticipantGroup", null)
+                    .WithMany("Members")
+                    .HasForeignKey("GroupId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.Privacy.PrivacyWithdrawalBatchTarget", b =>
             {
                 b.HasOne("Handball.Belgium.RefTestManagement.Domain.Privacy.PrivacyWithdrawalBatch", null)
@@ -1145,6 +1247,11 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Title");
+            });
+
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.ParticipantGroups.ParticipantGroup", b =>
+            {
+                b.Navigation("Members");
             });
 #pragma warning restore 612, 618
     }

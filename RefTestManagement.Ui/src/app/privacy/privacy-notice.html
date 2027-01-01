@@ -45,12 +45,18 @@
 }
 
 <article class="max-w-7xl mx-auto px-4 py-10 sm:px-6 lg:px-8 space-y-9 text-neutral-700 leading-7">
-  @if (privacyNotice(); as notice) {
-    <section>
-      <h2 class="text-xl font-bold text-neutral-900">
-        {{ 'privacy.controller.title' | translate }}
-      </h2>
-      <p>
+  <section
+    id="privacy-assistance"
+    aria-labelledby="privacy-assistance-title"
+    tabindex="-1"
+    class="scroll-mt-24 space-y-2 rounded-sm focus-visible:outline-2 focus-visible:outline-primary-600"
+  >
+    <h2 id="privacy-assistance-title" class="text-xl font-bold text-neutral-900">
+      {{ 'privacy.controller.title' | translate }}
+    </h2>
+    <p>{{ 'privacy.assistance.guidance' | translate }}</p>
+    @if (privacyNotice(); as notice) {
+      <p class="wrap-anywhere">
         {{
           'privacy.controller.body'
             | translate
@@ -61,12 +67,31 @@
                 }
         }}
       </p>
-    </section>
-  }
+      <p>
+        <a
+          [href]="'mailto:' + notice.contactEmail"
+          class="rounded-sm font-medium text-primary-700 underline hover:text-primary-800 focus:outline-none focus:ring-2 focus:ring-primary-600 focus:ring-offset-2"
+        >
+          {{ 'privacy.assistance.contact' | translate }}
+        </a>
+      </p>
+    } @else if (!loading()) {
+      <p>{{ 'privacy.assistance.unavailable' | translate }}</p>
+    }
+  </section>
 
   <section>
     <h2 class="text-xl font-bold text-neutral-900">{{ 'privacy.data.title' | translate }}</h2>
     <p>{{ 'privacy.data.body' | translate }}</p>
+  </section>
+
+  <section aria-labelledby="privacy-groups-title" class="space-y-2">
+    <h2 id="privacy-groups-title" class="text-xl font-bold text-neutral-900">
+      {{ 'privacy.participantGroups.title' | translate }}
+    </h2>
+    <p>{{ 'privacy.participantGroups.purpose' | translate }}</p>
+    <p>{{ 'privacy.participantGroups.retention' | translate }}</p>
+    <p>{{ 'privacy.participantGroups.corrections' | translate }}</p>
   </section>
 
   <section>

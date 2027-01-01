@@ -9,8 +9,11 @@ public sealed class FeatureAuthorizationTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    [Fact]
-    public async Task TemplatesRequireAnExplicitOptInAndDoNotSurviveAResetOrHostDrift()
+    [Theory]
+    [InlineData(FeatureTemplates)]
+    [InlineData(FeatureManageParticipantGroups)]
+    [InlineData(FeatureImportParticipantGroups)]
+    public async Task OptionalLibrariesRequireAnExplicitOptInAndDoNotSurviveAResetOrHostDrift(SettingId feature)
     {
         using var db = SqliteTestDatabase.Create();
         var store = new EfSettingsStore(SettingsTestFactory.Audited(db), SettingsBaseline.Default);
@@ -18,15 +21,15 @@ public sealed class FeatureAuthorizationTests
         var access = new FeatureAccess(store, (_, _) => Task.FromResult(status));
         var initial = await access.ReadAsync(Ct);
         Assert.Equal(FeatureAccess.Disabled, Assert.Throws<SettingsValidationException>(() =>
-            FeatureAccess.Require(initial.Values.Features, FeatureTemplates)).Code);
-        await store.CommitAsync(0, [new(FeatureTemplates, new(Flag: true))], Ct);
-        FeatureAccess.Require((await access.ReadAsync(Ct)).Values.Features, FeatureTemplates);
+            FeatureAccess.Require(initial.Values.Features, feature)).Code);
+        await store.CommitAsync(0, [new(feature, new(Flag: true))], Ct);
+        FeatureAccess.Require((await access.ReadAsync(Ct)).Values.Features, feature);
         status = Healthy with { Drift = true };
         Assert.Null(await access.TryReadAsync(Ct));
         status = Healthy;
-        await store.CommitAsync(1, [new(FeatureTemplates, null)], Ct);
+        await store.CommitAsync(1, [new(feature, null)], Ct);
         var reset = await access.ReadAsync(Ct);
-        Assert.False(reset.Values.Features.Available(FeatureTemplates));
+        Assert.False(reset.Values.Features.Available(feature));
         Assert.True(reset.Values.Features.Available(FeatureCreateStandalone));
     }
 

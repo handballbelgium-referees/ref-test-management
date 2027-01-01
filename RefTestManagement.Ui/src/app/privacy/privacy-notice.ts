@@ -1,4 +1,4 @@
-import { Component, computed, inject } from '@angular/core';
+import { afterNextRender, Component, computed, DOCUMENT, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
@@ -42,6 +42,17 @@ export class PrivacyNotice {
   readonly privacyNotice = computed(() => this._privacyNoticeResult().notice);
   readonly loading = computed(() => this._privacyNoticeResult().loading);
   readonly error = computed(() => this._privacyNoticeResult().error);
+
+  constructor() {
+    // The request forms link directly here. The browser may look for the fragment
+    // before Angular has rendered the lazy-loaded notice.
+    const document = inject(DOCUMENT);
+    afterNextRender(() => {
+      if (document.location.hash === '#privacy-assistance') {
+        document.getElementById('privacy-assistance')?.focus();
+      }
+    });
+  }
 
   protected retry(): void {
     this._retry.next();

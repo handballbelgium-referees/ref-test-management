@@ -24,6 +24,32 @@ public sealed class FeaturePolicyTests
     }
 
     [Fact]
+    public void GroupManagementIsIndependentAndImportNeedsANewCreationDestination()
+    {
+        var both = FeatureSelection.Defaults.With(FeatureManageParticipantGroups, true)
+            .With(FeatureImportParticipantGroups, true).With(FeaturePasteParticipants, false);
+        Assert.True(both.With(FeatureManageParticipantGroups, false).Available(FeatureImportParticipantGroups));
+        Assert.True(both.With(FeatureImportParticipantGroups, false).Available(FeatureManageParticipantGroups));
+        Assert.True(both.With(FeatureCreateStandalone, false).Available(FeatureImportParticipantGroups));
+        Assert.True(both.With(FeatureCreateSessions, false).Available(FeatureImportParticipantGroups));
+        var none = both.With(FeatureCreateStandalone, false).With(FeatureCreateSessions, false);
+        Assert.True(none.Available(FeatureAddSessionEntries));
+        var manage = FeatureImpact.Describe(FeatureCatalog.Get(FeatureManageParticipantGroups), none);
+        var import = FeatureImpact.Describe(FeatureCatalog.Get(FeatureImportParticipantGroups), none);
+        Assert.True(manage.Available);
+        Assert.Empty(manage.BlockedBy);
+        Assert.True(import.Configured);
+        Assert.False(import.Available);
+        Assert.Equal([FeatureCreateStandalone, FeatureCreateSessions], import.BlockedBy);
+        foreach (var impact in new[] { manage, import })
+        {
+            Assert.Equal(ExistingExamEffect.KeepCommitments, impact.Existing);
+            Assert.Equal(QueueEffect.Unchanged, impact.Queue);
+            Assert.Null(impact.QueueId);
+        }
+    }
+
+    [Fact]
     public void DisablingParentsDoesNotEraseSavedChildChoices()
     {
         var initial = FeatureSelection.Defaults;
@@ -62,7 +88,7 @@ public sealed class FeaturePolicyTests
         var allOff = SettingsResolver.Apply(initial,
             FeatureCatalog.All.Select(f => new SettingsChange(f.Id, new(Flag: false))));
         Assert.All(FeatureCatalog.All, f => Assert.False(allOff.Values.Features.Available(f.Id)));
-        // Pinning false is an auditable choice even when Templates already inherits false.
-        Assert.Equal(46, SettingsCommit.Differences(initial, allOff).Count);
+        // Pinning false is auditable even for switches that already inherit false.
+        Assert.Equal(48, SettingsCommit.Differences(initial, allOff).Count);
     }
 }

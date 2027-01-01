@@ -91,6 +91,7 @@ describe('PermissionsService', () => {
     { grant: 'templates:view', view: true, edit: false },
     { grant: 'templates:edit', view: false, edit: true },
     { grant: 'templates:*', view: true, edit: true },
+    { grant: 'participant-groups:*', view: false, edit: false },
     { grant: 'superadmin', view: true, edit: true },
     { grant: 'settings:*', view: false, edit: false },
     { grant: 'ref-tests:*', view: false, edit: false },
@@ -100,6 +101,23 @@ describe('PermissionsService', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(service.hasPermission(Permissions.Templates.View)).toBe(view);
     expect(service.hasPermission(Permissions.Templates.Edit)).toBe(edit);
+  });
+
+  it.each([
+    { grant: 'participant-groups:view', view: true, edit: false },
+    { grant: 'participant-groups:edit', view: false, edit: true },
+    { grant: 'participant-groups:*', view: true, edit: true },
+    { grant: 'superadmin', view: true, edit: true },
+    { grant: 'templates:*', view: false, edit: false },
+    { grant: 'ref-tests:*', view: false, edit: false },
+    { grant: 'settings:*', view: false, edit: false },
+    { grant: 'audit-logs:*', view: false, edit: false },
+  ])('keeps participant group grants independent for $grant', async ({ grant, view, edit }) => {
+    getPermissions.mockReturnValue(of([grant]));
+    const service = TestBed.inject(PermissionsService);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(service.hasPermission(Permissions.ParticipantGroups.View)).toBe(view);
+    expect(service.hasPermission(Permissions.ParticipantGroups.Edit)).toBe(edit);
   });
 
   it('clears permissions when a refresh request fails', async () => {

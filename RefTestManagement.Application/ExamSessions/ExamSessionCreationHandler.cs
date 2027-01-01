@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Settings;
@@ -22,7 +23,8 @@ public sealed class ExamSessionCreationHandler(
     AuthorizeExamSessionAsync authorize,
     Func<IExamSessionUnitOfWork> openUnitOfWork,
     RefTestExpirationConfiguration? expiration = null,
-    ISettingsReader? settingsReader = null)
+    ISettingsReader? settingsReader = null,
+    Func<CancellationToken, Task<ParticipantGroupAccess>>? authorizeGroups = null)
 {
     private readonly RefTestBatchBuilder _builder = new(questions);
     private readonly TimeSpan _defaultValidity = (expiration ?? new RefTestExpirationConfiguration()).ExpirationIfNotStarted;
@@ -30,7 +32,7 @@ public sealed class ExamSessionCreationHandler(
 
     public Task<ExamSessionCreationOutcome> HandleAsync(CreateExamSessionCommand command, CancellationToken cancellationToken) =>
         SubmitAsync(ExamSessionOperation.Create, null, command.RequestId, null, command.Setup,
-            command.Rows.Select(row => new Row(row.RowKey, row.Participant)), cancellationToken);
+            command.Rows.Select(row => new Row(row.RowKey, row.Participant)), cancellationToken, command.GroupRoster);
 
     public Task<ExamSessionCreationOutcome> HandleAsync(AddExamSessionEntriesCommand command, CancellationToken cancellationToken) =>
         SubmitAsync(ExamSessionOperation.Add, command.SessionId, command.RequestId, command.ExpectedVersion, null,
@@ -42,7 +44,8 @@ public sealed class ExamSessionCreationHandler(
 
     private async Task<ExamSessionCreationOutcome> SubmitAsync(
         ExamSessionOperation operation, Guid? sessionId, Guid requestId, long? expectedVersion,
-        ExamSessionSetup? setup, IEnumerable<Row> input, CancellationToken cancellationToken)
+        ExamSessionSetup? setup, IEnumerable<Row> input, CancellationToken cancellationToken,
+        GroupRosterSelection? groupRoster = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var organizer = await authorize(operation, cancellationToken) ?? throw new UnauthorizedAccessException();
@@ -80,9 +83,27 @@ public sealed class ExamSessionCreationHandler(
         if (saved != null)
             return await ReplayAsync(saved);
 
+        // A second API might have won since the first read. Do not treat lost access
+        // to the current source or settings as a refusal of an already committed sitting.
+        async Task<ExamSessionCreationOutcome?> RecoverWinnerAsync()
+        {
+            await using var read = openUnitOfWork();
+            var winner = await read.FindReceiptAsync(null, requestId, cancellationToken);
+            return winner == null ? null : await ReplayAsync(winner);
+        }
+
         // A retry recovers a commitment after the current grants have been checked.
         // Only its optional approver notice depends on live settings.
-        var values = await ReadSettingsAsync(operation, organizer.RequiresApproval, cancellationToken);
+        SettingsValues? values;
+        try
+        {
+            values = await ReadSettingsAsync(operation, organizer.RequiresApproval, cancellationToken);
+        }
+        catch (SettingsValidationException) when (groupRoster != null)
+        {
+            if (await RecoverWinnerAsync() is { } winner) return winner;
+            throw;
+        }
         if (operation == ExamSessionOperation.Add)
             FeaturePolicy.RequireAddition(values!.Features, organizer.RequiresApproval);
 
@@ -95,15 +116,32 @@ public sealed class ExamSessionCreationHandler(
         ExamSessionEntry[] entries;
         if (operation == ExamSessionOperation.Create)
         {
-            ValidateSetup(setup!);
+            if (setup is null) throw new ExamSessionSubmissionException(ExamSessionSubmissionError.Invalid);
+            ValidateSetup(setup);
             // Only a genuinely new sitting depends on today's defaults. A committed request
             // can still be reconciled if the settings store is unavailable or has changed.
             var current = ExamCreationDefaults.From(values!, inSession: true);
-            FeaturePolicy.RequireCreation(values!.Features, inSession: true, rows.Length, organizer.RequiresApproval,
-                setup!.Selection == ExamQuestionSelection.Fixed, setup.Selection == ExamQuestionSelection.RandomPerParticipant,
-                setup.SendAutomatedInvitations, setup.SendAutomatedResults, setup.ScheduledAt, setup.Schedule,
-                current.ValiditySeconds, setup.Scoring?.Override is not null, setup.Publication?.Override is not null);
-            current.EnsureReviewed(setup.ExpectedCreationMarker);
+            void RequireCreation(SettingsValues snapshot)
+            {
+                FeaturePolicy.RequireCreation(snapshot.Features, inSession: true, rows.Length, organizer.RequiresApproval,
+                    setup.Selection == ExamQuestionSelection.Fixed, setup.Selection == ExamQuestionSelection.RandomPerParticipant,
+                    setup.SendAutomatedInvitations, setup.SendAutomatedResults, setup.ScheduledAt, setup.Schedule,
+                    snapshot.ValiditySeconds, setup.Scoring?.Override is not null, setup.Publication?.Override is not null);
+                ExamCreationDefaults.From(snapshot, true).EnsureReviewed(setup.ExpectedCreationMarker ?? current.Marker);
+            }
+
+            try
+            {
+                RequireCreation(values!);
+                if (groupRoster != null)
+                    await GroupRosterAdmission.PrepareAsync(work, groupRoster, participants, keys,
+                        organizer.RequiresApproval, values!, settingsReader, authorizeGroups, RequireCreation, cancellationToken);
+            }
+            catch (Exception ex) when (groupRoster != null && ex is GroupRosterException or SettingsValidationException)
+            {
+                if (await RecoverWinnerAsync() is { } winner) return winner;
+                throw;
+            }
             var policy = RefTestScoringPolicy.Confirm(current.Scoring, now,
                 setup.Scoring, organizer.CanOverrideScoring);
             var publication = RefTestPublicationDefaults.Confirm(true, now, setup.Publication,
@@ -229,7 +267,7 @@ public sealed class ExamSessionCreationHandler(
             return await ReplayAsync(recovered);
 
         // A notification outage cannot undo a commit. Retrying this request reads the saved receipt.
-        await batch.PublishAsync(subscriptions, batchCommand.TitleValue, cancellationToken);
+        await batch.PublishAsync(subscriptions, batchCommand.TitleValue, cancellationToken, groupRoster != null);
         return new ExamSessionCreationOutcome(session.Id, receipt.CommittedVersion, receipt.Outcomes, false);
     }
 

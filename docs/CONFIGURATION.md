@@ -497,7 +497,10 @@ later. A report that loses a required format at dispatch needs a new request.
 | `NoticeEffectiveDate` | Effective date of the current notice version                              | –       |
 | `RetentionYears`      | Years to retain terminal RefTests before automatic anonymization; accepted range is 1–3 years | `3` |
 
-See [docs/PRIVACY.md](PRIVACY.md) for how retention and erasure actually work.
+`RetentionYears` applies to terminal RefTests. Each [reusable membership](PRIVACY.md#reusable-participant-groups)
+has a separate fixed lifetime of 12 calendar months after its last explicit
+confirmation in UTC. The daily retention process deletes expired memberships
+independently of challenge cleanup and both group switches.
 
 ### PrivacyChallengeConfiguration
 
@@ -804,6 +807,26 @@ dotnet ef migrations list \
 # Other providers — add the same env var pair as shown above
 ```
 
+### Participant groups migration
+
+Back up the configured database and rehearse a restore in isolation. Apply
+the matching provider's `AddParticipantGroups` after `AddRefTestTemplates`.
+The migration creates two empty tables, `ParticipantGroups` and
+`ParticipantGroupMembers`. Each member belongs to one group. Indexes support
+unique active group names, browsing, mailbox matching and expiry. The migration
+leaves exams, session entries, retries, templates, settings, audit history and
+queued jobs intact. It never builds a contact list from those records.
+
+Leave `Features__ManageParticipantGroups` and `Features__ImportParticipantGroups`
+unset on a clean installation to keep both controls disabled. On upgrade check
+the effective values, saved overrides and deployment locks on all hosts. Follow
+the [challenge cutover and staged rollout](DEPLOYMENT.md#participant-group-rollout)
+before storing contacts. For [application recovery](DEPLOYMENT.md#participant-group-rollback), leave the
+schema in place and keep those paths running while contacts or related
+privacy requests remain. Downgrading to `AddRefTestTemplates` **drops both
+tables and all reusable contacts**. Reapplying creates empty tables. Rehearse
+this destructive step only on a disposable copy.
+
 ### Shared RefTest templates migration
 
 Back up the configured database and rehearse restoring it before upgrading.
@@ -820,9 +843,12 @@ before enabling the library.
 
 For [application rollback](DEPLOYMENT.md#shared-template-rollback), leave the
 additive table in place. Downgrading the database to `AddFeatureDeliveryControls`
-**drops all saved templates**,
-including retired ones. Reapplying the migration creates an empty library.
-Stop writers and restore the verified backup if those records must be recovered.
+**drops all saved templates**, including retired ones. From the current schema
+it also drops both participant group tables. Reapplying the migrations creates
+empty libraries. Follow the [participant group rollback procedure](DEPLOYMENT.md#participant-group-rollback)
+and keep the live schema intact. For recovery, restore a verified backup in
+isolation and reconcile subsequent changes before recovering any records.
+Keep withdrawn and expired contacts erased.
 
 ### Feature delivery controls migration
 

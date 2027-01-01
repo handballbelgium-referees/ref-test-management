@@ -1,0 +1,103 @@
+@let state = review();
+<section class="min-w-0 space-y-4 text-sm text-neutral-800 wrap-anywhere" [attr.aria-labelledby]="prefix + '-title'">
+  <header class="space-y-1">
+    <h3 #heading [id]="prefix + '-title'" tabindex="-1"
+      class="rounded text-lg font-semibold text-neutral-900 focus-visible:ring-2 focus-visible:ring-primary-700">
+      {{ 'roster.review' | translate }}
+    </h3>
+    <p class="text-neutral-600">{{ 'roster.help' | translate }}</p>
+  </header>
+
+  <div role="status" aria-live="polite" aria-atomic="true" class="space-y-2">
+    <dl class="grid grid-cols-2 gap-2 rounded-lg bg-neutral-50 p-3 sm:grid-cols-4">
+      @for (kind of kinds; track kind) {
+        <div>
+          <dt class="text-xs font-medium text-neutral-600">{{ 'roster.' + kind | translate }}</dt>
+          <dd class="font-semibold tabular-nums">{{ state.totals[kind] }}</dd>
+        </div>
+      }
+    </dl>
+    @if (state.blocked) {
+      <p class="font-medium text-red-800">{{ 'roster.stale' | translate }}</p>
+    } @else if (state.limits) {
+      <p class="font-medium text-red-800">{{ 'roster.capacity' | translate: { maximum: draft().capacity } }}</p>
+    }
+    @if (state.entries.length > pageSize) {
+      <p class="text-neutral-600">
+        {{ 'roster.range' | translate: {
+          first: offset() + 1, last: offset() + visible().length, total: state.entries.length
+        } }}
+      </p>
+    }
+  </div>
+
+  <fieldset [disabled]="busy()" class="min-w-0 space-y-3">
+    <legend class="sr-only">{{ 'roster.review' | translate }}</legend>
+    @for (entry of visible(); track entry.index) {
+      @let labelId = prefix + '-row-' + entry.index;
+      @let skip = entry.state === 'skipped';
+      <section [attr.aria-labelledby]="labelId" class="min-w-0 space-y-1">
+        <div class="flex flex-wrap items-center justify-between gap-x-3">
+          <h4 [id]="labelId" class="min-w-0 font-semibold">
+            {{ 'roster.row' | translate: { number: entry.index + 1 } }}
+            <span class="font-normal text-neutral-600">
+              · {{ entry.row.source || ('roster.draft' | translate) }} {{ entry.row.position }}
+            </span>
+          </h4>
+          <button type="button" data-action="skip" (click)="toggleSkip(entry.row.key)"
+            [attr.aria-describedby]="labelId"
+            class="rounded px-2 py-2 font-medium text-primary-700 hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary-700">
+            {{ (skip ? 'roster.restore' : 'roster.skip') | translate }}
+          </button>
+        </div>
+        @if (skip) {
+          <p class="text-neutral-600">{{ 'roster.skipped' | translate }} · {{ entry.row.firstName }} {{ entry.row.lastName }}</p>
+        } @else {
+          <app-ref-test-user-list-item [userFormControl]="fields[entry.index]" [index]="entry.index"
+            [showRemove]="false" [idPrefix]="prefix" [errors]="entry.errors" (input)="invalidate(entry.row.key)" />
+          @for (issue of entry.issues; track $index) {
+            <div class="space-y-1 rounded-lg px-3 py-2"
+              [class]="issue.confirmed ? 'bg-success-50 text-success-900' : 'bg-amber-50 text-amber-900'">
+              <p [id]="labelId + '-issue-' + $index">
+                {{ 'roster.' + issue.code | translate: { rows: issue.numbers } }}
+              </p>
+              @if (issue.resolution; as decision) {
+                <label class="flex items-start gap-2 py-1 font-medium">
+                  <input #keep type="checkbox" [checked]="issue.confirmed"
+                    [attr.aria-describedby]="labelId + '-issue-' + $index"
+                    (change)="decide(decision, keep.checked)"
+                    class="mt-0.5 size-4 shrink-0 rounded accent-primary-700 focus-visible:ring-2 focus-visible:ring-primary-700" />
+                  {{ 'roster.keep' | translate }}
+                </label>
+              }
+            </div>
+          }
+        }
+      </section>
+    }
+  </fieldset>
+
+  @if (state.entries.length > pageSize) {
+    <div class="flex flex-wrap justify-between gap-2">
+      <button type="button" data-action="previous" (click)="move(-1)" [disabled]="busy() || !offset()"
+        class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+        {{ 'common.previous' | translate }}
+      </button>
+      <button type="button" data-action="next" (click)="move(1)"
+        [disabled]="busy() || offset() + pageSize >= state.entries.length"
+        class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+        {{ 'common.next' | translate }}
+      </button>
+    </div>
+  }
+  <footer class="flex flex-wrap justify-end gap-2 border-t border-neutral-200 pt-4">
+    <button type="button" data-action="cancel" [disabled]="busy()" (click)="cancel.emit()"
+      class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+      {{ 'common.cancel' | translate }}
+    </button>
+    <button type="button" data-action="apply" [disabled]="busy() || !state.canApply" (click)="commit(state)"
+      class="rounded-lg bg-primary-700 px-4 py-2 font-semibold text-white hover:bg-primary-800 focus-visible:ring-2 focus-visible:ring-primary-700 focus-visible:ring-offset-2 disabled:opacity-60">
+      {{ 'roster.apply' | translate }}
+    </button>
+  </footer>
+</section>

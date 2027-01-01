@@ -12,15 +12,25 @@ internal sealed class PreparedRefTestBatch
 
     /// <summary>Call only after the owner has committed both the tests and their outbox jobs.</summary>
     internal async Task PublishAsync(
-        IRefTestSubscriptionService subscriptions, string? title, CancellationToken cancellationToken)
+        IRefTestSubscriptionService subscriptions, string? title, CancellationToken cancellationToken,
+        bool fromGroups = false)
     {
-        foreach (var (_, test) in Created)
-            await subscriptions.PublishRefTestCreatedAsync(
-                test.Id, test.FullName, test.Email, test.TitleId, title,
-                test.InvitationSentAt.HasValue, test.ResultsSentAt.HasValue,
-                test.SendInvitationsAutomatically, test.SendResultsAutomatically,
-                test.Status, test.NumberOfQuestions, test.MaxTimeInMinutes,
-                test.FirstName, test.LastName, test.CreatedAt, test.ScheduledAt, cancellationToken);
+        try
+        {
+            foreach (var (_, test) in Created)
+                await subscriptions.PublishRefTestCreatedAsync(
+                    test.Id, test.FullName, test.Email, test.TitleId, title,
+                    test.InvitationSentAt.HasValue, test.ResultsSentAt.HasValue,
+                    test.SendInvitationsAutomatically, test.SendResultsAutomatically,
+                    test.Status, test.NumberOfQuestions, test.MaxTimeInMinutes,
+                    test.FirstName, test.LastName, test.CreatedAt, test.ScheduledAt, cancellationToken);
+        }
+        catch (Exception) when (fromGroups && !cancellationToken.IsCancellationRequested)
+        {
+            // A notifier can throw a settings or policy error after the commit. It must never
+            // surface as a pre-write refusal that invites a second standalone submission.
+            throw new InvalidOperationException("The committed creation could not be announced.");
+        }
     }
 }
 

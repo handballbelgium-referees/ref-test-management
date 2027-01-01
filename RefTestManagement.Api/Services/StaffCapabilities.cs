@@ -12,7 +12,8 @@ internal sealed record StaffCapabilities(int Version, string[] Actions, string[]
 {
     // The browser contract is independent of the catalog version. Old clients reject any unknown action.
     internal const int LegacyVersion = 2;
-    internal const int CurrentVersion = 3;
+    internal const int TemplateVersion = 3;
+    internal const int CurrentVersion = 4;
 
     internal static async Task<StaffCapabilities> ForAsync(IReadOnlySet<string> permissions, FeatureSelection features,
         int version = LegacyVersion)
@@ -42,8 +43,13 @@ internal sealed record StaffCapabilities(int Version, string[] Actions, string[]
         var sessions = Offer(FeatureCreateSessions, canPropose && Has(RefTests.CreateExamSession));
         var additions = Offer(FeatureAddSessionEntries, canPropose && canViewSession && Has(RefTests.AddExamSessionEntries));
         var creating = standalone || sessions;
-        if (version == CurrentVersion)
+        if (version is TemplateVersion or CurrentVersion)
             Offer(FeatureTemplates, creating && Has(Permissions.Templates.View));
+        if (version == CurrentVersion && Has(Permissions.ParticipantGroups.View))
+        {
+            Offer(FeatureManageParticipantGroups, Has(Permissions.ParticipantGroups.Edit));
+            Offer(FeatureImportParticipantGroups, creating);
+        }
         Offer(FeatureSubmitForApproval, creating || additions);
         Offer(FeaturePasteParticipants, creating || additions);
         Offer(FeatureSuggestTitles, Has(RefTests.ViewTitles));

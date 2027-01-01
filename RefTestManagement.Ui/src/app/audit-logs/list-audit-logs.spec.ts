@@ -72,11 +72,12 @@ describe('ListAuditLogs', () => {
           showing: 'Showing {{displayed}} of {{total}} event',
           showing_plural: 'Showing {{displayed}} of {{total}} events',
           changes: { show: 'Show details', hide: 'Hide details' },
-          entityType: { RefTestTemplate: 'Template' },
+          entityType: { RefTestTemplate: 'Template', ParticipantGroup: 'Participant group' },
           eventType: {
+            ParticipantGroupWithdrawn: 'Consent withdrawn',
             RefTestTemplateCreated: 'Created', RefTestTemplateUpdated: 'Updated', RefTestTemplateRetired: 'Retired',
           },
-          field: { templateFields: 'Changed fields' },
+          field: { templateFields: 'Changed fields', groupMembersAffected: 'Members affected' },
           templateField: { Questions: 'Question selection' },
           filter: {
             title: 'Filters',
@@ -97,6 +98,49 @@ describe('ListAuditLogs', () => {
   });
 
   afterEach(() => TestBed.resetTestingModule());
+
+  it('keeps group actions visible to audit viewers without disclosing contacts on either layout', async () => {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const root: HTMLElement = fixture.nativeElement;
+    const select = root.querySelector<HTMLSelectElement>('#audit-log-filter-type')!;
+    select.value = 'ParticipantGroupWithdrawn';
+    select.dispatchEvent(new Event('change'));
+    expect(queryRef.setVariables).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { and: [{ type: { eq: 'ParticipantGroupWithdrawn' } }] },
+    }));
+    const node: AuditLogEntry = {
+      seqId: 7, id: 'group-event', streamId: 'group-stream', version: 7, type: 'ParticipantGroupWithdrawn',
+      timestamp: '', actorName: 'Verified participant', actorEmail: '',
+      headers: JSON.stringify({ entityType: 'ParticipantGroup' }),
+      data: JSON.stringify({
+        groupId: 'group-stream', revision: 7, reason: 'Withdrawn', count: 2,
+        name: 'Hidden', memberId: 'Hidden', email: 'Hidden',
+      }),
+    };
+    results.next({
+      loading: false,
+      data: { auditLogs: { edges: [{ node }], pageInfo: { hasNextPage: false, endCursor: null }, totalCount: 1 } },
+    });
+    await fixture.whenStable();
+    const table = root.querySelector('app-audit-log-table')!;
+    const badges = table.querySelectorAll('app-audit-log-event-badge');
+    expect(badges).toHaveLength(2);
+    for (const badge of badges) {
+      expect(badge.textContent).toContain('Participant group');
+      expect(badge.textContent).toContain('Consent withdrawn');
+    }
+    const show = Array.from(table.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Show details');
+    show!.click();
+    await fixture.whenStable();
+    const details = table.querySelectorAll('app-audit-log-entry-data');
+    expect(details).toHaveLength(2);
+    for (const detail of details) {
+      expect(Array.from(detail.children, child => child.textContent?.trim())).toEqual(['Members affected', '2']);
+    }
+    expect(table.textContent).not.toContain('Hidden');
+    expect(table.querySelector('a')).toBeNull();
+  });
 
   it('lets an audit-only viewer inspect safe template changes while the library is off', async () => {
     fixture.detectChanges();

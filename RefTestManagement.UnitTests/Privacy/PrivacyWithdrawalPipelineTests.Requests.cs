@@ -48,6 +48,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         using var counts = JsonDocument.Parse(issued.Data!);
         Assert.Equal(rowCount - 1, counts.RootElement.GetProperty("matchingRefTestCount").GetInt32());
         Assert.Equal(1, counts.RootElement.GetProperty("matchingRetryCount").GetInt32());
+        Assert.Equal(0, counts.RootElement.GetProperty("matchingMembershipCount").GetInt32());
         Assert.DoesNotContain(ExamSessionFixture.Participant.Email, issued.Data!, StringComparison.OrdinalIgnoreCase);
         Assert.False(await service.ConfirmAsync(ChallengeKey, ct));
         Assert.False(await context.PrivacyWithdrawalBatches.AnyAsync(ct));
@@ -327,12 +328,15 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         Assert.Single(await context.Jobs.ToListAsync(TestContext.Current.CancellationToken));
         Assert.Single(keyProtection.ProtectedKeys);
 
-        // A successfully delivered email is still a pending, unexpired challenge.
+        // Issuance re-reads in a fresh transaction. Mark delivery on the current tracked instance.
+        challenge = await context.PrivacyWithdrawalChallenges.SingleAsync(TestContext.Current.CancellationToken);
         Assert.True(challenge.MarkChallengeEmailDelivered(DateTime.UtcNow));
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        // A successfully delivered email is still a pending, unexpired challenge.
         await service.RequestAsync("Ada@Example.Org", TestContext.Current.CancellationToken);
 
-        Assert.Single(await context.PrivacyWithdrawalChallenges.ToListAsync(TestContext.Current.CancellationToken));
+        Assert.NotNull((await context.PrivacyWithdrawalChallenges.SingleAsync(TestContext.Current.CancellationToken))
+            .ChallengeEmailSentAt);
         Assert.Single(await context.Jobs.ToListAsync(TestContext.Current.CancellationToken));
         Assert.Single(keyProtection.ProtectedKeys);
 

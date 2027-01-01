@@ -127,6 +127,17 @@ export const routes: Routes = [
     ],
   },
   {
+    path: 'participant-groups',
+    loadComponent: () =>
+      import('./participant-groups/participant-group-library').then((m) => m.ParticipantGroupLibrary),
+    canActivate: [
+      authGuard,
+      permissionGuard(Permissions.ParticipantGroups.View),
+      permissionGuard(Permissions.ParticipantGroups.Edit),
+      featureGuard('ManageParticipantGroups'),
+    ],
+  },
+  {
     path: 'audit-logs',
     loadComponent: () => import('./audit-logs/list-audit-logs').then((m) => m.ListAuditLogs),
     canActivate: [authGuard, permissionGuard(Permissions.AuditLogs.View), featureGuard('AuditBrowser')],

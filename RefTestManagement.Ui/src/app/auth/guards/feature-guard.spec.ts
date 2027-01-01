@@ -53,6 +53,18 @@ describe('featureGuard', () => {
     expect(router.serializeUrl(await result as UrlTree)).toBe('/');
   });
 
+  it.each([true, false])('keeps group maintenance separate from import when enabled is %s', async (enabled) => {
+    const { check, router, has, refresh } = setup('ready', enabled);
+    const guards = routes.find(({ path }) => path === 'participant-groups')!.canActivate!;
+    expect(guards).toHaveLength(4);
+    const result = check(guards[3] as CanActivateFn);
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    TestBed.tick();
+    if (enabled) await expect(result).resolves.toBe(true);
+    else expect(router.serializeUrl(await result as UrlTree)).toBe('/');
+    expect(has).toHaveBeenCalledWith('ManageParticipantGroups');
+  });
+
   it('returns a withheld review to the same details page without touching settings recovery', async () => {
     const { check, router, refresh } = setup('ready', false);
     const detail = routes.find(({ path }) => path === 'ref-tests/:id');

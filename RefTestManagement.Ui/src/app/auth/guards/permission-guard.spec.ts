@@ -72,6 +72,21 @@ describe('permissionGuard', () => {
     else expect(serialize(result)).toBe('/');
   });
 
+  it('guards the group directory independently of creation, score or settings access', async () => {
+    setup();
+    const route = routes.find(({ path }) => path === 'participant-groups')!;
+    expect(route.loadComponent).toBeTypeOf('function');
+    expect(route.canActivate![0]).toBe(authGuard);
+    const { View, Edit } = Permissions.ParticipantGroups;
+    for (const [index, grant] of [View, Edit].entries()) {
+      const guard = route.canActivate![index + 1] as CanActivateFn;
+      permissions.set([grant === View ? Edit : View, Permissions.RefTests.Create, Permissions.Settings.View]);
+      expect(serialize(await firstValueFrom(runGuard(guard, '/participant-groups')))).toBe('/');
+      permissions.set([grant]);
+      await expect(firstValueFrom(runGuard(guard, '/participant-groups'))).resolves.toBe(true);
+    }
+  });
+
   it('allows access when the user holds the permission', async () => {
     permissions.set(['ref-tests:read']);
     setup();

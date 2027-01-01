@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
@@ -20,6 +21,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using QuestPDF.Fluent;
 using QuestPDF.Infrastructure;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
@@ -1659,7 +1661,7 @@ public sealed class PersonalDataExportDeliveryTests
                 IsArchived: false,
                 RedactedAt: null))
             .ToList();
-        var section = new PersonalDataExportPdfService.PdfSection(
+        var section = new PersonalDataExportPdfService.ExamSection(
             refTest,
             auditEvents,
             IncludeStoredFields: true,
@@ -1670,17 +1672,102 @@ public sealed class PersonalDataExportDeliveryTests
             out var firstPart,
             out var continuation));
 
-        var firstSection = Assert.Single(firstPart);
+        var firstSection = Assert.IsType<PersonalDataExportPdfService.ExamSection>(Assert.Single(firstPart));
         Assert.Same(refTest, firstSection.RefTest);
         Assert.Equal(auditEvents.Take(2), firstSection.AuditEvents);
         Assert.True(firstSection.IncludeStoredFields);
         Assert.False(firstSection.IsContinuation);
 
-        var continuationSection = Assert.Single(continuation);
+        var continuationSection = Assert.IsType<PersonalDataExportPdfService.ExamSection>(Assert.Single(continuation));
         Assert.Same(refTest, continuationSection.RefTest);
         Assert.Equal(auditEvents.Skip(2), continuationSection.AuditEvents);
         Assert.False(continuationSection.IncludeStoredFields);
         Assert.True(continuationSection.IsContinuation);
+    }
+
+    // Inspect the same final QuestPDF layouts as vector pages, entirely in memory.
+    private static string PageText(IEnumerable<IDocument> parts) =>
+        Compact(string.Concat(parts.SelectMany(part => part.GenerateSvg()).Select(page => XDocument.Parse(page).Root!.Value)));
+
+    private static string Compact(string value) => string.Concat(value.Where(c => !char.IsWhiteSpace(c)));
+
+    [Theory]
+    [InlineData("en", "Participant group")]
+    [InlineData("nl", "Deelnemersgroep")]
+    [InlineData("fr", "Groupe de participants")]
+    [InlineData("de", "Teilnehmergruppe")]
+    public async Task MembershipOnlyPdfIncludesLocalizedDatesAndStatusWithoutAnExam(string locale, string heading)
+    {
+        QuestPDF.Settings.License = LicenseType.Community;
+        var translations = new TranslationService();
+        var service = new PersonalDataExportPdfService(translations,
+            new LanguageConfiguration { DefaultPhraseLanguage = locale, EnabledLanguages = [locale] },
+            new NullLogoService());
+        var empty = new PersonalDataExportDocumentData(ParticipantEmail, [], []);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.GenerateAttachmentsAsync(empty));
+        var active = new PersonalDataExportMembership(1, "A&B", "Fixture", ParticipantEmail,
+            Now, Now.AddMonths(12), false);
+        var expired = active with { GroupNumber = 2, ConfirmedAtUtc = Now.AddMonths(-12), ExpiresAtUtc = Now, Expired = true };
+        var document = empty with { Memberships = [active, expired] };
+        var attachment = Assert.Single(await service.GenerateAttachmentsAsync(document));
+        Assert.Equal("PersonalDataExport.pdf", attachment.FileName);
+        Assert.StartsWith("%PDF-", Encoding.ASCII.GetString(attachment.Content, 0, 5));
+
+        var text = PageText(await service.ComposePartsAsync(document));
+        var labels = translations.GetPdfPersonalDataExportTranslations(locale);
+        Assert.Contains(Compact(heading) + "1", text);
+        Assert.Contains(Compact(heading) + "2", text);
+        Assert.Contains("A&B", text);
+        Assert.Contains("Fixture", text);
+        Assert.Contains(ParticipantEmail, text);
+        foreach (var key in new[] { "membershipConfirmed", "membershipExpiry", "membershipStatus",
+                     "membershipActive", "membershipExpired" })
+            Assert.Contains(Compact(labels[key]), text);
+        foreach (var instant in new[] { expired.ConfirmedAtUtc, active.ConfirmedAtUtc, active.ExpiresAtUtc })
+            Assert.Contains(Compact(PersonalDataExportPdfService.FormatDate(instant,
+                CultureInfo.GetCultureInfo(locale), labels)), text);
+        Assert.DoesNotContain(Compact(labels["refTest"]), text);
+        Assert.DoesNotContain(Compact(labels["events"]), text);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExportSplitsWithoutRepeatingMembershipsOrRevealingWithheldScores(bool includeExam)
+    {
+        QuestPDF.Settings.License = LicenseType.Community;
+        var translations = new TranslationService();
+        var labels = translations.GetPdfPersonalDataExportTranslations("en");
+        var languages = new LanguageConfiguration { DefaultPhraseLanguage = "en", EnabledLanguages = ["en"] };
+        var service = new PersonalDataExportPdfService(translations, languages, new NullLogoService());
+        var exam = new PersonalDataExportRefTestData(Guid.NewGuid(), "Synthetic", "Fixture", ParticipantEmail,
+            12, 30, Now, Now, Now.AddMinutes(10), null, 11, 12, 12, 91.67, "en", "v2", Now,
+            new RefTestWindow(Now, Now.AddDays(7), "Europe/Brussels"), Published: PublicationContent.None);
+        var membership = new PersonalDataExportMembership(1, exam.FirstName, exam.LastName, ParticipantEmail,
+            Now, Now.AddMonths(12), false);
+        var small = new PersonalDataExportDocumentData(ParticipantEmail, includeExam ? [exam] : [], [])
+        {
+            Memberships = [membership]
+        };
+        var numbers = Enumerable.Range(1, 24).ToArray();
+        var mixed = small with { Memberships = numbers.Reverse().Select(n => membership with { GroupNumber = n }).ToArray() };
+        var lower = Assert.Single(await service.GenerateAttachmentsAsync(small)).Content.Length;
+        var upper = Assert.Single(await service.GenerateAttachmentsAsync(mixed)).Content.Length;
+        Assert.True(upper > lower);
+        var limit = (lower + upper) / 2;
+        var split = new PersonalDataExportPdfService(translations, languages, new NullLogoService(), limit);
+        var files = await split.GenerateAttachmentsAsync(mixed);
+        Assert.True(files.Count > 1);
+        Assert.All(files, file => Assert.True(file.Content.Length <= limit));
+        var parts = await split.ComposePartsAsync(mixed);
+        Assert.Equal(files.Count, parts.Count);
+        var text = PageText(parts);
+        if (includeExam) Assert.Contains(Compact(labels["resultWithheld"]), text);
+        else Assert.DoesNotContain(Compact(labels["refTest"]), text);
+        Assert.DoesNotContain("91.67", text);
+        var headings = text.Split("Participantgroup", StringSplitOptions.None).Skip(1);
+        Assert.Equal(numbers, headings.Select(value =>
+            int.Parse(new string(value.TakeWhile(char.IsAsciiDigit).ToArray()), CultureInfo.InvariantCulture)));
     }
 
     [Fact]
@@ -1985,7 +2072,7 @@ public sealed class PersonalDataExportDeliveryTests
         var requiresApproval = status is RefTestStatus.PendingApproval or RefTestStatus.Rejected;
         var refTest = RefTest.Create(
             titleId,
-            status == RefTestStatus.Completed ? "Ada" : $"Participant{(int)status}",
+            "Ada",
             "Lovelace",
             email,
             numberOfQuestions: 12,

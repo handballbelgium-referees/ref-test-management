@@ -1,0 +1,7 @@
+mutation RenewParticipantGroupMember($input: RenewParticipantGroupMemberInput!) {
+  renewParticipantGroupMember(input: $input) {
+    id
+    version
+    errorCode
+  }
+}

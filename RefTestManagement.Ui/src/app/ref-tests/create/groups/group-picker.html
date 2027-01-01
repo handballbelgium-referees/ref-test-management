@@ -1,0 +1,83 @@
+<dialog #dialog aria-labelledby="group-picker-title" (cancel)="dismiss($event)"
+  class="m-auto w-[calc(100%-2rem)] max-w-[52rem] rounded-xl bg-white text-neutral-900 shadow-xl backdrop:bg-black/50">
+  @if (active()) {
+    @let reviewing = preview();
+    <div class="flex max-h-[90dvh] min-w-0 flex-col text-sm wrap-anywhere">
+      <header class="flex items-center gap-3 border-b border-neutral-200 px-4 py-4 sm:px-6">
+        <div class="rounded-lg bg-primary-50 p-2">
+          <svg class="size-5 text-primary-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="9" cy="8" r="3" stroke-width="2" />
+            <path d="M3 20v-1a6 6 0 0 1 12 0v1H3ZM15 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 4 5v1h-3"
+              stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
+        <h2 tabindex="-1" id="group-picker-title" class="min-w-0 grow rounded text-lg font-bold focus-visible:ring-2 focus-visible:ring-primary-700">
+          {{ 'groupPicker.title' | translate }}
+        </h2>
+      </header>
+
+      <div role="region" aria-labelledby="group-picker-title" tabindex="0"
+        class="min-h-0 space-y-4 overflow-y-auto px-4 py-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-700 sm:px-6">
+        <app-banner [bannerManager]="notices" />
+        @if (busy()) {
+          <p role="status" class="font-medium text-primary-800">{{ 'groupPicker.checking' | translate }}</p>
+        }
+        @if (reviewing) {
+          <button type="button" data-action="directory" [disabled]="busy()" (click)="directory()"
+            class="rounded py-1 font-medium text-primary-700 hover:underline focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+            {{ 'groupPicker.directory' | translate }}
+          </button>
+          <app-roster-preview [draft]="reviewing" [busy]="busy()" (apply)="accept($event)" (cancel)="dismiss()" />
+        } @else {
+          @if (selected().length) {
+            <ul class="flex flex-wrap gap-2" [attr.aria-label]="'groupPicker.chosen' | translate">
+              @for (batch of selected(); track batch.group.id) {
+                <li class="min-w-0 max-w-full">
+                  <button type="button" data-action="clear" [disabled]="busy()" (click)="remove(batch.group)"
+                    [attr.aria-label]="'groupPicker.clear' | translate: { name: batch.group.name }"
+                    class="inline-flex max-w-full items-center gap-2 rounded-lg bg-primary-50 px-3 py-2 text-left text-xs text-primary-900 hover:bg-primary-100 focus-visible:ring-2 focus-visible:ring-primary-700 disabled:opacity-60">
+                    <span class="min-w-0">
+                      <strong>{{ batch.group.name }}</strong> · {{ batch.picks.length }}/{{ batch.group.count }}
+                      · {{ 'groupPanels.version' | translate: { version: batch.group.version } }}
+                    </span>
+                    <svg class="size-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m6 6 12 12M6 18 18 6" stroke-width="2" stroke-linecap="round" />
+                    </svg>
+                  </button>
+                </li>
+              }
+            </ul>
+          }
+          @if (group(); as current) {
+            <app-participant-group-members [group]="current" [busy]="busy()" [purpose]="purpose()"
+              [selectedIds]="selectedIds()" (picked)="toggle(current, $event)" (whole)="whole(current)"
+              (stale)="changed(current)" (error)="deny()" (close)="directory()" />
+          } @else {
+            <app-participant-group-list [purpose]="purpose()" [busy]="busy()" (opened)="open($event)"
+              (error)="deny()" (stale)="changed()" />
+          }
+        }
+      </div>
+
+      @if (!reviewing || busy()) {
+        <footer class="flex flex-wrap items-center justify-end gap-2 border-t border-neutral-200 px-4 py-3 sm:px-6">
+          @if (!reviewing) {
+            <p role="status" class="mr-auto text-neutral-600">
+              {{ 'groupPicker.total' | translate: { groups: selected().length, count: total() } }}
+            </p>
+          }
+          <button type="button" data-action="cancel" (click)="dismiss()"
+            class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary-700">
+            {{ 'common.cancel' | translate }}
+          </button>
+          @if (!reviewing) {
+            <button type="button" data-action="review" [disabled]="busy() || (!total() && !draft().bindings.size)" (click)="review()"
+              class="rounded-lg bg-primary-700 px-4 py-2 font-semibold text-white hover:bg-primary-800 focus-visible:ring-2 focus-visible:ring-primary-700 focus-visible:ring-offset-2 disabled:opacity-60">
+              {{ 'roster.review' | translate }}
+            </button>
+          }
+        </footer>
+      }
+    </div>
+  }
+</dialog>

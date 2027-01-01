@@ -44,7 +44,8 @@ async function setup() {
 }
 
 describe('FeatureImpact', () => {
-  it('explains why enabled templates are blocked until a destination returns, without a mail estimate', async () => {
+  it.each(['KEEP_POLICIES', 'KEEP_COMMITMENTS'] as const)(
+    'explains a blocked creation feature until a destination returns, without a mail estimate (%s)', async existing => {
     const { fixture, root } = await setup();
     const destinations = ['FEATURE_CREATE_STANDALONE', 'FEATURE_CREATE_SESSIONS'];
     fixture.componentRef.setInput('entries', [
@@ -52,7 +53,7 @@ describe('FeatureImpact', () => {
       { ...base, key: 'Features:CreateSessions', id: destinations[1] },
     ]);
     const state: FeatureState = {
-      ...request, subgroup: 'Creation', requires: [], timing: 'CREATION', existing: 'KEEP_POLICIES',
+      ...request, subgroup: 'Creation', requires: [], timing: 'CREATION', existing,
       queue: 'UNCHANGED', queueId: null, anyOf: ['FEATURE_CREATE_STANDALONE', 'FEATURE_CREATE_SESSIONS'],
       blockedBy: ['FEATURE_CREATE_STANDALONE', 'FEATURE_CREATE_SESSIONS'],
     };
@@ -60,13 +61,29 @@ describe('FeatureImpact', () => {
     fixture.componentRef.setInput('queues', queues);
     fixture.detectChanges();
     expect(root.textContent).toContain('Standalone or Sessions');
-    expect(root.textContent).toContain('settingsFeatures.existing.KEEP_POLICIES');
+    expect(root.textContent).toContain('settingsFeatures.existing.' + existing);
     expect(root.textContent).not.toContain('settingsFeatures.queue');
     expect(root.textContent).not.toContain('pending /');
     fixture.componentRef.setInput('before', state);
     fixture.componentRef.setInput('state', { ...state, available: true, blockedBy: [] });
     fixture.detectChanges();
     expect(root.textContent).toContain('settingsFeatures.reactivated');
+  });
+
+  it('keeps group management independent of exam creation and mail queues', async () => {
+    const { fixture, root } = await setup();
+    const state: FeatureState = {
+      subgroup: 'Creation', configured: true, available: true, timing: 'STAFF_ACTION',
+      existing: 'KEEP_COMMITMENTS', queue: 'UNCHANGED', queueId: null, blockedBy: [], requires: [], anyOf: [],
+    };
+    fixture.componentRef.setInput('state', state);
+    fixture.componentRef.setInput('queues', queues);
+    fixture.detectChanges();
+    expect(root.textContent).toContain('settingsFeatures.existing.KEEP_COMMITMENTS');
+    expect(root.textContent).not.toContain('settingsFeatures.anyOf');
+    expect(root.textContent).not.toContain('settingsFeatures.blockedBy');
+    expect(root.textContent).not.toContain('settingsFeatures.queue');
+    expect(root.textContent).not.toContain('pending /');
   });
 
   it('names the blocked dependency and alternatives, with an explicit missing estimate', async () => {

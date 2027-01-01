@@ -14,7 +14,7 @@ public sealed class CreateRefTestsHandlerTests
 {
     private static readonly DateTime Now = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
 
-    private static CreateRefTestsCommand Command(
+    internal static CreateRefTestsCommand Command(
         bool requiresApproval = false,
         bool sendInvitations = true,
         params RefTestParticipant[] participants) =>
@@ -338,12 +338,13 @@ public sealed class CreateRefTestsHandlerTests
         Assert.Equal(0, unitOfWork.Saves);
     }
 
-    private sealed class FakeUnitOfWork : IRefTestUnitOfWork
+    internal class FakeUnitOfWork : IRefTestUnitOfWork
     {
         public List<string> Jobs { get; } = [];
         public List<RefTest> Added { get; } = [];
         public int Saves { get; private set; }
         public string? FailInvitationFor { get; init; }
+        public Func<RefTest, bool>? FailInvitationWhen { get; init; }
         public bool FailApproval { get; init; }
         public CancellationTokenSource? CancelOnInvitation { get; init; }
 
@@ -384,7 +385,7 @@ public sealed class CreateRefTestsHandlerTests
             }
 
             // Fails after staging, as a real enqueue can: the partly staged job must be discarded.
-            if (refTest.Email == FailInvitationFor)
+            if (refTest.Email == FailInvitationFor || FailInvitationWhen?.Invoke(refTest) == true)
                 throw new InvalidOperationException("token protection failed");
             return Task.CompletedTask;
         }
@@ -403,14 +404,14 @@ public sealed class CreateRefTestsHandlerTests
             return () => Jobs.RemoveRange(count, Jobs.Count - count);
         }
 
-        public Task SaveChangesAsync(CancellationToken cancellationToken)
+        public virtual Task SaveChangesAsync(CancellationToken cancellationToken)
         {
             Saves++;
             return Task.CompletedTask;
         }
     }
 
-    private sealed class FakeQuestions : IIhfRulesQuestionsService
+    internal sealed class FakeQuestions : IIhfRulesQuestionsService
     {
         public int Draws { get; private set; }
         public int Lookups { get; private set; }

@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Application.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 
 namespace Handball.Belgium.RefTestManagement.Application.ExamSessions;
@@ -21,7 +22,8 @@ public sealed record ExamSessionSetup(
     RefTestScheduleRequest? Schedule = null, ScoringReview? Scoring = null, PublicationReview? Publication = null,
     string? ExpectedCreationMarker = null);
 
-public sealed record CreateExamSessionCommand(Guid RequestId, ExamSessionSetup Setup, IReadOnlyList<ExamSessionRow> Rows);
+public sealed record CreateExamSessionCommand(Guid RequestId, ExamSessionSetup Setup, IReadOnlyList<ExamSessionRow> Rows,
+    GroupRosterSelection? GroupRoster = null);
 
 public sealed record AddExamSessionEntriesCommand(
     Guid SessionId, Guid RequestId, long ExpectedVersion, IReadOnlyList<ExamSessionRow> Rows);

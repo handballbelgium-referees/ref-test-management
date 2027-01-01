@@ -21,24 +21,39 @@ const entry: SettingEntry = {
 const hosts = { canEdit: true, drift: false, expected: 1, reporting: 1, workers: 1, appliedWorkers: 1,
     activeBatchSize: 10, activePollingIntervalSeconds: 5, pendingRestart: false };
 
-function templates(source: 'SAVED' | 'CODE' | 'LOCKED'): SettingEntry {
+const libraryIds = {
+  Templates: 'FEATURE_TEMPLATES',
+  ManageParticipantGroups: 'FEATURE_MANAGE_PARTICIPANT_GROUPS',
+  ImportParticipantGroups: 'FEATURE_IMPORT_PARTICIPANT_GROUPS',
+} as const satisfies Record<string, SettingEntry['id']>;
+
+function libraryRow(name: keyof typeof libraryIds, source: 'SAVED' | 'CODE' | 'LOCKED'): SettingEntry {
   const active = source === 'SAVED';
+  const management = name === 'ManageParticipantGroups';
   return {
-    ...entry, key: 'Features:Templates', id: 'FEATURE_TEMPLATES', group: 'Features', impact: 'FEATURE',
+    ...entry, key: 'Features:' + name, id: libraryIds[name], group: 'Features', impact: 'FEATURE',
     source, inheritedSource: 'CODE', hasOverride: active, effective: { ...value, flag: active },
     inherited: { ...value, flag: false }, feature: {
       subgroup: 'Creation', configured: active, available: active, requires: [], blockedBy: [],
-      anyOf: ['FEATURE_CREATE_STANDALONE', 'FEATURE_CREATE_SESSIONS'], timing: 'CREATION',
-      existing: 'KEEP_POLICIES', queue: 'UNCHANGED', queueId: null,
+      anyOf: management ? [] : ['FEATURE_CREATE_STANDALONE', 'FEATURE_CREATE_SESSIONS'],
+      timing: management ? 'STAFF_ACTION' : 'CREATION',
+      existing: name === 'Templates' ? 'KEEP_POLICIES' : 'KEEP_COMMITMENTS',
+      queue: 'UNCHANGED', queueId: null,
     },
   };
 }
 
 describe('Settings workflow', () => {
-  it.each(['CODE', 'SAVED', 'LOCKED'] as const)('shows template provenance and editability for %s', async source => {
-    const row = templates(source);
+  it.each(['CODE', 'SAVED', 'LOCKED', 'MIXED_HOSTS'] as const)('shows library provenance and editability for %s', async scenario => {
+    const mixed = scenario === 'MIXED_HOSTS';
+    const source = mixed ? 'CODE' : scenario;
+    const rows = [
+      libraryRow('Templates', source),
+      libraryRow('ManageParticipantGroups', source),
+      libraryRow('ImportParticipantGroups', source),
+    ];
     const fetch = vi.fn(() => of({ data: { applicationSettings: {
-      entries: [row], revision: '1', requiredLanguage: 'en', hosts,
+      entries: rows, revision: '1', requiredLanguage: 'en', hosts: { ...hosts, canEdit: !mixed, drift: mixed },
     } } }));
     TestBed.configureTestingModule({
       imports: [Settings],
@@ -58,15 +73,18 @@ describe('Settings workflow', () => {
     await fixture.whenStable();
     const root: HTMLElement = fixture.nativeElement;
     const search = root.querySelector<HTMLInputElement>('input[type=search]')!;
-    search.value = 'Features:Templates';
-    search.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
-    const field = root.querySelector<HTMLElement>('app-setting-field')!;
-    expect(field.textContent).toContain('settingsCatalog.source.' + source);
-    expect(field.textContent).toContain('settingsCatalog.label.Features_Templates');
-    const checkbox = field.querySelector<HTMLInputElement>('input[type=checkbox]');
-    if (source === 'LOCKED') expect(checkbox).toBeNull();
-    else expect(checkbox?.checked).toBe(source === 'SAVED');
+    if (mixed) expect(root.textContent).toContain('settings.drift');
+    for (const row of rows) {
+      search.value = row.key;
+      search.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      const field = root.querySelector<HTMLElement>('app-setting-field')!;
+      expect(field.textContent).toContain('settingsCatalog.source.' + source);
+      expect(field.textContent).toContain('settingsCatalog.label.' + row.key.replace(':', '_'));
+      const checkbox = field.querySelector<HTMLInputElement>('input[type=checkbox]');
+      if (source === 'LOCKED' || mixed) expect(checkbox).toBeNull();
+      else expect(checkbox?.checked).toBe(source === 'SAVED');
+    }
   });
 
   it('lets a viewer find localized fields, then clears the page immediately on revocation', async () => {
@@ -107,15 +125,20 @@ describe('Settings workflow', () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it.each(['SET', 'RESET', 'PARTIAL', 'NO_CHANGE', 'EXPIRED', 'ENABLE_TEMPLATES', 'RESET_TEMPLATES'] as const)(
+  it.each([
+    'SET', 'RESET', 'PARTIAL', 'NO_CHANGE', 'EXPIRED', 'ENABLE_TEMPLATES', 'RESET_TEMPLATES',
+    'ENABLE_MANAGE', 'RESET_MANAGE', 'ENABLE_IMPORT', 'RESET_IMPORT',
+  ] as const)(
     'reviews the actual setting selection before saving via %s', async scenario => {
-    const library = scenario.endsWith('_TEMPLATES');
-    const operation = scenario === 'RESET' || scenario === 'RESET_TEMPLATES' ? 'RESET' : 'SET';
+    const library = scenario.endsWith('_TEMPLATES') ? 'Templates'
+      : scenario.endsWith('_MANAGE') ? 'ManageParticipantGroups'
+      : scenario.endsWith('_IMPORT') ? 'ImportParticipantGroups' : null;
+    const operation = scenario.startsWith('RESET') ? 'RESET' : 'SET';
     const saved = operation === 'RESET';
-    const initial = library ? templates(saved ? 'SAVED' : 'CODE') : { ...entry, hasOverride: saved, source: saved ? 'SAVED' : 'ENVIRONMENT',
+    const initial = library ? libraryRow(library, saved ? 'SAVED' : 'CODE') : { ...entry, hasOverride: saved, source: saved ? 'SAVED' : 'ENVIRONMENT',
       effective: { ...value, flag: !saved } };
-    const final = library ? templates(saved ? 'CODE' : 'SAVED') : { ...entry, hasOverride: !saved, effective: { ...value, flag: saved } };
-    const change = { id: initial.id, operation, ...(saved ? {} : { flag: library }) };
+    const final = library ? libraryRow(library, saved ? 'CODE' : 'SAVED') : { ...entry, hasOverride: !saved, effective: { ...value, flag: saved } };
+    const change = { id: initial.id, operation, ...(saved ? {} : { flag: !!library }) };
     const selection = { revision: '0', changes: [change] };
     const fetch = vi.fn().mockReturnValueOnce(of({ data: { applicationSettings: {
       entries: [initial], revision: '0', requiredLanguage: 'en', hosts,
@@ -184,7 +207,9 @@ describe('Settings workflow', () => {
       return;
     }
     if (library) {
-      expect(root.querySelector('dialog app-feature-impact')?.textContent).toContain('settingsFeatures.existing.KEEP_POLICIES');
+      const existing = library === 'Templates' ? 'KEEP_POLICIES' : 'KEEP_COMMITMENTS';
+      expect(root.querySelector('dialog app-feature-impact')?.textContent).toContain('settingsFeatures.existing.' + existing);
+      expect(root.querySelector('dialog')?.textContent).toContain('settingsCatalog.label.Features_' + library);
       expect(root.querySelector('dialog')?.textContent).not.toContain('settingsFeatures.freshReport');
     }
     button('cancel').click();

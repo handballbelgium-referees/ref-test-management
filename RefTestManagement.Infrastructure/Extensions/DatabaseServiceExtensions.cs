@@ -17,9 +17,6 @@ public static class DatabaseServiceExtensions
             options.AddInterceptors(
                 sp.GetRequiredService<AuditSaveChangesInterceptor>(),
                 new ConcurrencyTokenInterceptor());
-#if DEBUG
-            options.EnableSensitiveDataLogging();
-#endif
         });
     }
 }

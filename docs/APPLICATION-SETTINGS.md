@@ -1,8 +1,8 @@
 # Application settings
 
 Use **Application settings** on the home page (`/settings`) to review installation-wide
-defaults. The page lists 139 keys. Editors can change 12 live defaults, two worker
-controls and 46 [feature toggles](FEATURE-TOGGLES.md) before deployment locks.
+defaults. The page lists 141 keys. Editors can change 12 live defaults, two worker
+controls and 48 [feature toggles](FEATURE-TOGGLES.md) before deployment locks.
 Participants use their invitation links as usual. Operators still manage
 credentials, infrastructure, privacy and other protected configuration.
 
@@ -31,7 +31,7 @@ credentials, infrastructure, privacy and other protected configuration.
    requires another review.
 4. Choose **Apply changes** within five minutes. The server verifies the editor again
    and checks the revision, inherited inputs, locks and full set of changes. Each of the
-   60 editable keys can appear once per request. A set needs one matching typed value.
+   62 editable keys can appear once per request. A set needs one matching typed value.
    A reset takes none. An invalid change rejects the whole batch.
 5. Check the refreshed values. For worker changes, follow [activation](#worker-activation).
    For menu changes, reload the app when convenient. An auditor with `audit-logs:view`
@@ -332,6 +332,8 @@ Numeric editor limits are inclusive whole numbers. Deployment settings use the
 | `Features:ReportExcel` | Live | Both | Boolean |
 | `Features:DispatchReports` | Live | Both | Boolean |
 | `Features:Templates` | Live | Both | Boolean |
+| `Features:ManageParticipantGroups` | Live | Both | Boolean |
+| `Features:ImportParticipantGroups` | Live | Both | Boolean |
 
 ### Impact and protected configuration
 
@@ -367,7 +369,8 @@ Numeric editor limits are inclusive whole numbers. Deployment settings use the
    `AddApplicationSettings` adds `ApplicationSettings`, `SettingsHostObservations`
    and a last-seen index on SQLite, SQL Server, PostgreSQL and MySQL. The clean
    rollout requires no exam imports, resets or settings adoption command. Apply
-   `AddFeatureDeliveryControls` and [`AddRefTestTemplates`](CONFIGURATION.md#shared-reftest-templates-migration)
+   `AddFeatureDeliveryControls`, [`AddRefTestTemplates`](CONFIGURATION.md#shared-reftest-templates-migration)
+   and [`AddParticipantGroups`](CONFIGURATION.md#participant-groups-migration)
    as part of the same migration run and follow the
    [feature cutover](DEPLOYMENT.md#feature-toggle-cutover) before starting senders.
 3. Start matching API and Worker versions. Verify normal readiness, active counts
@@ -415,7 +418,8 @@ original release instant and the first verified delay for any new intent. Existi
 due times win. If the whole write failed, verify completion before assuming success.
 
 **Binary rollback.** Apply the [feature compatibility checks](DEPLOYMENT.md#feature-recovery-and-rollback)
-before downgrading. Pause new writes and delivery planning. Drain outstanding
+and [group privacy checks](DEPLOYMENT.md#participant-group-rollback) before downgrading.
+Pause new writes and delivery planning. Drain outstanding
 version 3 planning jobs with compatible workers and reconcile remaining delivery
 intents. Verify final job states. Before moving back, supply equivalent deployment
 values and confirm that the previous binary can preserve every timing, disclosure
@@ -429,7 +433,7 @@ rehearsal. Prefer recovery on the compatible version when in doubt.
 **Templates ([#896](https://github.com/handballbelgium-referees/ref-test-management/issues/896)).**
 The [shared library](REFTEST-TEMPLATES.md) starts off. Enable
 `Features:Templates` under **Creation and participants** only after all hosts
-agree on catalog version 3 and the [rollout checks](DEPLOYMENT.md#shared-template-rollout) pass.
+agree on catalog version 4 and the [rollout checks](DEPLOYMENT.md#shared-template-rollout) pass.
 Restoring inheritance removes the saved choice and follows `Features__Templates`
 when supplied, otherwise the library closes. Disabling it retains saved templates,
 confirmed policies and queued work.
@@ -441,6 +445,18 @@ at confirmation. On `CREATION_DEFAULTS_STALE`, reload the defaults and review
 the draft again. Replay an interrupted session request with its original request
 ID and unchanged input. Existing session and override permissions still apply.
 Templates need no settings access or administrative metadata.
+
+**Participant groups ([#898](https://github.com/handballbelgium-referees/ref-test-management/issues/898)).**
+The two [group controls](FEATURE-TOGGLES.md#participant-groups) are independent. Both default
+off. Review the [privacy requirements](PRIVACY.md#reusable-participant-groups) first. Use
+`Features__ManageParticipantGroups` for staff maintenance and `Features__ImportParticipantGroups`
+for the new-exam picker. The respective lock keys are `Features:ManageParticipantGroups` and
+`Features:ImportParticipantGroups`. Restoring inheritance follows the deployment choice, then
+the disabled default. Require agreement on catalog version 4 before saving overrides.
+Never send either key to an older host. Keep edits closed during catalog drift and
+reload the settings page after all hosts agree. Follow the [staged rollout](DEPLOYMENT.md#participant-group-rollout)
+before storing contacts. Disable both to close optional access while leaving expiry
+and privacy requests operational.
 
 **[Feature toggles](FEATURE-TOGGLES.md).**
 Register the capability in `FeatureCatalog` when its implementation ships. The original

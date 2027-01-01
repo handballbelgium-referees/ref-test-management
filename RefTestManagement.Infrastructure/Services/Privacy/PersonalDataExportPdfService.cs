@@ -14,8 +14,8 @@ using QuestPDF.Infrastructure;
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Services;
 
 /// <summary>
-/// Renders participant-associated RefTest fields and retained audit events. Oversized documents
-/// are divided at RefTest/event boundaries into numbered, valid PDFs; no content is truncated.
+/// Renders verified memberships, RefTest fields and retained audit events. Oversized documents
+/// split at membership, RefTest or event boundaries without truncating records.
 /// </summary>
 public sealed class PersonalDataExportPdfService(
     ITranslationService translationService,
@@ -34,10 +34,29 @@ public sealed class PersonalDataExportPdfService(
     public async Task<IReadOnlyList<EmailAttachment>> GenerateAttachmentsAsync(
         PersonalDataExportDocumentData document)
     {
+        var parts = await ComposePartsAsync(document);
+        var attachments = new List<EmailAttachment>(parts.Count);
+        for (var index = 0; index < parts.Count; index++)
+        {
+            var content = parts[index].GeneratePdf();
+            if (content.Length > maxPartBytes)
+                throw new PersonalDataExportSizeLimitException();
+
+            var fileName = parts.Count == 1
+                ? "PersonalDataExport.pdf"
+                : $"PersonalDataExport_Part_{index + 1:D3}_of_{parts.Count:D3}.pdf";
+            attachments.Add(new EmailAttachment(fileName, content));
+        }
+
+        return attachments;
+    }
+
+    internal async Task<IReadOnlyList<IDocument>> ComposePartsAsync(PersonalDataExportDocumentData document)
+    {
         ArgumentNullException.ThrowIfNull(document);
 
-        if (document.RefTests.Count == 0)
-            throw new InvalidOperationException("No current RefTest records are available for export.");
+        if (document.RefTests.Count == 0 && document.Memberships.Count == 0)
+            throw new InvalidOperationException("No current records are available for export.");
         if (maxPartBytes <= 0)
             throw new ArgumentOutOfRangeException(nameof(maxPartBytes));
 
@@ -51,31 +70,32 @@ public sealed class PersonalDataExportPdfService(
                 .ThenBy(auditEvent => auditEvent.Timestamp)
                 .ToList(), StringComparer.Ordinal);
 
-        var sections = document.RefTests
+        var sections = new List<PdfSection>(document.RefTests.Count + document.Memberships.Count);
+        sections.AddRange(document.RefTests
             .OrderBy(refTest => refTest.CreatedAt)
             .ThenBy(refTest => refTest.Id)
-            .Select(refTest => new PdfSection(
+            .Select(refTest => new ExamSection(
                 refTest,
                 eventsByStream.GetValueOrDefault(refTest.Id.ToString()) ?? [],
                 IncludeStoredFields: true,
-                IsContinuation: false))
-            .ToList();
+                IsContinuation: false)));
+        sections.AddRange(document.Memberships.OrderBy(m => m.GroupNumber).Select(m => new MembershipSection(m)));
 
-        var pendingSections = new Queue<List<PdfSection>>();
+        var pendingSections = new Stack<List<PdfSection>>();
         var generatedSections = new List<List<PdfSection>>();
-        pendingSections.Enqueue(sections);
+        pendingSections.Push(sections);
 
-        while (pendingSections.TryDequeue(out var currentSections))
+        while (pendingSections.TryPop(out var currentSections))
         {
             // The placeholder uses the longest practical part number so the final numbered
             // heading cannot grow beyond the size measured here.
-            var candidate = GeneratePdf(
+            var candidate = ComposePart(
                 document,
                 currentSections,
                 int.MaxValue,
                 int.MaxValue,
                 languages,
-                logo);
+                logo).GeneratePdf();
 
             if (candidate.Length <= maxPartBytes)
             {
@@ -86,32 +106,13 @@ public sealed class PersonalDataExportPdfService(
             if (!TrySplit(currentSections, out var firstHalf, out var secondHalf))
                 throw new PersonalDataExportSizeLimitException();
 
-            pendingSections.Enqueue(firstHalf);
-            pendingSections.Enqueue(secondHalf);
+            // Finish the earlier half before numbering later sections, even if it needs more splits.
+            pendingSections.Push(secondHalf);
+            pendingSections.Push(firstHalf);
         }
 
-        var attachments = new List<EmailAttachment>(generatedSections.Count);
-        for (var index = 0; index < generatedSections.Count; index++)
-        {
-            var partNumber = index + 1;
-            var content = GeneratePdf(
-                document,
-                generatedSections[index],
-                partNumber,
-                generatedSections.Count,
-                languages,
-                logo);
-
-            if (content.Length > maxPartBytes)
-                throw new PersonalDataExportSizeLimitException();
-
-            var fileName = generatedSections.Count == 1
-                ? "PersonalDataExport.pdf"
-                : $"PersonalDataExport_Part_{partNumber:D3}_of_{generatedSections.Count:D3}.pdf";
-            attachments.Add(new EmailAttachment(fileName, content));
-        }
-
-        return attachments;
+        return generatedSections.Select((part, index) =>
+            ComposePart(document, part, index + 1, generatedSections.Count, languages, logo)).ToList();
     }
 
     internal static bool TrySplit(
@@ -127,9 +128,8 @@ public sealed class PersonalDataExportPdfService(
             return true;
         }
 
-        if (sections.Count == 1 && sections[0].AuditEvents.Count > 1)
+        if (sections is [ExamSection { AuditEvents.Count: > 1 } section])
         {
-            var section = sections[0];
             var midpoint = section.AuditEvents.Count / 2;
             firstHalf =
             [
@@ -152,7 +152,7 @@ public sealed class PersonalDataExportPdfService(
         return false;
     }
 
-    private byte[] GeneratePdf(
+    private IDocument ComposePart(
         PersonalDataExportDocumentData document,
         IReadOnlyList<PdfSection> sections,
         int partNumber,
@@ -160,7 +160,7 @@ public sealed class PersonalDataExportPdfService(
         IReadOnlyList<string> languages,
         byte[]? logo)
     {
-        var pdf = Document.Create(container =>
+        return Document.Create(container =>
         {
             foreach (var language in languages)
             {
@@ -231,8 +231,13 @@ public sealed class PersonalDataExportPdfService(
                         }
 
                         foreach (var section in sections)
-                            column.Item().PaddingBottom(10).Element(item =>
-                                ComposeRefTest(item, section, translations, culture));
+                        {
+                            var item = column.Item().PaddingBottom(10);
+                            if (section is MembershipSection membership)
+                                ComposeMembership(item, membership.Contact, translations, culture);
+                            else
+                                ComposeRefTest(item, (ExamSection)section, translations, culture);
+                        }
                     });
 
                     page.Footer()
@@ -261,13 +266,34 @@ public sealed class PersonalDataExportPdfService(
                 });
             }
         });
+    }
 
-        return pdf.GeneratePdf();
+    private static void ComposeMembership(
+        IContainer container,
+        PersonalDataExportMembership membership,
+        IReadOnlyDictionary<string, string> translations,
+        CultureInfo culture)
+    {
+        container.Border(1).BorderColor(Colors.Grey.Lighten2).Padding(12).Column(column =>
+        {
+            column.Item().PaddingBottom(6).BorderBottom(1).BorderColor(Colors.Grey.Lighten2)
+                .Text(string.Format(culture, translations["participantGroup"], membership.GroupNumber))
+                .FontSize(12).FontColor(Colors.Red.Darken3).Bold();
+            AddField(column, translations["firstName"], membership.FirstName);
+            AddField(column, translations["lastName"], membership.LastName);
+            AddField(column, translations["email"], membership.Email);
+            AddField(column, translations["membershipConfirmed"],
+                FormatDate(membership.ConfirmedAtUtc, culture, translations));
+            AddField(column, translations["membershipExpiry"],
+                FormatDate(membership.ExpiresAtUtc, culture, translations));
+            AddField(column, translations["membershipStatus"],
+                translations[membership.Expired ? "membershipExpired" : "membershipActive"]);
+        });
     }
 
     private static void ComposeRefTest(
         IContainer container,
-        PdfSection section,
+        ExamSection section,
         IReadOnlyDictionary<string, string> translations,
         CultureInfo culture)
     {
@@ -547,11 +573,15 @@ public sealed class PersonalDataExportPdfService(
     private static CultureInfo GetCulture(string locale) =>
         locale is "nl" or "fr" or "de" ? CultureInfo.GetCultureInfo(locale) : CultureInfo.GetCultureInfo("en");
 
-    internal sealed record PdfSection(
+    internal abstract record PdfSection;
+
+    internal sealed record MembershipSection(PersonalDataExportMembership Contact) : PdfSection;
+
+    internal sealed record ExamSection(
         PersonalDataExportRefTestData RefTest,
         IReadOnlyList<PersonalDataExportAuditEventData> AuditEvents,
         bool IncludeStoredFields,
-        bool IsContinuation);
+        bool IsContinuation) : PdfSection;
 }
 
 /// <summary>A fixed, non-sensitive error raised when an export cannot fit provider limits.</summary>

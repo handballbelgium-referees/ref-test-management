@@ -3,6 +3,7 @@ import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { of, Subject, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RequestPersonalDataExportGQL } from '../../../../../../graphql/generated';
+import en from '../../../../../../public/i18n/en.json';
 import { PersonalDataExportRequest } from './personal-data-export-request';
 
 describe('PersonalDataExportRequest', () => {
@@ -39,28 +40,7 @@ describe('PersonalDataExportRequest', () => {
     });
 
     const translate = TestBed.inject(TranslateService);
-    translate.setTranslation(
-      'en',
-      {
-        privacy: {
-          dataExport: {
-            title: 'Request a copy of your personal data',
-            description:
-              'Enter the email address associated with your participation. If it matches a participant record, we will send a confirmation link to that address.',
-            emailLabel: 'Email address',
-            emailHelp: 'We will use this address only to verify and deliver your request.',
-            emailRequired: 'Enter your email address.',
-            emailInvalid: 'Enter a valid email address.',
-            requestButton: 'Send request',
-            requesting: 'Sending your request...',
-            requestAcknowledged:
-              'If the address matches a participant record, you will receive an email with a link to confirm your request.',
-            requestError: 'We could not process your request. Please try again.',
-          },
-        },
-      },
-      true,
-    );
+    translate.setTranslation('en', en, true);
     await new Promise<void>((resolve) => {
       translate.use('en').subscribe(() => resolve());
     });
@@ -106,6 +86,10 @@ describe('PersonalDataExportRequest', () => {
     const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
 
     expect(text).toContain('Request a copy of your personal data');
+    expect(text).toContain(en.privacy.dataExport.description);
+    expect(text).toContain(en.privacy.assistance.shared);
+    expect(fixture.nativeElement.querySelector('a[href="/privacy#privacy-assistance"]')?.textContent)
+      .toContain(en.privacy.assistance.link);
     expect(text).not.toContain('Privacy notice');
     expect(fixture.nativeElement.querySelector('form')).not.toBeNull();
     expect(getEmailInput(fixture).getAttribute('aria-required')).toBe('true');
@@ -153,9 +137,10 @@ describe('PersonalDataExportRequest', () => {
         },
       },
     });
-    expect(acknowledgement).toContain(
-      'If the address matches a participant record, you will receive an email with a link to confirm your request.',
-    );
+    expect(acknowledgement).toContain('This message is the same for every address.');
+    expect(fixture.nativeElement.textContent).toContain(en.privacy.assistance.shared);
+    expect(fixture.nativeElement.querySelector('a[href="/privacy#privacy-assistance"]')?.textContent)
+      .toContain(en.privacy.assistance.link);
     expect(acknowledgement).not.toContain('participant@example.com');
     expect(fixture.nativeElement.querySelector('form')).toBeNull();
     const successCard = fixture.nativeElement

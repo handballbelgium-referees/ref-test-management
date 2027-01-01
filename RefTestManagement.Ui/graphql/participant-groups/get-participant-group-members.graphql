@@ -1,0 +1,18 @@
+query GetParticipantGroupMembers(
+  $purpose: ParticipantGroupPurpose!
+  $groupId: UUID!
+  $expectedVersion: String!
+  $offset: Int!
+  $limit: Int!
+) {
+  participantGroupMembers(
+    purpose: $purpose
+    groupId: $groupId
+    expectedVersion: $expectedVersion
+    offset: $offset
+    limit: $limit
+  ) {
+    items { id version firstName lastName email confirmedAtUtc expiresAtUtc }
+    hasMore
+  }
+}

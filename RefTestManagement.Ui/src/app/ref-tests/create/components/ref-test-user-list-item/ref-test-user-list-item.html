@@ -1,88 +1,91 @@
 <div
   class="flex gap-2 items-start p-3 bg-neutral-50 rounded-lg border border-neutral-200 hover:border-primary-200 hover:bg-primary-50/30 transition-all group"
 >
-  <div class="flex-1 grid grid-cols-1 sm:grid-cols-3 gap-2">
+  <div class="min-w-0 flex-1 grid grid-cols-1 sm:grid-cols-3 gap-2">
     <!-- First Name -->
-    <div role="group" [attr.aria-labelledby]="'firstName-label-' + index()">
+    @let firstNameError = error('firstName');
+    <div class="min-w-0" role="group" [attr.aria-labelledby]="fieldId('firstName-label')">
       <label
-        [id]="'firstName-label-' + index()"
-        [for]="'firstName-' + index()"
+        [id]="fieldId('firstName-label')"
+        [for]="fieldId('firstName')"
         class="block text-xs font-medium text-neutral-700 mb-1"
       >
         {{ 'ref_tests.create.form.users.first_name' | translate }} *
       </label>
       <input
-        [id]="'firstName-' + index()"
+        [id]="fieldId('firstName')"
         type="text"
         [formField]="userFormControl().firstName"
-        [class.border-red-500]="
-          userFormControl().firstName().touched() && userFormControl().firstName().invalid()
-        "
+        [class.border-red-500]="!!firstNameError"
+        [attr.aria-invalid]="firstNameError ? 'true' : null"
+        [attr.aria-describedby]="firstNameError ? fieldId('firstName-error') : null"
         [title]="'ref_tests.create.form.users.first_name' | translate"
         [attr.aria-label]="'ref_tests.create.form.users.first_name' | translate"
         class="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm bg-white"
         placeholder="{{'ref_tests.create.form.users.first_name_placeholder' | translate }}"
       />
-      @if (userFormControl().firstName().touched() && userFormControl().firstName().invalid()) {
-      <p class="text-xs text-red-600 mt-1">
-        {{ userFormControl().firstName().errors()[0]?.message | translate }}
-      </p>
+      @if (firstNameError) {
+        <p [id]="fieldId('firstName-error')" class="mt-1 text-xs text-red-700">
+          {{ firstNameError | translate }}
+        </p>
       }
     </div>
 
     <!-- Last Name -->
-    <div role="group" [attr.aria-labelledby]="'lastName-label-' + index()">
+    @let lastNameError = error('lastName');
+    <div class="min-w-0" role="group" [attr.aria-labelledby]="fieldId('lastName-label')">
       <label
-        [id]="'lastName-label-' + index()"
-        [for]="'lastName-' + index()"
+        [id]="fieldId('lastName-label')"
+        [for]="fieldId('lastName')"
         class="block text-xs font-medium text-neutral-700 mb-1"
       >
         {{ 'ref_tests.create.form.users.last_name' | translate }} *
       </label>
       <input
-        [id]="'lastName-' + index()"
+        [id]="fieldId('lastName')"
         type="text"
         [formField]="userFormControl().lastName"
-        [class.border-red-500]="
-          userFormControl().lastName().touched() && userFormControl().lastName().invalid()
-        "
+        [class.border-red-500]="!!lastNameError"
+        [attr.aria-invalid]="lastNameError ? 'true' : null"
+        [attr.aria-describedby]="lastNameError ? fieldId('lastName-error') : null"
         [title]="'ref_tests.create.form.users.last_name' | translate"
         [attr.aria-label]="'ref_tests.create.form.users.last_name' | translate"
         class="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm bg-white"
         placeholder="{{'ref_tests.create.form.users.last_name_placeholder' | translate }}"
       />
-      @if (userFormControl().lastName().touched() && userFormControl().lastName().invalid()) {
-      <p class="text-xs text-red-600 mt-1">
-        {{ userFormControl().lastName().errors()[0]?.message | translate }}
-      </p>
+      @if (lastNameError) {
+        <p [id]="fieldId('lastName-error')" class="mt-1 text-xs text-red-700">
+          {{ lastNameError | translate }}
+        </p>
       }
     </div>
 
     <!-- Email -->
-    <div role="group" [attr.aria-labelledby]="'email-label-' + index()">
+    @let emailError = error('email');
+    <div class="min-w-0" role="group" [attr.aria-labelledby]="fieldId('email-label')">
       <label
-        [id]="'email-label-' + index()"
-        [for]="'email-' + index()"
+        [id]="fieldId('email-label')"
+        [for]="fieldId('email')"
         class="block text-xs font-medium text-neutral-700 mb-1"
       >
         {{ 'ref_tests.create.form.users.email' | translate }} *
       </label>
       <input
-        [id]="'email-' + index()"
+        [id]="fieldId('email')"
         type="email"
         [formField]="userFormControl().email"
-        [class.border-red-500]="
-          userFormControl().email().touched() && userFormControl().email().invalid()
-        "
+        [class.border-red-500]="!!emailError"
+        [attr.aria-invalid]="emailError ? 'true' : null"
+        [attr.aria-describedby]="emailError ? fieldId('email-error') : null"
         [title]="'ref_tests.create.form.users.email' | translate"
         [attr.aria-label]="'ref_tests.create.form.users.email' | translate"
         class="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm bg-white"
         placeholder="{{'ref_tests.create.form.users.email_placeholder' | translate }}"
       />
-      @if (userFormControl().email().touched() && userFormControl().email().invalid()) {
-      <p class="text-xs text-red-600 mt-1">
-        {{ userFormControl().email().errors()[0]?.message | translate }}
-      </p>
+      @if (emailError) {
+        <p [id]="fieldId('email-error')" class="mt-1 text-xs text-red-700">
+          {{ emailError | translate }}
+        </p>
       }
     </div>
   </div>

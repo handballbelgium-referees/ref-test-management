@@ -76,9 +76,53 @@ describe('Creation feature changes', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
+  it('offers the picker only with import, view and eligible creation access', () => {
+    const { fixture, element, disabled, denied, mutate } = render();
+    const trigger = () => element.querySelector('button[data-action="groups"][aria-haspopup="dialog"]');
+    disabled.set(['ManageParticipantGroups', 'Templates', 'CreateBatch', 'PasteParticipants']);
+    denied.set([Permissions.ParticipantGroups.Edit]);
+    fixture.detectChanges();
+    expect(trigger()?.textContent).toContain('groupCreation.add');
+    expect(trigger()?.querySelector('svg[aria-hidden=true]')).not.toBeNull();
+    expect(element.querySelector('app-group-picker')).toBeNull();
+
+    denied.set([Permissions.ParticipantGroups.View]);
+    fixture.detectChanges();
+    expect(trigger()).toBeNull();
+    denied.set([Permissions.RefTests.Approve]);
+    for (const action of ['CreateStandalone', 'SubmitForApproval', 'ImportParticipantGroups'] as const) {
+      disabled.set([action]);
+      fixture.detectChanges();
+      expect(trigger()).toBeNull();
+    }
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it.each(['PasteParticipants', 'PasteQuestions'] as const)(
+    'closes the paste dialog on %s loss without disabling group selection', action => {
+      const { fixture, element, component, disabled, model } = render();
+      const trigger = () => element.querySelector<HTMLButtonElement>('button[data-action="groups"]');
+      const participants = action === 'PasteParticipants';
+      const visible = participants ? component['showImport'] : component['showQuestionImport'];
+      if (participants) component['toggleImport']();
+      else component['toggleQuestionImport']();
+      fixture.detectChanges();
+      expect(visible()).toBe(true);
+      expect(trigger()?.disabled).toBe(true);
+      disabled.set([action]);
+      fixture.detectChanges();
+      expect(visible()).toBe(false);
+      expect(trigger()?.disabled).toBe(false);
+      disabled.set([]);
+      fixture.detectChanges();
+      expect(visible()).toBe(false);
+      expect(model().users).toEqual([row]);
+    },
+  );
+
   it('only offers the lazy library in an eligible creator and closes it on revocation', () => {
     const { fixture, element, component, disabled, denied, fetch, mutate } = render();
-    const trigger = () => element.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+    const trigger = () => element.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]:not([data-action])');
     expect(trigger()?.textContent).toContain('templates.title');
     expect(trigger()?.querySelector('svg[aria-hidden=true]')).not.toBeNull();
     expect(element.querySelector('app-template-library')).toBeNull();

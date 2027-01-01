@@ -52,6 +52,8 @@ public enum SettingId
     FeatureReportExcel,
     FeatureDispatchReports,
     FeatureTemplates,
+    FeatureManageParticipantGroups,
+    FeatureImportParticipantGroups,
 }
 
 public enum SettingAccess { Live, Restart, Fixed, Deploy, Status, Secret, Impact }

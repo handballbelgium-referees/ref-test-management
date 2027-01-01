@@ -68,8 +68,11 @@ public sealed class FeatureReleaseTests
         Assert.Equal(pending[0].Id, invite.RefTestId);
     }
 
-    [Fact]
-    public async Task TemplateActivationRequiresCurrentApprovalAndDoesNotPauseAnyDelivery()
+    [Theory]
+    [InlineData(SettingId.FeatureTemplates)]
+    [InlineData(SettingId.FeatureManageParticipantGroups)]
+    [InlineData(SettingId.FeatureImportParticipantGroups)]
+    public async Task LibraryActivationRequiresCurrentApprovalAndDoesNotPauseAnyDelivery(SettingId switchId)
     {
         using var clock = new ExamSessionFixture();
         var hosts = new SettingsHostStore(clock, SettingsBaseline.Default, clock);
@@ -84,11 +87,11 @@ public sealed class FeatureReleaseTests
             protector.Protect, protector.Unprotect, hosts.StatusAsync);
         var first = Editor("first-operator");
         var other = Editor("second-operator");
-        SettingsChange[] changes = [new(SettingId.FeatureTemplates, new(Flag: true))];
+        SettingsChange[] changes = [new(switchId, new(Flag: true))];
         var preview = await first.PreviewAsync(0, changes, Cancellation);
         var stale = await other.PreviewAsync(0, changes, Cancellation);
         var feature = Assert.Single(preview.FeatureChanges);
-        Assert.Equal(SettingId.FeatureTemplates, feature.Id);
+        Assert.Equal(switchId, feature.Id);
         Assert.False(feature.Before.Configured);
         Assert.True(feature.After.Available);
         Assert.Null(preview.Queues);
@@ -99,21 +102,29 @@ public sealed class FeatureReleaseTests
         Assert.Equal(0, (await store.ReadAsync(Cancellation)).Revision);
         authorized = true;
         var saved = await first.ApplyAsync(0, changes, preview.Confirmation, Cancellation);
-        Assert.True(saved.Values.Features[SettingId.FeatureTemplates]);
+        Assert.True(saved.Values.Features[switchId]);
+        Assert.Equal(switchId, Assert.Single(saved.Overrides).Key);
+        var persisted = await new EfSettingsStore(clock, SettingsBaseline.Default).ReadAsync(Cancellation);
+        Assert.Equal(startup.Values.Features.With(switchId, true), persisted.Values.Features);
         Assert.Equal(startup.LastReportPauseRevision, saved.LastReportPauseRevision);
         Assert.False((await hosts.StatusAsync(saved, Cancellation)).PendingRestart);
         var conflict = await Assert.ThrowsAsync<SettingsValidationException>(() =>
             other.ApplyAsync(0, changes, stale.Confirmation, Cancellation));
         Assert.Equal("STALE", conflict.Code);
 
-        SettingsChange[] reset = [new(SettingId.FeatureTemplates, null)];
+        SettingsChange[] reset = [new(switchId, null)];
         var review = await other.PreviewAsync(1, reset, Cancellation);
+        var reverting = Assert.Single(review.FeatureChanges);
+        Assert.Equal(switchId, reverting.Id);
+        Assert.True(reverting.Before.Available);
+        Assert.False(reverting.After.Configured);
         var restored = await other.ApplyAsync(1, reset, review.Confirmation, Cancellation);
         Assert.Equal(startup.Values.Features, restored.Values.Features);
         Assert.Empty(restored.Overrides);
         await using var read = clock.CreateDbContext();
         Assert.Equal(2, await read.AuditEvents.CountAsync(e => e.Type == "ApplicationSettingsChanged", Cancellation));
         Assert.False(await read.Jobs.AnyAsync(Cancellation));
+        Assert.False(await read.ParticipantGroups.AnyAsync(Cancellation));
     }
 
     [Fact]

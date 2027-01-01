@@ -14,6 +14,8 @@ public class CreateRefTestsResult
 
 public class CreateRefTestsError
 {
+    /// <summary>Original zero-based position in the submitted user list.</summary>
+    public int? InputIndex { get; set; }
     public User User { get; set; } = null!;
     public string ErrorMessage { get; set; } = string.Empty;
 }

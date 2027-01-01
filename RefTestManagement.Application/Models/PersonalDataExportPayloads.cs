@@ -67,6 +67,19 @@ public sealed record PersonalDataExportAuditEventData(
     bool IsArchived,
     DateTime? RedactedAt);
 
+/// <summary>One verified contact. Group numbers are local to this document and never identify stored groups.</summary>
+public sealed record PersonalDataExportMembership(
+    int GroupNumber,
+    string FirstName,
+    string LastName,
+    string Email,
+    DateTime ConfirmedAtUtc,
+    DateTime ExpiresAtUtc,
+    bool Expired)
+{
+    public override string ToString() => nameof(PersonalDataExportMembership);
+}
+
 /// <summary>
 /// In-memory data passed to the export PDF renderer. It is never serialized into a job payload or
 /// persisted by the export delivery flow.
@@ -74,4 +87,7 @@ public sealed record PersonalDataExportAuditEventData(
 public sealed record PersonalDataExportDocumentData(
     string RecipientEmail,
     IReadOnlyList<PersonalDataExportRefTestData> RefTests,
-    IReadOnlyList<PersonalDataExportAuditEventData> AuditEvents);
+    IReadOnlyList<PersonalDataExportAuditEventData> AuditEvents)
+{
+    public IReadOnlyList<PersonalDataExportMembership> Memberships { get; init; } = [];
+}

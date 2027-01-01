@@ -651,12 +651,30 @@ public sealed class ExamSessionAuthorizationTests
         var create = schema.Types.GetType<InputObjectType>("CreateExamSessionInput");
         var add = schema.Types.GetType<InputObjectType>("AddExamSessionEntriesInput");
         var retry = schema.Types.GetType<InputObjectType>("RetryExamSessionEntriesInput");
-        Assert.Equal(["expectedCreationMarker", "expectedPublicationDefaults", "expectedScoringDefaults", "maxTimeInMinutes", "name",
+        Assert.Equal(["expectedCreationMarker", "expectedPublicationDefaults", "expectedScoringDefaults", "groupRoster", "maxTimeInMinutes", "name",
             "numberOfQuestions", "publicationOverride", "requestId", "rows", "schedule", "scheduledAt",
             "scoringOverride", "selection", "sendAutomatedInvitations", "sendAutomatedResults", "specificQuestionNumbers", "title"],
             create.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
-        foreach (var creation in new[] { create, schema.Types.GetType<InputObjectType>("CreateRefTestsInput") })
+        var standalone = schema.Types.GetType<InputObjectType>("CreateRefTestsInput");
+        Assert.Equal(["expectedCreationMarker", "expectedPublicationDefaults", "expectedScoringDefaults", "groupRoster",
+            "maxTimeInMinutes", "numberOfQuestions", "publicationOverride", "randomQuestionsForEachUser", "schedule",
+            "scheduledAt", "scoringOverride", "sendAutomatedInvitations", "sendAutomatedResults", "specificQuestionNumbers",
+            "title", "users"], standalone.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
+        var users = Assert.IsAssignableFrom<InputObjectType>(standalone.Fields.Single(f => f.Name == "users").Type.NamedType());
+        Assert.Equal(["email", "firstName", "lastName"], users.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
+        var roster = schema.Types.GetType<InputObjectType>("GroupRosterInput");
+        Assert.Equal(["bindings", "resolutions"], roster.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
+        var binding = Assert.IsAssignableFrom<InputObjectType>(roster.Fields.Single(f => f.Name == "bindings").Type.NamedType());
+        Assert.Equal(["expectedMemberVersion", "expectedVersion", "groupId", "inputIndex", "memberId", "rowKey"],
+            binding.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
+        var resolution = Assert.IsAssignableFrom<InputObjectType>(roster.Fields.Single(f => f.Name == "resolutions").Type.NamedType());
+        Assert.Equal(["code", "rows"], resolution.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
+        var reviewed = Assert.IsAssignableFrom<InputObjectType>(resolution.Fields.Single(f => f.Name == "rows").Type.NamedType());
+        Assert.Equal(["email", "firstName", "inputIndex", "lastName", "rowKey"],
+            reviewed.Fields.Select(f => f.Name).Order(StringComparer.Ordinal));
+        foreach (var creation in new[] { create, standalone })
         {
+            Assert.Same(roster, creation.Fields.Single(f => f.Name == "groupRoster").Type);
             var expected = Assert.IsAssignableFrom<InputObjectType>(creation.Fields
                 .Single(f => f.Name == "expectedScoringDefaults").Type.NamedType());
             var custom = Assert.IsAssignableFrom<InputObjectType>(creation.Fields
@@ -694,6 +712,7 @@ public sealed class ExamSessionAuthorizationTests
                 .Select(f => f.Name).Order(StringComparer.Ordinal)];
         Assert.Equal(["accepted", "failed", "replayed", "rows", "sessionId", "version"], OutputFields("ExamSessionReceipt"));
         Assert.Equal(["entryId", "failure", "rowKey"], OutputFields("ExamSessionRowReceipt"));
+        Assert.Equal(["errorMessage", "inputIndex", "user"], OutputFields("CreateRefTestsError"));
         Assert.Equal(["token"], schema.Types.GetType<InputObjectType>("CreateRefTestSessionInput").Fields.Select(f => f.Name));
         Assert.Equal(["sessionToken"], OutputFields("ParticipantSessionDto"));
     }

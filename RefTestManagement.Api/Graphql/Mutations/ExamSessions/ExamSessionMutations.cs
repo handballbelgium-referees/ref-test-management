@@ -1,7 +1,9 @@
 using System.Security.Claims;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
+using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.ExamSessions;
+using Handball.Belgium.RefTestManagement.Application.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Settings;
@@ -18,9 +20,13 @@ public static partial class ExamSessionMutations
     [Authorize(Policy = "live:" + Permissions.RefTests.CreateExamSession)]
     [Authorize(Policy = "live:" + Permissions.RefTests.Create)]
     public static Task<ExamSessionReceipt> CreateExamSessionAsync(
-        CreateExamSessionInput input, ClaimsPrincipal user, IResolverContext context, CancellationToken cancellationToken) =>
-        SubmitAsync(context, user, handler => handler.HandleAsync(input.ToCommand(), cancellationToken), cancellationToken,
+        CreateExamSessionInput input, ClaimsPrincipal user, IResolverContext context, CancellationToken cancellationToken)
+    {
+        if (input.GroupRoster is not null)
+            SettingsQueries.PreventCaching(context.Service<IHttpContextAccessor>());
+        return SubmitAsync(context, user, handler => handler.HandleAsync(input.ToCommand(), cancellationToken), cancellationToken,
             customScoring: input.ScoringOverride is not null, customPublication: input.PublicationOverride is not null);
+    }
 
     /// <summary>Add reviewed rows to the expected version of an open roster.</summary>
     [Authorize(Policy = "live:" + Permissions.RefTests.AddExamSessionEntries)]
@@ -63,12 +69,19 @@ public static partial class ExamSessionMutations
                 };
             },
             () => context.Service<IExamSessionUnitOfWork>(),
-            context.Service<RefTestExpirationConfiguration>(), context.Services.GetService<FeatureAccess>());
+            context.Service<RefTestExpirationConfiguration>(), context.Services.GetService<FeatureAccess>(),
+            ct => RefTestCreationPolicy.CreationAccessAsync(user,
+                context.Service<Microsoft.AspNetCore.Authorization.IAuthorizationService>(),
+                ParticipantGroupPurpose.Session, customScoring, customPublication, ct));
 
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             return ExamSessionReceipt.From(await submit(handler));
+        }
+        catch (GroupRosterException ex)
+        {
+            throw MutationErrorHandling.RosterError(ex);
         }
         catch (ScoringException ex)
         {

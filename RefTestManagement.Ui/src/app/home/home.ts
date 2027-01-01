@@ -39,6 +39,12 @@ export class Home {
       this._permissions.hasPermission(Permissions.RefTests.Create),
   );
 
+  protected readonly canManageGroups = computed(
+    () => this._features.has('ManageParticipantGroups') &&
+      this._permissions.hasPermission(Permissions.ParticipantGroups.View) &&
+      this._permissions.hasPermission(Permissions.ParticipantGroups.Edit),
+  );
+
   protected readonly canBrowseAudit = computed(
     () => this._features.has('AuditBrowser') && this._permissions.hasPermission(Permissions.AuditLogs.View),
   );
@@ -47,6 +53,7 @@ export class Home {
       this.canCreateStandalone() ||
       this.canCreateSession() ||
       this._permissions.hasPermission(Permissions.RefTests.ViewList) ||
+      this.canManageGroups() ||
       this.canBrowseAudit() ||
       this._permissions.hasPermission(Permissions.Settings.View),
   );

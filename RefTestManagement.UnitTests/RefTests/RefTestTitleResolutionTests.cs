@@ -8,6 +8,21 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public sealed class RefTestTitleResolutionTests
 {
     [Fact]
+    public async Task GroupedStandaloneTitleIsDiscardedWithAnAbandonedSubmission()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var reader = database.CreateContext();
+        await using (var submission = database.CreateContext())
+        {
+            var title = await RefTestTitleResolution.ResolveOrCreateAsync(submission, "Grouped", ct, stageOnly: true);
+            Assert.Equal(EntityState.Added, submission.Entry(title).State);
+            Assert.False(await reader.RefTestTitles.AnyAsync(ct));
+        }
+        Assert.False(await reader.RefTestTitles.AnyAsync(ct));
+    }
+
+    [Fact]
     public async Task Session_title_is_staged_until_confirmation_and_can_be_reused_by_id()
     {
         var cancellation = TestContext.Current.CancellationToken;

@@ -1,0 +1,10 @@
+mutation CreateRefTestsFromGroups($input: CreateRefTestsInput!) {
+  createRefTests(input: $input) {
+    createRefTestsResult {
+      totalRequested
+      successfullyCreated
+      failed
+      errors { inputIndex }
+    }
+  }
+}

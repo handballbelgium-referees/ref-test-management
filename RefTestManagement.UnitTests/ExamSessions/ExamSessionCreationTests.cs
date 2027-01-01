@@ -3,6 +3,7 @@ using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
 using Handball.Belgium.RefTestManagement.Application.ExamSessions;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.AuditLog;
@@ -590,7 +591,8 @@ internal sealed class ExamSessionFixture : TimeProvider, IDbContextFactory<RefTe
     }
 
     public ExamSessionCreationHandler Handler(IDataProtectionProvider? keys = null, TimeSpan? validity = null,
-        ISettingsReader? settingsReader = null)
+        ISettingsReader? settingsReader = null,
+        Func<CancellationToken, Task<ParticipantGroupAccess>>? authorizeGroups = null)
     {
         var questions = DispatchProxy.Create<IIhfRulesQuestionsService, ServiceProxy>();
         ((ServiceProxy)(object)questions).Call = (method, args) =>
@@ -633,7 +635,7 @@ internal sealed class ExamSessionFixture : TimeProvider, IDbContextFactory<RefTe
             {
                 ValiditySeconds = validity.HasValue
                     ? checked((int)validity.Value.TotalSeconds) : SettingsBaseline.Default.Values.ValiditySeconds
-            }));
+            }), authorizeGroups: authorizeGroups);
     }
 
     public async Task AssertEmptyAsync()

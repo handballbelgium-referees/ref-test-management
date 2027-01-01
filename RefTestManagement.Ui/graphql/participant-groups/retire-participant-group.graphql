@@ -1,0 +1,7 @@
+mutation RetireParticipantGroup($input: RetireParticipantGroupInput!) {
+  retireParticipantGroup(input: $input) {
+    id
+    version
+    errorCode
+  }
+}

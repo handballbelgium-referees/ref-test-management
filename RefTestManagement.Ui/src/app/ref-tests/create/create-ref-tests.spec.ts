@@ -7,6 +7,7 @@ import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { of, Subject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  CreateRefTestsFromGroupsGQL,
   CreateRefTestsGQL,
   GetExamCreationDefaultsGQL,
   GetExamCreationDefaultsQuery,
@@ -18,12 +19,13 @@ import { ExamSessionAccess, Permissions } from '../../auth/models/permissions';
 import { Auth } from '../../auth/services/auth';
 import { PermissionsService } from '../../auth/services/permissions';
 import { FeatureCapabilities } from '../../services/feature-capabilities';
-import { ExamSessionData } from '../../exam-sessions/exam-session-data';
+import { ExamSessionData, RosterRefusal } from '../../exam-sessions/exam-session-data';
 import { RefTestCacheUpdater } from '../services/ref-test-cache-updater';
 import { SessionReview } from '../../exam-sessions/exam-session-review';
 import { Banner } from '../../services/banner';
 import { ScheduleDraft } from '../../shared/components/exam-schedule/schedule-time';
 import { CreateRefTests } from './create-ref-tests';
+import type { GroupRosterSelection } from './groups/group-roster-adapter';
 import { PublicationDraft } from './publication-draft';
 import { ScoringDraft } from './scoring-draft';
 
@@ -55,6 +57,11 @@ const questionRefusals = [
   ['REFTEST_QUESTIONS_MISSING', 'fixedQuestions.missing'],
   ['REFTEST_QUESTIONS_UNAVAILABLE', 'fixedQuestions.unavailable'],
 ] as const;
+
+const memberBinding = {
+  group: { id: 'group', name: 'Group', count: 2, version: '9007199254740997' },
+  memberId: 'entry', memberVersion: '4', position: 2, expiresAtUtc: '2099-01-01T00:00:00Z',
+};
 
 interface ICreateModel {
   users: Array<{ firstName: string; lastName: string; email: string }>;
@@ -102,6 +109,7 @@ interface ICreateRefTestsHarness {
 
 describe('CreateRefTests', () => {
   const canCreate = signal(true);
+  const canViewGroups = signal(true);
   const canConfigure = signal(true);
   const user = signal({ sub: 'staff' });
   const canPublishSettings = signal(true);
@@ -109,9 +117,12 @@ describe('CreateRefTests', () => {
   const invalidateSchedules = vi.fn();
   const shared = { firstName: 'First', lastName: 'Row', email: 'shared@example.invalid' };
   const failed = { ...shared, firstName: 'Second' };
+  // Signal forms attach tracking metadata to the model. Only the contact fields belong on the wire.
+  const expectedUsers = [shared, failed].map(({ firstName, lastName, email }) => ({ firstName, lastName, email }));
   let mutation = new Subject<unknown>();
   const questionImportResults: Subject<IQuestionImportResult>[] = [];
   const mutate = vi.fn(() => mutation.asObservable());
+  const groupedMutation = vi.fn(() => mutation.asObservable());
   const fetchQuestions = vi.fn(() => {
     const result = new Subject<IQuestionImportResult>();
     questionImportResults.push(result);
@@ -122,6 +133,7 @@ describe('CreateRefTests', () => {
   beforeEach(async () => {
     user.set({ sub: 'staff' });
     canCreate.set(true);
+    canViewGroups.set(true);
     canConfigure.set(true);
     canPublishSettings.set(true);
     fetchDefaults.mockReset().mockImplementation(() => response(snapshot(false)));
@@ -129,6 +141,7 @@ describe('CreateRefTests', () => {
     mutation = new Subject<unknown>();
     questionImportResults.length = 0;
     mutate.mockClear();
+    groupedMutation.mockClear();
     fetchQuestions.mockClear();
     banner.error.mockClear();
     banner.success.mockClear();
@@ -142,12 +155,14 @@ describe('CreateRefTests', () => {
         { provide: FeatureCapabilities, useValue: { has: () => true } },
         { provide: PermissionsService, useValue: {
           hasPermission: (key: string) => key === Permissions.RefTests.ConfigureScoring ? canConfigure()
+            : key === Permissions.ParticipantGroups.View ? canViewGroups()
             : key === Permissions.RefTests.ConfigurePublication ? canPublishSettings() : canCreate(),
           refresh: vi.fn(),
         } },
         { provide: GetExamCreationDefaultsGQL, useValue: { fetch: fetchDefaults } },
         { provide: RefTestCacheUpdater, useValue: { invalidateSchedules } },
         { provide: CreateRefTestsGQL, useValue: { mutate } },
+        { provide: CreateRefTestsFromGroupsGQL, useValue: { mutate: groupedMutation } },
         { provide: GetQuestionsByNumberGQL, useValue: { fetch: fetchQuestions } },
         { provide: Banner, useValue: banner },
       ],
@@ -234,6 +249,127 @@ describe('CreateRefTests', () => {
     }));
     return result;
   }
+
+  function prepareGroups() {
+    const { fixture, component } = prepareStandalone();
+    const creator = fixture.componentInstance;
+    creator['openGroups']();
+    const original = creator['picker']()!.draft.rows[0];
+    const rows = [original, { ...failed, key: crypto.randomUUID(), position: 2 }];
+    const selection: GroupRosterSelection = {
+      rows, bindings: new Map([[rows[1].key, memberBinding]]),
+      resolutions: [{ code: 'ROSTER_SHARED_MAILBOX', rows }],
+    };
+    creator['applyGroups'](selection);
+    expect(creator['groupState']()?.bindings.size).toBe(1);
+    return { fixture, creator, component, selection };
+  }
+
+  it('uses original input indices for a partial batch and recomputes references after manual paste', () => {
+    const { creator, component, selection } = prepareGroups();
+    component.onSubmit();
+    const input = creator['standaloneReview']()!.input;
+    expect(input.users).toEqual(expectedUsers);
+    expect(input.groupRoster?.bindings).toEqual([{
+      inputIndex: 1, groupId: 'group', expectedVersion: memberBinding.group.version,
+      memberId: 'entry', expectedMemberVersion: '4',
+    }]);
+    expect(input.groupRoster?.resolutions?.[0].rows).toEqual([
+      { ...expectedUsers[0], inputIndex: 0 }, { ...expectedUsers[1], inputIndex: 1 },
+    ]);
+    component.confirmStandalone();
+    expect(groupedMutation).toHaveBeenCalledOnce();
+    expect(mutate).not.toHaveBeenCalled();
+    mutation.next({ data: { createRefTests: { createRefTestsResult: {
+      totalRequested: 2, failed: 1, successfullyCreated: 1, errors: [{ inputIndex: 1 }],
+    } } } });
+    mutation.complete();
+    expect(component.refTestModel().users).toMatchObject([expectedUsers[1]]);
+    expect(creator['groupState']()?.resolutions).toEqual([]);
+    creator['addUser']();
+    creator['onUserImport']('Third Row third@example.invalid');
+    expect(creator['groupState']()?.rows[0].key).toBe(selection.rows[1].key);
+    expect(component.refTestModel().users.length).toBe(2);
+    component.onSubmit();
+    expect(creator['standaloneReview']()!.input.groupRoster?.bindings[0].inputIndex).toBe(0);
+  });
+
+  it.each([[null], [-1], [2], [1, 1], [1.5]])('blocks replay for malformed grouped batch failure indices, starting with %s',
+    (...indices) => {
+      const { component } = prepareGroups();
+      component.onSubmit();
+      component.confirmStandalone();
+      mutation.next({ data: { createRefTests: { createRefTestsResult: {
+        totalRequested: 2, failed: indices.length, successfullyCreated: 2 - indices.length,
+        errors: indices.map(inputIndex => ({ inputIndex })),
+      } } } });
+      mutation.complete();
+      expect(component.submissionError()).toBe('scoring.uncertain');
+      component.onSubmit();
+      component.confirmStandalone();
+      expect(groupedMutation).toHaveBeenCalledOnce();
+      expect(mutate).not.toHaveBeenCalled();
+    });
+
+  it('clears only bound participants when access changes and rejects late picker responses', () => {
+    const { fixture, creator, component, selection } = prepareGroups();
+    creator['openGroups']();
+    canViewGroups.set(false);
+    fixture.detectChanges();
+    expect(creator['picker']()).toBeNull();
+    expect(creator['groupState']()).toBeNull();
+    expect(component.refTestModel().users).toMatchObject([expectedUsers[0]]);
+    canViewGroups.set(true);
+    fixture.detectChanges();
+    creator['applyGroups'](selection);
+    expect(component.refTestModel().users).toMatchObject([expectedUsers[0]]);
+    expect(component.refTestModel().title?.name).toBe('Training');
+  });
+
+  it('keeps reconciliation locked when directory access disappears mid-write and overrides are revoked later', () => {
+    const { fixture, creator, component } = prepareGroups();
+    component.changeScoring({ defaults, override });
+    component.changePublication({ ...component.publicationDraft()!, override: { score: 'MANUAL', review: 'MANUAL' } });
+    component.onSubmit();
+    expect(creator['standaloneReview']()!.input).toMatchObject({
+      scoringOverride: override, publicationOverride: { score: 'MANUAL', review: 'MANUAL' },
+    });
+    component.confirmStandalone();
+    canViewGroups.set(false);
+    fixture.detectChanges();
+    expect(component.submissionError()).toBe('scoring.uncertain');
+    expect(component.refTestModel().users).toMatchObject([expectedUsers[0]]);
+    canConfigure.set(false);
+    canPublishSettings.set(false);
+    fixture.detectChanges();
+    mutation.error(new Error('interrupted'));
+    creator['restoreAvailableDefaults']();
+    creator['loadDefaults']();
+    creator['editSession']();
+    component.onSubmit();
+    component.confirmStandalone();
+    expect(fetchDefaults).toHaveBeenCalledOnce();
+    expect(component.submissionError()).toBe('scoring.uncertain');
+    expect(mutate).not.toHaveBeenCalled();
+    expect(groupedMutation).toHaveBeenCalledOnce();
+  });
+
+  it('reopens acknowledgements after local edits and retains the stale position until explicit removal', () => {
+    const { creator, component, selection } = prepareGroups();
+    component.refTestModel.update(model => ({ ...model, users: [shared, { ...failed, firstName: 'Edited' }] }));
+    component.onSubmit();
+    expect(component.standaloneReview()).toBeNull();
+    expect(creator['groupReviewNeeded']()).toBe(true);
+    creator['openGroups'](true);
+    expect(creator['picker']()!.draft.bindings.get(selection.rows[1].key)).toBe(memberBinding);
+    creator['staleGroups']([selection.rows[1].key]);
+    expect(creator['staleRow'](1)).toBe(true);
+    expect(component.refTestModel().users[1].email).toBe('');
+    creator['removeUser'](1);
+    component.onSubmit();
+    expect(creator['standaloneReview']()!.input.groupRoster).toBeUndefined();
+    expect(creator['standaloneReview']()!.input.users).toEqual([expectedUsers[0]]);
+  });
 
   it('clears private standalone rows and the review when staff switch accounts with identical grants', () => {
     const { fixture, component } = prepareStandalone();
@@ -505,7 +641,7 @@ describe('CreateRefTests', () => {
     component.confirmStandalone();
     expect(mutate).toHaveBeenCalledTimes(2);
     expect(mutate).toHaveBeenLastCalledWith({ fetchPolicy: 'no-cache', variables: { input: expect.objectContaining({
-      users: [shared, failed], specificQuestionNumbers: ['2.1', '1.5'], maxTimeInMinutes: 45,
+      users: expectedUsers, specificQuestionNumbers: ['2.1', '1.5'], maxTimeInMinutes: 45,
     }) } });
   });
 
@@ -575,6 +711,8 @@ describe('CreateRefTests review screens', () => {
     const canConfigure = signal(false);
     const canPublishSettings = signal(false);
     const accessKey = signal('staff');
+    const groupAccess = signal(false);
+    const groupsEnabled = signal(true);
     const online = signal(true);
     const result = new Subject<unknown>();
     const mutate = vi.fn(() => result);
@@ -585,7 +723,9 @@ describe('CreateRefTests review screens', () => {
         provideTranslateService({ fallbackLang: 'en' }),
         { provide: ActivatedRoute, useValue: { snapshot: { data: { examSession } } } },
         { provide: Auth, useValue: { user: signal({ sub: 'staff' }), authenticationState: signal({ status: 'authenticated' }) } },
-        { provide: FeatureCapabilities, useValue: { has: () => true } },
+        { provide: FeatureCapabilities, useValue: {
+          has: (key: string) => key !== 'ImportParticipantGroups' || groupsEnabled(),
+        } },
         { provide: RefTestCacheUpdater, useValue: { invalidateSchedules: vi.fn() } },
         { provide: SearchQuestionsByNumberGQL, useValue: {} },
         { provide: ExamSessionData, useValue: { create, accessKey, creationAccessKey: accessKey, online } },
@@ -593,6 +733,7 @@ describe('CreateRefTests review screens', () => {
         { provide: PermissionsService, useValue: {
           refresh: vi.fn(),
           hasPermission: (key: string) => ExamSessionAccess.create.some((p) => p === key) ||
+            (groupAccess() && key === Permissions.ParticipantGroups.View) ||
             (canConfigure() && key === Permissions.RefTests.ConfigureScoring) ||
             (canPublishSettings() && key === Permissions.RefTests.ConfigurePublication) ||
             (withTitles && key === Permissions.RefTests.ViewTitles),
@@ -622,8 +763,79 @@ describe('CreateRefTests review screens', () => {
     }));
     fixture.detectChanges();
     return { fixture, element, component, create, navigate, mutate, result, accessKey, online, banner,
-      canConfigure, canPublishSettings, fetchDefaults };
+      canConfigure, canPublishSettings, fetchDefaults, groupAccess, groupsEnabled };
   }
+
+  it.each([false, true])('recovers a grouped receipt unless directory permission is revoked (%s)', async revoked => {
+    const { fixture, component, create, groupAccess, groupsEnabled, canConfigure, canPublishSettings, fetchDefaults } = render();
+    groupAccess.set(true);
+    canConfigure.set(true);
+    canPublishSettings.set(true);
+    component.changeScoring({ defaults, override });
+    component.changePublication({ ...component.publicationDraft()!, override: { score: 'MANUAL', review: 'MANUAL' } });
+    const creator = fixture.componentInstance;
+    creator['openGroups']();
+    const rows = creator['picker']()!.draft.rows;
+    creator['applyGroups']({ rows, bindings: new Map([[rows[1].key, memberBinding]]), resolutions: [] });
+    component.onSubmit();
+    const input = component.review()!.input;
+    expect(input.groupRoster?.bindings[0].rowKey).toBe(rows[1].key);
+    expect(input).toMatchObject({
+      scoringOverride: override, publicationOverride: { score: 'MANUAL', review: 'MANUAL' },
+    });
+    expect(input.rows[1]).toEqual({
+      firstName: second.firstName, lastName: second.lastName, email: second.email, rowKey: rows[1].key,
+    });
+    create.mockRejectedValueOnce(new Error('EXAM_SESSION_RETRYABLE'));
+    await component.confirmSession();
+    expect(component.submissionError()).toBe('examReview.uncertain');
+    groupsEnabled.set(false);
+    if (revoked) {
+      groupAccess.set(false);
+      fixture.detectChanges();
+      expect(component.submissionError()).toBe('groupCreation.checkSessions');
+      canConfigure.set(false);
+      canPublishSettings.set(false);
+      fixture.detectChanges();
+      component.loadDefaults();
+      creator['restoreAvailableDefaults']();
+      component.editSession();
+      component.onSubmit();
+      expect(fetchDefaults).toHaveBeenCalledOnce();
+    }
+    fixture.detectChanges();
+    await component.confirmSession();
+    if (revoked) {
+      expect(create).toHaveBeenCalledOnce();
+      expect(component.review()).toBeNull();
+      expect(component.submissionError()).toBe('groupCreation.checkSessions');
+      expect(component.refTestModel().users).toMatchObject([{
+        firstName: first.firstName, lastName: first.lastName, email: first.email,
+      }]);
+      expect(creator['groupState']()).toBeNull();
+    } else {
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(create).toHaveBeenLastCalledWith(input, true);
+      expect(creator['groupState']()).toBeNull();
+      expect(component.refTestModel().users[0].email).toBe('');
+    }
+  });
+
+  it.each(['GROUP_SELECTION_STALE', 'GROUP_SELECTION_UNAVAILABLE', 'ROSTER_REVIEW_REQUIRED'] as const)(
+    'returns to editing after a definite %s without repeating creation', async code => {
+      const { component, fixture, create } = render();
+      component.onSubmit();
+      const request = component.review()!.input.requestId;
+      create.mockRejectedValueOnce(new RosterRefusal(code));
+      await component.confirmSession();
+      await fixture.whenStable();
+      expect(component.review()).toBeNull();
+      expect(component.submissionError()).toBe('');
+      expect(create).toHaveBeenCalledOnce();
+      component.onSubmit();
+      expect(component.review()!.input.requestId).not.toBe(request);
+    },
+  );
 
   it('resets the session publication review and issues fresh keys when defaults change', async () => {
     const { component, fixture, create, element, fetchDefaults } = render();

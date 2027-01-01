@@ -69,6 +69,98 @@ public sealed class AccountControllerTests
     }
 
     [Fact]
+    public async Task GroupActionsRequireIndependentLiveGrantsAndAnEligibleDestinationForImport()
+    {
+        const string view = Permissions.ParticipantGroups.View;
+        const string edit = Permissions.ParticipantGroups.Edit;
+        const string create = Permissions.RefTests.Create;
+        const string session = Permissions.RefTests.CreateExamSession;
+        var both = FeatureSelection.Defaults.With(SettingId.FeatureManageParticipantGroups, true)
+            .With(SettingId.FeatureImportParticipantGroups, true);
+        static async Task<string[]> Offered(FeatureSelection selection, params string[] permissions) =>
+            (await StaffCapabilities.ForAsync(permissions.ToHashSet(), selection, 4))
+                .Actions.Where(action => action.EndsWith("ParticipantGroups", StringComparison.Ordinal)).ToArray();
+
+        Assert.Empty(await Offered(FeatureSelection.Defaults, Permissions.Superadmin));
+        Assert.Empty(await Offered(both, view));
+        Assert.Empty(await Offered(both, edit, create));
+        Assert.Empty(await Offered(both, Permissions.RefTests.All, Permissions.Templates.All,
+            Permissions.AuditLogs.All, Permissions.Settings.All));
+        Assert.Equal(["ManageParticipantGroups"], await Offered(both, view, edit));
+        Assert.Equal(["ManageParticipantGroups"], await Offered(both, Permissions.ParticipantGroups.All));
+        Assert.Equal(["ImportParticipantGroups"], await Offered(both, view, create));
+        Assert.Equal(["ManageParticipantGroups", "ImportParticipantGroups"],
+            await Offered(both, Permissions.Superadmin));
+        Assert.Equal(["ManageParticipantGroups"], await Offered(
+            both.With(SettingId.FeatureImportParticipantGroups, false), Permissions.Superadmin));
+        Assert.Equal(["ImportParticipantGroups"], await Offered(
+            both.With(SettingId.FeatureManageParticipantGroups, false), Permissions.Superadmin));
+
+        var sessions = both.With(SettingId.FeatureCreateStandalone, false);
+        Assert.Empty(await Offered(sessions, view, session));
+        Assert.Empty(await Offered(sessions, view, create));
+        Assert.Equal(["ImportParticipantGroups"], await Offered(sessions, view, create, session));
+        var noApproval = sessions.With(SettingId.FeatureSubmitForApproval, false);
+        Assert.Empty(await Offered(noApproval, view, create, session));
+        Assert.Equal(["ImportParticipantGroups"],
+            await Offered(noApproval, view, create, session, Permissions.RefTests.Approve));
+        Assert.Equal(["ManageParticipantGroups"], await Offered(
+            sessions.With(SettingId.FeatureCreateSessions, false), Permissions.Superadmin));
+    }
+
+    [Fact]
+    public async Task VersionFourDoesNotReinstateRevokedGrantsFromTheCookie()
+    {
+        var controller = Staff(new Snapshot(Permissions.RefTests.Create));
+        controller.Request.QueryString = new QueryString("?version=4");
+        var response = await controller.GetCapabilities(Access(libraries: true), CancellationToken.None);
+        var contract = Assert.IsType<StaffCapabilities>(Assert.IsType<OkObjectResult>(response).Value);
+        Assert.Contains("CreateStandalone", contract.Actions);
+        Assert.DoesNotContain("Templates", contract.Actions);
+        Assert.DoesNotContain("ManageParticipantGroups", contract.Actions);
+        Assert.DoesNotContain("ImportParticipantGroups", contract.Actions);
+    }
+
+    [Theory]
+    [InlineData("?version=")]
+    [InlineData("?version=5")]
+    [InlineData("?version=04")]
+    [InlineData("?version=4&version=4")]
+    [InlineData("?version=other")]
+    [InlineData("?version=2&version=3")]
+    public async Task CapabilitiesRejectsUnsupportedOrAmbiguousVersions(string query)
+    {
+        var controller = Staff(new Snapshot(Permissions.Superadmin));
+        controller.Request.QueryString = new QueryString(query);
+        Assert.IsType<BadRequestResult>(await controller.GetCapabilities(Access(), CancellationToken.None));
+        Assert.Equal("private, no-store", controller.Response.Headers.CacheControl.ToString());
+    }
+
+    [Theory]
+    [InlineData("", 2)]
+    [InlineData("?version=2", 2)]
+    [InlineData("?version=3", 3)]
+    [InlineData("?version=4", 4)]
+    public async Task CapabilitiesOfferOnlyActionsRecognizedByTheNegotiatedVersion(string query, int version)
+    {
+        var controller = Staff(new Snapshot(Permissions.Superadmin));
+        controller.Request.QueryString = new QueryString(query);
+        var response = await controller.GetCapabilities(Access(libraries: true), CancellationToken.None);
+        var contract = Assert.IsType<StaffCapabilities>(Assert.IsType<OkObjectResult>(response).Value);
+        Assert.Equal("private, no-store", controller.Response.Headers.CacheControl.ToString());
+        Assert.Equal(version, contract.Version);
+        Assert.Equal(version >= 3, contract.Actions.Contains("Templates"));
+        Assert.Equal(version == 4, contract.Actions.Contains("ManageParticipantGroups"));
+        Assert.Equal(version == 4, contract.Actions.Contains("ImportParticipantGroups"));
+        Assert.Distinct(contract.Actions);
+        var legacy = await Project(FeatureSelection.Defaults, Permissions.Superadmin);
+        Assert.Equal(legacy.Actions, contract.Actions.Where(action =>
+            action is not ("Templates" or "ManageParticipantGroups" or "ImportParticipantGroups")));
+        Assert.Contains("CreateStandalone", contract.Actions);
+        Assert.Equal(legacy.ReportFormats, contract.ReportFormats);
+    }
+
+    [Fact]
     public async Task TemplatesNeedALiveViewGrantAndAnEligibleCreatorEvenOnTheNewContract()
     {
         const string view = Permissions.Templates.View;
@@ -88,39 +180,6 @@ public sealed class AccountControllerTests
         Assert.True(await Offered(on, create, view));
         Assert.True(await Offered(on, create, Permissions.Templates.All));
         Assert.True(await Offered(on.With(SettingId.FeatureSubmitForApproval, false), Permissions.Superadmin));
-    }
-
-    [Theory]
-    [InlineData("?version=")]
-    [InlineData("?version=4")]
-    [InlineData("?version=other")]
-    [InlineData("?version=2&version=3")]
-    public async Task CapabilitiesRejectsUnsupportedOrAmbiguousVersions(string query)
-    {
-        var controller = Staff(new Snapshot(Permissions.Superadmin));
-        controller.Request.QueryString = new QueryString(query);
-        Assert.IsType<BadRequestResult>(await controller.GetCapabilities(Access(), CancellationToken.None));
-        Assert.Equal("private, no-store", controller.Response.Headers.CacheControl.ToString());
-    }
-
-    [Theory]
-    [InlineData("", 2)]
-    [InlineData("?version=2", 2)]
-    [InlineData("?version=3", 3)]
-    public async Task CapabilitiesAddsOnlyTemplatesAndOnlyWhenNegotiated(string query, int version)
-    {
-        var controller = Staff(new Snapshot(Permissions.Superadmin));
-        controller.Request.QueryString = new QueryString(query);
-        var response = await controller.GetCapabilities(Access(templates: true), CancellationToken.None);
-        var contract = Assert.IsType<StaffCapabilities>(Assert.IsType<OkObjectResult>(response).Value);
-        Assert.Equal("private, no-store", controller.Response.Headers.CacheControl.ToString());
-        Assert.Equal(version, contract.Version);
-        Assert.Equal(version == 3, contract.Actions.Contains("Templates"));
-        Assert.Distinct(contract.Actions);
-        var legacy = await Project(FeatureSelection.Defaults, Permissions.Superadmin);
-        Assert.Equal(legacy.Actions, contract.Actions.Where(action => action != "Templates"));
-        Assert.Contains("CreateStandalone", contract.Actions);
-        Assert.Equal(legacy.ReportFormats, contract.ReportFormats);
     }
 
     [Fact]
@@ -198,15 +257,17 @@ public sealed class AccountControllerTests
             }
         };
 
-    private static FeatureAccess Access(bool healthy = true, bool templates = false) => new(new Store(templates), (_, _) =>
+    private static FeatureAccess Access(bool healthy = true, bool libraries = false) => new(new Store(libraries), (_, _) =>
         Task.FromResult(new SettingsHostStatus(healthy, !healthy, 1, 1, 1, 1, null, null, false)));
 
-    private sealed class Store(bool templates) : ISettingsStore
+    private sealed class Store(bool libraries) : ISettingsStore
     {
         public Task<SettingsSnapshot> ReadAsync(CancellationToken ct) =>
             Task.FromResult(SettingsResolver.Resolve(SettingsBaseline.Default, 0,
                 System.Collections.Immutable.ImmutableDictionary<SettingId, SettingValue>.Empty
-                    .Add(SettingId.FeatureTemplates, new(Flag: templates))));
+                    .Add(SettingId.FeatureTemplates, new(Flag: libraries))
+                    .Add(SettingId.FeatureManageParticipantGroups, new(Flag: libraries))
+                    .Add(SettingId.FeatureImportParticipantGroups, new(Flag: libraries))));
 
         public Task<SettingsSnapshot> CommitAsync(long expectedRevision, IReadOnlyList<SettingsChange> changes,
             CancellationToken ct) => throw new NotSupportedException();

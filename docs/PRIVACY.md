@@ -18,12 +18,16 @@ The public privacy notice is available at `/privacy` in English, Dutch, French, 
 ### Data Categories
 
 The service processes participant name, email address, invitation token, assessment progress, answers, score, preferred language, and timestamps. It also holds limited administrator identity and audit data needed to operate and secure the service.
+When the [group library](#reusable-participant-groups) is in use, people without
+an assessment can also have stored contact details, memberships, confirmation
+and expiry times, revisions and a derived mailbox lookup value.
 
 ### Purposes and Legal Bases
 
 | Activity               | Purpose                                            | Legal basis          |
 | ---------------------- | -------------------------------------------------- | -------------------- |
 | Invitation and contact | Send and manage an assessment invitation           | Legitimate interests |
+| Reusable group membership | Prepare future exam rosters | Controller to establish and document before use |
 | Optional assessment    | Run, score, and communicate an assessment result   | Explicit consent     |
 | Service security       | Prevent misuse and investigate operational changes | Legitimate interests |
 
@@ -34,6 +38,9 @@ The application requires an affirmative acceptance of the current privacy-notice
 Beyond the service providers above, participant data is disclosed to people inside Handball Belgium as part of running an assessment. Art. 13(1)(e) requires these recipient categories to be named:
 
 - **Assessment administrators.** Staff who create, schedule, and manage assessments see the participant's name, email address, scheduled time, status, and score in the application, and receive batch report emails summarising assessment results.
+- **Group managers and authorized organizers.** [Separate grants](SECURITY.md#participant-groups)
+  let them maintain shared contacts or select them for a new exam. Group access
+  alone reveals no assessment results.
 - **Approvers and creators.** When an assessment requires approval, designated approvers
   receive the request and the assessment creator receives the decision. Both messages use
   the name, email address, opening and start deadline of each participant still eligible
@@ -73,6 +80,45 @@ Erasure is a two-step, irreversible process:
 2. **Permanent delete.** The RefTest row itself is removed entirely. Personal data is redacted from its audit trail first, so nothing identifying is left behind; the (now redacted) trail then follows the normal audit-log retention schedule (see `AuditLogConfiguration.RetentionDays`) rather than being force-deleted.
 
 The standard administrative `deleteRefTests` operation and the participant-facing `withdrawConsent` operation both use this same erasure path. `withdrawConsent` performs step 1; `deleteRefTests` performs step 1 followed by step 2, so a staff delete leaves no personal data whether or not the RefTest was already anonymized. An already delivered email cannot be recalled from a participant's inbox.
+
+### Reusable participant groups
+
+Authorized staff may maintain independent copies of a first name, last name and email address
+in named groups. Use organizational labels only. Do not enter contact details in group names.
+Staff must confirm authority for reusable storage whenever they add, correct or renew a contact.
+That confirmation never accepts an exam notice on a participant's behalf. Participants have no
+account. An issued exam keeps its own copy and follows its existing erasure and retention rules.
+
+Before enabling this library, the controller must document the specific purpose and lawful
+basis, who needs access, contact sources, recipients, processors and retention justification.
+Staff confirmation records an operational decision. It cannot supply a missing lawful basis.
+Deliver the applicable privacy information when collecting directly. For indirectly sourced
+contacts, check [GDPR Articles 13 and 14](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
+Where Article 14 applies, provide the information within a reasonable time, at most one
+month, and by first communication or first disclosure if earlier. Record delivery or the
+applicable exception outside the group. Waiting for a future exam can miss this deadline.
+The library sends no notices automatically. Review the published version and effective date
+before entering real contacts. Keep the switches off if these steps are incomplete.
+
+Each membership expires at the UTC confirmation instant plus 12 calendar months. An explicit
+renewal or a confirmed correction restarts that period. Renaming, viewing or selecting a group
+never does. An expired contact is unavailable to staff immediately. The daily retention sweep
+deletes due rows in bounded pages, checking each revision again and retrying failed rows on the
+next sweep. Removing a member or retiring a group deletes the affected copies immediately.
+Retirement also clears the group name. Group audit changes retain action categories,
+revision and counts under the normal actor and timestamp controls. They omit group
+names, contact details, member IDs and mailbox lookup values. The audit log cannot
+reconstruct a deleted contact or demonstrate that someone received a notice.
+
+For an unambiguous mailbox, verified withdrawal removes matching memberships across groups,
+including any awaiting the daily sweep. If matching records show different names, stop
+automatic processing and use [staff verification](#staff-assisted-requests-correction-erasure-and-export-support).
+The invitation-token flow, exam deletion and ordinary exam retention stay specific
+to that exam. These privacy operations
+and the daily sweep continue even if group management and selection are both disabled. A stale
+draft cannot restore a membership. Re-entry requires a fresh authorized action.
+There is no permanent suppression list. Follow the [rollout checklist](DEPLOYMENT.md#participant-group-rollout)
+before accepting contacts under a revised notice or expanding the scope of existing challenges.
 
 ### Exam schedules and invitations
 
@@ -159,11 +205,27 @@ backup/restore process and for preventing restoration from reintroducing erased 
 
 ## Handling Requests
 
-Access and portability requests for current RefTest records can be made through the public self-service export request form at `/privacy/export-request`, linked from the privacy notice at `/privacy`. Other requests, including corrections and requests that cannot be completed through the self-service flow, can be sent to `kristof.gilis@outlook.be`.
+Access and portability requests for current RefTests and stored group memberships can be made through the public self-service export request form at `/privacy/export-request`, linked from the privacy notice at `/privacy`. Other requests, including corrections and requests that cannot be completed through the self-service flow, can be sent to `kristof.gilis@outlook.be`.
 
 ### Self-service access and portability export
 
-The participant enters the email address used for their RefTest. The application trims the address and matches it case-insensitively against RefTest records that have not been anonymized. The form returns the same acknowledgement whether or not a record matches; only a matching address is queued for a verification email with a section for every enabled language. The public GraphQL operations require no login or Auth0 permission. Control of the matching mailbox, demonstrated with a one-time key, is the confirmation method; it is not an independent legal-identity check.
+The person enters their email address. A matching group membership alone is sufficient, including
+an expired row awaiting physical deletion. The application trims the address, uses invariant
+uppercasing and compares it exactly against retained memberships and non-anonymized RefTests.
+The public form gives the same acknowledgement in every case. Only an unambiguous match
+triggers an email to the stored address. The form requires no login. A single-use key proves
+access to the mailbox but cannot establish personal identity.
+
+If different names share an address or a record cannot be verified automatically, contact the
+[privacy contact](#staff-assisted-requests-correction-erasure-and-export-support). The application
+also checks for ambiguity at confirmation, when assembling the document and just before delivery.
+It withholds the entire export on ambiguity. A verified delivery stopped for this reason gets a
+non-identifying follow-up flag. Submitting the form does not create a staff support ticket.
+
+The PDF shows each matching membership with its first name, last name, email, confirmation and
+expiry dates and status. Numbers identify groups only within this document. It omits group names,
+other members, group audit history and internal group and membership identifiers. An export
+does not extend retention or record acceptance of an exam notice.
 
 Each language section links to `/privacy/export-confirmation?lang=<language>#<key>`, so the confirmation page opens in that section's language. Opening a link only displays the confirmation page: the client removes the key from the address bar/history and sends it to the server only after the participant explicitly selects Confirm. The key is single-use and expires after 24 hours by default; its lifetime can be configured from 1 through 168 hours (see [PrivacyChallengeConfiguration](CONFIGURATION.md#privacychallengeconfiguration)).
 
@@ -173,7 +235,7 @@ The export is sent to the verified address as PDF email attachment(s); each PDF 
 
 Challenge and delivery events are recorded on a separate audit stream with non-sensitive lifecycle details such as attempts, verification, attachment count, and safe failure codes. These events do not contain the recipient address, raw key, or provider error text and follow the normal audit-log retention and cleanup policy. Challenge-email handlers recheck that the persisted challenge remains valid immediately before provider submission. Once the provider accepts the challenge email, its protected retry copy of the key is cleared. Confirmation clears the challenge state; successful delivery or terminal failure also clears the request's recipient details. If a final-attempt export job loses its worker lease or otherwise becomes terminal without clearing its request, the job is failed and background cleanup clears the request's recipient details. When provider acceptance cannot be determined, the audit records an unknown outcome rather than claiming the message was not accepted. An expired, unverified request is cleaned up by a background service every 15 minutes by default: it clears the email, key hash, protected key, and challenge state. The request row remains as non-identifying lifecycle metadata; this cleanup does not change global audit retention.
 
-If any RefTest for the matching email is erased before an export is complete, the application clears all uncleared export requests for that address and cancels their pending or in-flight challenge and delivery jobs, even if other RefTests for the same address remain. After preparing the email payload, challenge and delivery workers recheck immediately before provider handoff that the request/challenge is still valid and its persisted recipient and protected key still match. This prevents handoff when erasure has completed before the final check, but an erasure concurrent with or after that check can still race with handoff; no database transaction or row lock is held across network I/O. Once an email has been accepted by the provider, the application cannot recall it or its PDF attachments.
+If any RefTest or membership for the matching email is erased before an export is complete, the application clears all uncleared export requests for that address and cancels their pending or in-flight challenge and delivery jobs, even if other records for the same address remain. After preparing the email payload, challenge and delivery workers recheck immediately before provider handoff that the request/challenge is still valid and its persisted recipient and protected key still match. A change to the set of contacts, revisions or expiry status invalidates the prepared PDF. A retry builds a fresh document only while the request remains valid. This prevents handoff when erasure has completed before the final check, but an erasure concurrent with or after that check can still race with handoff; no database transaction or row lock is held across network I/O. Once an email has been accepted by the provider, the application cannot recall it or its PDF attachments.
 
 ### Self-service email-verified withdrawal of consent
 
@@ -182,13 +244,13 @@ is available at `/privacy/withdrawal-request`. It uses the GraphQL mutations
 `requestPrivacyWithdrawal` and `confirmPrivacyWithdrawal` for mailbox-verified withdrawal without
 an account or invitation token. The request operation wraps the email address in its `input`
 object, and the confirmation operation wraps the one-time key in its `input` object. The request
-trims and case-insensitively matches the address against non-anonymized RefTests and
-unexpired failed roster entries, including entries in a retry cooldown. It returns the same
+trims and case-insensitively matches the address against non-anonymized RefTests, retained
+group memberships and unexpired failed roster entries, including entries in a retry cooldown. It returns the same
 `privacyWithdrawalRequestAcknowledgement.acknowledged: true` response whether or not anything
-matches. Only a matching address is queued for a one-time verification email. The response never
+matches. Only an unambiguous match can trigger a one-time verification email. The response never
 includes RefTest records or participant details.
 When only failed entries match, the validated address from the request is used solely for the
-temporary challenge. Challenge audits count matching RefTests and failed entries separately.
+temporary challenge. Challenge audits separately count matching RefTests, failed entries and memberships.
 Challenge and batch audit data omit the recipient address and raw one-time key.
 
 Matching uses a nullable indexed 32-byte SHA-256 key of the UTF-8 form produced by the canonical
@@ -197,8 +259,11 @@ anonymization or confidentiality; it is maintained with every RefTest email chan
 during erasure. The schema migration only adds the column and index: the API backfills existing
 non-anonymized rows in bounded batches using the same application helper and optimistic concurrency
 token before each indexed lookup. The lookup does not proceed until no eligible row has a missing
-key. For RefTests the application also checks the full normalized email after the digest lookup.
-Failed entries have only the lookup digest. Control of the mailbox must still be verified.
+key. For RefTests and stored memberships the application also checks the full
+normalized email after the digest lookup. Matching names are used only to detect
+possible sharing among contacts at that exact address. Failed entries have only
+the lookup digest for mailbox matching and cannot establish identity. Control
+of the mailbox must still be verified.
 
 For rollout, stop old application instances and other writers that do not maintain this key before
 applying the provider migration and deploying the new application. Keep account-free withdrawal
@@ -217,9 +282,10 @@ the request. The UI makes no participant lookup and does not reveal whether the 
 matched a record.
 
 The server accepts an unexpired, unused key only once. In one serializable transaction it checks
-both sets of matches again, withdraws live failed entries immediately, clears any expired checks
+all three populations again. If new ambiguity appears, it consumes the key without deleting data
+or queueing a withdrawal. Otherwise it erases matching memberships, withdraws live failed entries, clears any expired checks
 and queues work only for actual RefTests. If a retry already created a RefTest, that attempt
-falls under the normal withdrawal process. A failure-only confirmation needs no batch or job.
+falls under the normal withdrawal process. Confirmation without matching exams needs no batch or job.
 The transaction commits before the server returns
 `privacyWithdrawalConfirmationResult.accepted: true`. If no matching records remain, the key is
 durably consumed without new work. That acknowledgement means processing is queued when there is
@@ -231,19 +297,30 @@ are not accepted. Request and confirmation attempts are separately rate-limited 
 
 ### Self-service invitation-token withdrawal (any status, including completed)
 
-An invitation or session credential covers only its own RefTest. It does not withdraw other
-attempts or failed entries associated with the same mailbox.
+An invitation or session credential covers only its own RefTest. It leaves other
+attempts, group memberships and failed entries at the same mailbox intact.
 
 A participant can request withdrawal of consent using only their invitation link, via the explicitly confirmed "withdraw consent" action on the welcome, in-progress, and results pages. The server verifies the invitation-token hash and atomically commits a one-RefTest withdrawal target and its durable worker job; no second email or mailbox check is involved. The page then acknowledges that processing is queued, not that anonymization has finished. an unfinished target suppresses duplicate work while a batch job is processable or its retry is waiting for backoff. If a job is missing or terminal and a target is due, either participant request flow or scheduled privacy cleanup reconciles the same batch and commits at most one replacement job; active leases and completed batches are left alone. Target failures use durable increasing backoff and stop after five attempts, with only a sanitized failure category retained for operational follow-up. Once every target is complete or exhausted, the batch is terminal; an exhausted target also fails the batch job through the existing job-queue failure/monitoring path. Completed target IDs are removed after that terminal failure is durable. The worker uses the same erasure path as bulk withdrawal and publishes the anonymization update only after the erasure transaction commits. The action is available regardless of RefTest status, including `Completed`, because anonymizing no longer destroys the record or its audit trail outright — the completion timestamp, score, and the fact that the RefTest happened remain visible to staff (with the name/email redacted); only a subsequent, separate request permanently deletes the row. A participant or controller may request permanent deletion of an already-anonymized RefTest at any time via the standard erasure process; since it no longer holds personal data, no further identity verification is needed for that step.
 
 ### Staff-assisted requests (correction, erasure, and export support)
 
+A shared address can involve several people. The self-service response deliberately
+does not identify a match or open a support ticket. Direct anyone sharing an address,
+or unable to complete verification, to the controller contact on the privacy notice.
+Record and triage requests promptly. Do not send information about another person to
+that address. Agree a private return channel, verify identity proportionately and
+select only the requester's records across all affected groups and exams. A matching
+name and address can still belong to different people. Check known sharing, name
+changes, reused mailboxes and requests made by representatives individually.
+Document the decision and follow up on related records without copying unrelated contacts.
+See the [EDPB guidance on identification and authentication](https://www.edpb.europa.eu/system/files/documents/2023-04/edpb_guidelines_202201_data_subject_rights_access_v2_en.pdf#page=24).
+
 1. Record the request date, requester contact details, requested right, and RefTest identifier if available.
 2. For requests handled by staff, verify the requester's identity using a proportionate method before disclosing, correcting, or erasing data. Do not ask for more personal data than necessary.
-3. Locate the RefTest using the authorized administration interface; access to participant details requires the relevant `ref-tests` permission.
+3. Locate any RefTests using the relevant `ref-tests` permissions. For reusable contacts, work with an authorized [group manager](PARTICIPANT-GROUPS.md#maintain-the-library). Check each relevant group separately. There is no global member search. If management is off, coordinate authorized access for corrections with the settings operator. Keep selection closed if appropriate.
 4. If the participant cannot use self-service or asks for information outside its scope, prepare a secure copy of the relevant data and send it only after identity verification.
-5. For corrections, update the minimum necessary fields through the administration interface. A linked exam participant's name and email are fixed even before the first start. Refer corrections for linked identities to the controller instead of substituting a participant.
-6. For erasure or withdrawal of consent (any status, if the participant no longer has their token or prefers not to use self-service), delete the RefTest using the administration interface. A staff delete anonymizes the record and removes the row in a single action, leaving a redacted audit trail behind as proof that the erasure happened.
+5. Correct only the necessary fields. Each group correction requires renewed authority for storage and starts a fresh retention period. A linked exam participant's name and email are fixed even before the first start. Refer corrections for linked identities to the controller instead of substituting a participant.
+6. For an authorized erasure, remove each verified membership separately. Leave other people's entries intact. Handle exam erasure separately through the administration interface. A staff delete anonymizes and removes the RefTest in one action, retaining a redacted audit trail. When automated processing is unsafe or records are unavailable in the interface, escalate remaining work to the controller and track it to resolution.
 7. Reply without undue delay and normally within one month. Record the action taken and any lawful reason for a refusal or extension.
 8. Where a processor received relevant data, follow the processor's documented deletion or request-handling process.
 
@@ -254,6 +331,7 @@ Before releasing a privacy-related change, confirm:
 - the published controller contact details and notice version are correct in `PrivacyConfiguration`
 - the database migrations are applied
 - the privacy notice is complete in all four supported languages
+- before enabling groups, prior-scope challenges have completed or expired, pending verified exports are resolved and a private staff-verification channel is available
 - the invitation email includes a link to the public privacy notice
 - processor agreements and international-transfer safeguards are current
 - the controller's records of processing activities and legitimate-interests assessment are current

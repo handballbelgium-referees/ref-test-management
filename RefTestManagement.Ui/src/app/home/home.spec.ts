@@ -90,6 +90,7 @@ describe('Home', () => {
           actions: {
             title: 'Quick Actions',
             createSession: { description: 'Review participants' },
+            manageGroups: { title: 'Participant groups', description: 'Maintain contacts' },
             browseSessions: { description: 'Check progress' },
           },
         },
@@ -128,6 +129,7 @@ describe('Home', () => {
       '/ref-tests',
       '/exam-sessions/create',
       '/exam-sessions',
+      '/participant-groups',
       '/audit-logs',
       '/settings',
     ]);
@@ -147,6 +149,30 @@ describe('Home', () => {
     }
     expect(button('Login')).toBeUndefined();
     expect(root.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('shows group maintenance only with both grants and the management action', async () => {
+    const root = fixture.nativeElement as HTMLElement;
+    const groups = Permissions.ParticipantGroups;
+    const card = () => root.querySelector('a[href="/participant-groups"]');
+    authenticationState.set({ status: 'authenticated' });
+    grants.set([groups.View, groups.Edit]);
+    disabled.set(['ImportParticipantGroups']);
+    await fixture.whenStable();
+    expect(root.querySelectorAll('a')).toHaveLength(1);
+    expect(card()?.querySelector('h3')?.textContent?.trim()).toBe('Participant groups');
+    expect(card()?.querySelector('p')?.textContent?.trim()).toBe('Maintain contacts');
+    expect(card()?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+
+    disabled.set(['ManageParticipantGroups']);
+    await fixture.whenStable();
+    expect(root.textContent).not.toContain('Quick Actions');
+    disabled.set([]);
+    for (const grant of [groups.View, groups.Edit]) {
+      grants.set([grant, Permissions.RefTests.Create]);
+      await fixture.whenStable();
+      expect(card()).toBeNull();
+    }
   });
 
   it('shows the shortcut to a settings-only viewer and removes it on view loss', async () => {

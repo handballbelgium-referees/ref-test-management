@@ -67,6 +67,23 @@ public sealed class FeatureCoverageTests
             null, FeatureTemplates, FeatureCustomScoring),
         new("RefTestTemplatePublication", "score review", null, FeatureTemplates, FeatureCustomPublication),
         new("RefTestTemplateProblem", "field code position", null, FeatureTemplates, FeatureLookupQuestions),
+        new("Query", "participantGroups participantGroupMembers", null, FeatureManageParticipantGroups,
+            FeatureImportParticipantGroups, FeatureCreateStandalone, FeatureCreateSessions, FeatureSubmitForApproval),
+        new("Mutation", "createParticipantGroup renameParticipantGroup retireParticipantGroup " +
+            "addParticipantGroupMember correctParticipantGroupMember removeParticipantGroupMember renewParticipantGroupMember",
+            null, FeatureManageParticipantGroups),
+        new("ParticipantGroupPage", "items hasMore", null, FeatureManageParticipantGroups, FeatureImportParticipantGroups),
+        new("ParticipantGroupItem", "id name version count", null, FeatureManageParticipantGroups, FeatureImportParticipantGroups),
+        new("ParticipantGroupMemberPage", "items hasMore", null, FeatureManageParticipantGroups, FeatureImportParticipantGroups),
+        new("ParticipantGroupMemberItem", "id version firstName lastName email confirmedAtUtc expiresAtUtc",
+            null, FeatureManageParticipantGroups, FeatureImportParticipantGroups),
+        new("CreateParticipantGroupPayload", "id version errorCode", null, FeatureManageParticipantGroups),
+        new("RenameParticipantGroupPayload", "id version errorCode", null, FeatureManageParticipantGroups),
+        new("RetireParticipantGroupPayload", "id version errorCode", null, FeatureManageParticipantGroups),
+        new("AddParticipantGroupMemberPayload", "id version errorCode", null, FeatureManageParticipantGroups),
+        new("CorrectParticipantGroupMemberPayload", "id version errorCode", null, FeatureManageParticipantGroups),
+        new("RemoveParticipantGroupMemberPayload", "id version errorCode", null, FeatureManageParticipantGroups),
+        new("RenewParticipantGroupMemberPayload", "id version errorCode", null, FeatureManageParticipantGroups),
 
         new("Mutation", "previewApplicationSettings applyApplicationSettings", "Settings recovery requires both live grants"),
         new("Mutation", "createRefTestSession acceptPrivacyNotice startRefTest saveRefTestProgress completeRefTest",
@@ -78,11 +95,12 @@ public sealed class FeatureCoverageTests
         new("Mutation", "retryExamSessionEntries", "An unchanged retry recovers an already committed enrollment"),
         new("Mutation", "createRefTests", null, FeatureCreateStandalone, FeatureCreateBatch, FeatureChooseQuestions,
             FeatureSubmitForApproval, FeatureIndividualDraw, FeatureCustomWindows, FeatureCustomScoring,
-            FeatureCustomPublication, FeatureNewAutoInvitations, FeatureNewAutoResults, FeatureNotifyApprovers),
+            FeatureCustomPublication, FeatureNewAutoInvitations, FeatureNewAutoResults, FeatureNotifyApprovers,
+            FeatureImportParticipantGroups),
         new("Mutation", "createExamSession", "Replay of an existing receipt does not create another sitting",
             FeatureCreateSessions, FeatureSubmitForApproval, FeatureChooseQuestions, FeatureIndividualDraw,
             FeatureCustomWindows, FeatureCustomScoring, FeatureCustomPublication, FeatureNewAutoInvitations,
-            FeatureNewAutoResults, FeatureNotifyApprovers),
+            FeatureNewAutoResults, FeatureNotifyApprovers, FeatureImportParticipantGroups),
         new("Mutation", "addExamSessionEntries", "An existing receipt stays recoverable",
             FeatureAddSessionEntries, FeatureSubmitForApproval, FeatureNotifyApprovers),
         new("Mutation", "approveRefTests rejectRefTests", "A single approval decision remains available",
@@ -161,7 +179,15 @@ public sealed class FeatureCoverageTests
         foreach (var name in new[] { "RefTest", "RefTestCompleted", "ExamSessionSettings", "ExamSession",
                      "ExamSessionRosterEntry", "Question", "Answer", "ParticipantRefTest", "ParticipantQuestion", "ParticipantAnswer",
                      "RefTestTemplatePage", "RefTestTemplateItem", "RefTestTemplatePreview", "RefTestTemplateScoring",
-                     "RefTestTemplatePublication", "RefTestTemplateProblem" })
+                     "RefTestTemplatePublication", "RefTestTemplateProblem", "ParticipantGroupPage", "ParticipantGroupItem",
+                     "ParticipantGroupMemberPage", "ParticipantGroupMemberItem",
+                     "CreateParticipantGroupPayload",
+                     "RenameParticipantGroupPayload",
+                     "RetireParticipantGroupPayload",
+                     "AddParticipantGroupMemberPayload",
+                     "CorrectParticipantGroupMemberPayload",
+                     "RemoveParticipantGroupMemberPayload",
+                     "RenewParticipantGroupMemberPayload" })
             AddFields(schema.Types.GetType<IComplexTypeDefinition>(name));
 
         var services = new ServiceCollection().AddLogging();
@@ -238,14 +264,19 @@ public sealed class FeatureCoverageTests
         var definitions = FeatureCatalog.All;
         var active = definitions.Aggregate(FeatureSelection.Defaults, (selection, item) => selection.With(item.Id, true));
         var grants = new HashSet<string> { Permissions.Superadmin };
-        var staff = await StaffCapabilities.ForAsync(grants, active, 3);
-        var client = ClientActions();
-        Assert.Distinct(client);
-        Assert.Equal(client.Order(), staff.Actions.Order());
-        var legacy = await StaffCapabilities.ForAsync(grants, active);
-        Assert.Equal(client.Except(["Templates"]).Order(), legacy.Actions.Order());
-        Assert.Equal(["PDF", "XLSX"], staff.ReportFormats);
-        Assert.Empty((await StaffCapabilities.ForAsync(new HashSet<string>(), active, 3)).Actions);
+        var clients = ClientActions();
+        foreach (var (version, actions) in clients)
+        {
+            var staff = await StaffCapabilities.ForAsync(grants, active, version);
+            Assert.Equal(version, staff.Version);
+            Assert.Distinct(actions);
+            Assert.Equal(actions.Order(), staff.Actions.Order());
+            Assert.Equal(["PDF", "XLSX"], staff.ReportFormats);
+            Assert.Empty((await StaffCapabilities.ForAsync(new HashSet<string>(), active, version)).Actions);
+        }
+        Assert.Equal(["Templates"], clients[3].Except(clients[2]));
+        Assert.Equal(["ManageParticipantGroups", "ImportParticipantGroups"], clients[4].Except(clients[3]));
+        var client = clients[4];
         Assert.Equal(Enum.GetValues<SettingId>().Where(id => id.ToString().StartsWith("Feature", StringComparison.Ordinal)).Order(),
             definitions.Select(item => item.Id).Order());
         Assert.Equal(definitions.Select(d => d.Key).Order(), SettingCatalog.All
@@ -258,7 +289,7 @@ public sealed class FeatureCoverageTests
         {
             Assert.Equal(entry.DefaultEnabled, FeatureSelection.Defaults[entry.Id]);
             var disabled = active.With(entry.Id, false);
-            var denied = await StaffCapabilities.ForAsync(grants, disabled, 3);
+            var denied = await StaffCapabilities.ForAsync(grants, disabled, 4);
             Assert.DoesNotContain(entry.Action, denied.Actions);
             Assert.False(disabled.Available(entry.Id));
             if (entry.Id is FeatureReportPdf or FeatureReportExcel)
@@ -268,25 +299,40 @@ public sealed class FeatureCoverageTests
         }
     }
 
-    private static string[] ClientActions()
+    private static Dictionary<int, string[]> ClientActions()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root != null && !File.Exists(Path.Combine(root.FullName, "RefTestManagement.slnx"))) root = root.Parent;
         Assert.NotNull(root);
         var client = File.ReadAllText(Path.Combine(root.FullName, "RefTestManagement.Ui", "src", "app", "services",
             "feature-capabilities.ts"));
-        var legacy = Regex.Match(client, @"const\s+version2Actions\s*=\s*\[([^\]]+)\]").Groups[1].Value;
-        var added = Regex.Match(client,
-            @"export\s+const\s+featureActions\s*=\s*\[\s*\.\.\.version2Actions\s*,([^\]]+)\]").Groups[1].Value;
-        Assert.NotEmpty(legacy);
-        Assert.NotEmpty(added);
-        return Regex.Matches(legacy + added, """['"]([A-Za-z][A-Za-z0-9]*)['"]""").Select(match => match.Groups[1].Value).ToArray();
+        string[] Read(string pattern)
+        {
+            var body = Regex.Match(client, pattern).Groups[1].Value;
+            Assert.NotEmpty(body);
+            return Regex.Matches(body, """['"]([A-Za-z][A-Za-z0-9]*)['"]""")
+                .Select(match => match.Groups[1].Value).ToArray();
+        }
+
+        var version2 = Read(@"const\s+version2Actions\s*=\s*\[([^\]]+)\]");
+        var templates = Read(@"const\s+version3Actions\s*=\s*\[\s*\.\.\.version2Actions\s*,([^\]]+)\]");
+        var groups = Read(@"export\s+const\s+featureActions\s*=\s*\[\s*\.\.\.version3Actions\s*,([^\]]+)\]");
+        return new()
+        {
+            [2] = version2,
+            [3] = [.. version2, .. templates],
+            [4] = [.. version2, .. templates, .. groups]
+        };
     }
 
     private sealed record Evidence(Type Suite, string Method, params SettingId[] Switches);
 
     private static readonly Evidence[] Cases =
     [
+        new(typeof(ParticipantGroupAuthorizationTests), nameof(ParticipantGroupAuthorizationTests.BothSwitchesGateOnlyTheirOwnPurposes),
+            FeatureManageParticipantGroups),
+        new(typeof(ParticipantGroupAuthorizationTests), nameof(ParticipantGroupAuthorizationTests.GroupedCreationRequiresLiveImportBeforeAnyReviewOrDraw),
+            FeatureImportParticipantGroups),
         new(typeof(TemplateAuthorizationTests), nameof(TemplateAuthorizationTests.DisabledOrDeniedOperationsHaveNoLookupAndNoSideEffects),
             FeatureTemplates),
         new(typeof(FeatureCoverageTests), nameof(BrowserToolsAndStaffActionsMatchTheProjectionWhenEnabledAndDenied),

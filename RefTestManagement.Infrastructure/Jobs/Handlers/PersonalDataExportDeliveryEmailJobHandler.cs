@@ -1,3 +1,4 @@
+using System.Data;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
@@ -7,6 +8,8 @@ using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.Privacy.Events;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.Security;
+using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -14,7 +17,7 @@ using Microsoft.Extensions.Logging;
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 
 /// <summary>
-/// Builds and sends the verified participant's export from current RefTest and retained audit
+/// Builds and sends the verified participant's export from current RefTest, membership and retained audit
 /// data. The durable payload contains only the confirmed request ID; PDF bytes remain in memory.
 /// </summary>
 public sealed class PersonalDataExportDeliveryEmailJobHandler(
@@ -23,7 +26,8 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
     IEmailService emailService,
     BackgroundJobConfiguration jobConfiguration,
     RefTestExpirationConfiguration expiration,
-    ILogger<PersonalDataExportDeliveryEmailJobHandler> logger) : IJobHandler
+    ILogger<PersonalDataExportDeliveryEmailJobHandler> logger,
+    TimeProvider? timeProvider = null) : IJobHandler
 {
     private const int AuditStreamBatchSize = 500;
     internal const string FollowUpEvent = "PersonalDataExportFollowUpRequired";
@@ -59,22 +63,24 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
 
         try
         {
-            var snapshot = await LoadCurrentRefTestsAsync(recipientEmail, cancellationToken);
-            var refTests = snapshot.Select(row => row.Record).ToList();
-            if (refTests.Count == 0)
+            var snapshot = await ReadSnapshotAsync(request, recipientEmail, cancellationToken);
+            if (snapshot is null) return;
+            if (snapshot.RequiresStaffReview)
+            {
+                await WithholdAsync(request, cancellationToken);
+                return;
+            }
+
+            var document = snapshot.Document!;
+            if (document.RefTests.Count == 0 && document.Memberships.Count == 0)
             {
                 await RecordFailureAsync(
                     request,
                     PersonalDataExportDeliveryFailureCode.NoCurrentRecords,
                     isTerminal: true,
                     cancellationToken);
-                throw new JobPayloadException("No current RefTest records are available for this export.");
+                throw new JobPayloadException("No current records are available for this export.");
             }
-
-            var document = await LoadDocumentAsync(
-                refTests,
-                recipientEmail,
-                cancellationToken);
 
             attachments = await pdfService.GenerateAttachmentsAsync(document);
 
@@ -88,29 +94,24 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
                 attachments,
                 async finalCheckCancellationToken =>
                 {
-                    var requestIsValid = await context.PersonalDataExportRequests
-                        .AsNoTracking()
-                        .AnyAsync(
-                            candidate => candidate.Id == payload.RequestId
-                                         && candidate.VerifiedAt != null
-                                         && candidate.DeliveryAttemptCount == request.DeliveryAttemptCount
-                                         && candidate.Email == recipientEmail,
-                            finalCheckCancellationToken);
-                    if (!requestIsValid)
+                    var current = await ReadSnapshotAsync(request, recipientEmail, finalCheckCancellationToken);
+                    if (current is null) return false;
+                    if (current.RequiresStaffReview)
+                    {
+                        await WithholdAsync(request, finalCheckCancellationToken);
+                        return false;
+                    }
+
+                    // Never transfer a request to the remaining owner of a shared address.
+                    if (snapshot.Exams.Select(e => e.Record.Id).Except(current.Exams.Select(e => e.Record.Id)).Any() ||
+                        snapshot.Members.Select(m => m.Id).Except(current.Members.Select(m => m.Id)).Any())
                         return false;
 
-                    var current = await LoadCurrentRefTestsAsync(recipientEmail, finalCheckCancellationToken);
-                    if (snapshot.Select(row => row.Record.Id).Except(current.Select(row => row.Record.Id)).Any())
-                        return false;
-
-                    // A reset or release may preserve ownership. Rebuild the document on retry
-                    // if the completion, permitted content, consent or any exported field changed.
-                    if (!snapshot.SequenceEqual(current))
-                        throw new PersonalDataExportDeliveryException();
-                    var refreshed = await LoadDocumentAsync(current.Select(row => row.Record).ToList(),
-                        recipientEmail, finalCheckCancellationToken);
-                    if (!document.RefTests.SequenceEqual(refreshed.RefTests) ||
-                        !document.AuditEvents.SequenceEqual(refreshed.AuditEvents))
+                    // A correction, renewal, rename, expiry or publication can change the
+                    // document even when the recipient stays the same. Rebuild on retry.
+                    if (!snapshot.Exams.SequenceEqual(current.Exams) ||
+                        !snapshot.Members.SequenceEqual(current.Members) ||
+                        !document.AuditEvents.SequenceEqual(current.Document!.AuditEvents))
                         throw new PersonalDataExportDeliveryException();
                     return true;
                 },
@@ -160,18 +161,73 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
 
     private sealed record ExportRow(PersonalDataExportRefTestData Record, Guid? CompletionId, Guid? PublicationKey);
 
+    private sealed record MemberRow(Guid Id, long Version, Guid GroupId, long GroupVersion,
+        PersonalDataExportMembership Record);
+
+    private sealed record Snapshot(bool RequiresStaffReview, List<ExportRow> Exams, List<MemberRow> Members,
+        PersonalDataExportDocumentData? Document);
+
+    private async Task WithholdAsync(PersonalDataExportRequest request, CancellationToken ct)
+    {
+        // A shared mailbox requires individual verification. Do not retry if the ambiguity
+        // later disappears, as the remaining person may not be the original requester.
+        request.ClearForPrivacyErasure();
+        await FlagForFollowUpAsync(request.Id, ct);
+        await context.SaveChangesWithRetryAsync(ct);
+    }
+
+    private Task<Snapshot?> ReadSnapshotAsync(PersonalDataExportRequest request, string recipient, CancellationToken ct) =>
+        context.Database.CreateExecutionStrategy().ExecuteAsync(ct, async token =>
+        {
+            // Read all populations and the claim consistently. Rendering and mail provider
+            // calls run outside this transaction and the claim is rechecked at handoff.
+            await using var tx = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable, token);
+            var email = await context.PersonalDataExportRequests.AsNoTracking()
+                .Where(r => r.Id == request.Id && r.VerifiedAt != null &&
+                    r.DeliveryAttemptCount == request.DeliveryAttemptCount)
+                .Select(r => r.Email).SingleOrDefaultAsync(token);
+            if (email != recipient) return (Snapshot?)null;
+
+            var normalized = PrivacyWithdrawalChallenge.NormalizeEmail(recipient);
+            var matches = await ParticipantGroupPrivacyQueries.MatchesAsync(context, normalized, token);
+            if (await ParticipantGroupPrivacyQueries.RequiresStaffReviewAsync(context, normalized, matches, token))
+                return new Snapshot(true, [], [], null);
+
+            var groups = new Dictionary<Guid, long>();
+            foreach (var page in matches.Select(m => m.GroupId).Distinct().Chunk(100))
+            {
+                var revisions = await context.ParticipantGroups.AsNoTracking().Where(g => page.Contains(g.Id))
+                    .Select(g => new { g.Id, g.Version }).ToListAsync(token);
+                foreach (var group in revisions) groups.Add(group.Id, group.Version);
+            }
+
+            var numbers = groups.Keys.Order().Index().ToDictionary(pair => pair.Item, pair => pair.Index + 1);
+            var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+            var members = matches.OrderBy(m => m.GroupId).ThenBy(m => m.Id).Select(m =>
+                new MemberRow(m.Id, m.Version, m.GroupId, groups[m.GroupId],
+                    new PersonalDataExportMembership(numbers[m.GroupId], m.FirstName, m.LastName, m.Email,
+                        m.ConfirmedAtUtc, m.ExpiresAtUtc, m.ExpiresAtUtc <= now))).ToList();
+
+            var exams = await LoadCurrentRefTestsAsync(recipient, token);
+            var document = await LoadDocumentAsync(exams.Select(e => e.Record).ToList(), recipient, token);
+            await tx.CommitAsync(token);
+            return new Snapshot(false, exams, members,
+                document with { Memberships = members.Select(m => m.Record).ToArray() });
+        });
+
     private async Task<List<ExportRow>> LoadCurrentRefTestsAsync(
         string recipientEmail,
         CancellationToken cancellationToken)
     {
-        var normalizedEmail = recipientEmail.Trim().ToUpperInvariant();
+        var normalizedEmail = PrivacyWithdrawalChallenge.NormalizeEmail(recipientEmail);
+        var lookup = TokenService.HashBytes(normalizedEmail);
         var sessions = from entry in context.ExamSessionEntries
                        join session in context.ExamSessions on entry.SessionId equals session.Id
                        where entry.Disposition == ExamEntryDisposition.Active && entry.Failure == null
                        select new { entry.Id, session.PublicationCycle, session.PublicationClosedAtUtc };
         var matches = await context.RefTests
             .AsNoTracking()
-            .Where(refTest => !refTest.IsAnonymized && refTest.Email.ToUpper() == normalizedEmail)
+            .Where(t => !t.IsAnonymized && (t.EmailLookupKey == lookup || t.EmailLookupKey == null))
             // Creator identity is staff data; rejection text is free-form and may mention unrelated people.
             // Invitation tokens and anonymization metadata are intentionally not selected either.
             .LeftJoin(sessions, refTest => refTest.ExamSessionEntryId, entry => (Guid?)entry.Id, (refTest, entry) => new
@@ -217,6 +273,7 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
             .ToListAsync(cancellationToken);
 
         var now = DateTime.UtcNow;
+        matches.RemoveAll(row => PrivacyWithdrawalChallenge.NormalizeEmail(row.Email) != normalizedEmail);
         return matches.Select(row =>
         {
             // Reconstruct only the release evidence. No invitation material or answer identifiers

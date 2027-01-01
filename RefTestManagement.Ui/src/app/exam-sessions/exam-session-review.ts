@@ -20,30 +20,8 @@ export interface SessionReview {
   canConfirm: boolean;
 }
 
-export function validSessionText(value: string): boolean {
-  return !!value.trim() && value.trim().length <= 256 && !/[\u0000-\u001f\u007f-\u009f]/.test(value);
-}
-
-export function validParticipant(row: { firstName: string; lastName: string; email: string }): boolean {
-  return (
-    validSessionText(row.firstName) &&
-    validSessionText(row.lastName) &&
-    validSessionText(row.email) &&
-    /^[^\s@]+@[^\s@]+$/.test(row.email.trim())
-  );
-}
-
-/** A shared mailbox merits a warning. It is never a participant identifier. */
-export function duplicateMailboxes(rows: { email: string }[]): Set<string> {
-  const seen = new Set<string>();
-  const duplicates = new Set<string>();
-  for (const row of rows) {
-    const email = row.email.trim().toLowerCase();
-    if (email && seen.has(email)) duplicates.add(email);
-    seen.add(email);
-  }
-  return duplicates;
-}
+// Keep the existing import surface for manual entry, paste and session edits.
+export { duplicateMailboxes, validParticipant, validSessionText } from '../ref-tests/create/roster/roster-validation';
 
 @Component({
   selector: 'app-exam-session-review',

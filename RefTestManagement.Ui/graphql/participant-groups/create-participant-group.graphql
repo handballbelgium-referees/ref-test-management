@@ -1,0 +1,7 @@
+mutation CreateParticipantGroup($input: CreateParticipantGroupInput!) {
+  createParticipantGroup(input: $input) {
+    id
+    version
+    errorCode
+  }
+}

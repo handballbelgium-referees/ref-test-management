@@ -1,6 +1,11 @@
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.AuditLog;
+using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Extensions;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
@@ -12,19 +17,64 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public sealed class InfrastructureRegistrationTests
 {
     [Fact]
+    public void DatabaseDiagnosticsKeepContactValuesPrivateInEveryConfiguration()
+    {
+        var services = new ServiceCollection()
+            .AddSingleton(new AuditSaveChangesInterceptor(new HttpContextAccessor(), new AuditLogOptions()))
+            .AddRefTestDatabase((_, options) => options.UseSqlite("Data Source=:memory:"));
+        using var provider = services.BuildServiceProvider();
+        using var context = provider.GetRequiredService<IDbContextFactory<RefTestManagementContext>>().CreateDbContext();
+        var options = context.GetService<IDbContextOptions>();
+        Assert.False(options.FindExtension<CoreOptionsExtension>()!.IsSensitiveDataLoggingEnabled);
+    }
+
+    [Fact]
     public void EveryApplicationPortHasAnInfrastructureRegistration()
     {
-        var registered = new ServiceCollection()
-            .AddInfrastructureServices()
-            .Select(descriptor => descriptor.ServiceType)
-            .ToHashSet();
+        var services = new ServiceCollection().AddInfrastructureServices();
+        var registered = services.Select(descriptor => descriptor.ServiceType).ToHashSet();
 
         var ports = typeof(IEmailService).Assembly.GetExportedTypes()
             .Where(type => type.IsInterface && type != typeof(IJobPayload))
             .ToArray();
 
         Assert.All(ports, port => Assert.Equal(typeof(IEmailService).Namespace, port.Namespace));
-        Assert.All(ports, port => Assert.Contains(port, registered));
+        Assert.All(ports, port =>
+        {
+            if (port == typeof(IGroupRosterAdmission))
+            {
+                // A separately resolved guard could validate against a different context.
+                Assert.DoesNotContain(port, registered);
+                foreach (var owner in new[] { typeof(IRefTestUnitOfWork), typeof(IExamSessionUnitOfWork) })
+                {
+                    var unit = Assert.Single(services, descriptor => descriptor.ServiceType == owner);
+                    Assert.True(port.IsAssignableFrom(unit.ImplementationType));
+                }
+            }
+            else
+                Assert.Contains(port, registered);
+        });
+    }
+
+    [Fact]
+    public void ParticipantGroupStoreResolvesOncePerScopeWithTheRegisteredClockAndContextFactory()
+    {
+        var services = new ServiceCollection()
+            .AddInfrastructureServices()
+            .AddDbContextFactory<RefTestManagementContext>(options => options.UseSqlite("Data Source=:memory:"));
+        var library = Assert.Single(services,
+            d => d.ServiceType == typeof(Application.ParticipantGroups.ParticipantGroupService));
+        Assert.Equal(ServiceLifetime.Scoped, library.Lifetime);
+        var descriptor = Assert.Single(services, d => d.ServiceType == typeof(IParticipantGroupStore));
+        Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime);
+
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var first = provider.CreateScope();
+        using var second = provider.CreateScope();
+        var store = first.ServiceProvider.GetRequiredService<IParticipantGroupStore>();
+        Assert.IsType<EfParticipantGroupStore>(store);
+        Assert.Same(store, first.ServiceProvider.GetRequiredService<IParticipantGroupStore>());
+        Assert.NotSame(store, second.ServiceProvider.GetRequiredService<IParticipantGroupStore>());
     }
 
     [Fact]

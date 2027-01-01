@@ -37,6 +37,7 @@ A web application for creating, distributing, and taking IHF (International Hand
 - Create multiple RefTests at once, pulling questions from an external IHF question bank
 - Group individual RefTests into an [exam session](#running-an-exam-session) with a reviewed roster and consolidated results
 - Reuse a [shared RefTest template](docs/REFTEST-TEMPLATES.md) in either creator and review the new draft before confirmation
+- Maintain [reusable participant groups](docs/PARTICIPANT-GROUPS.md) and select contacts for new exams with separate staff controls
 - Optional randomized answer order per test, configurable time limits with auto-submit
 - Scoring rules fixed at creation, with a recorded pass mark and verdict for each graded exam
 - Separate release settings for scores and correct answers
@@ -107,6 +108,11 @@ A web application for creating, distributing, and taking IHF (International Hand
 Use **Create session** for a sitting with a shared roster. **Create RefTests** still creates
 standalone attempts. A title can be reused across sittings. Existing tests and reports keep
 their original meaning, and a shared title never adds an older attempt to a session.
+
+In either new creator, authorized staff can choose **Add from groups** to combine
+[saved contacts](docs/PARTICIPANT-GROUPS.md#prepare-a-new-roster) with typed or
+pasted rows. Resolve overlaps and choose **Apply to draft**. Confirm the exam
+separately. Later group changes leave issued rosters and invitations intact.
 
 1. On the home page, select **Create session**. Enter a recognizable
    name without personal details, choose a title and set up to 200 questions, a time limit and
@@ -326,8 +332,10 @@ exams keep their policies. Language menus update on the next app load. Automatic
 result delays apply when planning new deliveries. Changes to polling and batch
 size need a Worker or combined host restart.
 
-Open **Feature toggles** on the same page to review 46 installation-wide controls.
-The original 45 features start enabled. Shared RefTest templates start off.
+Open **Feature toggles** on the same page to review 48 installation-wide controls.
+The original 45 features start enabled. Templates and both participant group controls start off.
+Follow the [participant group rollout](docs/DEPLOYMENT.md#participant-group-rollout)
+and review [privacy and retention](docs/PRIVACY.md#reusable-participant-groups) before storing contacts.
 Follow the [template rollout checklist](docs/DEPLOYMENT.md#shared-template-rollout)
 to enable `Features:Templates`. Staff with the [required permissions](docs/SECURITY.md#shared-reftest-templates)
 can reuse question choices, invitation preferences and explicit rule overrides in
@@ -592,7 +600,7 @@ shared Redis for subscriptions, participant session locks, and privacy challenge
 | `BackgroundJobService`     | every 5s by default | Processes queued invitation, result, report and approval mail |
 | `RefTestExpirationService` | every 5 min   | Auto-expires pending tests, auto-completes overdue in-progress tests     |
 | `SessionPublicationService` | every 15s | Checks due sittings, records closure and publishes eligible results |
-| `PrivacyRetentionService`  | daily         | Anonymizes completed/expired RefTests past the retention period          |
+| `PrivacyRetentionService`  | daily         | Anonymizes eligible RefTests and deletes expired group memberships |
 | `PrivacyWithdrawalCleanupService` | every 15 min by default | Reconciles withdrawals and clears expired verification and roster retry data |
 | `AuditLogCleanupService`   | every 24h     | Redacts personal data from audit events past the retention period        |
 | `PermissionSyncService`    | after startup | Syncs all permissions to the configured identity provider: Auth0 API resource or Keycloak API-client roles (additive, non-blocking) |
@@ -635,6 +643,7 @@ support development and do not provision cloud resources. See
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md)                                 | Full `appsettings.json` reference                          |
 | [docs/APPLICATION-SETTINGS.md](docs/APPLICATION-SETTINGS.md)                   | Editable defaults, deployment locks and worker activation |
 | [docs/REFTEST-TEMPLATES.md](docs/REFTEST-TEMPLATES.md)                         | Save, apply, update and retire shared exam setups          |
+| [docs/PARTICIPANT-GROUPS.md](docs/PARTICIPANT-GROUPS.md)                       | Maintain contacts, review overlaps and recover a draft    |
 | [docs/FEATURE-TOGGLES.md](docs/FEATURE-TOGGLES.md)                             | Controls, protected workflows and mail recovery           |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)                                       | App Service and local deployment procedures               |
 | [docs/PROJECT-STRUCTURE.md](docs/PROJECT-STRUCTURE.md)                         | Annotated directory tree                                   |

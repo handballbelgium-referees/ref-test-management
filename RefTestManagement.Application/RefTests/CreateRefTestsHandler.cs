@@ -1,4 +1,5 @@
 using Handball.Belgium.RefTestManagement.Application.Abstractions;
+using Handball.Belgium.RefTestManagement.Application.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
@@ -25,7 +26,8 @@ public sealed record CreateRefTestsCommand(
     string CreatorEmail,
     RefTestScheduleRequest? Schedule = null,
     ScoringReview? Scoring = null,
-    PublicationReview? Publication = null, string? ExpectedCreationMarker = null);
+    PublicationReview? Publication = null, string? ExpectedCreationMarker = null,
+    GroupRosterSelection? GroupRoster = null);
 
 /// <summary>The step at which a participant's RefTest could not be created.</summary>
 public enum CreateRefTestsFailureStage
@@ -44,7 +46,8 @@ public sealed record CreateRefTestsFailure(
     RefTestParticipant Participant,
     CreateRefTestsFailureStage Stage,
     Exception Exception,
-    Guid? RefTestId = null);
+    Guid? RefTestId = null,
+    int? InputIndex = null);
 
 /// <param name="Created">The RefTests that were saved, in request order.</param>
 /// <param name="Failures">Every participant that did not get a saved RefTest, in the order they failed.</param>
@@ -62,7 +65,8 @@ public sealed class CreateRefTestsHandler(
     IRefTestSubscriptionService subscriptionService,
     TimeProvider timeProvider,
     ISettingsReader? settingsReader,
-    bool canOverrideScoring = false, bool canOverridePublication = false)
+    bool canOverrideScoring = false, bool canOverridePublication = false,
+    Func<CancellationToken, Task<ParticipantGroupAccess>>? authorizeGroups = null)
 {
     public async Task<CreateRefTestsOutcome> HandleAsync(
         CreateRefTestsCommand command,
@@ -80,13 +84,21 @@ public sealed class CreateRefTestsHandler(
             throw new SettingsValidationException(FeatureAccess.Unavailable);
 
         var values = (await settingsReader.ReadAsync(cancellationToken)).Values;
-        FeaturePolicy.RequireCreation(values.Features, false, command.Participants.Count, command.RequiresApproval,
-            command.SpecificQuestionNumbers is not null, command.RandomQuestionsForEachUser,
-            command.SendAutomatedInvitations, command.SendAutomatedResults, command.ScheduledAt,
-            command.Schedule, values.ValiditySeconds, command.Scoring?.Override is not null,
-            command.Publication?.Override is not null);
         var effective = ExamCreationDefaults.From(values, false);
-        effective.EnsureReviewed(command.ExpectedCreationMarker);
+        void RequireCreation(SettingsValues snapshot)
+        {
+            FeaturePolicy.RequireCreation(snapshot.Features, false, command.Participants.Count, command.RequiresApproval,
+                command.SpecificQuestionNumbers is not null, command.RandomQuestionsForEachUser,
+                command.SendAutomatedInvitations, command.SendAutomatedResults, command.ScheduledAt,
+                command.Schedule, snapshot.ValiditySeconds, command.Scoring?.Override is not null,
+                command.Publication?.Override is not null);
+            ExamCreationDefaults.From(snapshot, false).EnsureReviewed(command.ExpectedCreationMarker ?? effective.Marker);
+        }
+
+        RequireCreation(values);
+        if (command.GroupRoster is { } selection)
+            await GroupRosterAdmission.PrepareAsync(unitOfWork, selection, command.Participants, null,
+                command.RequiresApproval, values, settingsReader, authorizeGroups, RequireCreation, cancellationToken);
         var now = timeProvider.GetUtcNow().UtcDateTime;
         var policy = RefTestScoringPolicy.Confirm(effective.Scoring, now, command.Scoring, canOverrideScoring);
         var publication = RefTestPublicationDefaults.Confirm(false, now, command.Publication, canOverridePublication,
@@ -118,14 +130,14 @@ public sealed class CreateRefTestsHandler(
             policy, publication, notifyApprovers: values.Features.Available(SettingId.FeatureNotifyApprovers));
         var outcome = new CreateRefTestsOutcome(
             [.. batch.Created.Select(row => row.Attempt)],
-            [.. batch.Failures.Select(row => row.Failure)]);
+            [.. batch.Failures.Select(row => row.Failure with { InputIndex = row.Index })]);
         if (outcome.Created.Count == 0)
             return outcome;
 
         // Payloads were built before the save: RefTest ids are domain-generated, not database-generated.
         unitOfWork.AddRefTests(outcome.Created);
         await unitOfWork.SaveChangesAsync(cancellationToken);
-        await batch.PublishAsync(subscriptionService, command.TitleValue, cancellationToken);
+        await batch.PublishAsync(subscriptionService, command.TitleValue, cancellationToken, command.GroupRoster != null);
         return outcome;
     }
 }

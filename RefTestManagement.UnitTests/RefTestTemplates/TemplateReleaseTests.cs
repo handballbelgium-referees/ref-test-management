@@ -100,8 +100,10 @@ public sealed class TemplateReleaseTests(ITestOutputHelper output)
     [Fact]
     public async Task AnOrdinarySourceCanBuildADraftAndCheckNumbersWithoutAFeatureOrTemplateDependency()
     {
-        Assert.Equal(46, FeatureCatalog.All.Length);
-        Assert.Equal(SettingId.FeatureTemplates, Assert.Single(FeatureCatalog.All, item => !item.DefaultEnabled).Id);
+        Assert.Equal(48, FeatureCatalog.All.Length);
+        Assert.Equal([SettingId.FeatureTemplates, SettingId.FeatureManageParticipantGroups,
+                SettingId.FeatureImportParticipantGroups],
+            FeatureCatalog.All.Where(item => !item.DefaultEnabled).Select(item => item.Id));
         Assert.DoesNotContain(FeatureCatalog.All, item => item.Action is "DuplicateExam" or "BalancedGeneration");
         var source = new ExamSessionSettings(2, 30, ExamQuestionSelection.Fixed,
             ["02.b", "01-a"], ["materialized-1", "materialized-2"], true, false, null);

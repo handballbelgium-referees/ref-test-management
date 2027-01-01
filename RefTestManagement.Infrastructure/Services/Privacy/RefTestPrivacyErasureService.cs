@@ -3,6 +3,7 @@ using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Domain.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
@@ -155,6 +156,18 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
     {
         var wasAlreadyAnonymized = refTest.IsAnonymized;
         var erasedParticipantEmail = refTest.Email;
+        ParticipantContact? previous = null;
+        if (!wasAlreadyAnonymized)
+        {
+            try
+            {
+                previous = ParticipantContact.Create(refTest.FirstName, refTest.LastName, erasedParticipantEmail);
+            }
+            catch (ParticipantGroupException)
+            {
+                // Malformed legacy data must never prevent erasure. Invalidate the ambiguous key.
+            }
+        }
 
         // The anonymization event is attributed to whoever triggered the erasure. For the
         // participant's own withdraw-consent request that is the RefTest holder — by the time
@@ -216,8 +229,15 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
         // find these separate requests. They were cleared during the original erasure.
         if (!wasAlreadyAnonymized)
         {
-            await ClearExportRequestsForErasedParticipantAsync(erasedParticipantEmail, ct);
-            await ClearPrivacyWithdrawalChallengesForErasedParticipantAsync(erasedParticipantEmail, ct);
+            var address = PrivacyWithdrawalChallenge.NormalizeEmail(erasedParticipantEmail);
+            if (previous is not null &&
+                (await ParticipantGroupPrivacyQueries.MatchesAsync(context, address, ct)).Count != 0)
+                await MailboxPrivacyCleanup.AfterRemovalAsync(context, [previous], now, ct);
+            else
+            {
+                await MailboxPrivacyCleanup.ClearExportsAsync(context, [address], now, ct);
+                await MailboxPrivacyCleanup.ClearWithdrawalAsync(context, address, now, ct);
+            }
         }
 
         var auditEvents = await context.AuditEvents
@@ -244,99 +264,6 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
 
         await RedactApprovalDecisionJobPayloadsAsync(refTest.Id, ct);
         await context.SaveChangesAsync(ct);
-    }
-
-    private async Task ClearExportRequestsForErasedParticipantAsync(string participantEmail, CancellationToken ct)
-    {
-        var normalizedEmail = participantEmail.ToUpperInvariant();
-        var requests = await context.PersonalDataExportRequests
-            .Where(request => request.Email != string.Empty && request.Email.ToUpper() == normalizedEmail)
-            .ToListAsync(ct);
-        if (requests.Count == 0)
-            return;
-
-        // An export request covers all records for this mailbox. Erasing any one record
-        // invalidates the pending snapshot so a delivery worker cannot send pre-erasure data.
-        var requestIds = requests.Select(request => request.Id).ToHashSet();
-        foreach (var request in requests)
-            request.ClearForPrivacyErasure();
-
-        // Both export jobs carry only the request ID. Cancel them as part of the same unit of
-        // work so an erasure cannot leave a retryable challenge or data delivery behind.
-        var exportJobs = await context.Jobs
-            .Where(job => (job.JobType == JobType.PersonalDataExportChallengeEmail
-                           || job.JobType == JobType.PersonalDataExportDeliveryEmail)
-                          && (job.Status == JobStatus.Pending || job.Status == JobStatus.Processing))
-            .ToListAsync(ct);
-
-        foreach (var job in exportJobs)
-        {
-            if (string.IsNullOrEmpty(job.Payload))
-                continue;
-
-            try
-            {
-                var requestId = job.JobType switch
-                {
-                    JobType.PersonalDataExportChallengeEmail =>
-                        JsonSerializer.Deserialize<PersonalDataExportChallengeEmailPayload>(
-                            job.Payload, JobPayloadOptions)?.RequestId,
-                    JobType.PersonalDataExportDeliveryEmail =>
-                        JsonSerializer.Deserialize<PersonalDataExportDeliveryEmailPayload>(
-                            job.Payload, JobPayloadOptions)?.RequestId,
-                    _ => null
-                };
-                if (requestId.HasValue && requestIds.Contains(requestId.Value))
-                    job.Cancel("Participant personal data was erased", timeProvider?.GetUtcNow().UtcDateTime);
-            }
-            catch (JsonException)
-            {
-                // An unrelated malformed job must not prevent this erasure from completing.
-            }
-        }
-    }
-
-    private async Task ClearPrivacyWithdrawalChallengesForErasedParticipantAsync(string participantEmail, CancellationToken ct)
-    {
-        var normalizedEmail = PrivacyWithdrawalChallenge.NormalizeEmail(participantEmail);
-        var normalizedEmailHash = PrivacyWithdrawalChallenge.HashNormalizedEmail(normalizedEmail);
-        var challenges = await context.PrivacyWithdrawalChallenges
-            .Where(challenge => challenge.NormalizedEmailHash == normalizedEmailHash
-                                && challenge.Email != string.Empty)
-            .ToListAsync(ct);
-        if (challenges.Count == 0)
-            return;
-
-        var challengeIds = challenges.Select(challenge => challenge.Id).ToHashSet();
-        foreach (var challenge in challenges)
-            challenge.ClearForPrivacyErasure();
-
-        // Withdrawal challenge jobs carry only the challenge ID. A confirmed batch has already
-        // cleared its address and is intentionally not selected here, so erasing its first target
-        // cannot clear the remaining durable targets or cancel the batch job.
-        var challengeJobs = await context.Jobs
-            .Where(job => job.JobType == JobType.PrivacyWithdrawalChallengeEmail
-                          && (job.Status == JobStatus.Pending || job.Status == JobStatus.Processing))
-            .ToListAsync(ct);
-
-        foreach (var job in challengeJobs)
-        {
-            if (string.IsNullOrEmpty(job.Payload))
-                continue;
-
-            try
-            {
-                var challengeId = JsonSerializer
-                    .Deserialize<PrivacyWithdrawalChallengeEmailPayload>(job.Payload, JobPayloadOptions)
-                    ?.ChallengeId;
-                if (challengeId.HasValue && challengeIds.Contains(challengeId.Value))
-                    job.Cancel("Participant personal data was erased", timeProvider?.GetUtcNow().UtcDateTime);
-            }
-            catch (JsonException)
-            {
-                // An unrelated malformed job must not prevent this erasure from completing.
-            }
-        }
     }
 
     private async Task RedactApprovalDecisionJobPayloadsAsync(Guid refTestId, CancellationToken ct)

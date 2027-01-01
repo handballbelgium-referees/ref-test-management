@@ -31,10 +31,25 @@ import { EMPTY, filter, first, forkJoin, from, fromEvent, Observable, of, switch
 import { routes } from './app.routes';
 import { LanguageConfig } from './services/language-config';
 
+const participantGroupOperations = [
+  'GetParticipantGroups',
+  'GetParticipantGroupMembers',
+  'CreateParticipantGroup',
+  'RenameParticipantGroup',
+  'RetireParticipantGroup',
+  'AddParticipantGroupMember',
+  'CorrectParticipantGroupMember',
+  'RemoveParticipantGroupMember',
+  'RenewParticipantGroupMember',
+  'CreateRefTestsFromGroups',
+];
+
 const privateOperations = new Set([
   'GetEnabledLanguages',
   'GetExamCreationDefaults',
   'CreateRefTests',
+  'CreateExamSession',
+  ...participantGroupOperations,
   'GetApplicationSettings',
   'PreviewApplicationSettings',
   'ApplyApplicationSettings',
@@ -46,7 +61,10 @@ const privateOperations = new Set([
 ]);
 
 const staffSubscriptions = new Set(['RefTestsUpdated', 'RefTestUpdated', 'ExamSessionsInvalidated']);
-const capabilityRefusals = new Set(['FEATURE_DISABLED', 'SETTINGS_UNAVAILABLE', 'REPORT_FORMATS_STALE']);
+const capabilityRefusals = new Set([
+  'FEATURE_DISABLED', 'SETTINGS_UNAVAILABLE', 'REPORT_FORMATS_STALE',
+  'GROUP_FORBIDDEN', 'GROUP_SELECTION_UNAVAILABLE',
+]);
 
 function refused(value: unknown, depth = 0): boolean {
   if (!value || typeof value !== 'object' || depth > 4) return false;
@@ -82,18 +100,23 @@ function capabilityLink(injector: Injector): ApolloLink {
     const mutation = definition.kind === Kind.OPERATION_DEFINITION &&
       definition.operation === OperationTypeNode.MUTATION;
     const save = name === 'ApplyApplicationSettings';
+    const roster = participantGroupOperations.includes(name) || name === 'CreateExamSession';
     const invalidate = () => void loadCapabilities(injector)
       .then((features) => features.refresh(true)).catch(() => undefined);
     return forward(operation).pipe(tap({
       next: (result) => {
-        if (save || result.errors?.some((error) =>
-          capabilityRefusals.has(String(error.extensions?.['code']))) || (mutation && refused(result.data))) {
+        if (save || result.errors?.some((error) => {
+          const code = error.extensions?.['code'];
+          return typeof code === 'string' && (capabilityRefusals.has(code) || (roster && code.startsWith('AUTH_')));
+        }) || (mutation && refused(result.data))) {
           invalidate();
         }
       },
-      error: () => {
+      error: (error: unknown) => {
         // A dropped save response does not establish whether the new settings committed.
-        if (save) invalidate();
+        const status = error && typeof error === 'object'
+          ? 'statusCode' in error ? error.statusCode : 'status' in error ? error.status : null : null;
+        if (save || (roster && (status === 401 || status === 403))) invalidate();
       },
     }));
   });
@@ -348,7 +371,7 @@ export const appConfig: ApplicationConfig = {
         // errorLink sits above the split so subscription failures are reported too, and above
         // retryLink so an operation is reported once after its retries are exhausted rather than
         // once per failed attempt.
-        // Settings, templates and standalone creation must never replay a write or report private responses.
+        // Settings, templates, groups and exam creation must never replay a write or report private responses.
         // Apollo cache and query deduplication are disabled at the call site, before links run.
         const privateHttp = httpLink.create({
           uri: '/graphql',
@@ -358,7 +381,8 @@ export const appConfig: ApplicationConfig = {
         const link = ApolloLink.split(
           ({ operationName }) => privateOperations.has(operationName ?? ''),
           new ApolloLink((operation, forward) => {
-            const signal: AbortSignal | undefined = operation.getContext()['templateSignal'];
+            const context = operation.getContext();
+            const signal: AbortSignal | undefined = context['privateSignal'] ?? context['templateSignal'];
             if (signal?.aborted) return EMPTY;
             const request = forward(operation);
             return signal ? request.pipe(takeUntil(fromEvent(signal, 'abort'))) : request;
