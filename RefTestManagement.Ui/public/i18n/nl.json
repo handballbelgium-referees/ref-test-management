@@ -1715,6 +1715,7 @@
     "instruction_4": "Voltooi de RefTest binnen de tijdslimiet",
     "start_button": "RefTest starten",
     "privacy_consent": "Ik heb de volgende tekst gelezen en aanvaard:",
+    "privacy_consent_link": "Privacyverklaring",
     "privacy_consent_error": "We konden uw aanvaarding van de privacyverklaring niet vastleggen. Probeer het opnieuw.",
     "notice_changed": "De test of de privacyverklaring is gewijzigd. Lees de huidige verklaring en bevestig opnieuw voor u start.",
     "notice_unavailable": "De privacyverklaring is niet beschikbaar. Controleer de beschikbaarheid opnieuw voor u start.",

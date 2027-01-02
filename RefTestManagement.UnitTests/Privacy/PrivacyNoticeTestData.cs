@@ -29,8 +29,8 @@ internal static class PrivacyNoticeTestData
         new[] { "en", "nl", "fr", "de" }.ToDictionary(language => language, language =>
             JsonSerializer.Serialize(new
             {
-                ref_test = new { privacy_consent = $"{language} confirm" },
-                footer = new { privacy = $"{language} notice", cookies = $"{language} cookies" },
+                ref_test = new { privacy_consent = $"{language} confirm", privacy_consent_link = $"{language} notice" },
+                footer = new { privacy = $"{language} footer", cookies = $"{language} cookies" },
                 cookies = new { title = "Cookies", intro = "Cookie summary" },
                 privacy = new
                 {

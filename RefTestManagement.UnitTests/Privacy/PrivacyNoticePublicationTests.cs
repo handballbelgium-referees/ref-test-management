@@ -31,6 +31,8 @@ public sealed class PrivacyNoticePublicationTests
         var original = PrivacyNoticePublication.Create(settings, source, "Auth0");
         Assert.Equal("v1", original.NoticeVersion);
         Assert.Equal(4, original.Translations.Length);
+        Assert.All(original.Translations, translation =>
+            Assert.Equal($"{translation.Language} notice", translation.LinkLabel));
         Assert.DoesNotContain("{{", original.Document);
         Assert.Contains(settings.ContactEmail, original.Document);
         var reordered = source.Reverse().ToDictionary(p => p.Key, p => "  " + p.Value);
@@ -133,6 +135,7 @@ public sealed class PrivacyNoticePublicationTests
 
     [Theory]
     [InlineData("\"privacy_consent\"", "\"missing\"")]
+    [InlineData("\"privacy_consent_link\"", "\"missing\"")]
     [InlineData("\"privacy_consent\"", "\"privacy_consent\":\"duplicate\",\"privacy_consent\"")]
     [InlineData("{{controllerName}}", "{{other}}")]
     [InlineData("{{retentionYears}}", "")]

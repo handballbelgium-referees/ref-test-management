@@ -1715,6 +1715,7 @@
     "instruction_4": "Complete the RefTests within the time limit",
     "start_button": "Start RefTest",
     "privacy_consent": "I have read and accept the",
+    "privacy_consent_link": "Privacy notice",
     "privacy_consent_error": "We could not record your privacy-notice acceptance. Please try again.",
     "notice_changed": "The exam or privacy notice changed. Review the current notice and confirm again before starting.",
     "notice_unavailable": "The privacy notice is unavailable. Check availability again before starting.",

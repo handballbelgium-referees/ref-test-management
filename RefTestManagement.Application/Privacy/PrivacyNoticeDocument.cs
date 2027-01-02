@@ -59,7 +59,7 @@ public sealed record PrivacyNoticeDocument(
             return text;
         }
 
-        return new(language, Text("ref_test.privacy_consent"), Text("footer.privacy"),
+        return new(language, Text("ref_test.privacy_consent"), Text("ref_test.privacy_consent_link"),
             Text("privacy.title"), Text("privacy.updated"),
             Layout.Select(section => new PrivacyNoticeSection(section.Key,
                 Text(section.Key == "cookies" ? "cookies.title" : $"privacy.{section.Key}.title"),
