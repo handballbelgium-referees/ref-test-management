@@ -72,6 +72,9 @@ public sealed class EmailTransportTests
             var mail = name == nameof(IEmailService);
             if (mail)
                 Assert.Equal(TimeSpan.FromSeconds(30), client.Timeout);
+            else
+                // Allow the logo retry pipeline to finish before the test client times out.
+                client.Timeout = TimeSpan.FromSeconds(35);
             foreach (var code in new[] { 301, 302, 303, 307, 308 })
             foreach (var cross in new[] { 0, 1 })
             {
@@ -84,12 +87,9 @@ public sealed class EmailTransportTests
                 Assert.Equal(++sent, first);
                 Assert.Equal(0, second);
             }
-            if (mail)
-            {
-                var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync(tls + "/second", ct));
-                Assert.Equal(HttpRequestError.SecureConnectionError, error.HttpRequestError);
-                Assert.Equal(0, second);
-            }
+            var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync(tls + "/second", ct));
+            Assert.Equal(HttpRequestError.SecureConnectionError, error.HttpRequestError);
+            Assert.Equal(0, second);
         }
         await app.StopAsync(ct);
     }
@@ -126,7 +126,14 @@ public sealed class EmailTransportTests
                     DiagnosticCapture.Marker, DateTime.UtcNow.AddHours(1), Eligible, ct)
             });
             Assert.False(failure.ConfirmedRejection);
-            Assert.False(DiagnosticCapture.ContainsMarker(failure.ToString()));
+            // Only a Boolean reaches the assertion, even if a future exception carries private data.
+            Assert.True(failure is
+            {
+                Message: "Email delivery failed.",
+                InnerException: null,
+                Data.Count: 0,
+                StatusCode: null
+            });
             Assert.Equal(before + 1, wire.Calls);
             Assert.True(wire.Pinned);
             Assert.False(client.DefaultRequestHeaders.Contains("api-key"));

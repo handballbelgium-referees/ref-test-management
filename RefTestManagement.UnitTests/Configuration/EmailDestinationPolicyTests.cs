@@ -110,8 +110,10 @@ public sealed class EmailDestinationPolicyTests
         Assert.Null(policy.Logo);
         Assert.Equal(Provider + "/smtp/email", policy.Send.AbsoluteUri);
         Assert.NotNull(EmailDestinationPolicy.Validate(local, Logo, Provider, local, Logo, true).Logo);
-        Assert.Throws<MailConfigurationException>(() =>
-            EmailDestinationPolicy.Validate(local, null, Provider, local + "0", null, true));
+        var mismatch = Assert.Throws<MailConfigurationException>(() =>
+            EmailDestinationPolicy.Validate(local, null, Provider, $"https://{name}:7040", null, true));
+        Assert.Equal(MailField.BaseUrl, mismatch.Field);
+        Assert.Equal(MailFailure.Unapproved, mismatch.Reason);
         Assert.Throws<MailConfigurationException>(() =>
             EmailDestinationPolicy.Validate(App, local, Provider, App, local, true));
         Assert.Throws<MailConfigurationException>(() =>
