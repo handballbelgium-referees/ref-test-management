@@ -61,7 +61,8 @@ public enum DiagnosticOperation
     Runtime, Startup, Configuration, Database, Migration, Request, GraphQL, Mutation,
     Creation, Session, Approval, Reset, Deletion, Invitation, Results, Report, Email,
     Identity, Permission, TokenRefresh, Subscription, Redis, Job, Queue, Expiration,
-    Verification, Export, Withdrawal, Privacy, Retention, Cleanup, Logo, Questions, Scoring
+    Verification, Export, Withdrawal, Privacy, Retention, Cleanup, Logo, Questions, Scoring,
+    MailBaseUrl, MailLogoBaseUrl, MailBrevoApiUrl, MailApplicationOrigin, MailLogoOrigin, MailTrust
 }
 
 public enum DiagnosticOutcome

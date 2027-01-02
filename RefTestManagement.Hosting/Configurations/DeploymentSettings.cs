@@ -17,9 +17,10 @@ internal static class DeploymentSettings
     private const string LockedKeys = "ApplicationSettings:LockedKeys";
     private const string ExpectedHosts = "ApplicationSettings:ExpectedHosts";
 
-    internal static SettingsBaseline Create(IConfiguration configuration, HostingMode mode, IServiceCollection services)
+    internal static SettingsBaseline Create(IConfiguration configuration, HostingMode mode, IServiceCollection services,
+        IHostEnvironment? environment = null, string? hostingProvider = null)
     {
-        var email = services.AddValidatedConfiguration<EmailConfiguration>(configuration, "EmailConfiguration");
+        var email = BindEmail(configuration, services, environment, hostingProvider);
         var score = services.AddValidatedConfiguration<ScoreConfiguration>(configuration, "ScoreConfiguration");
         var expiration = services.AddValidatedConfiguration<RefTestExpirationConfiguration>(
             configuration, "RefTestExpirationConfiguration");
@@ -54,6 +55,50 @@ internal static class DeploymentSettings
             .ToImmutableDictionary(entry => entry.Key, entry => entry.Access == SettingAccess.Secret ? "unknown" : "external");
         return new SettingsBaseline(values, language.DefaultPhraseLanguage, Locks(configuration),
             Hosts(configuration, mode), sources, statuses);
+    }
+
+    private static EmailConfiguration BindEmail(IConfiguration config, IServiceCollection services,
+        IHostEnvironment? environment, string? hostingProvider)
+    {
+        // The baseline and both HTTP clients must use the exact configuration we inspected.
+        if (services.Any(d => d.ServiceType == typeof(EmailConfiguration) ||
+                              d.ServiceType == typeof(EmailDestinationPolicy)))
+            throw new MailConfigurationException(MailField.Trust, MailFailure.Conflict);
+
+        var trust = config.GetSection("EmailTrust");
+        if (trust.Value is not null || trust.GetChildren().Any(child =>
+                !child.Key.Equals("ApplicationOrigin", StringComparison.OrdinalIgnoreCase) &&
+                !child.Key.Equals("LogoOrigin", StringComparison.OrdinalIgnoreCase)))
+            throw new MailConfigurationException(MailField.Trust, MailFailure.Invalid);
+
+        var mail = config.GetSection("EmailConfiguration");
+        if (mail.Value is not null)
+            throw new MailConfigurationException(MailField.Trust, MailFailure.Invalid);
+        foreach (var field in new[] { MailField.BaseUrl, MailField.LogoBaseUrl, MailField.BrevoApiUrl })
+            Scalar(mail, field);
+
+        var appOrigin = Scalar(trust, MailField.ApplicationOrigin);
+        var logoOrigin = Scalar(trust, MailField.LogoOrigin);
+        var local = environment?.IsDevelopment() == true &&
+                    string.Equals(hostingProvider, "Local", StringComparison.OrdinalIgnoreCase);
+        return services.AddValidatedConfiguration<EmailConfiguration>(config, mail.Key, email =>
+        {
+            var destinations = EmailDestinationPolicy.Validate(email.BaseUrl, email.LogoBaseUrl,
+                email.BrevoApiUrl, appOrigin, logoOrigin, local);
+            services.AddSingleton(destinations);
+        });
+
+        string? Scalar(IConfigurationSection parent, MailField field)
+        {
+            var section = parent.GetSection(field.ToString());
+            if (section.GetChildren().Any() ||
+                (section.Value is null && Provider(config, section.Path) is not null))
+                throw new MailConfigurationException(field, MailFailure.Invalid);
+            if (parent == trust && config is IConfigurationRoot root &&
+                root.Providers.OfType<CommandLineConfigurationProvider>().Any(p => p.TryGet(section.Path, out _)))
+                throw new MailConfigurationException(field, MailFailure.Conflict);
+            return section.Value;
+        }
     }
 
     private static FeatureSelection Features(IConfiguration configuration)

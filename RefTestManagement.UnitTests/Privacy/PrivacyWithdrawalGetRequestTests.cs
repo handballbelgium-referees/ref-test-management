@@ -142,6 +142,8 @@ public sealed class PrivacyWithdrawalGetRequestTests
 
         private readonly Dictionary<string, string?> _previousValues = new()
         {
+            ["EmailConfiguration__BaseUrl"] = Environment.GetEnvironmentVariable("EmailConfiguration__BaseUrl"),
+            ["EmailTrust__ApplicationOrigin"] = Environment.GetEnvironmentVariable("EmailTrust__ApplicationOrigin"),
             ["DatabaseProvider"] = Environment.GetEnvironmentVariable("DatabaseProvider"),
             ["ConnectionStrings__RefTestManagement"] =
                 Environment.GetEnvironmentVariable("ConnectionStrings__RefTestManagement"),
@@ -161,6 +163,8 @@ public sealed class PrivacyWithdrawalGetRequestTests
                 Path.Combine(WebRootPath, "index.html"),
                 TestIndexHtml);
 
+            Environment.SetEnvironmentVariable("EmailConfiguration__BaseUrl", "https://exam.example.invalid");
+            Environment.SetEnvironmentVariable("EmailTrust__ApplicationOrigin", "https://exam.example.invalid");
             Environment.SetEnvironmentVariable("DatabaseProvider", "SQLite");
             Environment.SetEnvironmentVariable(
                 "ConnectionStrings__RefTestManagement",

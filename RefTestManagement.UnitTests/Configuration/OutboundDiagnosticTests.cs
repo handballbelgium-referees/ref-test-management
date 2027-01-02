@@ -29,12 +29,13 @@ public sealed class OutboundDiagnosticTests
             OperationalLogging.Configure(logging, HostRole.Worker, capture.Stdout, capture.Stderr);
             logging.SetMinimumLevel(LogLevel.Trace);
         });
+        const string app = "https://" + DiagnosticCapture.Domain;
+        services.AddSingleton(EmailDestinationPolicy.Validate(app, app, "https://api.brevo.com/v3", app, null));
         services.AddSingleton(new EmailConfiguration
         {
-            BaseUrl = Origin,
-            LogoBaseUrl = Origin,
+            BaseUrl = app,
+            LogoBaseUrl = app,
             BrevoApiKey = DiagnosticCapture.Marker,
-            BrevoApiUrl = Origin,
             FromEmail = DiagnosticCapture.Mailbox,
             FromName = DiagnosticCapture.Marker
         });
@@ -68,6 +69,8 @@ public sealed class OutboundDiagnosticTests
         Assert.Equal(1, checks);
         Assert.Equal(1, transport.MailCalls);
         Assert.True(transport.HasMailHeader);
+        Assert.False(transport.MisplacedCredential);
+        Assert.Equal(2, transport.Inspected);
         Assert.True(transport.HasLanguageHeader);
         Assert.Equal(0, transport.UnknownCalls);
         Assert.False(transport.HasHttpLoggers);
@@ -87,6 +90,8 @@ public sealed class OutboundDiagnosticTests
         public int UnknownCalls;
         public bool HasHttpLoggers;
         public bool HasMailHeader;
+        public bool MisplacedCredential;
+        public int Inspected;
         public bool HasLanguageHeader;
 
         public Action<HttpMessageHandlerBuilder> Configure(Action<HttpMessageHandlerBuilder> next) => builder =>
@@ -94,6 +99,14 @@ public sealed class OutboundDiagnosticTests
             next(builder);
             HasHttpLoggers |= builder.AdditionalHandlers.Any(h =>
                 h.GetType().Namespace == "Microsoft.Extensions.Http.Logging");
+            if (builder.Name is nameof(IEmailService) or nameof(ILogoService))
+            {
+                var handler = Assert.IsType<SocketsHttpHandler>(builder.PrimaryHandler);
+                Assert.False(handler.AllowAutoRedirect);
+                Assert.False(handler.UseCookies);
+                Assert.Null(handler.SslOptions.RemoteCertificateValidationCallback);
+                Inspected++;
+            }
             builder.PrimaryHandler.Dispose();
             builder.PrimaryHandler = new Wire(this);
         };
@@ -104,6 +117,8 @@ public sealed class OutboundDiagnosticTests
             {
                 ct.ThrowIfCancellationRequested();
                 var path = request.RequestUri?.AbsolutePath;
+                if (request.RequestUri?.AbsoluteUri != "https://api.brevo.com/v3/smtp/email")
+                    calls.MisplacedCredential |= request.Headers.Contains("api-key");
                 if (request.Method == HttpMethod.Get && path?.EndsWith("/RefTest-logo.png", StringComparison.Ordinal) == true)
                 {
                     if (Interlocked.Increment(ref calls.LogoCalls) == 1)
@@ -123,7 +138,10 @@ public sealed class OutboundDiagnosticTests
                 if (request.Method == HttpMethod.Post && path?.EndsWith("/smtp/email", StringComparison.Ordinal) == true)
                 {
                     Interlocked.Increment(ref calls.MailCalls);
-                    calls.HasMailHeader = request.Headers.Contains("api-key");
+                    calls.HasMailHeader = request.Headers.TryGetValues("api-key", out var values)
+                        && values.SequenceEqual([DiagnosticCapture.Marker])
+                        && request.Headers.Accept.Any(value => value.MediaType == "application/json")
+                        && request.Content?.Headers.ContentType?.MediaType == "application/json";
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
                         { Content = new StringContent(DiagnosticCapture.Marker) });
                 }

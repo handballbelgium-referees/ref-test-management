@@ -93,6 +93,27 @@ The browser reporter emits a single fixed argument per signal. Private GraphQL o
 transport reporter. Browser network tools, extensions, proxies and third-party collectors may
 independently observe traffic. Do not request a real browser trace to investigate these codes.
 
+## Mail startup failures
+
+For `CONFIG_INVALID`, use the host role and operation to narrow a private configuration review.
+The event omits the rejected value. Inspect the sources and compare the effective values against
+the [deployment approvals](CONFIGURATION.md#emailtrust) privately.
+
+| Operation | Check |
+| --- | --- |
+| `MailApplicationOrigin` | Missing, malformed or overridden application approval |
+| `MailLogoOrigin` | Invalid or overridden optional logo approval |
+| `MailBaseUrl` | Public origin and exact port against the application approval |
+| `MailLogoBaseUrl` | Asset override against either approved origin |
+| `MailBrevoApiUrl` | Official HTTPS base and exact path |
+| `MailTrust` | Unexpected keys, invalid section shape or conflicting registrations |
+
+Correct the deployment, restart and [verify each role](DEPLOYMENT.md#trusted-mail-destinations).
+A 3xx after handoff is an unsuccessful send with unknown acceptance. Never follow the redirect
+or record its target. Preserve receipts and reconcile invitations, staged results, approvals,
+reports and export PDFs before any further send. A verification challenge retains its bounded
+queue retry policy. Keep response bodies and headers out of logs and case notes.
+
 ## Worked examples
 
 These are synthetic scenarios.

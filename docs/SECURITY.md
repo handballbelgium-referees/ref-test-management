@@ -8,6 +8,29 @@ The application uses **Auth0** or **Keycloak** for authentication (selected by `
 
 The backend enforcement lives in the `RefTestManagement.Security` class library. The Angular frontend uses a `PermissionsService` and a `HasPermission` structural directive for reactive, signal-based UI control.
 
+## Mail destinations
+
+Every normal host takes a fixed [deployment snapshot](CONFIGURATION.md#emailtrust). Request
+headers, forwarded hosts, saved settings, legacy job URLs and caller arguments cannot select
+a destination. The sender uses the current approved application origin at delivery.
+
+| Route | Access control |
+| --- | --- |
+| `/ref-test?lang=…#…` | Existing participant token and exam eligibility checks |
+| `/privacy/export-confirmation?lang=…#…` | Export challenge and mailbox verification |
+| `/privacy/withdrawal-confirmation?lang=…#…` | Withdrawal challenge and mailbox verification |
+| `/ref-tests?status=PENDING_APPROVAL` | Authenticated staff with current permissions |
+
+Participant credentials stay in the fragment. The language and fragment are escaped independently
+before HTML encoding. Results add no separate access link. Only the single HTTPS POST to
+`https://api.brevo.com/v3/smtp/email` carries the provider credential. Both mail and logo
+clients retain platform certificate checks, refuse redirects and disable automatic cookies.
+
+Restrict access to deployment configuration and independently review trust changes. Control of
+the process environment permits changes to both the candidate and approval. Operators remain
+responsible for DNS ownership, proxy rules, certificate management, egress and provider link
+tracking. Follow the [rollout and recovery checklist](DEPLOYMENT.md#trusted-mail-destinations).
+
 ## Audit records and privacy redaction
 
 Meaningful RefTest changes are recorded as append-oriented audit events. The event stream is not

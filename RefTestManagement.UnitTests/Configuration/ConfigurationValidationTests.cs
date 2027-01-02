@@ -20,6 +20,11 @@ public sealed class ConfigurationValidationTests
 {
     private static IConfiguration Config(params (string Key, string Value)[] values) =>
         new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["EmailConfiguration:BaseUrl"] = "https://exam.example.invalid",
+                ["EmailTrust:ApplicationOrigin"] = "https://exam.example.invalid",
+            })
             .AddInMemoryCollection(values.Select(v => new KeyValuePair<string, string?>(v.Key, v.Value)))
             .Build();
 
@@ -247,6 +252,8 @@ public sealed class ConfigurationValidationTests
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
+                ["EmailConfiguration:BaseUrl"] = "https://exam.example.invalid",
+                ["EmailTrust:ApplicationOrigin"] = "https://exam.example.invalid",
                 ["ScoreConfiguration:PassingPercentage"] = "70",
                 ["LanguageConfiguration:EnabledLanguages:0"] = "nl",
                 ["LanguageConfiguration:EnabledLanguages:1"] = "en",

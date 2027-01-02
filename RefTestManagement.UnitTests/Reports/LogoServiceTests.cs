@@ -15,16 +15,14 @@ public sealed class LogoServiceTests
         using var httpClient = new HttpClient(handler);
         var service = new LogoService(
             NullLogger<LogoService>.Instance,
-            new EmailConfiguration
-            {
-                BaseUrl = "https://localhost:7039",
-                LogoBaseUrl = "http://10.250.241.12:8080/"
-            },
+            Policy("https://logo.invalid/"),
             httpClient);
 
         var bytes = await service.GetLogoBytesAsync(TestContext.Current.CancellationToken);
 
-        Assert.Equal("http://10.250.241.12:8080/RefTest-logo.png", handler.RequestUri?.ToString());
+        Assert.Equal("https://logo.invalid/RefTest-logo.png", handler.RequestUri?.ToString());
+        Assert.Same(bytes, await service.GetLogoBytesAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(1, handler.Calls);
         Assert.Equal(new byte[] { 1, 2, 3 }, bytes);
     }
 
@@ -35,12 +33,12 @@ public sealed class LogoServiceTests
         using var httpClient = new HttpClient(handler);
         var service = new LogoService(
             NullLogger<LogoService>.Instance,
-            new EmailConfiguration { BaseUrl = "https://localhost:7039/" },
+            Policy(),
             httpClient);
 
         await service.GetLogoBytesAsync(TestContext.Current.CancellationToken);
 
-        Assert.Equal("https://localhost:7039/RefTest-logo.png", handler.RequestUri?.ToString());
+        Assert.Equal(App + "/RefTest-logo.png", handler.RequestUri?.ToString());
     }
 
     [Fact]
@@ -51,7 +49,7 @@ public sealed class LogoServiceTests
         var handler = new RecordingHandler(HttpStatusCode.NotFound);
         using var httpClient = new HttpClient(handler);
         var service = new LogoService(factory.CreateLogger<LogoService>(),
-            new EmailConfiguration { BaseUrl = $"https://{DiagnosticCapture.Domain}/{DiagnosticCapture.Marker}" },
+            Policy(),
             httpClient);
 
         Assert.Null(await service.GetLogoBytesAsync(TestContext.Current.CancellationToken));
@@ -77,11 +75,27 @@ public sealed class LogoServiceTests
         using var factory = LoggerFactory.Create(builder => builder.AddProvider(capture));
         using var httpClient = new HttpClient(new RecordingHandler());
         var service = new LogoService(factory.CreateLogger<LogoService>(),
-            new EmailConfiguration { BaseUrl = "https://logo.invalid" }, httpClient);
+            Policy(), httpClient);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             service.GetLogoBytesAsync(new CancellationToken(canceled: true)));
         Assert.Empty(capture.Entries);
+    }
+
+    private const string App = "https://" + DiagnosticCapture.Domain;
+
+    private static EmailDestinationPolicy Policy(string? logo = null) =>
+        EmailDestinationPolicy.Validate(App, logo, "https://api.brevo.com/v3", App, "https://logo.invalid");
+
+    [Fact]
+    public async Task RedirectDoesNotSupplyAnImage()
+    {
+        var handler = new RecordingHandler(HttpStatusCode.TemporaryRedirect);
+        using var client = new HttpClient(handler);
+        var service = new LogoService(NullLogger<LogoService>.Instance, Policy(), client);
+        Assert.Null(await service.GetLogoBytesAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(1, handler.Calls);
+        Assert.Throws<MailConfigurationException>(() => Policy("http://logo.invalid"));
     }
 
     private sealed class RecordingHandler(HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler

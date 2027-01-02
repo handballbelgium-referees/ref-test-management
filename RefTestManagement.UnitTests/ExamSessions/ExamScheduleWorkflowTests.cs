@@ -515,12 +515,12 @@ public sealed class ExamScheduleWorkflowTests : IAsyncLifetime, ILivePermissionV
             services.AddScoped<JobExecutionContext>();
             services.AddSingleton(new EmailConfiguration
             {
-                BaseUrl = "https://app.example.invalid", BrevoApiUrl = "https://mail.example.invalid",
+                BaseUrl = "https://app.example.invalid",
                 BrevoApiKey = Guid.NewGuid().ToString("N")
             });
             services.AddSingleton(_ => new HttpClient(_mail));
             services.AddScoped<IEmailService>(sp => new EmailService(NullLogger<EmailService>.Instance,
-                sp.GetRequiredService<EmailConfiguration>(), LanguageConfiguration.CreateDefault(),
+                sp.GetRequiredService<EmailConfiguration>(), EmailLinkTests.Destinations(), LanguageConfiguration.CreateDefault(),
                 DispatchProxy.Create<IRefTestResultsPdfService, ServiceProxy>(), new EmailTemplateService(new EmptyLogo()),
                 new TranslationService(), sp.GetRequiredService<HttpClient>(), sp.GetRequiredService<JobExecutionContext>()));
         });

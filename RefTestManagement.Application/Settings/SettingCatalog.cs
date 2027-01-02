@@ -22,6 +22,8 @@ public static class SettingCatalog
         new("EmailConfiguration:BaseUrl", "Email", SettingAccess.Status, SettingConsumer.Both),
         new("EmailConfiguration:LogoBaseUrl", "Email", SettingAccess.Status, SettingConsumer.Both),
         new("EmailConfiguration:BrevoApiUrl", "Email", SettingAccess.Status, SettingConsumer.Both),
+        new("EmailTrust:ApplicationOrigin", "Email", SettingAccess.Status, SettingConsumer.Both),
+        new("EmailTrust:LogoOrigin", "Email", SettingAccess.Status, SettingConsumer.Both),
         new("EmailConfiguration:FromEmail", "Email", SettingAccess.Status, SettingConsumer.Both),
         new("EmailConfiguration:FromName", "Email", SettingAccess.Status, SettingConsumer.Both),
         new("EmailConfiguration:BrevoApiKey", "Email", SettingAccess.Secret, SettingConsumer.Both),

@@ -42,6 +42,24 @@ const t = (key: string) => messages[key] ?? key;
 describe('settings catalog', () => {
   it.each([
     ['en', en], ['nl', nl], ['fr', fr], ['de', de],
+  ] as const)('finds both deployment approvals without exposing their values in %s', (_, locale) => {
+    const labels = locale.settingsCatalog.label;
+    const entries = ['ApplicationOrigin', 'LogoOrigin'].map((field): SettingEntry => ({
+      ...score, key: 'EmailTrust:' + field, group: 'Email', id: null, kind: 'READ_ONLY',
+      access: 'STATUS', source: null, inheritedSource: null, effective: null, inherited: null,
+    }));
+    const names = [labels.EmailTrust_ApplicationOrigin, labels.EmailTrust_LogoOrigin];
+    expect(new Set(names).size).toBe(2);
+    const translate = (key: string) => names[entries.findIndex(row => settingLabel(row) === key)] ?? t(key);
+    entries.forEach((entry, index) => {
+      expect(names[index].trim()).not.toBe('');
+      expect(settingGroups(entries, names[index], translate)[0].entries).toEqual([entry]);
+      expect(settingValue(entry, { ...empty, languages: ['private'] }, translate)).toBe('settingsCatalog.access.STATUS');
+    });
+  });
+
+  it.each([
+    ['en', en], ['nl', nl], ['fr', fr], ['de', de],
   ] as const)('labels both participant group switches independently in %s', (_, locale) => {
     const { label, help } = locale.settingsCatalog;
     expect(label.Features_ManageParticipantGroups.trim()).not.toBe('');

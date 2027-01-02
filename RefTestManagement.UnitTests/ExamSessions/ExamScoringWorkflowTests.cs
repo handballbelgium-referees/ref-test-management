@@ -321,9 +321,10 @@ public sealed class ExamScoringWorkflowTests : ILivePermissionVerifier
         services.AddSingleton(new ReportConfiguration { RecipientEmails = ["staff@example.invalid"] });
         services.AddSingleton(new EmailConfiguration
         {
-            BaseUrl = "https://app.example.invalid", BrevoApiUrl = "https://mail.example.invalid",
+            BaseUrl = "https://app.example.invalid",
             BrevoApiKey = Guid.NewGuid().ToString("N")
         });
+        services.AddSingleton(EmailLinkTests.Destinations());
         services.AddSingleton(LanguageConfiguration.CreateDefault());
         // Development validates every registration, including any shadowed outbound clients.
         services.RemoveAll<IIhfRulesQuestionsService>().AddSingleton(questions);

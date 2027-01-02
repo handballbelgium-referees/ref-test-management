@@ -464,9 +464,10 @@ public sealed class ExamPublicationWorkflowTests : IAsyncLifetime, ILivePermissi
         services.AddSingleton(new ReportConfiguration { RecipientEmails = ["staff@example.invalid"] });
         services.AddSingleton(new EmailConfiguration
         {
-            BaseUrl = "https://app.example.invalid", BrevoApiUrl = "https://mail.example.invalid",
+            BaseUrl = "https://app.example.invalid",
             BrevoApiKey = Guid.NewGuid().ToString("N"), ScheduledDelayMinutes = 5
         });
+        services.AddSingleton(EmailLinkTests.Destinations());
         services.AddSingleton(LanguageConfiguration.CreateDefault());
         services.RemoveAll<IIhfRulesQuestionsService>().AddSingleton(questions);
         services.RemoveAll<IRefTestSubscriptionService>().AddSingleton(subscriptions);

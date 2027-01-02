@@ -37,6 +37,9 @@ roles. To enforce that default even when an override exists, include
       "ManagementClientSecret": "your-m2m-client-secret"
     }
   },
+  "EmailTrust": {
+    "ApplicationOrigin": "https://localhost:7039"
+  },
   "EmailConfiguration": {
     "BaseUrl": "https://localhost:7039",
     "BrevoApiKey": "your-brevo-api-key",
@@ -188,7 +191,8 @@ apply:
 | Section                          | Rule                                                                                                                                       |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `BackgroundJobConfiguration`     | `PollingIntervalSeconds`, `LockDurationMinutes`, `MaxAttempts`, `BatchSize`, `CleanupIntervalHours` ≥ 1; `StartupDelaySeconds` and the `Retain*Days` values ≥ 0 |
-| `EmailConfiguration`             | `ScheduledDelayMinutes` ≥ 0                                                                                                                |
+| `EmailTrust` | Required application origin and optional logo origin. Only the two documented scalar keys are accepted. |
+| `EmailConfiguration` | Approved HTTPS origins, fixed Brevo base and `ScheduledDelayMinutes` ≥ 0 |
 | `GraphQlLimitsConfiguration`     | `MaxFieldCost`, `MaxTypeCost`, `MaxExecutionDepth`, `RateLimitPermitLimit`, `RateLimitWindowSeconds` ≥ 1; `RateLimitQueueLimit` ≥ 0                            |
 | `ScoreConfiguration`             | All six [scoring values and combinations](#scoreconfiguration) must be valid |
 | `RefTestExpirationConfiguration` | `ExpirationCheckIntervalMinutes` ≥ 1, `StartupDelaySeconds` ≥ 0, `ExpirationIfNotStarted` in whole seconds from 1 second to 3650 days |
@@ -352,17 +356,50 @@ Refresh tokens are requested with `offline_access`, and both providers must issu
 If the provider issues no refresh token, the access token cannot be renewed: the user is signed out when it nears
 expiry (60 seconds before) and must sign in again.
 
+### EmailTrust
+
+Every normal API, combined host and Worker validates the effective destinations at startup.
+Provision trust independently of the URLs being checked. For example, a synthetic deployment
+using the application for both links and logos can set these two environment variables.
+
+```text
+EmailTrust__ApplicationOrigin=https://exam.example.invalid
+EmailConfiguration__BaseUrl=https://exam.example.invalid
+```
+
+- `EmailTrust:ApplicationOrigin` is required. `EmailConfiguration:BaseUrl` must match that exact origin.
+- `EmailTrust:LogoOrigin` is optional. For a separate asset host, provision
+  `EmailTrust__LogoOrigin` independently and set `EmailConfiguration__LogoBaseUrl` to the approved
+  HTTPS origin. A supplied approval must be valid even when unused. Omit both or leave both
+  empty to keep the default. The fixed asset path is `/RefTest-logo.png`.
+- Use a single absolute HTTPS origin with a multi-label ASCII DNS name, an optional decimal
+  port from 1 to 65535 without leading zeros and at most one final slash. Scheme and host ignore
+  case. Explicit port 443 matches the implicit default. Every other port must match exactly.
+  No subpaths, query strings, fragments, user information, wildcards, trailing dots, whitespace,
+  escapes, local names or IP addresses. Azure testing uses the same rules as production.
+- The example at the top uses the local exception. Only Development with the Local provider
+  permits matching HTTPS origins on `localhost`, `127.0.0.1` or `[::1]`. These names are distinct.
+  With a loopback application and no logo override both roles use the packaged PNG offline.
+  An explicit logo override still requires an approved HTTPS origin.
+- Unexpected trust keys, command-line trust overrides, nested values in these URL fields and
+  an invalid effective value stop startup. Changes require a restart. The dedicated migration
+  and offline notice commands remain independent. See [cutover](DEPLOYMENT.md#trusted-mail-destinations)
+  and [field diagnostics](OPERATIONAL-DIAGNOSTICS.md#mail-startup-failures).
+
 ### EmailConfiguration
 
 | Key                     | Description                                  | Required | Default |
 | ----------------------- | -------------------------------------------- | -------- | ------- |
-| `BaseUrl`               | Base URL used to build email links and the default logo fetch URL | Yes | – |
-| `LogoBaseUrl`           | Optional base URL used only to fetch the logo; defaults to `BaseUrl` | No | `BaseUrl` |
-| `BrevoApiKey`           | Brevo API key                                | Yes      | –       |
-| `BrevoApiUrl`           | Brevo API endpoint                           | Yes      | –       |
+| `BaseUrl` | Public application origin approved by [EmailTrust](#emailtrust) | Yes | None |
+| `LogoBaseUrl` | Approved logo origin | No | Application origin or local bundle |
+| `BrevoApiKey` | Deployment secret needed to send mail | For delivery | None |
+| `BrevoApiUrl` | Only `https://api.brevo.com/v3`, optional final slash and default port, exact path case | No | `https://api.brevo.com/v3` |
 | `FromEmail`             | Sender email address                         | Yes      | –       |
 | `FromName`              | Sender display name                          | Yes      | –       |
 | `ScheduledDelayMinutes` | Delay in minutes for newly planned automatic result mail | No | `0` |
+
+Use `EmailConfiguration__BrevoApiUrl` only for the official base. The sender posts once to
+`https://api.brevo.com/v3/smtp/email`. The mail and logo clients refuse redirects and cookies.
 
 Emails sent by background jobs carry a Brevo `idempotencyKey` derived from the job, recipient and
 subject. If a send's response is lost and the job retries, Brevo recognises the key (it remembers
@@ -1142,6 +1179,10 @@ and external permission synchronization disabled during these checks.
 
 ## Using User Secrets
 
+The loopback example requires Development with the Local provider. Use the actual local
+HTTPS port for both declarations. For other environments, follow [EmailTrust](#emailtrust)
+and provision each host independently.
+
 ```bash
 cd RefTestManagement.Api
 
@@ -1152,6 +1193,8 @@ dotnet user-secrets set "Identity:Auth0:ClientSecret" "your-client-secret"
 dotnet user-secrets set "Identity:Auth0:Audience" "your-api-identifier"
 dotnet user-secrets set "Identity:Auth0:ManagementClientId" "your-m2m-client-id"
 dotnet user-secrets set "Identity:Auth0:ManagementClientSecret" "your-m2m-client-secret"
+dotnet user-secrets set "EmailTrust:ApplicationOrigin" "https://localhost:7039"
+dotnet user-secrets set "EmailConfiguration:BaseUrl" "https://localhost:7039"
 dotnet user-secrets set "EmailConfiguration:BrevoApiKey" "your-brevo-api-key"
 ```
 

@@ -1,7 +1,7 @@
 # Application settings
 
 Use **Application settings** on the home page (`/settings`) to review installation-wide
-defaults. The page lists 141 keys. Editors can change 12 live defaults, two worker
+defaults. The page lists 143 keys. Editors can change 12 live defaults, two worker
 controls and 48 [feature toggles](FEATURE-TOGGLES.md) before deployment locks.
 Participants use their invitation links as usual. Operators still manage
 credentials, infrastructure, privacy and other protected configuration.
@@ -14,6 +14,15 @@ credentials, infrastructure, privacy and other protected configuration.
 - [Rollout and verification](#rollout-and-verification)
 - [Recovery](#recovery)
 - [Extending the workflow](#extending-the-workflow)
+
+## Reviewing mail destinations
+
+Search for `EmailTrust` or a translated setting label to find both approvals. The application,
+logo and Brevo URLs and both trusted origins are status-only on API and Worker. Their values
+stay hidden. The editor cannot preview, apply or reset them. The Brevo key remains a secret.
+Follow the [deployment checklist](DEPLOYMENT.md#trusted-mail-destinations) for changes, including
+a private comparison across roles and a restart. A future URL editor must use the same policy
+for preview and apply, with trust managed independently by deployment operators.
 
 ## Review a change
 
@@ -208,6 +217,8 @@ Numeric editor limits are inclusive whole numbers. Deployment settings use the
 | `EmailConfiguration:BaseUrl` | Status | Both | — |
 | `EmailConfiguration:LogoBaseUrl` | Status | Both | — |
 | `EmailConfiguration:BrevoApiUrl` | Status | Both | — |
+| `EmailTrust:ApplicationOrigin` | Status | Both | — |
+| `EmailTrust:LogoOrigin` | Status | Both | — |
 | `EmailConfiguration:FromEmail` | Status | Both | — |
 | `EmailConfiguration:FromName` | Status | Both | — |
 | `EmailConfiguration:BrevoApiKey` | Secret | Both | — |

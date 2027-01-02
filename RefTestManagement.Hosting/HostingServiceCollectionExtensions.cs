@@ -24,7 +24,9 @@ public static class HostingServiceCollectionExtensions
         this IServiceCollection services,
         IConfiguration configuration,
         HostingMode mode,
-        Action<IDataProtectionBuilder>? configureDataProtection = null)
+        Action<IDataProtectionBuilder>? configureDataProtection = null,
+        IHostEnvironment? environment = null,
+        string? hostingProvider = null)
     {
         QuestPDF.Settings.License = LicenseType.Community;
         services.AddSingleton<TimeProvider>(TimeProvider.System);
@@ -37,7 +39,7 @@ public static class HostingServiceCollectionExtensions
         var auditLogOptions = AddAuditLogging(services, configuration);
 
         services.AddDatabaseProvider(configuration);
-        var baseline = DeploymentSettings.Create(configuration, mode, services);
+        var baseline = DeploymentSettings.Create(configuration, mode, services, environment, hostingProvider);
         services.AddSingleton(baseline);
         services.AddValidatedConfiguration<ReportConfiguration>(configuration, "ReportConfiguration");
         services.AddValidatedConfiguration<PrivacyConfiguration>(

@@ -41,6 +41,8 @@ public sealed class LanguageConfigurationTests
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
+            ["EmailConfiguration:BaseUrl"] = "https://exam.example.invalid",
+            ["EmailTrust:ApplicationOrigin"] = "https://exam.example.invalid",
             ["LanguageConfiguration:DefaultPhraseLanguage"] = "nl"
         }).Build();
         var baseline = DeploymentSettings.Create(configuration, HostingMode.All, new ServiceCollection());
@@ -55,6 +57,8 @@ public sealed class LanguageConfigurationTests
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
+            ["EmailConfiguration:BaseUrl"] = "https://exam.example.invalid",
+            ["EmailTrust:ApplicationOrigin"] = "https://exam.example.invalid",
             ["LanguageConfiguration:DefaultPhraseLanguage"] = "en",
             ["LanguageConfiguration:EnabledLanguages:0"] = "fr",
             ["LanguageConfiguration:EnabledLanguages:1"] = "nl"
@@ -76,6 +80,8 @@ public sealed class LanguageConfigurationTests
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
+            ["EmailConfiguration:BaseUrl"] = "https://exam.example.invalid",
+            ["EmailTrust:ApplicationOrigin"] = "https://exam.example.invalid",
             ["LanguageConfiguration:EnabledLanguages:0"] = "fr",
             ["LanguageConfiguration:EnabledLanguages:1"] = "fr"
         }).Build();

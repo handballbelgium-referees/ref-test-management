@@ -41,7 +41,9 @@ public sealed class DiagnosticProcessTests : IDisposable
     [Fact]
     public async Task OfflineNoticeCommandKeepsItsOwnUsageAndFailureExitCodes()
     {
-        var usage = await RunAsync(Command("Api", "--check-privacy-notice", DiagnosticCapture.Marker));
+        var command = Command("Api", "--check-privacy-notice", DiagnosticCapture.Marker);
+        command.Environment.Remove("EmailTrust__ApplicationOrigin");
+        var usage = await RunAsync(command);
         Assert.Equal(2, usage.ExitCode);
         Assert.True(usage.ErrorStartsWith("Use --check-privacy-notice"));
 
@@ -57,7 +59,9 @@ public sealed class DiagnosticProcessTests : IDisposable
     {
         for (var pass = 0; pass < 2; pass++)
         {
-            var migration = await RunAsync(Command("Worker", "--migrate"));
+            var command = Command("Worker", "--migrate");
+            command.Environment.Remove("EmailTrust__ApplicationOrigin");
+            var migration = await RunAsync(command);
             Assert.Equal(0, migration.ExitCode);
             Assert.True(migration.Signal("MIGRATION_COMPLETED"));
             Assert.False(migration.Signal("HOST_READY"));
@@ -87,6 +91,73 @@ public sealed class DiagnosticProcessTests : IDisposable
             Assert.Equal(0, api.ExitCode);
             Assert.True(api.Signal("HOST_STOPPING"));
         }
+    }
+
+    [Theory]
+    [InlineData("Api", "All", "EmailConfiguration__BaseUrl", "MailBaseUrl")]
+    [InlineData("Worker", "Worker", "EmailConfiguration__BaseUrl", "MailBaseUrl")]
+    [InlineData("Api", "Api", "EmailConfiguration__LogoBaseUrl", "MailLogoBaseUrl")]
+    [InlineData("Worker", "Worker", "EmailConfiguration__LogoBaseUrl", "MailLogoBaseUrl")]
+    [InlineData("Api", "Api", "EmailConfiguration__BrevoApiUrl", "MailBrevoApiUrl")]
+    [InlineData("Api", "All", "EmailConfiguration__BrevoApiUrl", "MailBrevoApiUrl")]
+    [InlineData("Api", "Api", "EmailConfiguration__BaseUrl", "MailBaseUrl")]
+    [InlineData("Api", "All", "EmailConfiguration__LogoBaseUrl", "MailLogoBaseUrl")]
+    [InlineData("Worker", "Worker", "EmailConfiguration__BrevoApiUrl", "MailBrevoApiUrl")]
+    [InlineData("Worker", "Worker", "EmailTrust__ApplicationOrigin", "MailApplicationOrigin")]
+    [InlineData("Api", "All", "EmailTrust__LogoOrigin", "MailLogoOrigin")]
+    [InlineData("Api", "Api", "EmailTrust__Unexpected", "MailTrust")]
+    public async Task UnsafeDestinationStopsBeforeReadinessOrMigration(
+        string role, string mode, string key, string operation)
+    {
+        var command = Command(role);
+        command.Environment["Hosting__Mode"] = mode;
+        if (role == "Worker")
+        {
+            // Pass the split-mode prerequisites. A rejected destination must stop before Redis connection.
+            command.Environment["State__Mode"] = "Shared";
+            command.Environment["RedisConfiguration__Endpoint"] = "rediss://:test@127.0.0.1:1";
+            command.Environment["PrivacyChallengeConfiguration__RateLimitBackend"] = "Redis";
+            command.Environment["PrivacyChallengeConfiguration__HmacSecret"] = new string('x', 32);
+        }
+        command.Environment[key] = "http://" + DiagnosticCapture.Domain + "/" + DiagnosticCapture.Marker;
+        var result = await RunAsync(command);
+        result.AssertStartupFailure(role, "CONFIG_INVALID", operation);
+        Assert.False(result.Signal("JOBS_FOUND"));
+        Assert.False(result.Signal("MAIL_SENT"));
+        Assert.False(File.Exists(Database));
+    }
+
+    [Theory]
+    [InlineData("Api")]
+    [InlineData("All")]
+    public async Task MissingStaleOrReplacedApprovalRequiresACorrectedRestart(string mode)
+    {
+        const string replacement = "https://localhost:7039";
+        var missing = Command("Api");
+        missing.Environment["Hosting__Mode"] = mode;
+        missing.Environment.Remove("EmailTrust__ApplicationOrigin");
+        (await RunAsync(missing)).AssertStartupFailure("Api", "CONFIG_INVALID", "MailApplicationOrigin");
+
+        var stale = Command("Api");
+        stale.Environment["Hosting__Mode"] = mode;
+        stale.Environment["EmailConfiguration__BaseUrl"] = replacement;
+        (await RunAsync(stale)).AssertStartupFailure("Api", "CONFIG_INVALID", "MailBaseUrl");
+
+        var conflict = Command("Api", "--EmailTrust:ApplicationOrigin=" + replacement);
+        conflict.Environment["Hosting__Mode"] = mode;
+        conflict.Environment["EmailConfiguration__BaseUrl"] = replacement;
+        (await RunAsync(conflict)).AssertStartupFailure("Api", "CONFIG_INVALID", "MailApplicationOrigin");
+        Assert.False(File.Exists(Database));
+
+        var migration = await RunAsync(Command("Worker", "--migrate"));
+        Assert.Equal(0, migration.ExitCode);
+        var corrected = Command("Api");
+        corrected.Environment["Hosting__Mode"] = mode;
+        corrected.Environment["EmailConfiguration__BaseUrl"] = replacement;
+        corrected.Environment["EmailTrust__ApplicationOrigin"] = replacement;
+        var ready = await RunAsync(corrected, stopWhenReady: true);
+        Assert.True(ready.Signal("HOST_READY"));
+        Assert.False(ready.ErrorCode("CONFIG_INVALID"));
     }
 
     private ProcessStartInfo Command(string role, params string[] arguments)
@@ -132,7 +203,8 @@ public sealed class DiagnosticProcessTests : IDisposable
         env["Identity__Auth0__ClientId"] = DiagnosticCapture.Marker;
         env["Identity__Auth0__ClientSecret"] = DiagnosticCapture.Marker;
         env["RulesQuestions__Url"] = "http://127.0.0.1:1/" + DiagnosticCapture.Marker;
-        env["EmailConfiguration__BrevoApiUrl"] = "http://127.0.0.1:1/";
+        env["EmailConfiguration__BaseUrl"] = "https://exam.example.invalid";
+        env["EmailTrust__ApplicationOrigin"] = "https://exam.example.invalid";
         env["PrivacyConfiguration__ControllerName"] = DiagnosticCapture.Marker;
         env["PrivacyConfiguration__ControllerAddress"] = DiagnosticCapture.Marker;
         env["PrivacyConfiguration__ContactEmail"] = DiagnosticCapture.Mailbox;
@@ -197,12 +269,12 @@ public sealed class DiagnosticProcessTests : IDisposable
         public bool HasSchemaHelp => output.Contains("export", StringComparison.OrdinalIgnoreCase);
         public bool ErrorStartsWith(string text) => error.StartsWith(text, StringComparison.Ordinal);
 
-        public void AssertStartupFailure(string role, string code)
+        public void AssertStartupFailure(string role, string code, string operation = "Startup")
         {
             Assert.Equal(1, ExitCode);
             Assert.True(error.Contains("host=" + role, StringComparison.Ordinal));
             Assert.True(error.Contains("code=" + code, StringComparison.Ordinal));
-            Assert.True(error.Contains("operation=Startup", StringComparison.Ordinal));
+            Assert.True(error.Contains("operation=" + operation + " ", StringComparison.Ordinal));
             Assert.False(Signal("HOST_READY"));
         }
     }

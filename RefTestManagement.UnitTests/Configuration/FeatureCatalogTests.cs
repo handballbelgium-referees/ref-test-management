@@ -15,7 +15,7 @@ public sealed class FeatureCatalogTests
         Assert.Equal(FeatureManageParticipantGroups, FeatureCatalog.All[46].Id);
         Assert.Equal(FeatureImportParticipantGroups, FeatureCatalog.All[47].Id);
         Assert.Equal(Enum.GetValues<SettingId>().Skip(14), FeatureCatalog.All.Select(f => f.Id));
-        Assert.Equal(141, SettingCatalog.All.Length);
+        Assert.Equal(143, SettingCatalog.All.Length);
         Assert.Equal(62, SettingCatalog.All.Count(d => d.Id.HasValue));
         Assert.All(FeatureCatalog.All, feature =>
         {

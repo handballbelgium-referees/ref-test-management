@@ -1,4 +1,8 @@
 using System.Text.Json;
+using Handball.Belgium.RefTestManagement.Hosting;
+using Handball.Belgium.RefTestManagement.Hosting.Configurations;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Handball.Belgium.RefTestManagement.Application.Settings;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
@@ -33,6 +37,7 @@ public sealed class SettingCatalogTests
         Assert.Equal(77, shipped.Length);
         string[] additional =
         [
+            "EmailTrust:ApplicationOrigin", "EmailTrust:LogoOrigin",
             "EmailConfiguration:LogoBaseUrl", "GraphQlLimitsConfiguration:MaxExecutionDepth",
             "GraphQlLimitsConfiguration:AllowIntrospection", "PrivacyChallengeConfiguration:RateLimitBackend",
             "PrivacyChallengeConfiguration:HmacSecret", "RedisConfiguration:AuthenticationMode",
@@ -96,6 +101,29 @@ public sealed class SettingCatalogTests
             Assert.Equal(definition.Id.HasValue, definition.Access is SettingAccess.Live or SettingAccess.Restart);
             Assert.Equal(definition.Id.HasValue, definition.Kind != SettingKind.ReadOnly);
         });
+    }
+
+    [Theory]
+    [InlineData("EmailConfiguration:BaseUrl")]
+    [InlineData("EmailConfiguration:LogoBaseUrl")]
+    [InlineData("EmailConfiguration:BrevoApiUrl")]
+    [InlineData("EmailTrust:ApplicationOrigin")]
+    [InlineData("EmailTrust:LogoOrigin")]
+    public void MailDestinationsHaveNoEditorOrLockId(string key)
+    {
+        var entry = Assert.Single(SettingCatalog.All, item => item.Key == key);
+        Assert.Equal(SettingAccess.Status, entry.Access);
+        Assert.Equal(SettingConsumer.Both, entry.Consumer);
+        Assert.Null(entry.Id);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["EmailConfiguration:BaseUrl"] = "https://app.example.invalid",
+            ["EmailTrust:ApplicationOrigin"] = "https://app.example.invalid",
+            ["ApplicationSettings:LockedKeys:0"] = key
+        }).Build();
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            DeploymentSettings.Create(config, HostingMode.Api, new ServiceCollection()));
+        Assert.StartsWith("ApplicationSettings:LockedKeys", error.Message);
     }
 
     [Fact]

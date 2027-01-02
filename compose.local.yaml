@@ -132,7 +132,9 @@ services:
       PrivacyChallengeConfiguration__RateLimitBackend: Redis
       PrivacyChallengeConfiguration__HmacSecret: ${PRIVACY_CHALLENGE_HMAC_SECRET:?Run uv run --script infra/local/start.py to generate local settings}
       EmailConfiguration__BaseUrl: https://localhost:7039
-      EmailConfiguration__LogoBaseUrl: http://10.250.241.12:8080
+      EmailTrust__ApplicationOrigin: https://localhost:7039
+      EmailConfiguration__LogoBaseUrl: ""
+      EmailTrust__LogoOrigin: ""
       ASPNETCORE_URLS: http://+:8080
 
   https-proxy:
@@ -180,7 +182,9 @@ services:
       PrivacyChallengeConfiguration__RateLimitBackend: Redis
       PrivacyChallengeConfiguration__HmacSecret: ${PRIVACY_CHALLENGE_HMAC_SECRET:?Run uv run --script infra/local/start.py to generate local settings}
       EmailConfiguration__BaseUrl: https://localhost:7039
-      EmailConfiguration__LogoBaseUrl: http://10.250.241.12:8080
+      EmailTrust__ApplicationOrigin: https://localhost:7039
+      EmailConfiguration__LogoBaseUrl: ""
+      EmailTrust__LogoOrigin: ""
 
 volumes:
   sqlserver-data:

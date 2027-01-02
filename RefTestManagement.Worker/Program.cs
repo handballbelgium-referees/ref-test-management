@@ -35,7 +35,7 @@ await OperationalLogging.RunAsync(HostRole.Worker, async signals =>
     builder.Services.AddRefTestManagementHosting(
         builder.Configuration,
         hostingMode,
-        dataProtectionKeyProtection);
+        dataProtectionKeyProtection, builder.Environment, hostingProvider.Provider);
     builder.Services.AddIhfRulesQuestionsHttpClient(builder.Configuration["RulesQuestions:Url"]);
     await hostingProvider.ConfigureRedisConnectionAsync(builder.Services);
 

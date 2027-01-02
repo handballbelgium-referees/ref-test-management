@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Services;
 
-public class LogoService(ILogger<LogoService> logger, EmailConfiguration configuration, HttpClient httpClient) : ILogoService
+public class LogoService(ILogger<LogoService> logger, EmailDestinationPolicy destinations, HttpClient httpClient) : ILogoService
 {
     private byte[]? _cachedLogoBytes;
 
@@ -13,13 +13,12 @@ public class LogoService(ILogger<LogoService> logger, EmailConfiguration configu
         if (_cachedLogoBytes != null)
             return _cachedLogoBytes;
 
-        var logoBaseUrl = string.IsNullOrWhiteSpace(configuration.LogoBaseUrl)
-            ? configuration.BaseUrl
-            : configuration.LogoBaseUrl;
-        var logoUrl = $"{logoBaseUrl.TrimEnd('/')}/RefTest-logo.png";
         try
         {
-            _cachedLogoBytes = await httpClient.GetByteArrayAsync(logoUrl, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            _cachedLogoBytes = destinations.Logo is { } url
+                ? await httpClient.GetByteArrayAsync(url, cancellationToken)
+                : await ReadBundledLogoAsync(cancellationToken);
             return _cachedLogoBytes;
         }
         // A missing logo degrades the document; a cancelled caller must still stop.
@@ -30,6 +29,15 @@ public class LogoService(ILogger<LogoService> logger, EmailConfiguration configu
                 status: ex is HttpRequestException { StatusCode: { } status } ? (int)status : null);
             return null;
         }
+    }
+
+    private static async Task<byte[]> ReadBundledLogoAsync(CancellationToken cancellationToken)
+    {
+        using var resource = typeof(LogoService).Assembly.GetManifestResourceStream("RefTest-logo.png")
+            ?? throw new InvalidOperationException("The bundled logo is unavailable.");
+        using var buffer = new MemoryStream();
+        await resource.CopyToAsync(buffer, cancellationToken);
+        return buffer.ToArray();
     }
 
     public async Task<string> GetLogoAsBase64Async(CancellationToken cancellationToken = default)

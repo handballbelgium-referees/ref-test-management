@@ -36,6 +36,7 @@ internal static class RenderingLanguages
 public class EmailService(
     ILogger<EmailService> logger,
     EmailConfiguration configuration,
+    EmailDestinationPolicy destinations,
     LanguageConfiguration languageConfiguration,
     IRefTestResultsPdfService pdfService,
     IEmailTemplateService templateService,
@@ -45,6 +46,7 @@ public class EmailService(
     ISettingsReader? settingsReader = null)
     : IEmailService
 {
+    private readonly EmailLinks _links = new(destinations);
     private const int MaxProviderRequestBytes = 20 * 1024 * 1024;
     private const int ProviderRequestHeadroomBytes = 256 * 1024;
     private const int MaxPersonalDataExportAttachments = 10;
@@ -206,7 +208,9 @@ public class EmailService(
             var jsonContent = JsonSerializer.Serialize(emailData);
             using var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");
 
-            var brevoUrl = $"{configuration.BrevoApiUrl}/smtp/email";
+            // Bind credentials only to the pinned endpoint, before reserving delivery.
+            using var request = new HttpRequestMessage(HttpMethod.Post, destinations.Send) { Content = content };
+            request.Headers.Add("api-key", configuration.BrevoApiKey);
 
             // Delivery is revalidated after all message and attachment preparation, just
             // before the provider handoff. No database transaction or lock spans the network call.
@@ -219,13 +223,17 @@ public class EmailService(
             }
 
             handoffStarted = true;
-            using var response = await httpClient.PostAsync(brevoUrl, content, cancellationToken);
+            using var response = await httpClient.SendAsync(request, cancellationToken);
 
             if (response.IsSuccessStatusCode)
             {
                 ServiceLoggerMessages.LogMail(logger, MailSignal.Accepted);
                 return true;
             }
+
+            // A redirect after handoff is neither permission to forward the key nor proof of refusal.
+            if ((int)response.StatusCode is >= 300 and < 400)
+                throw new HttpRequestException("Unexpected mail redirect.", null, response.StatusCode);
 
             // The provider refuses a key it saw within its window: an earlier attempt of this job
             // already handed the message over. The body is only inspected, never logged.
@@ -364,7 +372,7 @@ public class EmailService(
             languageConfiguration.EnabledLanguages.FirstOrDefault() ?? "en")["subject"];
 
         var emailBody = await templateService.BuildCompleteApprovalNotificationEmailAsync(
-            enabledLanguages, creatorName, titleValue, refTestItems, baseUrl);
+            enabledLanguages, creatorName, titleValue, refTestItems, _links.ApplicationOrigin);
 
         return await SendEmailAsync(
             DiagnosticOperation.Approval,
@@ -419,10 +427,6 @@ public class EmailService(
         Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
         CancellationToken cancellationToken)
     {
-        if (!Uri.TryCreate(configuration.BaseUrl, UriKind.Absolute, out var baseUri)
-            || baseUri.Scheme is not ("http" or "https"))
-            throw new InvalidOperationException("The application base URL is not configured.");
-
         var remainingHours = Math.Max(1, (int)Math.Ceiling((expiresAt - DateTime.UtcNow).TotalHours));
         var languages = await languageConfiguration.ForRenderingAsync(settingsReader, cancellationToken);
         var enabledLanguages = languages
@@ -435,8 +439,7 @@ public class EmailService(
                     translations["expiryNote"],
                     remainingHours);
 
-                var confirmationUrl =
-                    $"{configuration.BaseUrl.TrimEnd('/')}/privacy/export-confirmation?lang={Uri.EscapeDataString(language)}#{Uri.EscapeDataString(challengeKey)}";
+                var confirmationUrl = _links.Export(language, challengeKey);
                 return new LanguageContent(confirmationUrl, translations, language);
             })
             .ToList();
@@ -461,10 +464,6 @@ public class EmailService(
         Func<CancellationToken, Task<bool>> finalDeliverabilityCheck,
         CancellationToken cancellationToken)
     {
-        if (!Uri.TryCreate(configuration.BaseUrl, UriKind.Absolute, out var baseUri)
-            || baseUri.Scheme is not ("http" or "https"))
-            throw new InvalidOperationException("The application base URL is not configured.");
-
         var remainingHours = Math.Max(1, (int)Math.Ceiling((expiresAt - DateTime.UtcNow).TotalHours));
         var languages = await languageConfiguration.ForRenderingAsync(settingsReader, cancellationToken);
         var enabledLanguages = languages
@@ -477,8 +476,7 @@ public class EmailService(
                     translations["expiryNote"],
                     remainingHours);
 
-                var confirmationUrl =
-                    $"{configuration.BaseUrl.TrimEnd('/')}/privacy/withdrawal-confirmation?lang={Uri.EscapeDataString(language)}#{Uri.EscapeDataString(challengeKey)}";
+                var confirmationUrl = _links.Withdrawal(language, challengeKey);
                 return new LanguageContent(confirmationUrl, translations, language);
             })
             .ToList();
@@ -537,10 +535,9 @@ public class EmailService(
 
     private List<LanguageContent> GetEnabledLanguagesForInvitation(string token, ImmutableArray<string> languages)
     {
-        var baseUrl = configuration.BaseUrl.TrimEnd('/');
         return languages
             .Select(lang => new LanguageContent(
-                $"{baseUrl}/ref-test?lang={Uri.EscapeDataString(lang)}#{Uri.EscapeDataString(token)}",
+                _links.Invitation(lang, token),
                 translationService.GetEmailInvitationTranslations(lang), lang))
             .ToList();
     }

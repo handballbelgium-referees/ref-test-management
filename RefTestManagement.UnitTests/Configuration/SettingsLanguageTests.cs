@@ -208,9 +208,9 @@ public sealed class SettingsLanguageTests
         ITranslationService? translations = null) =>
         new(NullLogger<EmailService>.Instance, new EmailConfiguration
             {
-                BrevoApiKey = "synthetic-marker", BrevoApiUrl = "https://sink.invalid", ScheduledDelayMinutes = int.MaxValue
+                BrevoApiKey = "synthetic-marker", BaseUrl = "https://app.example.invalid", ScheduledDelayMinutes = int.MaxValue
             },
-            LanguageConfiguration.CreateDefault(), new ResultsPdf(), new EmailTemplateService(logo),
+            EmailLinkTests.Destinations(), LanguageConfiguration.CreateDefault(), new ResultsPdf(), new EmailTemplateService(logo),
             translations ?? new TranslationService(), client, new JobExecutionContext { CurrentJobId = job }, reader);
 
     private sealed class MailSink : HttpMessageHandler

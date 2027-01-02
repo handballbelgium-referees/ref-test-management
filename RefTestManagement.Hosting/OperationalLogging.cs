@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -60,7 +61,16 @@ public sealed class OperationalLogging
                 ? DiagnosticCode.ConfigInvalid
                 : OperationalDiagnostic.Classify(failure, DiagnosticCode.StartupFailed);
             using var provider = new OperationalConsoleProvider(role, Console.Out, Console.Error);
-            OperationalDiagnostic.Write(provider.CreateLogger("Startup"), code, DiagnosticOperation.Startup,
+            var operation = failure is MailConfigurationException mail ? mail.Field switch
+            {
+                MailField.BaseUrl => DiagnosticOperation.MailBaseUrl,
+                MailField.LogoBaseUrl => DiagnosticOperation.MailLogoBaseUrl,
+                MailField.BrevoApiUrl => DiagnosticOperation.MailBrevoApiUrl,
+                MailField.ApplicationOrigin => DiagnosticOperation.MailApplicationOrigin,
+                MailField.LogoOrigin => DiagnosticOperation.MailLogoOrigin,
+                _ => DiagnosticOperation.MailTrust
+            } : DiagnosticOperation.Startup;
+            OperationalDiagnostic.Write(provider.CreateLogger("Startup"), code, operation,
                 level: LogLevel.Critical);
         }
     }

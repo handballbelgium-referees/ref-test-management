@@ -417,6 +417,8 @@
       "EmailConfiguration_BaseUrl": "Base URL for email links",
       "EmailConfiguration_LogoBaseUrl": "Base URL for email logos",
       "EmailConfiguration_BrevoApiUrl": "Brevo API URL",
+      "EmailTrust_ApplicationOrigin": "Approved application origin",
+      "EmailTrust_LogoOrigin": "Approved logo origin",
       "EmailConfiguration_FromEmail": "Sender email address",
       "EmailConfiguration_FromName": "Sender name",
       "EmailConfiguration_BrevoApiKey": "Brevo API key",

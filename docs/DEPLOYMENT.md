@@ -17,6 +17,38 @@ provisioned by this repository.
 For releases that include #938, follow the [diagnostic cutover](#diagnostic-cutover)
 before starting hosts. Its recovery checks apply to every feature rollback below.
 
+## Trusted mail destinations
+
+**Before merging a change that triggers Azure testing**, check every testing slot and role.
+Repeat separately before stable rollout. Follow the [origin rules](CONFIGURATION.md#emailtrust).
+Keep the role, revision, review and outcome in private operating records. Keep addresses,
+screenshots of settings and secret values out of tickets and PRs.
+
+1. Confirm DNS ownership, root routing, trusted proxies, certificate chains and outbound rules
+   for the application and any separate logo host. Verify direct HTTPS access without redirects,
+   subpaths or a custom mail gateway. Coordinate any origin change with unexpired links.
+2. Save the previous binary and protected configuration. Provision `EmailTrust__ApplicationOrigin`
+   before upgrading. Compare it with `EmailConfiguration__BaseUrl` on each API and Worker.
+   Check `EmailTrust__LogoOrigin` and `EmailConfiguration__LogoBaseUrl` together if used.
+   Compare the approved destinations across roles privately. The editable settings fingerprint
+   and one healthy role cannot verify this agreement.
+3. Isolate dispatch and drain in-flight sends. Preserve queued items, reservations and receipts.
+   Avoid running old and new senders together. Start the combined host or each split role under
+   controlled admission. Confirm readiness and absence of [mail configuration errors](OPERATIONAL-DIAGNOSTICS.md#mail-startup-failures).
+   Check the local bundle or direct HTTPS logo fetch as appropriate.
+4. Verify the four [landing routes](SECURITY.md#mail-destinations) and confirm proxies and provider
+   tracking preserve the fragment without disclosing it. Use synthetic checks. Obtain separate
+   authorization for any real verification message. Reopen dispatch after all roles pass.
+
+**Recovery.** Stop affected dispatch, restore the last approved matching configuration on every
+role, restart and repeat verification. Prefer correcting configuration or rolling forward. If an
+older binary is needed, isolate outbound delivery until equivalent protections are established.
+No database downgrade or queue rewrite is needed. A restart changes future messages only.
+Where safe, retain the previous approved route for outstanding links. Never forward a bearer
+link to a new host or assume an accepted email can be recalled. For possible misdelivery,
+contain the incident, preserve evidence and notify the [privacy owner](GDPR/GDPR-DSAR-PROCEDURE.md)
+privately. Follow approved credential and access recovery procedures.
+
 ## Local containers
 
 ### Isolated Podman Compose stack
@@ -89,10 +121,11 @@ The launcher copies the full API User Secrets file to an ignored path mounted re
 standard .NET User Secrets location in both containers. The Worker image is published with the API
 project's `UserSecretsId`, without changing the Worker project's host-development settings.
 Optional `Identity__Auth0__<Key>` environment variables are passed through by Compose and override User
-Secrets. Compose keeps the HTTPS email base URL at `https://localhost:7039` and sets
-`EmailConfiguration__LogoBaseUrl` to the API's internal `http://10.250.241.12:8080` address for
-logo downloads only. The selected local database provider and connection string, plus these email
-URLs, override any matching User Secrets values. The launcher generates a provider-neutral local
+Secrets. Both Compose hosts set `EmailConfiguration__BaseUrl` and `EmailTrust__ApplicationOrigin`
+to `https://localhost:7039`. They clear the logo URL and logo approval so local Development
+uses the bundled `RefTest-logo.png` offline. Rebuild both hosts after changing that asset.
+The local database provider, connection string and these mail settings override matching
+User Secrets values. The launcher generates a provider-neutral local
 database password; existing ignored `.env` files with `MSSQL_SA_PASSWORD` remain supported. Generated
 local credentials, the copied User Secrets file, and TLS certificates are ignored.
 
@@ -508,7 +541,7 @@ all templates. If compatibility is uncertain, repair forward.
    on the selected database. Ship matching API, Worker and UI versions. Compare
    old overrides and pending jobs. Verify catalog version 4 on every reporting
    host and wait for [stable observations](APPLICATION-SETTINGS.md#worker-activation).
-   The catalog has 141 settings, 62 editable before locks, including 48 switches.
+   The catalog has 143 settings, 62 editable before locks, including 48 switches.
    Confirm older [capability responses](SECURITY.md#permission-freshness-and-failure-behavior)
    omit both group actions. Keep an incompatible settings page read-only.
 4. **Finish the privacy transition.** Before accepting any contacts, let links
