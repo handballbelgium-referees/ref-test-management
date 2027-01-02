@@ -3,7 +3,7 @@ using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Shared;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using HotChocolate;
 using HotChocolate.Execution;
-using Microsoft.AspNetCore.Http;
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -16,11 +16,9 @@ public class UnhandledExceptionLoggingErrorFilterTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddHttpContextAccessor();
         services
             .AddGraphQLServer()
             .AddQueryType<SchemaQuery>()
-            .AddApplicationService<IHttpContextAccessor>()
             .AddApplicationService<ILogger<UnhandledExceptionLoggingErrorFilter>>()
             .AddApplicationService<ILogger<ConcurrencyErrorFilter>>()
             .AddErrorFilter<ConcurrencyErrorFilter>()
@@ -37,60 +35,34 @@ public class UnhandledExceptionLoggingErrorFilterTests
     }
 
     [Fact]
-    public void OnErrorMasksEmailAddressesBeforeLoggingTheException()
+    public void UnexpectedErrorsAreRebuiltAndShareOnlyTheServerReference()
     {
-        using var provider = new CapturingLoggerProvider();
-        using var loggerFactory = LoggerFactory.Create(builder =>
-            builder
-                .AddProvider(provider)
-                .SetMinimumLevel(LogLevel.Trace));
-
-        var httpContext = new DefaultHttpContext { TraceIdentifier = "trace-id" };
+        using var capture = new DiagnosticCapture();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(capture));
         var filter = new UnhandledExceptionLoggingErrorFilter(
-            loggerFactory.CreateLogger<UnhandledExceptionLoggingErrorFilter>(),
-            new HttpContextAccessor { HttpContext = httpContext });
-        var error = ErrorBuilder.New()
-            .SetMessage("Unhandled resolver failure")
-            .SetException(new InvalidOperationException("failed for john.doe@example.com"))
-            .Build();
-
-        filter.OnError(error);
-
-        var loggedException = Assert.Single(provider.Exceptions);
-        Assert.NotNull(loggedException);
-        Assert.DoesNotContain("john.doe@example.com", loggedException.ToString(), StringComparison.Ordinal);
-        Assert.Contains("j***@example.com", loggedException.ToString(), StringComparison.Ordinal);
-        Assert.Contains("correlationId=trace-id", Assert.Single(provider.Messages), StringComparison.Ordinal);
-    }
-
-    private sealed class CapturingLoggerProvider : ILoggerProvider
-    {
-        public List<Exception?> Exceptions { get; } = [];
-        public List<string> Messages { get; } = [];
-
-        public ILogger CreateLogger(string categoryName) => new CapturingLogger(this);
-
-        public void Dispose()
+            factory.CreateLogger<UnhandledExceptionLoggingErrorFilter>());
+        using var scope = DiagnosticReference.Begin();
+        var reference = DiagnosticReference.Current.Value;
+        foreach (var input in DiagnosticCapture.SyntheticInputs())
         {
+            var fault = ErrorBuilder.New().SetMessage(input).SetCode(input).SetExtension("extra", input)
+                .SetException(new InvalidOperationException(input)).Build();
+            var handled = filter.OnError(fault);
+            Assert.Null(handled.Exception);
+            Assert.True(handled.Message == MutationErrorHandling.GenericFailure);
+            Assert.True(handled.Extensions is null or { Count: 0 });
         }
 
-        private sealed class CapturingLogger(CapturingLoggerProvider provider) : ILogger
+        Assert.False(capture.Leaked);
+        Assert.Equal(DiagnosticCapture.SyntheticInputs().Count(), capture.Entries.Length);
+        Assert.All(capture.Entries, entry =>
         {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => true;
-
-            public void Log<TState>(
-                LogLevel logLevel,
-                EventId eventId,
-                TState state,
-                Exception? exception,
-                Func<TState, Exception?, string> formatter)
-            {
-                provider.Exceptions.Add(exception);
-                provider.Messages.Add(formatter(state, exception));
-            }
-        }
+            Assert.Null(entry.Exception);
+            Assert.Equal(93802, entry.Id.Id);
+            Assert.True(Equals("REQUEST_FAILED", entry.Fields["Code"]));
+            Assert.True(Equals("GraphQL", entry.Fields["Operation"]));
+            Assert.True(Equals(reference, entry.Fields["Reference"]));
+        });
     }
 
     public sealed class SchemaQuery
@@ -120,6 +92,23 @@ public class MutationErrorHandlingTests
 
         Assert.Equal(MutationErrorHandling.GenericFailure, message);
         Assert.DoesNotContain(sentinel, message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void UnknownValidationTextNeverReachesTheParticipant()
+    {
+        foreach (var failure in new Exception[]
+                 {
+                     new ArgumentException(DiagnosticCapture.Marker),
+                     new RefTestValidationException(DiagnosticCapture.Marker),
+                     new HostileValidation()
+                 })
+            Assert.True(MutationErrorHandling.GetUserSafeMessage(failure) == MutationErrorHandling.GenericFailure);
+    }
+
+    private sealed class HostileValidation() : RefTestValidationException(DiagnosticCapture.Marker)
+    {
+        public override string Message => throw new InvalidOperationException();
     }
 
     [Fact]

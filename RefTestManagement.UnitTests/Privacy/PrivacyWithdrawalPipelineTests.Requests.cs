@@ -613,7 +613,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
             if (jobState == "missing")
                 context.Jobs.Remove(originalJob);
             else if (jobState == "failed")
-                originalJob.MarkAsFailed("Simulated terminal failure", maxAttempts: 1);
+                originalJob.MarkAsFailed(JobDiagnosticCode.PrivacyProcessingFailed, maxAttempts: 1);
             else
             {
                 var maxAttempts = new BackgroundJobConfiguration().MaxAttempts;
@@ -693,7 +693,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
             if (jobState == "missing")
                 seed.Jobs.Remove(originalJob);
             else if (jobState == "failed")
-                originalJob.MarkAsFailed("Simulated terminal failure", maxAttempts: 1);
+                originalJob.MarkAsFailed(JobDiagnosticCode.PrivacyProcessingFailed, maxAttempts: 1);
             else
             {
                 var maxAttempts = new BackgroundJobConfiguration().MaxAttempts;
@@ -1119,6 +1119,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         Assert.Equal(string.Empty, erasedChallenge.Email);
         Assert.Null(erasedChallenge.ProtectedDeliveryKey);
         Assert.Equal(JobStatus.Cancelled, cancelledJob.Status);
+        Assert.Equal(JobDiagnosticCode.JobCancelled, cancelledJob.ErrorMessage);
         Assert.Empty(cancelledJob.Payload);
     }
 
@@ -1202,7 +1203,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
                 Assert.Equal(
                     attempt == jobConfiguration.MaxAttempts ? JobStatus.Failed : JobStatus.Pending,
                     job.Status);
-                Assert.Equal("Privacy-withdrawal verification email delivery failed.", job.ErrorMessage);
+                Assert.Equal(JobDiagnosticCode.VerificationFailed, job.ErrorMessage);
                 Assert.DoesNotContain(ParticipantEmail, job.ErrorMessage!, StringComparison.OrdinalIgnoreCase);
                 Assert.DoesNotContain(initialKey, job.ErrorMessage!, StringComparison.Ordinal);
 
@@ -1279,6 +1280,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         Assert.Equal(2, jobs.Count);
         var failedJob = jobs.Single(candidate => candidate.Id == jobId);
         Assert.Equal(JobStatus.Failed, failedJob.Status);
+        Assert.Equal(JobDiagnosticCode.VerificationFailed, failedJob.ErrorMessage);
         Assert.Equal(jobConfiguration.MaxAttempts, failedJob.Attempts);
         var freshJob = jobs.Single(candidate => candidate.Id != jobId);
         Assert.Equal(JobType.PrivacyWithdrawalChallengeEmail, freshJob.JobType);

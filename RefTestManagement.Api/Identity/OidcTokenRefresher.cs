@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
@@ -121,7 +122,8 @@ internal sealed class OidcTokenRefresher : IDisposable
                     "temporarily_unavailable" => "temporarily_unavailable",
                     _ => "unknown"
                 };
-                OidcTokenRefresherLog.RefreshRejected(_logger, (int)response.StatusCode, error);
+                var status = (int)response.StatusCode;
+                OidcTokenRefresherLog.RefreshRejected(_logger, status is >= 100 and <= 599 ? status : null, error);
                 return OidcTokenRefreshResult.Failed(error,
                     transient: error == "temporarily_unavailable" || (int)response.StatusCode is 408 or 429 or >= 500);
             }
@@ -130,21 +132,25 @@ internal sealed class OidcTokenRefresher : IDisposable
             if (result.Succeeded)
                 OidcTokenRefresherLog.RefreshSucceeded(_logger);
             else
-                OidcTokenRefresherLog.RefreshFailed(_logger, result.FailureReason ?? "unknown");
+                LogUnavailable(DiagnosticCode.IdentityUnavailable);
             return result;
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
-            OidcTokenRefresherLog.RefreshFailed(_logger, "timeout");
+            LogUnavailable(DiagnosticCode.DependencyTimeout);
             return OidcTokenRefreshResult.Failed("timeout", transient: true);
         }
         catch (Exception exception)
         {
             // Fail closed: any transport or parsing problem ends the refresh attempt.
-            OidcTokenRefresherLog.RefreshFailed(_logger, exception.GetType().Name);
-            return OidcTokenRefreshResult.Failed(exception.GetType().Name, transient: true);
+            LogUnavailable(OperationalDiagnostic.Classify(exception, DiagnosticCode.IdentityUnavailable));
+            return OidcTokenRefreshResult.Failed("identity_unavailable", transient: true);
         }
     }
+
+    private void LogUnavailable(DiagnosticCode code) =>
+        OperationalDiagnostic.Write(_logger, code, DiagnosticOperation.TokenRefresh,
+            DiagnosticOutcome.Unavailable, LogLevel.Warning);
 
     private static async Task<string> ResolveTokenEndpointAsync(
         OpenIdConnectOptions options,
@@ -240,8 +246,5 @@ internal static partial class OidcTokenRefresherLog
     public static partial void RefreshSucceeded(ILogger logger);
 
     [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "Identity provider rejected the refresh token. Status {StatusCode}, error {Error}.")]
-    public static partial void RefreshRejected(ILogger logger, int statusCode, string error);
-
-    [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "Refresh token exchange failed: {Reason}.")]
-    public static partial void RefreshFailed(ILogger logger, string reason);
+    public static partial void RefreshRejected(ILogger logger, int? statusCode, string error);
 }

@@ -53,7 +53,8 @@ public class RefTestExpirationService : PollingBackgroundService
         CheckAndEnqueueExpiredTestsAsync(cancellationToken);
 
     protected override void LogFailure(Exception exception) =>
-        ServiceLoggerMessages.LogServiceError(_logger, exception, nameof(RefTestExpirationService));
+        OperationalDiagnostic.Write(_logger, OperationalDiagnostic.Classify(exception, DiagnosticCode.JobFailed),
+            DiagnosticOperation.Expiration);
 
     private async Task CheckAndEnqueueExpiredTestsAsync(CancellationToken cancellationToken)
     {
@@ -84,8 +85,6 @@ public class RefTestExpirationService : PollingBackgroundService
                 new RefTestExpirationPayload(test.Id, action),
                 executeAfter: null,
                 cancellationToken: cancellationToken);
-
-            ServiceLoggerMessages.LogEnqueuedExpirationJob(_logger, action, test.Id);
         }
 
         ServiceLoggerMessages.LogEnqueuedExpirationJobs(_logger, expiredTests.Count);

@@ -15,7 +15,7 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20270101230759_AddPrivacyNoticeEditions";
+    public override string LastMigrationId => "20270102124919_NormalizeJobDiagnostics";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -589,7 +589,7 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.Property<long>("EffectiveAtUtc")
                     .HasColumnType("bigint");
 
-                b.Property<DateOnly>("EffectiveDate")
+                b.Property<DateTime>("EffectiveDate")
                     .HasColumnType("date");
 
                 b.Property<string>("NoticeVersion")

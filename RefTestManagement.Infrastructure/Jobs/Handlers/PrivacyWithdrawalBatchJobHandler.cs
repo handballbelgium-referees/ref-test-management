@@ -1,6 +1,7 @@
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -33,7 +34,6 @@ public sealed class PrivacyWithdrawalBatchJobHandler(
         }
         catch (Exception)
         {
-            logger.LogError("Privacy-withdrawal batch targets could not be loaded.");
             throw new PrivacyWithdrawalBatchProcessingException();
         }
 
@@ -67,13 +67,11 @@ public sealed class PrivacyWithdrawalBatchJobHandler(
         }
 
         if (retryScheduledCount > 0)
-            logger.LogWarning(
-                "Privacy-withdrawal batch scheduled retries for {TargetCount} target(s).",
-                retryScheduledCount);
+            OperationalDiagnostic.Write(logger, DiagnosticCode.PrivacyProcessingFailed, DiagnosticOperation.Withdrawal,
+                DiagnosticOutcome.RetryPending, LogLevel.Warning, job.JobType, count: retryScheduledCount);
         if (exhaustedTargetCount > 0)
-            logger.LogWarning(
-                "Privacy-withdrawal batch exhausted retries for {TargetCount} target(s).",
-                exhaustedTargetCount);
+            OperationalDiagnostic.Write(logger, DiagnosticCode.PrivacyReviewRequired, DiagnosticOperation.Withdrawal,
+                DiagnosticOutcome.ReviewRequired, LogLevel.Warning, job.JobType, count: exhaustedTargetCount);
 
         int? terminalExhaustedTargetCount;
         try
@@ -86,12 +84,11 @@ public sealed class PrivacyWithdrawalBatchJobHandler(
         }
         catch (Exception)
         {
-            logger.LogError("Privacy-withdrawal batch completion could not be recorded.");
             throw new PrivacyWithdrawalBatchProcessingException();
         }
 
         if (terminalExhaustedTargetCount is > 0)
-            throw new JobPayloadException("One or more privacy-withdrawal targets exhausted their retries.");
+            throw new JobPayloadException(DiagnosticCode.PrivacyReviewRequired);
     }
 
     private async Task<List<Guid>> LoadPendingTargetIdsAsync(Guid batchId, CancellationToken cancellationToken)
@@ -102,7 +99,7 @@ public sealed class PrivacyWithdrawalBatchJobHandler(
             .SingleOrDefaultAsync(candidate => candidate.Id == batchId, cancellationToken);
 
         if (batch is null)
-            throw new JobPayloadException("The privacy-withdrawal batch is no longer available.");
+            throw new JobPayloadException(DiagnosticCode.DeliveryObsolete);
         if (batch.CompletedAt is not null)
             return [];
 

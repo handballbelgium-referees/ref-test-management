@@ -32,7 +32,7 @@ public class AuditLogCleanupService(
     // A database failure here is raised while reading and rewriting the audit Data column, which
     // holds the personal data this service exists to redact.
     protected override void LogFailure(Exception exception) =>
-        ServiceLoggerMessages.LogCleanupError(_logger, LogRedaction.MaskEmails(exception), "AuditLogs");
+        OperationalDiagnostic.Write(_logger, DiagnosticCode.CleanupFailed, DiagnosticOperation.Cleanup);
 
     private const int RedactionBatchSize = 500;
 

@@ -7,6 +7,7 @@ using Handball.Belgium.RefTestManagement.Application.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Settings;
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Handball.Belgium.RefTestManagement.Security;
 using HotChocolate.Authorization;
 using HotChocolate.Resolvers;
@@ -104,19 +105,16 @@ public static partial class ExamSessionMutations
                 _ => Error("EXAM_SESSION_INVALID", "The submission is invalid.")
             };
         }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
             // A publication or transport failure may happen after COMMIT. Never fabricate
             // failed rows. The caller can safely reconcile by replaying the same request ID.
-            SubmissionUnconfirmed(context.Service<ILoggerFactory>().CreateLogger(nameof(ExamSessionMutations)),
-                ex.GetType().Name);
+            OperationalDiagnostic.Write(context.Service<ILoggerFactory>().CreateLogger(nameof(ExamSessionMutations)),
+                DiagnosticCode.WriteUnconfirmed, DiagnosticOperation.Session, DiagnosticOutcome.Unconfirmed, LogLevel.Warning);
             throw Error("EXAM_SESSION_RETRYABLE", "The outcome is unconfirmed. Resubmit with the same request ID.");
         }
     }
 
     private static GraphQLException Error(string code, string message) =>
         new(ErrorBuilder.New().SetCode(code).SetMessage(message).Build());
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Exam session submission outcome unconfirmed ({FailureType}).")]
-    private static partial void SubmissionUnconfirmed(ILogger logger, string failureType);
 }

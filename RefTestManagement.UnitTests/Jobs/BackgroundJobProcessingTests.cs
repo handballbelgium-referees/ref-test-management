@@ -7,11 +7,14 @@ using Handball.Belgium.RefTestManagement.Hosting.BackgroundServices;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.Privacy.Events;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
@@ -30,6 +33,63 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public class BackgroundJobProcessingTests
 {
     private const int MaxAttempts = 3;
+
+    private sealed class LeaseContextFactory(SqliteTestDatabase database) : IDbContextFactory<RefTestManagementContext>
+    {
+        public RefTestManagementContext CreateDbContext() => database.CreateContext();
+    }
+
+    [Theory]
+    [InlineData(ResultDeliveryStatus.Queued, ResultDeliveryStatus.Canceled)]
+    [InlineData(ResultDeliveryStatus.InFlight, ResultDeliveryStatus.Reconciliation)]
+    [InlineData(ResultDeliveryStatus.Reconciliation, ResultDeliveryStatus.Reconciliation)]
+    [InlineData(ResultDeliveryStatus.Accepted, ResultDeliveryStatus.Accepted)]
+    public async Task ExpiredResultLeaseLogsTheCommittedHandoffOutcomeOnce(
+        ResultDeliveryStatus before, ResultDeliveryStatus after)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var database = SqliteTestDatabase.Create();
+        await using var db = database.CreateContext();
+        var started = DateTime.UtcNow.AddMinutes(-10);
+        var intent = new ResultDeliveryIntent(Guid.NewGuid(), Guid.NewGuid(), PublicationContent.Score, started, started);
+        if (before != ResultDeliveryStatus.Queued)
+            intent.StartDispatch(started);
+        if (before == ResultDeliveryStatus.Accepted)
+            intent.Accept(started);
+        if (before == ResultDeliveryStatus.Reconciliation)
+            intent.MarkForReconciliation(started);
+        var job = Job.Create(JobType.ResultEmail, JsonSerializer.Serialize(ResultEmailPayloadFactory.For(intent)),
+            now: started, refTestId: intent.RefTestId);
+        job.MarkAsProcessing(TimeSpan.FromMinutes(5), started);
+        db.ResultDeliveryIntents.Add(intent);
+        db.Jobs.Add(job);
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+
+        using var capture = new DiagnosticCapture();
+        using var loggers = LoggerFactory.Create(builder => builder.AddProvider(capture));
+        var queue = new EfJobQueueStore(db, loggers.CreateLogger<EfJobQueueStore>());
+        var failed = await BackgroundJobService.FailExpiredFinalAttemptJobsAsync(
+            queue, new EfPersonalDataExportRequestCleanup(db), capture, 1, 10, ct,
+            factory: new LeaseContextFactory(database));
+
+        Assert.Equal(1, failed);
+        await using var verification = database.CreateContext();
+        var storedJob = await verification.Jobs.SingleAsync(ct);
+        var storedIntent = await verification.ResultDeliveryIntents.SingleAsync(ct);
+        var uncertain = after == ResultDeliveryStatus.Reconciliation;
+        var code = uncertain ? JobDiagnosticCode.DispatchUncertain : JobDiagnosticCode.LeaseExhausted;
+        Assert.Equal(JobStatus.Failed, storedJob.Status);
+        Assert.Equal(code, storedJob.ErrorMessage);
+        Assert.Equal(after, storedIntent.Status);
+        Assert.Equal(intent.AcceptedAtUtc, storedIntent.AcceptedAtUtc);
+        Assert.False(capture.Leaked);
+        var entry = Assert.Single(capture.Entries);
+        Assert.Null(entry.Exception);
+        Assert.Equal(code, entry.Fields["Code"]);
+        Assert.Equal(uncertain ? "ReviewRequired" : "Terminal", entry.Fields["Outcome"]);
+        Assert.Equal("ResultEmail", entry.Fields["Kind"]);
+    }
 
     [Fact]
     public async Task WorkerPinsBothStartupValuesEvenWhenConstructedBeforeReadiness()
@@ -259,7 +319,7 @@ public class BackgroundJobProcessingTests
         Assert.Equal(JobStatus.Pending, job.Status);
         Assert.Equal(1, job.Attempts);
         Assert.Null(job.LockedUntil);
-        Assert.Equal("SMTP timed out", job.ErrorMessage);
+        Assert.Equal(JobDiagnosticCode.JobFailed, job.ErrorMessage);
     }
 
     [Fact]
@@ -339,8 +399,10 @@ public class BackgroundJobProcessingTests
         Assert.NotNull(job.CompletedAt);
     }
 
-    [Fact]
-    public async Task ExpiredFinalAttemptLeaseFailsAndClearsExportRequestAsUnknown()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExpiredFinalAttemptLeaseFailsAndClearsExportRequestAsUnknown(bool handedOff)
     {
         using var database = SqliteTestDatabase.Create();
         var now = DateTime.UtcNow;
@@ -352,6 +414,8 @@ public class BackgroundJobProcessingTests
             now.AddMinutes(-1),
             now.AddHours(1));
         Assert.True(request.TryConfirm(key, now));
+        if (handedOff)
+            Assert.True(request.TryStartPersonalDataExportDelivery(now.AddHours(-2), TimeSpan.FromMinutes(5), false));
         var payload = JsonSerializer.Serialize(
             new PersonalDataExportDeliveryEmailPayload(request.Id),
             new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
@@ -400,6 +464,8 @@ public class BackgroundJobProcessingTests
         Assert.Equal(JobStatus.Failed, failedJob.Status);
         Assert.Equal(1, failedJob.Attempts);
         Assert.NotNull(failedJob.CompletedAt);
+        Assert.Equal(handedOff ? JobDiagnosticCode.DispatchUncertain : JobDiagnosticCode.LeaseExhausted,
+            failedJob.ErrorMessage);
         Assert.DoesNotContain("ada@example.org", failedJob.ErrorMessage!, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(string.Empty, clearedRequest.Email);
         Assert.Null(clearedRequest.KeyHash);
@@ -583,6 +649,7 @@ public class BackgroundJobProcessingTests
         Assert.Equal(JobStatus.Failed, job.Status);
         Assert.Equal(1, job.Attempts);
         Assert.True(job.Attempts < MaxAttempts);
+        Assert.Equal(JobDiagnosticCode.PayloadInvalid, job.ErrorMessage);
     }
 
     /// <summary>
@@ -590,7 +657,7 @@ public class BackgroundJobProcessingTests
     /// deletion request. Third-party mail APIs put the recipient in their failure messages.
     /// </summary>
     [Fact]
-    public async Task AnAddressInAFailureMessageIsMaskedBeforeItIsStored()
+    public async Task AnAddressInAFailureMessageIsNeverStored()
     {
         using var database = SqliteTestDatabase.Create();
         var jobId = await SeedClaimedJobAsync(database);
@@ -601,7 +668,7 @@ public class BackgroundJobProcessingTests
 
         Assert.NotNull(job.ErrorMessage);
         Assert.DoesNotContain("jane.doe@example.com", job.ErrorMessage);
-        Assert.Contains("Rejected recipient", job.ErrorMessage);
+        Assert.Equal(JobDiagnosticCode.JobFailed, job.ErrorMessage);
     }
 
     [Fact]
@@ -613,21 +680,21 @@ public class BackgroundJobProcessingTests
             new StubHandler(_ => throw new UnboundResultPayloadException())));
         Assert.Equal(JobStatus.Cancelled, quarantined.Status);
         Assert.Empty(quarantined.Payload);
-        Assert.Contains("Unverifiable", quarantined.ErrorMessage!);
+        Assert.Equal(JobDiagnosticCode.ResultUnbound, quarantined.ErrorMessage);
 
         var rendering = await SeedClaimedJobAsync(database, JobType.ResultEmail);
         var retry = await RunAsync(database, rendering, ProviderFor(JobType.ResultEmail,
             new StubHandler(_ => throw new InvalidOperationException("private rendering content"))));
         Assert.Equal(JobStatus.Pending, retry.Status);
+        Assert.Equal(JobDiagnosticCode.JobFailed, retry.ErrorMessage);
         Assert.DoesNotContain("private rendering content", retry.ErrorMessage!);
     }
 
     /// <summary>
-    /// A job type nobody registered a handler for must say so by name. Letting DI throw instead
-    /// would report a missing service and leave the operator to work out which type it meant.
+    /// An absent registration is retryable. Only the operator event needs the known job kind.
     /// </summary>
     [Fact]
-    public async Task AJobTypeWithNoRegisteredHandlerFailsByName()
+    public async Task MissingHandlerUsesADistinctRetryableCode()
     {
         using var database = SqliteTestDatabase.Create();
         var jobId = await SeedClaimedJobAsync(database, JobType.ReportEmail);
@@ -635,8 +702,8 @@ public class BackgroundJobProcessingTests
         var job = await RunAsync(database, jobId, ProviderWithNoHandlers());
 
         Assert.Equal(JobStatus.Pending, job.Status);
-        Assert.Contains("Unknown job type", job.ErrorMessage!);
-        Assert.Contains(nameof(JobType.ReportEmail), job.ErrorMessage!);
+        Assert.Equal(JobDiagnosticCode.HandlerUnavailable, job.ErrorMessage);
+        Assert.Equal(1, job.Attempts);
     }
 
     /// <summary>

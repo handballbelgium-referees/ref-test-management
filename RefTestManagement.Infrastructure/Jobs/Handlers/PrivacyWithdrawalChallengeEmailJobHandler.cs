@@ -1,6 +1,7 @@
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -29,6 +30,8 @@ public sealed class PrivacyWithdrawalChallengeEmailJobHandler(
         {
             if (challenge.ClearExpiredChallenge(now))
                 await context.SaveChangesWithRetryAsync(cancellationToken);
+            OperationalDiagnostic.Write(logger, DiagnosticCode.DeliveryObsolete, DiagnosticOperation.Verification,
+                DiagnosticOutcome.Skipped, LogLevel.Information, job.JobType);
             return;
         }
 
@@ -51,7 +54,7 @@ public sealed class PrivacyWithdrawalChallengeEmailJobHandler(
             // quarantine the job without persisting the protected value or exception text.
             challenge.ClearForPrivacyErasure();
             await context.SaveChangesWithRetryAsync(cancellationToken);
-            throw new JobPayloadException("The protected withdrawal challenge is no longer available.");
+            throw new JobPayloadException(DiagnosticCode.VerificationFailed);
         }
 
         var recipientEmail = challenge.Email;
@@ -103,8 +106,8 @@ public sealed class PrivacyWithdrawalChallengeEmailJobHandler(
             if (!checkingMailbox && challenge.MarkChallengeEmailDeliveryFailed(DateTime.UtcNow, isFinalAttempt))
                 await context.SaveChangesWithRetryAsync(cancellationToken);
 
-            // Provider failures can echo the recipient or the one-time key, so only this fixed
-            // message may be persisted on the retryable job.
+            // Provider failures can echo the recipient or one-time key. Only the retryable
+            // failure type crosses this boundary.
             throw new PrivacyWithdrawalEmailDeliveryException();
         }
 

@@ -1,18 +1,30 @@
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
+
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 
 /// <summary>
-/// Thrown when a job's payload cannot be turned into the type the handler expects. Distinct from
-/// an ordinary processing failure because retrying cannot help: the payload is stored on the row
-/// and will be exactly as unparseable on the next attempt. A cancelled job's payload is cleared,
-/// so an empty string reaching a handler is the common cause.
+/// A terminal payload or delivery condition. The worker uses the exception type to decide
+/// whether to retry and the bounded reason only to describe the outcome.
 /// </summary>
 public class JobPayloadException : Exception
 {
-    public JobPayloadException(string message) : base(message)
+    public DiagnosticCode Reason { get; }
+
+    public JobPayloadException(DiagnosticCode reason = DiagnosticCode.PayloadInvalid)
+        : base("The job cannot be processed.")
     {
+        Reason = reason switch
+        {
+            DiagnosticCode.DispatchUncertain or DiagnosticCode.ResultIncomplete or
+            DiagnosticCode.DeliveryObsolete or DiagnosticCode.VerificationFailed or
+            DiagnosticCode.ExportLimit or DiagnosticCode.ExportFailed or
+            DiagnosticCode.PrivacyReviewRequired => reason,
+            _ => DiagnosticCode.PayloadInvalid
+        };
     }
 
-    public JobPayloadException(string message, Exception innerException) : base(message, innerException)
-    {
-    }
+    // Older callers supply prose, job identifiers or parser exceptions. Discard these inputs
+    // completely, even when the message happens to look like a valid code.
+    public JobPayloadException(string message) : this() { }
+    public JobPayloadException(string message, Exception innerException) : this() { }
 }

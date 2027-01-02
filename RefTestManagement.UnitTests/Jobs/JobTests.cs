@@ -13,6 +13,83 @@ public class JobTests
     private const int MaxAttempts = 3;
 
     [Fact]
+    public void FailureTransitionsNeverStoreFreeTextOrLookalikeCodes()
+    {
+        var now = DateTime.UnixEpoch;
+        foreach (var input in DiagnosticCapture.SyntheticInputs().Append("MAIL_REJECTED ").Append("job_failed").Append(""))
+        {
+            var retry = NewJob();
+            retry.MarkAsProcessing(TimeSpan.FromMinutes(1), now);
+            retry.MarkAsFailed(input, MaxAttempts, now);
+            Assert.True(retry.ErrorMessage == JobDiagnosticCode.JobFailed);
+            Assert.Equal(JobStatus.Pending, retry.Status);
+            Assert.Equal(1, retry.Attempts);
+            Assert.Null(retry.LockedUntil);
+            Assert.Null(retry.CompletedAt);
+
+            var terminal = NewJob();
+            terminal.MarkAsPermanentlyFailed(input, now);
+            Assert.True(terminal.ErrorMessage == JobDiagnosticCode.JobFailed);
+            Assert.Equal(1, terminal.Attempts);
+            Assert.Equal(now, terminal.CompletedAt);
+
+            var abandoned = NewJob();
+            abandoned.MarkAsProcessing(TimeSpan.FromMinutes(1), now);
+            Assert.False(abandoned.MarkAsFailedAfterAttemptsExhausted(now, 1, input));
+            Assert.Null(abandoned.ErrorMessage);
+            Assert.True(abandoned.MarkAsFailedAfterAttemptsExhausted(now.AddMinutes(1), 1, input));
+            Assert.True(abandoned.ErrorMessage == JobDiagnosticCode.LeaseExhausted);
+            Assert.Equal(1, abandoned.Attempts);
+            Assert.Equal(now.AddMinutes(1), abandoned.CompletedAt);
+            Assert.Null(abandoned.LockedUntil);
+
+            var cancelled = NewJob();
+            cancelled.Cancel(input, now);
+            Assert.True(cancelled.ErrorMessage == JobDiagnosticCode.JobCancelled);
+            Assert.Empty(cancelled.Payload);
+            Assert.Equal(now, cancelled.CompletedAt);
+        }
+    }
+
+    [Fact]
+    public void CanonicalCodeSurvivesOnlyUntilNextTransition()
+    {
+        var job = NewJob();
+        job.MarkAsFailed(JobDiagnosticCode.MailRejected, MaxAttempts);
+        Assert.Equal(JobDiagnosticCode.MailRejected, job.ErrorMessage);
+        job.MarkAsPermanentlyFailed(JobDiagnosticCode.PayloadInvalid);
+        Assert.Equal(JobDiagnosticCode.PayloadInvalid, job.ErrorMessage);
+        job.Cancel(JobDiagnosticCode.JobSuperseded);
+        Assert.Equal(JobDiagnosticCode.JobSuperseded, job.ErrorMessage);
+        job.MarkAsCompleted();
+        Assert.Equal(JobDiagnosticCode.JobSuperseded, job.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData(JobDisposition.ReconciliationRequired, JobDiagnosticCode.DispatchUncertain)]
+    [InlineData(JobDisposition.ReissueRequired, JobDiagnosticCode.ReportReissueRequired)]
+    [InlineData(JobDisposition.Obsolete, JobDiagnosticCode.DeliveryObsolete)]
+    public void DeliveryDispositionDeterminesCodeAndEvidenceRetention(JobDisposition disposition, string code)
+    {
+        var now = DateTime.UnixEpoch;
+        var job = Job.Create(JobType.ReportEmail, "{}", now: now);
+        job.MarkAsProcessing(TimeSpan.FromMinutes(1), now);
+        job.ProtectRecipientKey("opaque-binding");
+        job.Hold(now.AddMinutes(10));
+        job.RetireDelivery(disposition, now);
+        Assert.Equal(disposition, job.Disposition);
+        Assert.Equal(code, job.ErrorMessage);
+        Assert.Null(job.HeldUntil);
+        Assert.Null(job.LockedUntil);
+        Assert.Equal(now, job.CompletedAt);
+        Assert.Equal(0, job.Attempts);
+        var reconcile = disposition == JobDisposition.ReconciliationRequired;
+        Assert.Equal(reconcile ? JobStatus.Failed : JobStatus.Cancelled, job.Status);
+        Assert.Equal(reconcile ? "{}" : "", job.Payload);
+        Assert.Equal(reconcile ? "opaque-binding" : null, job.ProtectedRecipientKey);
+    }
+
+    [Fact]
     public void HoldPreservesDueDateAndDoesNotChargeAnAttempt()
     {
         var job = NewJob();
@@ -138,7 +215,7 @@ public class JobTests
         job.MarkAsCompleted();
 
         Assert.Equal(JobStatus.Cancelled, job.Status);
-        Assert.Equal("RefTest was deleted", job.ErrorMessage);
+        Assert.Equal(JobDiagnosticCode.JobCancelled, job.ErrorMessage);
     }
 
     [Fact]

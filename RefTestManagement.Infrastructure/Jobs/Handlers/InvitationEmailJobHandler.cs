@@ -2,7 +2,6 @@ using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
-using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -67,8 +66,6 @@ public sealed class InvitationEmailJobHandler(
             return current != null && current.Version == attempt.Version && current.Email == attempt.Email;
         }
 
-        ServiceLoggerMessages.LogSendingInvitationEmail(logger, payload.RefTestId);
-
         var wasAccepted = await receipts.DispatchAsync(job, [attempt.Email],
             (address, finalCheck, ct) => emailService.SendRefTestInvitationAsync(
                 payload.RefTestId, attempt.FullName, address, token,
@@ -119,7 +116,6 @@ public sealed class InvitationEmailJobHandler(
             || (payload.Intent is { } intent && !Enum.IsDefined(intent))
             || (payload.Intent != InvitationIntent.Manual && !current.SendInvitationsAutomatically))
         {
-            ServiceLoggerMessages.LogSkippingStaleInvitationEmail(logger, payload.RefTestId);
             if (current is not null && !current.InvitationSentAt.HasValue)
                 job.RetireDelivery(JobDisposition.Obsolete, now);
             return null;

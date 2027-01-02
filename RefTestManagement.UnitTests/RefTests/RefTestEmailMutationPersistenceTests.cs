@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Email;
 using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Update;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
@@ -433,7 +434,9 @@ public sealed class RefTestEmailMutationPersistenceTests
         var competingUpdateProxy = (CompetingRefTestUpdateJobEnqueueProxy)(object)jobEnqueueService;
         competingUpdateProxy.Configure(innerJobEnqueueService, database, conflictedRefTestId);
 
-        var loggerFactory = new RecordingLoggerFactory();
+        using var scope = DiagnosticReference.Begin();
+        using var capture = new DiagnosticCapture();
+        using var loggerFactory = LoggerFactory.Create(builder => builder.AddProvider(capture));
         var result = await RefTestEmailMutations.SendInvitationsAsync(
             new SendInvitationsInput([conflictedRefTestId, laterRefTestId]),
             resolverContext,
@@ -447,9 +450,18 @@ public sealed class RefTestEmailMutationPersistenceTests
         Assert.Equal(1, result.Failed);
         Assert.Equal(conflictedRefTestId, Assert.Single(result.Errors).RefTestId);
         Assert.True(competingUpdateProxy.CompetingUpdateSaved);
-        // The invitation is staged and the unit of work saves it, so the conflict surfaces at that
-        // save; the logged (email-redacted) failure still names the concurrency exception.
-        Assert.Contains(nameof(DbUpdateConcurrencyException), Assert.Single(loggerFactory.Exceptions).ToString());
+        // The conflict surfaces when the staged invitation is saved. It produces one warning
+        // while the following invitation is still persisted normally.
+        Assert.False(capture.Leaked);
+        var entry = Assert.Single(capture.Entries);
+        Assert.Null(entry.Exception);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Equal(93802, entry.Id.Id);
+        Assert.Equal("CONCURRENCY_CONFLICT", entry.Fields["Code"]);
+        Assert.Equal("Conflict", entry.Fields["Outcome"]);
+        Assert.Equal("Invitation", entry.Fields["Operation"]);
+        Assert.Equal(DiagnosticReference.Current.Value, entry.Fields["Reference"]);
+        Assert.DoesNotContain(conflictedRefTestId.ToString(), entry.Rendered, StringComparison.OrdinalIgnoreCase);
 
         await using var persistedContext = database.CreateContext();
         var conflictedRefTestAfterFailure = await persistedContext.RefTests
@@ -512,24 +524,6 @@ public sealed class RefTestEmailMutationPersistenceTests
         if (!held)
             refTest.ApplyPublication(new(refTest.CompletionId!.Value, new(DateTime.UtcNow, PublicationTrigger.Completion, null)));
         return refTest;
-    }
-
-    private sealed class RecordingLoggerFactory : ILoggerFactory, ILogger
-    {
-        public List<Exception> Exceptions { get; } = [];
-
-        public ILogger CreateLogger(string categoryName) => this;
-        public void AddProvider(ILoggerProvider provider) { }
-        public void Dispose() { }
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (exception is not null)
-                Exceptions.Add(exception);
-        }
     }
 
     public class CompetingRefTestUpdateJobEnqueueProxy : DispatchProxy

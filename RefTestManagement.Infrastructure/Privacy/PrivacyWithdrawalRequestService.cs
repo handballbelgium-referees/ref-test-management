@@ -8,6 +8,7 @@ using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.ParticipantGroups;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.Security;
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
@@ -38,9 +39,6 @@ public sealed class PrivacyWithdrawalRequestService(
     {
         PropertyNameCaseInsensitive = true
     };
-
-    private const string NonProcessableBatchJobError =
-        "Privacy-withdrawal batch job was no longer processable.";
 
     /// <summary>
     /// Atomically queues a token-authenticated withdrawal for one RefTest. A repeated request is
@@ -128,7 +126,8 @@ public sealed class PrivacyWithdrawalRequestService(
         {
             // Do not acknowledge a matching attempt if the legacy lookup keys could not be
             // verified and backfilled; no indexed matching or challenge creation has occurred.
-            logger.LogError("Privacy-withdrawal lookup backfill failed; matching was not attempted.");
+            OperationalDiagnostic.Write(logger, DiagnosticCode.PrivacyProcessingFailed,
+                DiagnosticOperation.Withdrawal, DiagnosticOutcome.Unavailable);
             throw;
         }
 
@@ -156,7 +155,7 @@ public sealed class PrivacyWithdrawalRequestService(
             context.ChangeTracker.Clear();
             // The public operation must not reveal whether an address matched or whether a
             // duplicate request won the unique-index race.
-            logger.LogError("Privacy-withdrawal request could not be processed.");
+            OperationalDiagnostic.Write(logger, DiagnosticCode.PrivacyProcessingFailed, DiagnosticOperation.Withdrawal);
         }
 
         async Task IssueIfEligibleAsync(CancellationToken retryToken)
@@ -418,7 +417,7 @@ public sealed class PrivacyWithdrawalRequestService(
         catch (Exception)
         {
             context.ChangeTracker.Clear();
-            logger.LogError("Privacy-withdrawal confirmation could not be processed.");
+            OperationalDiagnostic.Write(logger, DiagnosticCode.PrivacyProcessingFailed, DiagnosticOperation.Verification);
             return false;
         }
     }
@@ -535,7 +534,7 @@ public sealed class PrivacyWithdrawalRequestService(
                 if (HasProcessableBatchWork(batchJob, now))
                     hasProcessableBatchWork = true;
                 else
-                    MarkNonProcessableJobForCleanup(batchJob);
+                    MarkNonProcessableJobForCleanup(batchJob, JobDiagnosticCode.PrivacyProcessingFailed);
             }
 
             if (hasProcessableBatchWork)
@@ -558,9 +557,8 @@ public sealed class PrivacyWithdrawalRequestService(
 
             if (exhaustedCount > 0)
             {
-                logger.LogWarning(
-                    "Privacy-withdrawal retry limit reached for {TargetCount} target(s).",
-                    exhaustedCount);
+                OperationalDiagnostic.Write(logger, DiagnosticCode.PrivacyReviewRequired, DiagnosticOperation.Withdrawal,
+                    DiagnosticOutcome.ReviewRequired, LogLevel.Warning, count: exhaustedCount);
             }
 
             var hasDueTarget = targetsForBatch.Any(target =>
@@ -596,7 +594,7 @@ public sealed class PrivacyWithdrawalRequestService(
             if (TryGetBatchId(job, out var batchId))
                 job.AssociateWithPrivacyWithdrawalBatch(batchId);
             else
-                MarkNonProcessableJobForCleanup(job);
+                MarkNonProcessableJobForCleanup(job, JobDiagnosticCode.PayloadInvalid);
         }
     }
 
@@ -663,12 +661,12 @@ public sealed class PrivacyWithdrawalRequestService(
             cancellationToken: cancellationToken);
     }
 
-    private void MarkNonProcessableJobForCleanup(Job job)
+    private void MarkNonProcessableJobForCleanup(Job job, string reason)
     {
         if (job.Status is JobStatus.Pending or JobStatus.Processing
             || job.Status == JobStatus.Failed && job.CompletedAt is null)
         {
-            job.MarkAsPermanentlyFailed(NonProcessableBatchJobError, timeProvider?.GetUtcNow().UtcDateTime);
+            job.MarkAsPermanentlyFailed(reason, timeProvider?.GetUtcNow().UtcDateTime);
         }
         else if (job.Status == JobStatus.Completed && job.CompletedAt is null)
         {

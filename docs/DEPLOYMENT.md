@@ -14,6 +14,9 @@ Configure the App Service names through the existing `AZURE_WEBAPP_TESTING_NAME`
 `AZURE_WEBAPP_PRODUCTION_NAME` secrets. No Azure infrastructure or deployment resources are
 provisioned by this repository.
 
+For releases that include #938, follow the [diagnostic cutover](#diagnostic-cutover)
+before starting hosts. Its recovery checks apply to every feature rollback below.
+
 ## Local containers
 
 ### Isolated Podman Compose stack
@@ -278,9 +281,10 @@ A quarantined report must be regenerated from current authorized data. Reconcile
 any uncertain mail acceptance with the provider before authorizing a fresh send.
 A reset, withdrawal or deletion cannot recall mail already accepted by a provider.
 
-Before reopening, recover from a failed cutover by restoring the verified copy
-with the matching previous binaries. After new writes, pause and reconcile them,
-protect recorded grades and prefer a forward fix. Never drop live policy columns,
+If cutover fails before any new writes, restore the verified copy in isolation
+and repeat the [diagnostic checks](#diagnostic-cutover) on a compatible build.
+After new writes, pause and reconcile them, protect recorded grades and prefer
+a forward fix. Never drop live policy columns,
 overwrite new results with an older backup or replay delivered mail.
 
 ## Result publication cutover
@@ -423,7 +427,8 @@ unsent earlier requests are invalidated and no older producer can commit late.
 Keep intake closed until this is proven. A short environment change can escape
 observation. Only a committed settings transition records the durable pause revision.
 
-**Before returning to an older binary**, pause optional intake and handoff.
+**Before returning to an older binary**, verify that it retains the
+[diagnostic safeguards](#diagnostic-cutover). Pause optional intake and handoff.
 Keep the [recipient correction safeguards](#recipient-correction-cutover) in place.
 Check the [participant group rollback conditions](#participant-group-rollback)
 before removing any privacy or retention support.
@@ -758,6 +763,35 @@ the schema, rolling back to code that accepts only a version string, deleting
 evidence or replacing published text. A correction requires a new reviewed
 edition. Recheck all serving hosts and refresh cached pending clients before
 reopening. Running and completed access must not depend on a new confirmation.
+
+## Diagnostic cutover
+
+[`NormalizeJobDiagnostics`](CONFIGURATION.md#job-diagnostic-migration) permanently
+replaces legacy job error text. Use the
+[operator guide](OPERATIONAL-DIAGNOSTICS.md) for provider checks, triage and recovery.
+
+1. **Prepare.** Confirm a protected backup, a tested compatible fallback and a
+   rollback owner. Review access, retention and holds for logs, monitoring agents,
+   alerts, exports and backups. Verify synthetic failures through each destination.
+   Block release if any destination is unverified or exposes the test data.
+2. **Stop writers.** Schedule around active exams. Drain requests and in-flight
+   deliveries, reconcile reservations and stop old producers, workers and combined
+   hosts. Prevent automatic restarts. A feature pause still allows maintenance
+   writes. Record aggregate counts by job status and disposition.
+3. **Migrate offline.** Run the [one-shot Worker command](CONFIGURATION.md#applying-migrations)
+   once against the intended database, including for combined deployments.
+   Verify the provider's migration ID, zero invalid codes, unchanged queue counts,
+   retries and receipts, and safe process output. Keep old writers offline.
+4. **Resume in stages.** Admit only matching builds. Start one combined instance
+   or the API and separate Worker under controlled traffic. Verify the first polls,
+   dispatch pause and resume, privacy cleanup and authorization before reopening.
+
+If data leaks, delivery repeats, receipts disagree or access changes unexpectedly,
+stop affected writers and collectors. Repair forward or use the verified fallback.
+Never restart a free-text writer. After interruption or restore, isolate the database,
+block delivery and follow the [recovery procedure](OPERATIONAL-DIAGNOSTICS.md)
+even if migration history is current. Reconcile privacy actions, notice editions,
+publication and pending deliveries before reconnecting.
 
 ## Deployment gates
 

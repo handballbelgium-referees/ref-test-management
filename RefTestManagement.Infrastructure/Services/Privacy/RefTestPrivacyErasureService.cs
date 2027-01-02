@@ -56,7 +56,7 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
         var cancellableJobs = await FindCancellableJobsAsync(refTest.Id, ct);
 
         foreach (var job in cancellableJobs)
-            job.Cancel("RefTest was deleted", timeProvider?.GetUtcNow().UtcDateTime);
+            job.Cancel(JobDiagnosticCode.JobCancelled, timeProvider?.GetUtcNow().UtcDateTime);
 
         refTest.MarkDeleted();
         context.RefTests.Remove(refTest);
@@ -259,7 +259,7 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
 
         foreach (var job in cancellableJobs)
         {
-            job.Cancel("RefTest personal data was erased", timeProvider?.GetUtcNow().UtcDateTime);
+            job.Cancel(JobDiagnosticCode.JobCancelled, timeProvider?.GetUtcNow().UtcDateTime);
             // Reservation may have installed a key after this context loaded the claim.
             context.Entry(job).Property(j => j.ProtectedRecipientKey).IsModified = true;
         }

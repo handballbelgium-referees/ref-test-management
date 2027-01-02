@@ -8,6 +8,7 @@ using Handball.Belgium.RefTestManagement.Application.Settings;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure;
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Handball.Belgium.RefTestManagement.Security;
@@ -128,11 +129,12 @@ public static partial class RefTestCreationMutations
                 .SetMessage("Check the opening, invitation and start deadline.")
                 .Build());
         }
-        catch (Exception ex) when (command.GroupRoster is not null && !cancellationToken.IsCancellationRequested)
+        catch (Exception) when (command.GroupRoster is not null && !cancellationToken.IsCancellationRequested)
         {
             // Standalone submissions have no receipt. A lost commit response or failed
             // notification must never look like a refusal that is safe to resubmit.
-            GroupedCreationFailure(logger, ex.GetType().Name, correlationId);
+            OperationalDiagnostic.Write(logger, DiagnosticCode.WriteUnconfirmed, DiagnosticOperation.Creation,
+                DiagnosticOutcome.Unconfirmed, LogLevel.Warning);
             throw new GraphQLException(ErrorBuilder.New().SetCode("REFTEST_OUTCOME_UNKNOWN")
                 .SetMessage("The outcome is unconfirmed. Check the RefTest list before creating more exams.").Build());
         }
@@ -166,20 +168,14 @@ public static partial class RefTestCreationMutations
                 approvalFailureLogged = true;
             }
 
-            if (command.GroupRoster is not null)
-                GroupedCreationFailure(logger, failure.Exception.GetType().Name, correlationId);
-            else
-                MutationErrorHandling.LogMutationFailure(
-                    logger, failure.Exception, nameof(CreateRefTestsAsync), correlationId, failure.RefTestId);
+            MutationErrorHandling.LogMutationFailure(
+                logger, failure.Exception, nameof(CreateRefTestsAsync), correlationId);
         }
 
         result.SuccessfullyCreated = outcome.Created.Count;
         result.CreatedRefTests.AddRange(outcome.Created.Select(refTest => refTest.ToDto()));
         return result;
     }
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Grouped RefTest creation failed ({FailureType}). CorrelationId={CorrelationId}")]
-    private static partial void GroupedCreationFailure(ILogger logger, string failureType, string correlationId);
 
     private static string ErrorMessage(CreateRefTestsFailure failure)
     {

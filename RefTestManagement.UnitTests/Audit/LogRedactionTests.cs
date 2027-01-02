@@ -1,136 +1,100 @@
+using System.Reflection;
+using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
+using Microsoft.Extensions.Logging;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
 
-/// <summary>
-/// Covers the masking applied to text the application did not compose itself — exception
-/// messages and third-party API responses — before it is logged or persisted to
-/// <c>Job.ErrorMessage</c>. That column is outside the privacy erasure path, so an address that
-/// slips through survives an erasure request.
-/// </summary>
-public class LogRedactionTests
+/// <summary>Prove that progress events cannot accept a job identifier or free-form diagnostic.</summary>
+public sealed class LogRedactionTests
 {
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    public void MaskEmail_ReportsAbsenceRatherThanEchoingEmptyInput(string? email)
-    {
-        Assert.Equal("(none)", LogRedaction.MaskEmail(email));
-    }
-
     [Fact]
-    public void MaskEmail_KeepsTheDomainAndTheFirstCharacterOnly()
+    public void PublicProgressMethodsAcceptOnlyClosedInputs()
     {
-        Assert.Equal("j***@example.com", LogRedaction.MaskEmail("john.doe@example.com"));
-    }
-
-    [Fact]
-    public void MaskEmail_HidesTheTagOfAPlusAddressedAddress()
-    {
-        // Plus-addressing puts extra identifying detail in the local part, which is exactly the
-        // part being dropped.
-        Assert.Equal("j***@example.com", LogRedaction.MaskEmail("john+reftest@example.com"));
-    }
-
-    [Theory]
-    [InlineData("@example.com")]
-    [InlineData("not-an-email")]
-    public void MaskEmail_FallsBackToAFullMask_WhenThereIsNoUsableLocalPart(string input)
-    {
-        Assert.Equal("***", LogRedaction.MaskEmail(input));
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    public void MaskEmailsInText_PassesThroughEmptyInput(string? text)
-    {
-        Assert.Equal(text, LogRedaction.MaskEmailsInText(text));
-    }
-
-    [Fact]
-    public void MaskEmailsInText_MasksEveryAddressInASentence()
-    {
-        var masked = LogRedaction.MaskEmailsInText(
-            "Delivery to john.doe@example.com failed; retry queued for jane@other.org");
-
-        Assert.Equal(
-            "Delivery to j***@example.com failed; retry queued for j***@other.org",
-            masked);
-    }
-
-    [Fact]
-    public void MaskEmailsInText_MasksAddressesEmbeddedInAJsonApiResponse()
-    {
-        var masked = LogRedaction.MaskEmailsInText(
-            """{"code":"invalid_parameter","message":"to[0].email 'john.doe@example.com' is invalid"}""");
-
-        Assert.DoesNotContain("john.doe", masked, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("j***@example.com", masked, StringComparison.Ordinal);
-
-        // The surrounding diagnostic detail is what makes the message worth keeping.
-        Assert.Contains("invalid_parameter", masked, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void MaskEmailsInText_LeavesTextWithoutAddressesUntouched()
-    {
-        const string text = "SMTP connection timed out after 30s";
-
-        Assert.Equal(text, LogRedaction.MaskEmailsInText(text));
-    }
-
-    [Fact]
-    public void MaskEmails_MasksTheExceptionMessage()
-    {
-        var masked = LogRedaction.MaskEmails(new InvalidOperationException("rejected john.doe@example.com"));
-
-        Assert.DoesNotContain("john.doe@example.com", masked.Message, StringComparison.Ordinal);
-        Assert.Contains("j***@example.com", masked.Message, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void MaskEmails_MasksTheRenderedExceptionText()
-    {
-        // Logging providers render the exception object via ToString(), which re-exposes the
-        // raw message and every inner exception's alongside it. Masking only Message is not
-        // enough.
-        var inner = new InvalidOperationException("inner a@x.be");
-        var outer = new InvalidOperationException("outer b@x.be", inner);
-
-        var text = LogRedaction.MaskEmails(outer).ToString();
-
-        Assert.DoesNotContain("a@x.be", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("b@x.be", text, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void MaskEmails_KeepsTheStackTrace()
-    {
-        // Masking must not cost diagnosability, otherwise it will be removed the first time
-        // someone has to debug a failing send.
-        Exception thrown;
-        try
+        var methods = typeof(ServiceLoggerMessages).GetMethods(
+            BindingFlags.Static | BindingFlags.Public | BindingFlags.DeclaredOnly);
+        Assert.NotEmpty(methods);
+        foreach (var method in methods)
         {
-            throw new InvalidOperationException("boom a@x.be");
-        }
-        catch (InvalidOperationException ex)
-        {
-            thrown = ex;
+            foreach (var parameter in method.GetParameters())
+            {
+                var type = parameter.ParameterType;
+                Assert.True(type == typeof(ILogger) || type == typeof(JobType) || type == typeof(int) ||
+                            (type == typeof(string) && parameter.Name is "serviceName" or "resourceType"));
+            }
         }
 
-        var masked = LogRedaction.MaskEmails(thrown);
+        using var capture = new DiagnosticCapture();
+        foreach (var input in DiagnosticCapture.SyntheticInputs().Append("BackgroundJobService ").Append("Jobs\n"))
+        {
+            ServiceLoggerMessages.LogServiceStarting(capture, input);
+            ServiceLoggerMessages.LogServiceStopping(capture, input);
+            ServiceLoggerMessages.LogCleanupStarting(capture, input, 7);
+            ServiceLoggerMessages.LogCleanupCompleted(capture, input, 1);
+            ServiceLoggerMessages.LogCleanupBatchLimitReached(capture, input, 10);
+        }
 
-        Assert.NotNull(masked.StackTrace);
-        Assert.Contains(nameof(MaskEmails_KeepsTheStackTrace), masked.StackTrace, StringComparison.Ordinal);
+        ServiceLoggerMessages.LogJobCompleted(capture, (JobType)999);
+        ServiceLoggerMessages.LogJobEnqueued(capture, (JobType)999);
+        ServiceLoggerMessages.LogProcessingJob(capture, (JobType)999, 1, 2);
+        ServiceLoggerMessages.LogProcessingJob(capture, JobType.ResultEmail, -1, 2);
+        ServiceLoggerMessages.LogProcessingJob(capture, JobType.ResultEmail, 1, int.MaxValue);
+        ServiceLoggerMessages.LogJobsFound(capture, -1);
+        Assert.Empty(capture.Entries);
     }
 
     [Fact]
-    public void MaskEmails_LeavesExceptionsWithoutAnAddressReadable()
+    public void JobProgressUsesOnlyKindAndBoundedAttemptFacts()
     {
-        var masked = LogRedaction.MaskEmails(new InvalidOperationException("connection reset"));
+        using var capture = new DiagnosticCapture();
+        ServiceLoggerMessages.LogJobEnqueued(capture, JobType.ResultEmail);
+        ServiceLoggerMessages.LogProcessingJob(capture, JobType.ResultEmail, 2, 3);
+        ServiceLoggerMessages.LogJobCompleted(capture, JobType.ResultEmail);
+        Assert.False(capture.Leaked);
+        Assert.Equal(3, capture.Entries.Length);
+        Assert.All(capture.Entries, entry =>
+        {
+            Assert.Null(entry.Exception);
+            Assert.Empty(entry.Scopes);
+            Assert.True(entry.Fields["jobType"] is JobType.ResultEmail or "ResultEmail");
+            Assert.All(entry.Fields.Keys, key =>
+                Assert.True(key is "{OriginalFormat}" or "jobType" or "attempt" or "maxAttempts"));
+        });
+        var progress = capture.Entries[1];
+        Assert.Equal(2, progress.Fields["attempt"]);
+        Assert.Equal(3, progress.Fields["maxAttempts"]);
+        Assert.Equal("Processing job of type {jobType} (attempt {attempt}/{maxAttempts})", progress.Fields["{OriginalFormat}"]);
+    }
 
-        Assert.Equal("connection reset", masked.Message);
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ThrowingProgressLoggerCannotInterruptTheWorker(bool failAtCheck)
+    {
+        var logger = new FailingLogger(failAtCheck);
+        ServiceLoggerMessages.LogServiceStarting(logger, "BackgroundJobService");
+        ServiceLoggerMessages.LogJobsFound(logger, 1);
+        ServiceLoggerMessages.LogJobEnqueued(logger, JobType.ResultEmail);
+        ServiceLoggerMessages.LogProcessingJob(logger, JobType.ResultEmail, 1, 3);
+        ServiceLoggerMessages.LogJobCompleted(logger, JobType.ResultEmail);
+        ServiceLoggerMessages.LogCleanupCompleted(logger, "Jobs", 5);
+        ServiceLoggerMessages.LogServiceStopping(logger, "BackgroundJobService");
+        Assert.Equal(7, logger.Failures);
+    }
+
+    private sealed class FailingLogger(bool failAtCheck) : ILogger
+    {
+        public int Failures { get; private set; }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => !failAtCheck || Fail();
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Fail();
+
+        private bool Fail()
+        {
+            Failures++;
+            throw new InvalidOperationException(DiagnosticCapture.Marker);
+        }
     }
 }

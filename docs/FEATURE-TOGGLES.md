@@ -26,6 +26,11 @@ before confirming. The next eligible action sees the change. Restoring a switch 
 recreates a cancelled job or an action nobody requested. Keep the settings editor and
 deployment recovery available even if all optional features are off.
 
+Diagnostic protection has no switch. It applies before settings load and during a
+settings outage. Log levels control volume while the allowed fields stay fixed.
+Pausing dispatch leaves other writers and privacy work active. Follow the
+[operator guide](OPERATIONAL-DIAGNOSTICS.md) to isolate writers for an upgrade or restore.
+
 A configured switch can be unavailable while a prerequisite is off. Its saved choice
 survives and becomes effective when the prerequisite returns. Review those indirect
 changes before saving. For example, pausing standalone creation also prevents batch

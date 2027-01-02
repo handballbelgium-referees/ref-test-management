@@ -29,8 +29,8 @@ public sealed class PrivacyRetentionService(
             using var scope = scopeFactory.CreateScope();
             var service = scope.ServiceProvider.GetRequiredService<ParticipantGroupPrivacyService>();
             var (expired, failed) = await service.ExpireAsync(cancellationToken);
-            if (expired > 0) GroupRetentionLog.Expired(logger, expired);
-            if (failed > 0) GroupRetentionLog.CandidatesFailed(logger, failed);
+            if (expired > 0) Report(() => GroupRetentionLog.Expired(logger, expired));
+            if (failed > 0) Report(() => GroupRetentionLog.CandidatesFailed(logger, failed));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -39,7 +39,7 @@ public sealed class PrivacyRetentionService(
         catch (Exception)
         {
             // A page or service failure must not suppress exam retention or expose contact data.
-            GroupRetentionLog.PassFailed(logger);
+            Report(() => GroupRetentionLog.PassFailed(logger));
         }
 
         try
@@ -59,18 +59,27 @@ public sealed class PrivacyRetentionService(
             using var scope = scopeFactory.CreateScope();
             var service = scope.ServiceProvider.GetRequiredService<MailboxReviewMaintenance>();
             var result = await service.SweepAsync(timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
-            MailboxRetentionLog.Completed(logger, result.Due, result.Overdue, result.Purged, result.Failed);
+            Report(() => MailboxRetentionLog.Completed(logger, result.Due, result.Overdue, result.Purged, result.Failed));
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
-            MailboxRetentionLog.PassFailed(logger);
+            Report(() => MailboxRetentionLog.PassFailed(logger));
         }
     }
 
     // This pass reads and rewrites participant names and addresses, so an exception raised inside
     // it can quote them back.
     protected override void LogFailure(Exception exception) =>
-        ServiceLoggerMessages.LogPrivacyRetentionFailed(logger, LogRedaction.MaskEmails(exception));
+        OperationalDiagnostic.Write(logger, DiagnosticCode.RetentionFailed, DiagnosticOperation.Retention);
+
+    private static void Report(Action write)
+    {
+        try { write(); }
+        catch (Exception)
+        {
+            // A missing log destination must not prevent the remaining erasure passes.
+        }
+    }
 
     private async Task EraseExpiredDataAsync(CancellationToken cancellationToken)
     {
@@ -129,7 +138,7 @@ public sealed class PrivacyRetentionService(
                 // contents: database errors can include participant values.
                 context.ChangeTracker.Clear();
                 if (logger is not null)
-                    ServiceLoggerMessages.LogPrivacyRetentionCandidateFailed(logger);
+                    OperationalDiagnostic.Write(logger, DiagnosticCode.RetentionFailed, DiagnosticOperation.Retention, count: 1);
             }
         }
 

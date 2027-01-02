@@ -1,3 +1,5 @@
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
+
 namespace Handball.Belgium.RefTestManagement.Hosting.Services;
 
 /// <summary>
@@ -61,8 +63,8 @@ public sealed class RedisRefTestSessionService : IRefTestSessionService
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
             // The lease still expires on its own; only the next tab's wait gets longer.
-            _logger.LogWarning("Releasing a RefTest session lock failed; it unlocks when its lease expires ({Error})",
-                exception.GetType().Name);
+            OperationalDiagnostic.Write(_logger, DiagnosticCode.SessionUnavailable, DiagnosticOperation.Redis,
+                DiagnosticOutcome.Unavailable, LogLevel.Warning);
         }
     }
 

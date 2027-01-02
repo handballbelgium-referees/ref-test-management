@@ -59,11 +59,7 @@ public sealed class ApprovalDecisionEmailJobHandler(
         if (!delivered)
             return;
 
-        ServiceLoggerMessages.LogApprovalDecisionEmailSent(
-            logger,
-            payload.IsApproved ? "approved" : "rejected",
-            LogRedaction.MaskEmail(payload.CreatorEmail),
-            items.Count);
+        ServiceLoggerMessages.LogMail(logger, MailSignal.DecisionSent, items.Count);
     }
 }
 

@@ -48,7 +48,7 @@ public sealed class LivePermissionVerifier(
         var subject = user.FindFirst("sub") ?? user.FindFirst(ClaimTypes.NameIdentifier);
         if (string.IsNullOrWhiteSpace(subject?.Value))
         {
-            LivePermissionLogger.CheckFailed(logger, "MissingSubject", null);
+            LivePermissionLogger.CheckFailed(logger, LivePermissionFailure.MissingSubject);
             return false;
         }
 
@@ -61,7 +61,7 @@ public sealed class LivePermissionVerifier(
             var sync = scope.ServiceProvider.GetService<IIdentityPermissionSync>();
             if (sync is null)
             {
-                LivePermissionLogger.CheckFailed(logger, "ProviderUnavailable", null);
+                LivePermissionLogger.CheckFailed(logger, LivePermissionFailure.ProviderUnavailable);
                 return false;
             }
 
@@ -70,16 +70,16 @@ public sealed class LivePermissionVerifier(
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            LivePermissionLogger.CheckFailed(logger, "Timeout", null);
+            LivePermissionLogger.CheckFailed(logger, LivePermissionFailure.Timeout);
             return false;
         }
         catch (OperationCanceledException)
         {
             throw;
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            LivePermissionLogger.CheckFailed(logger, "ProviderFailure", exception.GetType().Name);
+            LivePermissionLogger.CheckFailed(logger, LivePermissionFailure.ProviderFailure);
             return false;
         }
     }
@@ -97,10 +97,12 @@ public sealed class LivePermissionVerifier(
     }
 }
 
+internal enum LivePermissionFailure { MissingSubject, ProviderUnavailable, Timeout, ProviderFailure }
+
 internal static partial class LivePermissionLogger
 {
     [LoggerMessage(
         LogLevel.Warning,
-        "Live permission check failed closed. Category: {FailureCategory}; Exception type: {ExceptionType}.")]
-    internal static partial void CheckFailed(ILogger logger, string failureCategory, string? exceptionType);
+        "Live permission check failed closed. Category: {FailureCategory}.")]
+    internal static partial void CheckFailed(ILogger logger, LivePermissionFailure failureCategory);
 }

@@ -232,7 +232,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
             TestContext.Current.CancellationToken);
 
         Assert.Equal(JobStatus.Failed, trackedJob.Status);
-        Assert.Equal("One or more privacy-withdrawal targets exhausted their retries.", trackedJob.ErrorMessage);
+        Assert.Equal(JobDiagnosticCode.PrivacyReviewRequired, trackedJob.ErrorMessage);
 
         await using var verification = database.CreateContext();
         var completedBatch = await verification.PrivacyWithdrawalBatches.SingleAsync(

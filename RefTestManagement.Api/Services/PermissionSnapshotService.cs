@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Security.Claims;
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Handball.Belgium.RefTestManagement.Security;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
@@ -88,7 +89,7 @@ public sealed class PermissionSnapshotService(
         var userId = subjectClaim?.Value;
         if (string.IsNullOrWhiteSpace(userId))
         {
-            PermissionSnapshotLogger.RefreshFailed(logger, "MissingSubject", null, null);
+            LogFailure(DiagnosticCode.PermissionCheckFailed, DiagnosticOutcome.Refused);
             return null;
         }
 
@@ -117,7 +118,7 @@ public sealed class PermissionSnapshotService(
 
         if (refreshTask is null)
         {
-            PermissionSnapshotLogger.RefreshFailed(logger, "Capacity", null, null);
+            LogFailure(DiagnosticCode.DependencyUnavailable, DiagnosticOutcome.Unavailable);
             return null;
         }
 
@@ -167,11 +168,7 @@ public sealed class PermissionSnapshotService(
             var managementService = scope.ServiceProvider.GetService<IIdentityPermissionSync>();
             if (managementService is null)
             {
-                PermissionSnapshotLogger.RefreshFailed(
-                    logger,
-                    "ManagementServiceUnavailable",
-                    null,
-                    null);
+                LogFailure(DiagnosticCode.IdentityUnavailable, DiagnosticOutcome.Unavailable);
             }
             else
             {
@@ -184,27 +181,15 @@ public sealed class PermissionSnapshotService(
         catch (Exception exception) when (
             exception is OperationCanceledException or TimeoutException)
         {
-            PermissionSnapshotLogger.RefreshFailed(
-                logger,
-                "Timeout",
-                exception.GetType().Name,
-                null);
+            LogFailure(DiagnosticCode.DependencyTimeout, DiagnosticOutcome.Unavailable);
         }
         catch (HttpRequestException exception)
         {
-            PermissionSnapshotLogger.RefreshFailed(
-                logger,
-                "HttpFailure",
-                exception.GetType().Name,
-                exception.StatusCode is { } statusCode ? (int)statusCode : null);
+            LogFailure(DiagnosticCode.IdentityUnavailable, DiagnosticOutcome.Unavailable, (int?)exception.StatusCode);
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            PermissionSnapshotLogger.RefreshFailed(
-                logger,
-                "RefreshFailure",
-                exception.GetType().Name,
-                null);
+            LogFailure(DiagnosticCode.PermissionCheckFailed, DiagnosticOutcome.Refused);
         }
         finally
         {
@@ -229,6 +214,10 @@ public sealed class PermissionSnapshotService(
         }
     }
 
+    private void LogFailure(DiagnosticCode code, DiagnosticOutcome outcome, int? status = null) =>
+        OperationalDiagnostic.Write(logger, code, DiagnosticOperation.Permission, outcome,
+            LogLevel.Warning, status: status);
+
     private static TimeSpan ReadSnapshotLifetime(IConfiguration configuration)
     {
         var seconds = configuration.GetValue(PermissionCacheSecondsKey, DefaultPermissionCacheSeconds);
@@ -242,16 +231,4 @@ public sealed class PermissionSnapshotService(
     private sealed record CachedPermissions(
         IReadOnlySet<string>? Permissions,
         DateTimeOffset StoredAt);
-}
-
-internal static partial class PermissionSnapshotLogger
-{
-    [LoggerMessage(
-        LogLevel.Warning,
-        "Permission refresh failed; the request was denied. Category: {FailureCategory}; Exception type: {ExceptionType}; HTTP status: {HttpStatusCode}.")]
-    internal static partial void RefreshFailed(
-        ILogger logger,
-        string failureCategory,
-        string? exceptionType,
-        int? httpStatusCode);
 }

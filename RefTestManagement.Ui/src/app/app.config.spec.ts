@@ -1,7 +1,7 @@
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { FactoryProvider, LOCALE_ID, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { ApolloClient, ApolloLink, InMemoryCache } from '@apollo/client';
+import { ApolloClient, ApolloLink, InMemoryCache, ServerError } from '@apollo/client';
 import { Apollo } from 'apollo-angular';
 import { parse } from 'graphql';
 import { createClient } from 'graphql-sse';
@@ -163,6 +163,13 @@ describe('app locale configuration', () => {
 
 describe('private GraphQL transport', () => {
   afterEach(() => TestBed.resetTestingModule());
+
+  function expectOnlySignal(calls: unknown[][], code: 'CLIENT_OPERATION' | 'CLIENT_STREAM') {
+    // Keep unexpected arguments out of the assertion output as well.
+    expect(calls.length).toBe(1);
+    expect(calls[0].length).toBe(1);
+    expect(calls[0][0] === code).toBe(true);
+  }
 
   function privateTransport() {
     const report = vi.fn();
@@ -466,13 +473,14 @@ describe('private GraphQL transport', () => {
     http.verify();
   });
 
-  it('retries Start with the same receipt and reports only a generic failure', async () => {
+  it('retries Start with the same receipt and preserves the final failure if reporting throws', async () => {
     vi.useFakeTimers();
     try {
       const { http, report, session } = privateTransport();
       const client = TestBed.inject(Apollo).client;
       const error = vi.fn();
       const input = { token: 'synthetic', noticeReceiptId: 'receipt-marker' };
+      report.mockImplementation(() => { throw new Error('Reporter unavailable'); });
       ApolloLink.execute(client.link, { query: StartRefTestDocument, variables: { input } }, { client })
         .subscribe({ error });
       for (let attempt = 0; attempt < 4; attempt++) {
@@ -481,17 +489,75 @@ describe('private GraphQL transport', () => {
         expect(request.request.body.variables.input).toEqual(input);
         request.flush('receipt-marker', { status: 503, statusText: 'Unavailable' });
         await vi.advanceTimersByTimeAsync(5000);
+        if (attempt < 3) expect(report).not.toHaveBeenCalled();
       }
       expect(session.beforeWrite).not.toHaveBeenCalled();
       expect(error).toHaveBeenCalledOnce();
-      expect(report).toHaveBeenCalledExactlyOnceWith(
-        'graphql:StartRefTest', new Error('Participant credential operation failed.'),
-      );
+      const failure: unknown = error.mock.calls[0][0];
+      expect(ServerError.is(failure) && failure.statusCode === 503 && failure.bodyText === input.noticeReceiptId)
+        .toBe(true);
+      expectOnlySignal(report.mock.calls, 'CLIENT_OPERATION');
       http.verify();
     } finally {
       vi.useRealTimers();
     }
   });
+
+  it.each([
+    'query GetPrivacyNotice', 'mutation AcceptPrivacyNotice', 'mutation RequestPersonalDataExport',
+    'mutation ConfirmPersonalDataExport', 'mutation RequestPrivacyWithdrawal',
+    'mutation ConfirmPrivacyWithdrawal', 'mutation WithdrawConsent',
+  ])('delivers %s errors privately without consulting the staff session', operation => {
+    const { http, report, session } = privateTransport();
+    const client = TestBed.inject(Apollo).client;
+    const next = vi.fn();
+    ApolloLink.execute(client.link, {
+      query: parse(`${operation} { __typename }`),
+    }, { client }).subscribe({ next });
+    const request = http.expectOne('/graphql');
+    expect(request.request.headers.has('X-RTM-Staff-Session')).toBe(false);
+    const failure = { errors: [{ message: 'Synthetic rejection', extensions: { code: 'DENIED' } }] };
+    request.flush(failure);
+    expect(next).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(session.beforeWrite).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+    http.verify();
+  });
+
+  it.each([subscriptionOperations[0], subscriptionOperations[3]])(
+    'keeps $name reconnects silent and reports only a fixed stream signal on GraphQL failure',
+    async operation => {
+      const { http, report, session } = privateTransport();
+      const client = TestBed.inject(Apollo).client;
+      const transport = new TestSseTransport();
+      const next = vi.fn();
+      const failure = { errors: [{
+        message: 'Synthetic rejection', extensions: { code: 'DENIED', nested: operation.variables },
+      }] };
+      report.mockImplementation(() => { throw new Error('Reporter unavailable'); });
+      vi.stubGlobal('fetch', transport.fetch);
+      const subscription = executeSubscription(
+        client.link, client, operation.document, operation.variables,
+      ).subscribe({ next });
+      try {
+        await vi.waitFor(() => expect(transport.connections.length).toBe(1));
+        transport.connections[0].close();
+        await vi.waitFor(() => expect(transport.connections.length).toBe(2), { timeout: 3000 });
+        expect(report).not.toHaveBeenCalled();
+        transport.connections[1].send(failure);
+        transport.connections[1].complete();
+        await vi.waitFor(() => expect(subscription.closed).toBe(true));
+        expect(next).toHaveBeenCalledExactlyOnceWith(failure);
+        expectOnlySignal(report.mock.calls, 'CLIENT_STREAM');
+        expect(session.beforeWrite).not.toHaveBeenCalled();
+        http.verify();
+      } finally {
+        subscription.unsubscribe();
+        vi.unstubAllGlobals();
+      }
+      expect(transport.activeConnections).toBe(0);
+    },
+  );
 
   it('keeps simultaneous private member reads independent, abortable and out of the cache', async () => {
     const { http, report } = privateTransport();
@@ -535,7 +601,7 @@ describe('private GraphQL transport', () => {
   it('does not dispatch a scheduled read retry after suspension', async () => {
     vi.useFakeTimers();
     try {
-      const { http, lifetime } = privateTransport();
+      const { http, lifetime, report } = privateTransport();
       const client = TestBed.inject(Apollo).client;
       const error = vi.fn();
       ApolloLink.execute(client.link, { query: parse('query GetRefTests { __typename }') },
@@ -544,6 +610,7 @@ describe('private GraphQL transport', () => {
       lifetime.abort();
       await vi.advanceTimersByTimeAsync(15_000);
       expect(error).toHaveBeenCalledOnce();
+      expect(report).not.toHaveBeenCalled();
       http.expectNone('/graphql');
       http.verify();
     } finally {
@@ -671,7 +738,7 @@ describe('private GraphQL transport', () => {
       const identity = http.expectOne('/graphql');
       expect(identity.request.headers.has('X-RTM-Staff-Session')).toBe(false);
       identity.flush(failure);
-      expect(report).toHaveBeenCalledWith('graphql:GetIdentityProvider', expect.any(Error));
+      expectOnlySignal(report.mock.calls, 'CLIENT_OPERATION');
       http.verify();
     },
   );

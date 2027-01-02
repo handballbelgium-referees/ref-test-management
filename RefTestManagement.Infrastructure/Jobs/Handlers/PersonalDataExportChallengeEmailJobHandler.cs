@@ -1,5 +1,6 @@
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -27,6 +28,8 @@ public sealed class PersonalDataExportChallengeEmailJobHandler(
         {
             if (request.ClearExpiredChallenge(now))
                 await context.SaveChangesWithRetryAsync(cancellationToken);
+            OperationalDiagnostic.Write(logger, DiagnosticCode.DeliveryObsolete, DiagnosticOperation.Verification,
+                DiagnosticOutcome.Skipped, LogLevel.Information, job.JobType);
             return;
         }
 
@@ -49,7 +52,7 @@ public sealed class PersonalDataExportChallengeEmailJobHandler(
             // recipient/challenge data and quarantine the job without persisting exception text.
             request.ClearForPrivacyErasure();
             await context.SaveChangesWithRetryAsync(cancellationToken);
-            throw new JobPayloadException("The protected export challenge is no longer available.");
+            throw new JobPayloadException(DiagnosticCode.VerificationFailed);
         }
 
         var recipientEmail = request.Email;
@@ -98,8 +101,7 @@ public sealed class PersonalDataExportChallengeEmailJobHandler(
             if (!checkingMailbox && request.MarkChallengeEmailDeliveryFailed(DateTime.UtcNow))
                 await context.SaveChangesWithRetryAsync(cancellationToken);
 
-            // Provider exceptions may include request content. The job queue persists exception
-            // messages, so only a fixed, non-sensitive message is allowed past this boundary.
+            // The worker needs only the retryable failure type. Do not retain provider content.
             throw new PersonalDataExportEmailDeliveryException();
         }
 

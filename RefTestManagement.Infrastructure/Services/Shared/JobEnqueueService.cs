@@ -149,7 +149,7 @@ public class JobEnqueueService(
         if (saveChanges)
             await dbContext.SaveChangesWithRetryAsync(cancellationToken);
 
-        ServiceLoggerMessages.LogEnqueuedInvitationEmail(logger, job.Id, refTest.Id);
+        ServiceLoggerMessages.LogJobEnqueued(logger, job.JobType);
     }
 
     /// <summary>Stage a single binding after the caller has resolved the applicable timing policy.</summary>
@@ -193,7 +193,7 @@ public class JobEnqueueService(
         if (saveChanges)
             await dbContext.SaveChangesWithRetryAsync(cancellationToken);
 
-        ServiceLoggerMessages.LogEnqueuedResultEmail(logger, job.Id, payload.RefTestId);
+        ServiceLoggerMessages.LogJobEnqueued(logger, job.JobType);
     }
 
     public async Task EnqueueReportEmailAsync(ReportEmailPayload payload, DateTime? executeAfter = null,
@@ -209,7 +209,7 @@ public class JobEnqueueService(
         if (saveChanges)
             await dbContext.SaveChangesWithRetryAsync(cancellationToken);
 
-        ServiceLoggerMessages.LogEnqueuedReportEmail(logger, job.Id, payload.RecipientEmails.Length);
+        ServiceLoggerMessages.LogJobEnqueued(logger, job.JobType);
     }
 
     public async Task EnqueueRefTestExpirationAsync(RefTestExpirationPayload payload, DateTime? executeAfter = null,
@@ -225,7 +225,7 @@ public class JobEnqueueService(
         if (saveChanges)
             await dbContext.SaveChangesWithRetryAsync(cancellationToken);
 
-        ServiceLoggerMessages.LogJobEnqueued(logger, JobType.RefTestExpiration, job.Id);
+        ServiceLoggerMessages.LogJobEnqueued(logger, job.JobType);
     }
 
     public async Task EnqueueApprovalNotificationAsync(
@@ -242,7 +242,7 @@ public class JobEnqueueService(
         if (saveChanges)
             await dbContext.SaveChangesWithRetryAsync(cancellationToken);
 
-        ServiceLoggerMessages.LogJobEnqueued(logger, JobType.ApprovalNotificationEmail, job.Id);
+        ServiceLoggerMessages.LogJobEnqueued(logger, job.JobType);
     }
 
     public async Task EnqueueApprovalDecisionEmailAsync(
@@ -259,7 +259,7 @@ public class JobEnqueueService(
         if (saveChanges)
             await dbContext.SaveChangesWithRetryAsync(cancellationToken);
 
-        ServiceLoggerMessages.LogJobEnqueued(logger, JobType.ApprovalDecisionEmail, job.Id);
+        ServiceLoggerMessages.LogJobEnqueued(logger, job.JobType);
     }
 
     public async Task EnqueuePersonalDataExportChallengeEmailAsync(
@@ -276,7 +276,7 @@ public class JobEnqueueService(
         if (saveChanges)
             await dbContext.SaveChangesWithRetryAsync(cancellationToken);
 
-        ServiceLoggerMessages.LogJobEnqueued(logger, JobType.PersonalDataExportChallengeEmail, job.Id);
+        ServiceLoggerMessages.LogJobEnqueued(logger, job.JobType);
     }
 
     public async Task EnqueuePersonalDataExportDeliveryEmailAsync(
@@ -293,7 +293,7 @@ public class JobEnqueueService(
         if (saveChanges)
             await dbContext.SaveChangesWithRetryAsync(cancellationToken);
 
-        ServiceLoggerMessages.LogJobEnqueued(logger, JobType.PersonalDataExportDeliveryEmail, job.Id);
+        ServiceLoggerMessages.LogJobEnqueued(logger, job.JobType);
     }
 
     public async Task EnqueuePrivacyWithdrawalChallengeEmailAsync(
@@ -310,7 +310,7 @@ public class JobEnqueueService(
         if (saveChanges)
             await dbContext.SaveChangesWithRetryAsync(cancellationToken);
 
-        ServiceLoggerMessages.LogJobEnqueued(logger, JobType.PrivacyWithdrawalChallengeEmail, job.Id);
+        ServiceLoggerMessages.LogJobEnqueued(logger, job.JobType);
     }
 
     public async Task<Guid> EnqueuePrivacyWithdrawalBatchAsync(
@@ -331,7 +331,7 @@ public class JobEnqueueService(
         if (saveChanges)
             await dbContext.SaveChangesWithRetryAsync(cancellationToken);
 
-        ServiceLoggerMessages.LogJobEnqueued(logger, JobType.PrivacyWithdrawalBatch, job.Id);
+        ServiceLoggerMessages.LogJobEnqueued(logger, job.JobType);
         return job.Id;
     }
 
@@ -358,7 +358,7 @@ public class JobEnqueueService(
             if (job.RefTestId is null && !LegacyPayloadReferences(job, refTestId))
                 continue;
 
-            job.Cancel($"RefTest {refTestId} was reset/revived", Now());
+            job.Cancel(JobDiagnosticCode.JobSuperseded, Now());
             canceledCount++;
         }
 
@@ -366,7 +366,7 @@ public class JobEnqueueService(
         {
             if (saveChanges)
                 await dbContext.SaveChangesWithRetryAsync(cancellationToken);
-            ServiceLoggerMessages.LogCanceledCountPendingJobsForRefTestRefTestId(logger, canceledCount, refTestId);
+            ServiceLoggerMessages.LogCancelledJobs(logger, canceledCount);
         }
     }
 
@@ -384,7 +384,7 @@ public class JobEnqueueService(
         var canceledCount = 0;
         foreach (var job in pendingResultJobs.Where(job => job.RefTestId is not null || LegacyPayloadReferences(job, refTestId)))
         {
-            job.Cancel($"RefTest {refTestId} was soft reset (results cleared)", Now());
+            job.Cancel(JobDiagnosticCode.JobSuperseded, Now());
             canceledCount++;
         }
 
@@ -392,7 +392,7 @@ public class JobEnqueueService(
         {
             if (saveChanges)
                 await dbContext.SaveChangesWithRetryAsync(cancellationToken);
-            ServiceLoggerMessages.LogCanceledCountPendingResultEmailJobsForRefTestRefTestId(logger, canceledCount, refTestId);
+            ServiceLoggerMessages.LogCancelledResults(logger, canceledCount);
         }
     }
 
