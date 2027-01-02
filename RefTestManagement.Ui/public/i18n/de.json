@@ -1820,7 +1820,7 @@
     },
     "recipients": {
       "title": "Empf\u00e4nger und Dienstleister",
-      "body": "Teilnehmerdaten werden an die Pr\u00fcfungsadministratoren von Handball Belgien weitergegeben, die Pr\u00fcfungen verwalten und Ergebnisberichte erhalten, sowie, wenn eine Genehmigung erforderlich ist, an die benannten Genehmiger, die Genehmigungsmitteilungen erhalten. Wir verwenden au\u00dferdem Auth0 zur Authentifizierung, Brevo f\u00fcr den E-Mail-Versand und den Dienst IHF Rules Questions, um Testinhalte abzurufen und Ergebnisse zu berechnen. Diese Empf\u00e4nger und Dienstleister erhalten nur die f\u00fcr diese Zwecke erforderlichen Daten."
+      "body": "Teilnehmerdaten werden an die Pr\u00fcfungsadministratoren von Handball Belgien weitergegeben, die Pr\u00fcfungen verwalten und Ergebnisberichte erhalten, sowie, wenn eine Genehmigung erforderlich ist, an die benannten Genehmiger, die Genehmigungsmitteilungen erhalten. Mitarbeitende melden sich \u00fcber {{identityProvider}} an. Teilnehmende \u00f6ffnen die Pr\u00fcfung \u00fcber ihren Einladungslink und ben\u00f6tigen kein Konto. Wir verwenden Brevo f\u00fcr den E-Mail-Versand und den Dienst IHF Rules Questions, um Testinhalte abzurufen und Ergebnisse zu berechnen. Diese Empf\u00e4nger und Dienstleister erhalten nur die f\u00fcr diese Zwecke erforderlichen Daten."
     },
     "retention": {
       "title": "Speicherdauer",

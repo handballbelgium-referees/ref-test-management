@@ -704,9 +704,17 @@ A valid invitation and a legacy version string alone cannot start an exam.
    protection keys. Record the expected active and scheduled notice IDs and
    approved candidate digest outside the database. Verify the four published
    locale files, UTC clock on the primary, Brussels time-zone data and the runtime
-   retention, controller and contact settings. Confirm each API host uses the
-   intended writable primary. A different or restored database can look internally
-   consistent while missing the approved revision.
+   retention, controller and contact settings. Compare the public GraphQL
+   `identityProvider` result on each serving host with the active edition when
+   one exists. Compare the target deployment and the publication command's
+   effective `Identity:Provider` with all four candidate recipient paragraphs.
+   For a provider change, coordinate the switch with a newly reviewed edition
+   at the Brussels boundary. Recheck every serving host against the new edition
+   at cutover. Keep hosts with mismatched disclosures out of first-start traffic
+   until verified. Earlier editions retain their original wording.
+   Confirm each API host uses the intended writable primary. A different or
+   restored database can look internally consistent while missing the approved
+   revision.
 2. **Control traffic.** Drain old writers, delayed deployments and old worker
    versions. Prevent pending starts on older API instances, including direct
    GraphQL calls. Keep a compatible service and shared keys available for running

@@ -1820,7 +1820,7 @@
     },
     "recipients": {
       "title": "Ontvangers en dienstverleners",
-      "body": "Persoonsgegevens worden gedeeld met toetsbeheerders van Handbal België die toetsen beheren en resultatenrapporten ontvangen, en wanneer goedkeuring vereist is met aangewezen goedkeurders die goedkeuringsmeldingen ontvangen. We gebruiken ook Auth0 voor authenticatie, Brevo voor e-mailbezorging en de IHF Rules Questions-dienst om toetsinhoud op te halen en resultaten te berekenen. Deze ontvangers en dienstverleners krijgen alleen gegevens die nodig zijn voor deze doelen."
+      "body": "Persoonsgegevens worden gedeeld met toetsbeheerders van Handbal België die toetsen beheren en resultatenrapporten ontvangen, en wanneer goedkeuring vereist is met aangewezen goedkeurders die goedkeuringsmeldingen ontvangen. Medewerkers melden zich aan via {{identityProvider}}. Deelnemers openen de toets via de link in hun uitnodiging en hebben geen account nodig. We gebruiken Brevo voor e-mailbezorging en de IHF Rules Questions-dienst om toetsinhoud op te halen en resultaten te berekenen. Deze ontvangers en dienstverleners krijgen alleen gegevens die nodig zijn voor deze doelen."
     },
     "retention": {
       "title": "Bewaartermijn",

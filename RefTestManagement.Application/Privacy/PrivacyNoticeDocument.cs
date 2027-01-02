@@ -44,7 +44,11 @@ public sealed record PrivacyNoticeDocument(
 
             if (item.ValueKind != JsonValueKind.String) throw new ArgumentException("Invalid notice text.");
             var text = item.GetString()!;
-            foreach (var name in RequiredValues(key))
+            if (key == "privacy.recipients.body" &&
+                (text.Contains("Auth0", StringComparison.OrdinalIgnoreCase) ||
+                 text.Contains("Keycloak", StringComparison.OrdinalIgnoreCase)))
+                throw new ArgumentException("Use the configured provider in the recipient disclosure.");
+            foreach (var name in RequiredValues(key, values))
             {
                 var placeholder = "{{" + name + "}}";
                 var index = text.IndexOf(placeholder, StringComparison.Ordinal);
@@ -63,10 +67,12 @@ public sealed record PrivacyNoticeDocument(
                 section.Link is null ? null : Text(section.Link))).ToArray());
     }
 
-    private static string[] RequiredValues(string key) => key switch
+    private static string[] RequiredValues(string key, IReadOnlyDictionary<string, string> values) => key switch
     {
         "privacy.updated" => ["effectiveDate", "noticeVersion"],
         "privacy.controller.body" => ["controllerName", "controllerAddress", "contactEmail"],
+        // Only new editions have this rendering input. Format 1 also includes earlier, already rendered copy.
+        "privacy.recipients.body" when values.ContainsKey("identityProvider") => ["identityProvider"],
         "privacy.retention.body" => ["retentionYears"],
         "privacy.rights.body" => ["contactEmail"],
         _ => []
@@ -77,7 +83,7 @@ public sealed record PrivacyNoticeDocument(
         void Check(string key, string text)
         {
             ValidateText(text);
-            if (RequiredValues(key).Any(name => !text.Contains(values[name], StringComparison.Ordinal)))
+            if (RequiredValues(key, values).Any(name => !text.Contains(values[name], StringComparison.Ordinal)))
                 throw new ArgumentException("Incomplete public notice details.");
         }
 

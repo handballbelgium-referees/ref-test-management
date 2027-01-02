@@ -1,3 +1,4 @@
+using Handball.Belgium.RefTestManagement.Api.Identity;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Privacy;
 using Handball.Belgium.RefTestManagement.Hosting;
@@ -18,6 +19,21 @@ internal static class PrivacyNoticePublicationCommand
         args.Any(arg => arg.StartsWith(Check, StringComparison.OrdinalIgnoreCase) ||
                         arg.StartsWith(Publish, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>Bind the same reviewed public inputs for both preview and publication.</summary>
+    internal static PrivacyNoticePublication CreateCandidate(IConfiguration configuration,
+        IReadOnlyDictionary<string, string> locales)
+    {
+        var section = configuration.GetSection(nameof(PrivacyConfiguration));
+        string[] required = ["ControllerName", "ControllerAddress", "ContactEmail",
+            "NoticeVersion", "NoticeEffectiveDate", "RetentionYears"];
+        if (required.Any(key => string.IsNullOrWhiteSpace(section[key])))
+            throw new InvalidOperationException();
+
+        // Use the same public display name as the sign-in information query.
+        var provider = IdentityProviderSelector.SchemeName(IdentityProviderSelector.Resolve(configuration));
+        return PrivacyNoticePublication.Create(section.Get<PrivacyConfiguration>()!, locales, provider);
+    }
+
     internal static async Task<int> RunAsync(string[] args)
     {
         if (args is not [Check] and not [Publish, "--expected-digest", _])
@@ -31,11 +47,7 @@ internal static class PrivacyNoticePublicationCommand
             var builder = WebApplication.CreateBuilder(Array.Empty<string>());
             builder.Logging.ClearProviders();
             var configuration = builder.Configuration;
-            var section = configuration.GetSection(nameof(PrivacyConfiguration));
-            string[] required = ["ControllerName", "ControllerAddress", "ContactEmail",
-                "NoticeVersion", "NoticeEffectiveDate", "RetentionYears"];
-            if (required.Any(key => string.IsNullOrWhiteSpace(section[key])) ||
-                string.IsNullOrWhiteSpace(configuration["DatabaseProvider"]) ||
+            if (string.IsNullOrWhiteSpace(configuration["DatabaseProvider"]) ||
                 string.IsNullOrWhiteSpace(configuration.GetConnectionString("RefTestManagement")))
                 throw new InvalidOperationException();
 
@@ -48,7 +60,7 @@ internal static class PrivacyNoticePublicationCommand
                 locales.Add(language, await File.ReadAllTextAsync(file.FullName, new System.Text.UTF8Encoding(false, true)));
             }
 
-            var candidate = PrivacyNoticePublication.Create(section.Get<PrivacyConfiguration>()!, locales);
+            var candidate = CreateCandidate(configuration, locales);
             builder.Services.AddRefTestManagementMigrationServices(configuration);
             await using var application = builder.Build();
             await using var scope = application.Services.CreateAsyncScope();

@@ -504,13 +504,28 @@ independently of challenge cleanup and both group switches.
 
 ### Publishing a privacy notice
 
-A deployment supplies the six `PrivacyConfiguration` fields above and the published
-API package supplies `wwwroot/i18n/{en,nl,fr,de}.json`. A provider setting such as
+A deployment supplies the six `PrivacyConfiguration` fields above and the effective
+`Identity:Provider` for staff authentication. The published API package
+supplies `wwwroot/i18n/{en,nl,fr,de}.json`. A provider setting such as
 `PrivacyConfiguration__NoticeVersion` supplies publication input. Changing it or
 restarting a host does not change the notice that participants see. All API hosts
 use the same archive on the primary database. The retention job continues to use
 its configured lifetime. Compare that lifetime and the controller and contact
 information with the disclosures before allowing starts.
+
+Preview and publication use the same provider selection as the public
+`identityProvider` query. The command replaces exactly one `{{identityProvider}}`
+in each language's `privacy.recipients.body` with the canonical name, Auth0 or
+Keycloak. An absent or blank setting selects Auth0. An unsupported provider,
+a hardcoded name or a missing or repeated placeholder prevents publication.
+Only the public display name enters the text. Participants still use their
+invitation link without signing in.
+
+The four rendered translations are part of the reviewed digest. Changing
+providers between review and publication invalidates that digest. Existing
+editions always retain their original wording. Before a provider change,
+coordinate a new version, review and effective date with the
+[deployment cutover](DEPLOYMENT.md#privacy-notice-cutover).
 
 1. Complete the [cutover checks](DEPLOYMENT.md#privacy-notice-cutover). Run the
    commands from the **API distribution directory**, in an authorized operator
