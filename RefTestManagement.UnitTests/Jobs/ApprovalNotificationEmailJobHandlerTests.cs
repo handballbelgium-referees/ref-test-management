@@ -45,7 +45,11 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
                 "Test",
                 "participant@example.org",
                 ScheduledAt: null)]);
-        var job = Job.Create(JobType.ApprovalNotificationEmail, JsonSerializer.Serialize(payload));
+        // Older queue formats may contain an obsolete destination. Only dispatch-time state counts.
+        var legacy = JsonSerializer.SerializeToNode(payload)!.AsObject();
+        legacy["BaseUrl"] = "https://obsolete.example.invalid";
+        legacy["ReviewUrl"] = "https://other.example.invalid/ref-tests";
+        var job = Job.Create(JobType.ApprovalNotificationEmail, legacy.ToJsonString());
         job.MarkAsProcessing(TimeSpan.FromMinutes(5));
         context.Jobs.Add(job);
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
@@ -63,6 +67,7 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
 
         await handler.HandleAsync(job, TestContext.Current.CancellationToken);
 
+        Assert.True(emailService.CallerOrigin == "https://ref-test.example");
         var row = Assert.Single(emailService.Rows);
         Assert.Equal(attempt.FullName, row.FullName);
         Assert.Equal(attempt.Email, row.Email);
@@ -252,6 +257,7 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
     internal sealed class RecordingEmailService(Exception? failure = null, string? failFor = null) : IEmailService
     {
         public List<string> Recipients { get; } = [];
+        public string? CallerOrigin { get; private set; }
         public List<(string FullName, string Email, RefTestWindow Window)> Rows { get; private set; } = [];
         public string? RejectionReason { get; private set; }
         public Func<CancellationToken, Task>? BeforeNotification { get; init; }
@@ -271,6 +277,7 @@ public sealed class ApprovalNotificationEmailJobHandlerTests
                 await BeforeNotification(cancellationToken);
             if (!await finalDeliverabilityCheck(cancellationToken))
                 return false;
+            CallerOrigin = baseUrl;
             Recipients.Add(approverEmail);
             Rows = refTestItems;
             if (failure is not null && (failFor is null || failFor == approverEmail))

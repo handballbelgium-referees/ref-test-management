@@ -30,6 +30,8 @@
     </ItemGroup>
 
     <ItemGroup>
+        <!-- Both local hosts render the same PNG offline, even when the API is behind a TLS proxy. -->
+        <EmbeddedResource Include="../RefTestManagement.Ui/public/RefTest-logo.png" LogicalName="RefTest-logo.png" />
         <!-- Application ports, moved out of Infrastructure.Services, without a using in every consumer. -->
         <Using Include="Handball.Belgium.RefTestManagement.Application.Abstractions" />
     </ItemGroup>

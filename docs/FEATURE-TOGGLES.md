@@ -120,6 +120,16 @@ A mailbox correction revokes outstanding proof even with optional delivery pause
 Templates, group selections and staff authorization for contact storage can never
 make that choice. Turning off staff audit browsing does not stop evidence recording.
 
+## Destination checks always apply
+
+All 48 switches leave [mail destination validation](CONFIGURATION.md#emailtrust) in force.
+An empty queue, disabled requests, paused dispatch, absent provider key or unavailable settings
+store cannot relax startup checks. Existing commitments still require revalidation at dispatch.
+The final eligibility check runs after request preparation. Neither the URL nor the credential
+can be selected by a switch. Privacy requests remain protected when optional features are off.
+During a configuration outage follow the [private request procedure](GDPR/GDPR-DSAR-PROCEDURE.md)
+while operators restore service.
+
 ## Before pausing email
 
 Review pending, held and processing totals and their observation time. They count

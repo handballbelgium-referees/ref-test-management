@@ -61,7 +61,7 @@ await OperationalLogging.RunAsync(HostRole.Api, async signals =>
     var stateConfiguration = services.AddRefTestManagementHosting(
         configuration,
         hostingMode,
-        dataProtectionKeyProtection);
+        dataProtectionKeyProtection, builder.Environment, hostingProvider.Provider);
     await hostingProvider.ConfigureRedisConnectionAsync(services);
     services.AddSingleton<IPrivacyChallengeRateLimiter, PrivacyChallengeRateLimiter>();
 

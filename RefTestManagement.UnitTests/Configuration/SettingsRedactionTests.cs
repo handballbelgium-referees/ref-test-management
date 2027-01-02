@@ -46,6 +46,9 @@ public sealed class SettingsRedactionTests
         await using var host = await SettingsApiFixture.StartAsync(baseline with
         {
             Statuses = baseline.Statuses.Add("EmailConfiguration:BrevoApiKey", Canary)
+                .Add("EmailTrust:ApplicationOrigin", Canary).Add("EmailTrust:LogoOrigin", Canary)
+                .Add("EmailConfiguration:BaseUrl", Canary).Add("EmailConfiguration:LogoBaseUrl", Canary)
+                .Add("EmailConfiguration:BrevoApiUrl", Canary)
                 .Add("not-in-catalog", Canary)
         }, services => services.AddSingleton<ILoggerProvider>(logs));
 
@@ -94,13 +97,19 @@ public sealed class SettingsRedactionTests
         Assert.DoesNotContain(logs.Messages, m => m.Contains(Canary) || m.Contains(confirmation));
     }
 
-    [Fact]
-    public async Task UnknownKeyInRawVariablesCannotBecomeAnOverride()
+    [Theory]
+    [InlineData(Canary)]
+    [InlineData("EmailConfiguration:BaseUrl")]
+    [InlineData("EmailConfiguration:LogoBaseUrl")]
+    [InlineData("EmailConfiguration:BrevoApiUrl")]
+    [InlineData("EmailTrust:ApplicationOrigin")]
+    [InlineData("EmailTrust:LogoOrigin")]
+    public async Task UnknownKeyInRawVariablesCannotBecomeAnOverride(string key)
     {
         var logs = new Capture();
         await using var host = await SettingsApiFixture.StartAsync(configure: s => s.AddSingleton<ILoggerProvider>(logs));
         using var rejected = await AuthorizationSchemaTests.ExecuteGraphQlWithVariablesAsync(host.Client, Preview,
-            new { input = new { revision = "0", changes = new[] { new { id = Canary, operation = "SET", number = 1 } } } },
+            new { input = new { revision = "0", changes = new[] { new { id = key, operation = "SET", number = 1 } } } },
             Cancellation, View, Edit);
         Assert.NotEmpty(AuthorizationSchemaTests.GraphQlErrors(rejected));
         Assert.DoesNotContain(Canary, rejected.RootElement.GetRawText());

@@ -533,7 +533,8 @@ public sealed class PersonalDataExportEmailTests
         var job = new JobExecutionContext { CurrentJobId = Guid.NewGuid() };
         string? key = null;
         var checks = 0;
-        foreach (var status in new[] { HttpStatusCode.RequestTimeout, HttpStatusCode.BadGateway, HttpStatusCode.Accepted })
+        foreach (var status in new[] { HttpStatusCode.TemporaryRedirect, HttpStatusCode.RequestTimeout,
+                     HttpStatusCode.BadGateway, HttpStatusCode.Accepted })
         {
             var handler = new RecordingHttpMessageHandler(status,
                 exception: status == HttpStatusCode.Accepted ? new TaskCanceledException() : null);
@@ -550,7 +551,7 @@ public sealed class PersonalDataExportEmailTests
             key ??= actual;
             Assert.Equal(key, actual);
         }
-        Assert.Equal(3, checks);
+        Assert.Equal(4, checks);
     }
 
     [Theory]
@@ -558,9 +559,14 @@ public sealed class PersonalDataExportEmailTests
     [InlineData("approval-notification")]
     [InlineData("approval-decision")]
     [InlineData("invitation")]
-    public async Task OptionalMailDoesNotClassifyGatewayLossAsARejection(string kind)
+    [InlineData("report", HttpStatusCode.Redirect)]
+    [InlineData("approval-notification", HttpStatusCode.Redirect)]
+    [InlineData("approval-decision", HttpStatusCode.Redirect)]
+    [InlineData("invitation", HttpStatusCode.Redirect)]
+    public async Task OptionalMailDoesNotClassifyAmbiguousResponsesAsARejection(
+        string kind, HttpStatusCode status = HttpStatusCode.BadGateway)
     {
-        using var client = new HttpClient(new RecordingHttpMessageHandler(HttpStatusCode.BadGateway));
+        using var client = new HttpClient(new RecordingHttpMessageHandler(status));
         var service = CreateService(client, NullLogger<EmailService>.Instance,
             new JobExecutionContext { CurrentJobId = Guid.NewGuid() });
         var failure = await Assert.ThrowsAsync<EmailException>(() => kind == "invitation"
@@ -904,16 +910,16 @@ public sealed class PersonalDataExportEmailTests
             Assert.Contains(phrase, text, StringComparison.Ordinal);
     }
 
-    private static EmailService CreateService(
+    internal static EmailService CreateService(
         HttpClient client,
         ILogger<EmailService> logger,
-        JobExecutionContext? jobExecution = null)
+        JobExecutionContext? jobExecution = null,
+        EmailDestinationPolicy? destinations = null)
     {
         var emailConfiguration = new EmailConfiguration
         {
             BaseUrl = "https://app.example.org/",
             BrevoApiKey = "test-api-key",
-            BrevoApiUrl = "https://brevo.example.org",
             FromEmail = "noreply@example.org",
             FromName = "RefTest Management"
         };
@@ -922,6 +928,8 @@ public sealed class PersonalDataExportEmailTests
         return new EmailService(
             logger,
             emailConfiguration,
+            destinations ?? EmailDestinationPolicy.Validate(emailConfiguration.BaseUrl, null,
+                emailConfiguration.BrevoApiUrl, "https://app.example.org", null),
             LanguageConfiguration.CreateDefault(),
             new EmptyResultsPdfService(),
             templateService,
@@ -1055,7 +1063,7 @@ public sealed class PersonalDataExportEmailTests
         Assert.Null(handler.RequestBody);
     }
 
-    private static Task<bool> SendResultEmailAsync(IEmailService service,
+    internal static Task<bool> SendResultEmailAsync(IEmailService service,
         Func<CancellationToken, Task<bool>>? finalCheck = null, bool scoreOnly = false)
     {
         var policy = new ScoringPolicy(new(80, 1, -1, 0, false, false), ScoringOrigin.Deployment, DateTime.UnixEpoch, 1);

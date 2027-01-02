@@ -2327,6 +2327,7 @@ public sealed class PersonalDataExportDeliveryTests
     }
 
     [Theory]
+    [InlineData(307, false)]
     [InlineData(408, false)]
     [InlineData(500, false)]
     [InlineData(503, false)]
@@ -2337,9 +2338,9 @@ public sealed class PersonalDataExportDeliveryTests
         using var client = new HttpClient(new ExportResponse(status));
         var email = new EmailService(NullLogger<EmailService>.Instance, new EmailConfiguration
         {
-            BaseUrl = "https://app.example.invalid/", BrevoApiUrl = "https://mail.example.invalid",
+            BaseUrl = "https://app.example.invalid/",
             FromEmail = "sender@example.invalid", FromName = "Fixture", BrevoApiKey = "fixture"
-        }, LanguageConfiguration.CreateDefault(), null!, new EmailTemplateService(new NullLogoService()),
+        }, EmailLinkTests.Destinations(), LanguageConfiguration.CreateDefault(), null!, new EmailTemplateService(new NullLogoService()),
             new TranslationService(), client);
         var checkedAtHandoff = false;
         var error = await Assert.ThrowsAsync<EmailException>(() => email.SendPersonalDataExportAsync(

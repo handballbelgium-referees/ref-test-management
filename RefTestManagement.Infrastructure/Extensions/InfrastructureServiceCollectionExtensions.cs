@@ -32,18 +32,26 @@ public static class InfrastructureServiceCollectionExtensions
             {
                 client.Timeout = TimeSpan.FromSeconds(15);
             })
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                UseCookies = false
+            })
             .RemoveAllLoggers()
             .AddStandardResilienceHandler();
         services.AddSingleton<ITranslationService, TranslationService>();
         services.AddScoped<JobExecutionContext>();
-        services.AddHttpClient<IEmailService, EmailService>((sp, client) =>
-        {
-            var emailCfg = sp.GetRequiredService<EmailConfiguration>();
-            client.DefaultRequestHeaders.Add("api-key", emailCfg.BrevoApiKey);
-            client.DefaultRequestHeaders.Add("Accept", "application/json");
-            client.BaseAddress = new Uri(emailCfg.BrevoApiUrl);
-            client.Timeout = TimeSpan.FromSeconds(30);
-        }).RemoveAllLoggers();
+        services.AddHttpClient<IEmailService, EmailService>(client =>
+            {
+                client.DefaultRequestHeaders.Add("Accept", "application/json");
+                client.Timeout = TimeSpan.FromSeconds(30);
+            })
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                UseCookies = false
+            })
+            .RemoveAllLoggers();
         // Deliberately no resilience handler here. Sending an email is the one outbound call that is not
         // idempotent: a retry after a response that was sent but never received delivers the message
         // twice. The job queue already owns retry for this path, and it retries the whole job rather than

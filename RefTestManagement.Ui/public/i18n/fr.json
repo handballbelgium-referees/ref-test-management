@@ -417,6 +417,8 @@
       "EmailConfiguration_BaseUrl": "URL de base des liens dans les e-mails",
       "EmailConfiguration_LogoBaseUrl": "URL de base des logos dans les e-mails",
       "EmailConfiguration_BrevoApiUrl": "URL de l’API Brevo",
+      "EmailTrust_ApplicationOrigin": "Origine autorisée pour l’application",
+      "EmailTrust_LogoOrigin": "Origine autorisée pour le logo",
       "EmailConfiguration_FromEmail": "Adresse e-mail de l’expéditeur",
       "EmailConfiguration_FromName": "Nom de l’expéditeur",
       "EmailConfiguration_BrevoApiKey": "Clé d’API Brevo",

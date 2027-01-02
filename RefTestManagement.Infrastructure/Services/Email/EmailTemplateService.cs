@@ -309,7 +309,7 @@ public class EmailTemplateService(ILogoService logoService) : IEmailTemplateServ
         bool isLast)
     {
         var t = langContent.Translations;
-        var reviewUrl = $"{baseUrl.TrimEnd('/')}/ref-tests?status=PENDING_APPROVAL";
+        var reviewUrl = baseUrl.TrimEnd('/') + EmailLinks.ApprovalPath;
 
         var titleRow = string.IsNullOrWhiteSpace(titleValue)
             ? string.Empty

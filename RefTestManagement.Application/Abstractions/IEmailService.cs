@@ -35,6 +35,10 @@ public interface IEmailService
         int refTestCount, CancellationToken cancellationToken,
         Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null);
 
+    /// <summary>
+    /// The legacy <c>baseUrl</c> argument is ignored. The sender uses only the approved
+    /// application origin of the deployment delivering the notification.
+    /// </summary>
     Task<bool> SendApprovalNotificationAsync(
         string approverName,
         string approverEmail,

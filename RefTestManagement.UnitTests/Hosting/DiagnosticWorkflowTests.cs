@@ -152,9 +152,11 @@ public sealed class DiagnosticWorkflowTests
             services.AddSingleton(SettingsBaseline.Default);
             services.AddSingleton(new RefTestExpirationConfiguration());
             services.AddSingleton(LanguageConfiguration.CreateDefault());
+            const string app = "https://" + DiagnosticCapture.Domain;
+            services.AddSingleton(EmailDestinationPolicy.Validate(app, app, "https://api.brevo.com/v3", app, null));
             services.AddSingleton(new EmailConfiguration
             {
-                BaseUrl = origin, LogoBaseUrl = origin, BrevoApiUrl = origin,
+                BaseUrl = app, LogoBaseUrl = app,
                 BrevoApiKey = DiagnosticCapture.Marker, FromName = DiagnosticCapture.Marker,
                 FromEmail = DiagnosticCapture.Mailbox
             });
@@ -359,7 +361,10 @@ public sealed class DiagnosticWorkflowTests
                         Content = JsonContent.Create(new { errors = new[] { new { message = DiagnosticCapture.Mailbox } } })
                     };
                 }
-                if (request.Method == HttpMethod.Post && path.EndsWith("/smtp/email", StringComparison.Ordinal))
+                if (request.Method == HttpMethod.Post &&
+                    request.RequestUri.AbsoluteUri == "https://api.brevo.com/v3/smtp/email" &&
+                    request.Headers.TryGetValues("api-key", out var values) &&
+                    values.SequenceEqual([DiagnosticCapture.Marker]))
                 {
                     using var body = await request.Content!.ReadFromJsonAsync<JsonDocument>(ct);
                     state.Keys.Add(body!.RootElement.GetProperty("headers").GetProperty("idempotencyKey").GetGuid());

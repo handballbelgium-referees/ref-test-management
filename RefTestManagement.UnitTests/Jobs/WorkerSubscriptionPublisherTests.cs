@@ -69,6 +69,8 @@ public sealed class WorkerSubscriptionPublisherTests
         new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
+                ["EmailConfiguration:BaseUrl"] = "https://exam.example.invalid",
+                ["EmailTrust:ApplicationOrigin"] = "https://exam.example.invalid",
                 ["DatabaseProvider"] = "SQLite",
                 ["ConnectionStrings:RefTestManagement"] = "Data Source=:memory:",
                 ["AuditLogConfiguration:EnableCleanup"] = "false",
