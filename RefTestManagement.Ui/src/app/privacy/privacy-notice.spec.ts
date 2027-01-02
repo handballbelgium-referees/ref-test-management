@@ -28,7 +28,7 @@ describe('PrivacyNotice', () => {
   const read = vi.fn<(language: Language, revision?: string) => Observable<Edition | null>>();
 
   // The reader returns already rendered copy, even when the translation service has different words.
-  function edition(language: Language = 'en', revision = current): Edition {
+  function edition(provider: 'Auth0' | 'Keycloak', language: Language, revision = current): Edition {
     const locale = locales[language];
     const copy = locale.privacy;
     const groups = copy.participantGroups;
@@ -59,7 +59,7 @@ describe('PrivacyNotice', () => {
           section('purposes', copy.purposes.title, [copy.purposes.body]),
           section('basis', copy.basis.title, [copy.basis.body]),
           section('recipients', copy.recipients.title, [
-            copy.recipients.body.replace('{{identityProvider}}', revision === current ? 'Keycloak' : 'Auth0'),
+            copy.recipients.body.replace('{{identityProvider}}', provider),
           ]),
           section('retention', copy.retention.title, [copy.retention.body.replace('{{retentionYears}}', '3')]),
           section('rights', copy.rights.title, [copy.rights.body.replace('{{contactEmail}}', notice.contactEmail)]),
@@ -80,7 +80,7 @@ describe('PrivacyNotice', () => {
     registerLocaleData(dutchLocale.default, 'nl-BE');
     registerLocaleData(germanLocale.default, 'de-BE');
 
-    read.mockReset().mockImplementation((language, revision) => of(edition(language, revision)));
+    read.mockReset().mockImplementation((language, revision) => of(edition('Keycloak', language, revision)));
     TestBed.configureTestingModule({
       providers: [
         provideTranslateService({ fallbackLang: 'en' }),
@@ -130,6 +130,26 @@ describe('PrivacyNotice', () => {
     expect(groups?.textContent).toContain(locale.privacy.participantGroups.retention);
     expect(groups?.textContent).toContain(locale.privacy.participantGroups.corrections);
     expect(groups?.textContent).toContain('12');
+  });
+
+  it.each([
+    ['Auth0', current],
+    ['Keycloak', current],
+    ['Auth0', archived],
+    ['Keycloak', archived],
+  ] as const)('preserves the published %s disclosure for revision %s', async (provider, revision) => {
+    read.mockImplementation((language, requested) => of(edition(provider, language, requested)));
+    const { root, settle } = await renderPrivacyNotice('/privacy?revision=' + revision + '&lang=fr');
+    const recipients = () => root.querySelector('[aria-labelledby="privacy-recipients-title"] p')?.textContent;
+
+    expect(recipients()).toBe(fr.privacy.recipients.body.replace('{{identityProvider}}', provider));
+    const select = root.querySelector<HTMLSelectElement>('#notice-language')!;
+    select.value = 'nl';
+    select.dispatchEvent(new Event('change'));
+    await settle();
+
+    expect(read).toHaveBeenLastCalledWith('nl', revision);
+    expect(recipients()).toBe(nl.privacy.recipients.body.replace('{{identityProvider}}', provider));
   });
 
   it('renders the backend privacy notice metadata instead of hard-coded copy', async () => {
@@ -205,7 +225,7 @@ describe('PrivacyNotice', () => {
   });
 
   it('shows the pinned words despite cached translations and limits navigation to the reading language', async () => {
-    const pinned = edition('fr', archived);
+    const pinned = edition('Auth0', 'fr', archived);
     pinned.document.sections[1].paragraphs = ['Archived paragraph'];
     read.mockReturnValue(of(pinned));
     const { root, settle } = await renderPrivacyNotice('/privacy?revision=' + archived + '&lang=fr&extra=discard');
@@ -294,7 +314,7 @@ describe('PrivacyNotice', () => {
     expect(root.textContent).toContain(en.privacy.loading);
     expect(root.textContent).not.toContain('Archived nl');
     await harness.navigateByUrl('/privacy?lang=de', PrivacyNotice);
-    delayed.next(edition('fr', archived));
+    delayed.next(edition('Auth0', 'fr', archived));
     delayed.complete();
     await settle();
     expect(root.querySelector('article')?.lang).toBe('de');

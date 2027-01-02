@@ -1,5 +1,8 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
+using Handball.Belgium.RefTestManagement.Api.Services;
 using Handball.Belgium.RefTestManagement.Application.Privacy;
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
@@ -9,6 +12,7 @@ using Handball.Belgium.RefTestManagement.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Configuration;
 using static Handball.Belgium.RefTestManagement.UnitTests.PrivacyNoticeTestData;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
@@ -51,23 +55,55 @@ public sealed class PrivacyNoticePublicationTests
         Assert.Throws<ArgumentException>(() => PrivacyNoticePublication.Create(Settings(First, contact: "invalid"), source, "Auth0"));
     }
 
+    private static IConfiguration PublicationConfiguration(string? provider)
+    {
+        var settings = Settings(First);
+        var values = new Dictionary<string, string?>
+        {
+            ["PrivacyConfiguration:ControllerName"] = settings.ControllerName,
+            ["PrivacyConfiguration:ControllerAddress"] = settings.ControllerAddress,
+            ["PrivacyConfiguration:ContactEmail"] = settings.ContactEmail,
+            ["PrivacyConfiguration:NoticeVersion"] = settings.NoticeVersion,
+            ["PrivacyConfiguration:NoticeEffectiveDate"] = First.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ["PrivacyConfiguration:RetentionYears"] = settings.RetentionYears.ToString(CultureInfo.InvariantCulture)
+        };
+        if (provider is not null) values["Identity:Provider"] = provider;
+        return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+    }
+
+    [Theory]
+    [InlineData(null, "Auth0")]
+    [InlineData("  ", "Auth0")]
+    [InlineData("Auth0", "Auth0")]
+    [InlineData("Keycloak", "Keycloak")]
+    [InlineData("  kEyClOaK  ", "Keycloak")]
+    public void CommandRendersTheConfiguredSignInProviderInEveryLanguage(string? configured, string expected)
+    {
+        var configuration = PublicationConfiguration(configured);
+        var candidate = PrivacyNoticePublicationCommand.CreateCandidate(configuration, Locales());
+
+        Assert.Equal(expected, ConfigurationQueries.GetIdentityProvider(configuration));
+        Assert.DoesNotContain("{{", candidate.Document);
+        Assert.Equal(4, candidate.Translations.Length);
+        Assert.All(candidate.Translations, translation =>
+        {
+            var recipients = Assert.Single(translation.Sections, section => section.Key == "recipients");
+            Assert.Equal($"Test recipients use {expected}", Assert.Single(recipients.Paragraphs));
+        });
+    }
+
+    [Fact]
+    public void CommandRejectsAnUnsupportedProviderBeforePublication() =>
+        Assert.Throws<InvalidOperationException>(() =>
+            PrivacyNoticePublicationCommand.CreateCandidate(PublicationConfiguration("unsupported"), Locales()));
+
     [Fact]
     public async Task ChangingOnlyTheStaffProviderRequiresANewReviewInAllFourLanguages()
     {
         var source = Locales();
-        var settings = Settings(First);
-        var reviewed = PrivacyNoticePublication.Create(settings, source, "Auth0");
-        var changed = PrivacyNoticePublication.Create(settings, source, "Keycloak");
+        var reviewed = PrivacyNoticePublicationCommand.CreateCandidate(PublicationConfiguration("Auth0"), source);
+        var changed = PrivacyNoticePublicationCommand.CreateCandidate(PublicationConfiguration("Keycloak"), source);
         Assert.NotEqual(reviewed.Digest, changed.Digest);
-        foreach (var edition in new[] { reviewed, changed })
-        {
-            var provider = edition == reviewed ? "Auth0" : "Keycloak";
-            Assert.All(edition.Translations, translation =>
-            {
-                var recipients = Assert.Single(translation.Sections, section => section.Key == "recipients");
-                Assert.Equal($"Test recipients use {provider}", Assert.Single(recipients.Paragraphs));
-            });
-        }
 
         await using var database = await TemplateDatabase.OpenAsync(Ct);
         await using var db = await Audited(database).CreateDbContextAsync(Ct);
