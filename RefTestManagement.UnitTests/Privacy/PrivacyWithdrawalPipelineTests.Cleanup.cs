@@ -101,9 +101,9 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         var exhaustedTargetWithActiveReplacement = ExhaustedTarget(exhaustedBatchWithActiveReplacement.Id);
         var pendingBatchJob = NewBatchJob(exhaustedBatchWithPendingJob);
         var failedBatchJob = NewBatchJob(exhaustedBatchWithFailedJob);
-        failedBatchJob.MarkAsPermanentlyFailed("One or more privacy-withdrawal targets exhausted their retries.");
+        failedBatchJob.MarkAsPermanentlyFailed(JobDiagnosticCode.PrivacyReviewRequired);
         var historicalFailedJob = NewBatchJob(exhaustedBatchWithActiveReplacement);
-        historicalFailedJob.MarkAsPermanentlyFailed("Earlier replacement failed.");
+        historicalFailedJob.MarkAsPermanentlyFailed(JobDiagnosticCode.PrivacyProcessingFailed);
         var activeReplacementJob = NewBatchJob(exhaustedBatchWithActiveReplacement);
         activeReplacementJob.MarkAsProcessing(TimeSpan.FromMinutes(5));
 
@@ -171,7 +171,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         var batch = PrivacyWithdrawalBatch.Create(Now, 1);
         var target = ExhaustedTarget(batch.Id);
         var job = NewBatchJob(batch);
-        job.MarkAsPermanentlyFailed("Simulated terminal job.");
+        job.MarkAsPermanentlyFailed(JobDiagnosticCode.PrivacyProcessingFailed);
         batch.MarkCompleted(Now.AddDays(1), exhaustedTargetCount: 1);
         var review = MailboxReviewRequirement.Raise(new byte[32], MailboxReviewReason.Dispute, Now.AddDays(2));
         Assert.True(target.HoldForReview(review.Id, Now.AddDays(2)));
@@ -373,7 +373,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         var target = PrivacyWithdrawalBatchTarget.Create(batch.Id, Guid.NewGuid());
         var terminalJob = NewBatchJob(batch);
         if (jobState == "terminal")
-            terminalJob.MarkAsFailed("Simulated terminal failure", maxAttempts: 1);
+            terminalJob.MarkAsFailed(JobDiagnosticCode.PrivacyProcessingFailed, maxAttempts: 1);
 
         await using (var seed = database.CreateContext())
         {
@@ -506,7 +506,6 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         var exhaustedTarget = ExhaustedTarget(batch.Id);
         var interruptedJob = NewBatchJob(batch);
         interruptedJob.MarkAsProcessing(TimeSpan.FromMinutes(5));
-        const string escalationMessage = "One or more privacy-withdrawal targets exhausted their retries.";
 
         await using (var seed = database.CreateContext())
         {
@@ -566,7 +565,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
         Assert.NotNull(recoveredBatch.CompletedAt);
         var retainedJob = await verification.Jobs.SingleAsync(TestContext.Current.CancellationToken);
         Assert.Equal(JobStatus.Failed, retainedJob.Status);
-        Assert.Equal(escalationMessage, retainedJob.ErrorMessage);
+        Assert.Equal(JobDiagnosticCode.PrivacyReviewRequired, retainedJob.ErrorMessage);
     }
 
     [Fact]
@@ -589,7 +588,7 @@ public sealed partial class PrivacyWithdrawalPipelineTests
             seed.PrivacyWithdrawalBatchTargets.Add(
                 PrivacyWithdrawalBatchTarget.Create(batch.Id, participant.Id));
             var terminalJob = NewBatchJob(batch);
-            terminalJob.MarkAsFailed("Simulated terminal failure", maxAttempts: 1);
+            terminalJob.MarkAsFailed(JobDiagnosticCode.PrivacyProcessingFailed, maxAttempts: 1);
             seed.Jobs.Add(terminalJob);
             await seed.SaveChangesAsync(TestContext.Current.CancellationToken);
         }

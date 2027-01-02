@@ -48,7 +48,6 @@ public class EmailService(
     private const int MaxProviderRequestBytes = 20 * 1024 * 1024;
     private const int ProviderRequestHeadroomBytes = 256 * 1024;
     private const int MaxPersonalDataExportAttachments = 10;
-    private const int MaxLoggedEmailErrorTypeLength = 64;
 
     // Compiled regex for performance (allocated once)
     private static readonly Regex HtmlTagRegex = new("<[^>]*>", RegexOptions.Compiled);
@@ -69,10 +68,8 @@ public class EmailService(
             await templateService.BuildCompleteInvitationEmailAsync(enabledLanguages, name, numberOfQuestions,
                 maxTimeInMinutes, window);
 
-        ServiceLoggerMessages.LogSendingRefTestInvitation(logger, refTestId, LogRedaction.MaskEmail(email),
-            numberOfQuestions, maxTimeInMinutes);
-
-        return await SendEmailAsync(email, subject, emailBody, idempotencySubject: originalSubject, cancellationToken: cancellationToken,
+        return await SendEmailAsync(DiagnosticOperation.Invitation, email, subject, emailBody,
+            idempotencySubject: originalSubject, cancellationToken: cancellationToken,
             finalDeliverabilityCheck: finalDeliverabilityCheck, reconcileAmbiguousResponse: true);
     }
 
@@ -91,8 +88,8 @@ public class EmailService(
         var body = await templateService.BuildCompleteResultsEmailAsync(enabledLanguages, name,
             questionScore, answerScore, totalQuestions, answerTotal, percentage, outcome, policy,
             enabledLanguagesDisplay: null);
-        ServiceLoggerMessages.LogSendingRefTestResults(logger, refTestId, LogRedaction.MaskEmail(email));
-        return await SendEmailAsync(email, subject, body, idempotencySubject: originalSubject, cancellationToken: cancellationToken,
+        return await SendEmailAsync(DiagnosticOperation.Results, email, subject, body,
+            idempotencySubject: originalSubject, cancellationToken: cancellationToken,
             finalDeliverabilityCheck: finalDeliverabilityCheck, reconcileAmbiguousResponse: true);
     }
 
@@ -132,9 +129,8 @@ public class EmailService(
             attachments.Add(new EmailAttachment($"RefTest_Results_{lang.ToUpperInvariant()}.pdf", pdfBytes));
         }
 
-        ServiceLoggerMessages.LogSendingRefTestResults(logger, refTestId, LogRedaction.MaskEmail(email));
-
-        return await SendEmailAsync(email, subject, emailBody, attachments, originalSubject, cancellationToken,
+        return await SendEmailAsync(DiagnosticOperation.Results, email, subject, emailBody,
+            attachments, originalSubject, cancellationToken,
             finalDeliverabilityCheck: finalDeliverabilityCheck, reconcileAmbiguousResponse: true);
     }
 
@@ -154,26 +150,22 @@ public class EmailService(
         return new Guid(bytes);
     }
 
-    private async Task<bool> SendEmailAsync(string toEmail, string subject, string body,
+    private async Task<bool> SendEmailAsync(DiagnosticOperation operation, string toEmail, string subject, string body,
         List<EmailAttachment>? attachments = null, string? idempotencySubject = null,
         CancellationToken cancellationToken = default,
         bool requireSuccessfulProviderResponse = false,
-        bool suppressFailureDetails = false,
-        string? suppressedFailureLabel = null,
         Func<CancellationToken, Task<bool>>? finalDeliverabilityCheck = null,
         bool reconcileAmbiguousResponse = false)
     {
-        ServiceLoggerMessages.LogSendingEmail(logger, LogRedaction.MaskEmail(toEmail), subject);
-
         if (string.IsNullOrWhiteSpace(configuration.BrevoApiKey))
         {
-            ServiceLoggerMessages.LogApiKeyNotConfigured(logger);
+            ServiceLoggerMessages.LogMail(logger, MailSignal.NotConfigured);
             if (requireSuccessfulProviderResponse)
                 throw new InvalidOperationException("The email provider is not configured.");
             return false;
         }
 
-        var finalDeliverabilityCheckCompleted = false;
+        var handoffStarted = false;
         try
         {
             // Create a plain text version using cached compiled regex
@@ -222,16 +214,16 @@ public class EmailService(
             {
                 var isStillDeliverable = await finalDeliverabilityCheck(cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
-                finalDeliverabilityCheckCompleted = true;
                 if (!isStillDeliverable)
                     return false;
             }
 
+            handoffStarted = true;
             using var response = await httpClient.PostAsync(brevoUrl, content, cancellationToken);
 
             if (response.IsSuccessStatusCode)
             {
-                ServiceLoggerMessages.LogEmailSentSuccessfully(logger, LogRedaction.MaskEmail(toEmail));
+                ServiceLoggerMessages.LogMail(logger, MailSignal.Accepted);
                 return true;
             }
 
@@ -241,7 +233,7 @@ public class EmailService(
                 && response.StatusCode == System.Net.HttpStatusCode.BadRequest
                 && IsDuplicateDelivery(await response.Content.ReadAsStringAsync(cancellationToken)))
             {
-                ServiceLoggerMessages.LogEmailAlreadyDelivered(logger, LogRedaction.MaskEmail(toEmail));
+                ServiceLoggerMessages.LogMail(logger, MailSignal.AlreadyAccepted);
                 return true;
             }
 
@@ -251,26 +243,24 @@ public class EmailService(
                 (response.StatusCode == System.Net.HttpStatusCode.RequestTimeout || (int)response.StatusCode >= 500))
                 throw new HttpRequestException("Uncertain email delivery.", null, response.StatusCode);
 
+            // Legacy verification mail retries unsuccessful responses, including gateway failures.
+            // Keep that policy separate from the narrower evidence required to report a refusal.
+            var status = (int)response.StatusCode;
+            var refused = status is >= 400 and < 500 and not 408;
+            OperationalDiagnostic.Write(logger, refused ? DiagnosticCode.MailRejected : DiagnosticCode.MailFailed,
+                operation, refused ? DiagnosticOutcome.Refused : DiagnosticOutcome.Failed, LogLevel.Warning, status: status);
             if (requireSuccessfulProviderResponse)
-            {
-                // Provider-controlled response content can echo token-bearing request data.
-                ServiceLoggerMessages.LogEmailFailed(logger, LogRedaction.MaskEmail(toEmail),
-                    (int)response.StatusCode);
-                throw new EmailException(toEmail) { ConfirmedRejection = true };
-            }
-
-            ServiceLoggerMessages.LogEmailFailed(logger, LogRedaction.MaskEmail(toEmail),
-                (int)response.StatusCode);
+                throw new EmailException(status);
             return false;
         }
         catch (EmailException ex) when (ex.ConfirmedRejection)
         {
-            // A definite refusal can be retried. Never convert a timeout or transport loss into one.
+            // Keep the existing provider-response retry signal, including for verification mail.
             throw;
         }
         catch (OperationCanceledException) when (
             finalDeliverabilityCheck is not null
-            && !finalDeliverabilityCheckCompleted
+            && !handoffStarted
             && cancellationToken.IsCancellationRequested)
         {
             // The job handler relies on cancellation during the final database check to keep its
@@ -279,23 +269,17 @@ public class EmailService(
         }
         catch (Exception ex)
         {
-            // The provider's client can surface the rejected address in its exception text, and
-            // that text is outside the privacy erasure path once a log sink has it.
-            if (suppressFailureDetails)
-            {
-                logger.LogError("{EmailContext} email delivery failed for recipient {Recipient}",
-                    suppressedFailureLabel ?? "Verification",
-                    LogRedaction.MaskEmail(toEmail));
-            }
-            else
-            {
-                var errorType = ex.GetType().Name;
-                ServiceLoggerMessages.LogEmailError(
-                    logger,
-                    LogRedaction.MaskEmail(toEmail),
-                    errorType[..Math.Min(errorType.Length, MaxLoggedEmailErrorTypeLength)]);
-            }
-
+            // Once the request may have left this process, reconciliation takes precedence
+            // over a transport error. No exception content crosses the provider boundary.
+            var uncertain = handoffStarted && reconcileAmbiguousResponse;
+            var cancelled = ex is OperationCanceledException && cancellationToken.IsCancellationRequested;
+            var code = uncertain ? DiagnosticCode.DispatchUncertain
+                : !cancelled && ex is TimeoutException or OperationCanceledException
+                    ? DiagnosticCode.DependencyTimeout : DiagnosticCode.MailFailed;
+            var outcome = uncertain ? DiagnosticOutcome.Unconfirmed
+                : cancelled ? DiagnosticOutcome.Cancelled : DiagnosticOutcome.Failed;
+            OperationalDiagnostic.Write(logger, code, operation, outcome,
+                status: ex is HttpRequestException http ? (int?)http.StatusCode : null);
             throw new EmailException(toEmail);
         }
     }
@@ -344,6 +328,7 @@ public class EmailService(
             attachments.Add(new($"RefTest_Report_{timestamp}.pdf", pdfReport));
 
         var sent = await SendEmailAsync(
+            DiagnosticOperation.Report,
             recipientEmail,
             subject,
             emailBody,
@@ -354,7 +339,7 @@ public class EmailService(
             finalDeliverabilityCheck: finalDeliverabilityCheck, reconcileAmbiguousResponse: true);
 
         if (sent)
-            ServiceLoggerMessages.LogReportEmailSent(logger, LogRedaction.MaskEmail(recipientEmail));
+            ServiceLoggerMessages.LogMail(logger, MailSignal.ReportSent);
         return sent;
     }
 
@@ -382,6 +367,7 @@ public class EmailService(
             enabledLanguages, creatorName, titleValue, refTestItems, baseUrl);
 
         return await SendEmailAsync(
+            DiagnosticOperation.Approval,
             approverEmail,
             enabledLanguages[0].Translations["subject"],
             emailBody,
@@ -416,6 +402,7 @@ public class EmailService(
             enabledLanguages, approverName, isApproved, rejectionReason, titleValue, refTestItems);
 
         return await SendEmailAsync(
+            DiagnosticOperation.Approval,
             creatorEmail,
             enabledLanguages[0].Translations["subject"],
             emailBody,
@@ -457,13 +444,13 @@ public class EmailService(
             enabledLanguages);
 
         return await SendEmailAsync(
+            DiagnosticOperation.Verification,
             recipientEmail,
             enabledLanguages[0].Translations["subject"],
             emailBody,
             idempotencySubject: translationService.GetEmailPersonalDataExportVerificationTranslations("en")["subject"],
             cancellationToken: cancellationToken,
             requireSuccessfulProviderResponse: true,
-            suppressFailureDetails: true,
             finalDeliverabilityCheck: finalDeliverabilityCheck);
     }
 
@@ -499,14 +486,13 @@ public class EmailService(
             enabledLanguages);
 
         return await SendEmailAsync(
+            DiagnosticOperation.Verification,
             recipientEmail,
             enabledLanguages[0].Translations["subject"],
             emailBody,
             idempotencySubject: translationService.GetEmailPrivacyWithdrawalVerificationTranslations("en")["subject"],
             cancellationToken: cancellationToken,
             requireSuccessfulProviderResponse: true,
-            suppressFailureDetails: true,
-            suppressedFailureLabel: "Privacy withdrawal",
             finalDeliverabilityCheck: finalDeliverabilityCheck);
     }
 
@@ -538,6 +524,7 @@ public class EmailService(
             enabledLanguages);
 
         return await SendEmailAsync(
+            DiagnosticOperation.Export,
             recipientEmail,
             enabledLanguages[0].Translations["subject"],
             emailBody,
@@ -545,8 +532,6 @@ public class EmailService(
             idempotencySubject: translationService.GetEmailPersonalDataExportDeliveryTranslations("en")["subject"],
             cancellationToken: cancellationToken,
             requireSuccessfulProviderResponse: true,
-            suppressFailureDetails: true,
-            suppressedFailureLabel: "Personal-data export",
             finalDeliverabilityCheck: finalDeliverabilityCheck, reconcileAmbiguousResponse: true);
     }
 
@@ -585,13 +570,19 @@ public class EmailService(
 /// Thrown when an email could not be handed to the provider.
 /// </summary>
 /// <remarks>
-/// The recipient address is masked because this message gets persisted: a failing background job
-/// stores <see cref="Exception.Message"/> in <c>Job.ErrorMessage</c>, and that column is not
-/// reached by the privacy erasure path, so an address written here would outlive the
-/// participant's erasure request. Identify the affected record through the job's RefTest id.
+/// The legacy constructor accepts an address for caller compatibility only. Retaining even a
+/// masked fragment in an exception would let it outlive the participant's erasure request.
 /// </remarks>
-public class EmailException(string email)
-    : Exception($"An error occurred while sending the email to {LogRedaction.MaskEmail(email)}")
+public class EmailException : Exception
 {
+    public EmailException(string email) : base("Email delivery failed.") { }
+
+    internal EmailException(int statusCode) : this(string.Empty)
+    {
+        ConfirmedRejection = true;
+        StatusCode = statusCode is >= 100 and <= 599 ? statusCode : null;
+    }
+
     public bool ConfirmedRejection { get; init; }
+    public int? StatusCode { get; }
 }

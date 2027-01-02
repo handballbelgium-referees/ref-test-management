@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
-using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Microsoft.Extensions.Logging;
 
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
@@ -32,26 +31,19 @@ public static class JobPayload
         // held it can still reach a handler. Treat that as terminal rather than letting
         // JsonException burn every retry attempt.
         if (string.IsNullOrEmpty(job.Payload))
-            throw new JobPayloadException($"Job {job.Id} has no payload to deserialize");
+            throw new JobPayloadException();
 
         try
         {
             var payload = JsonSerializer.Deserialize<T>(job.Payload, SerializerOptions);
 
-            return payload ?? throw new JobPayloadException($"Job {job.Id} deserialized to a null payload");
+            return payload ?? throw new JobPayloadException();
         }
-        catch (JsonException ex)
+        catch (JsonException)
         {
-            // The payload carries the participant's name and email; a deserialization failure
-            // can quote the offending fragment back in its message.
-            if (job.JobType == JobType.ResultEmail)
-            {
-                var invalid = new JobPayloadException("Unreadable result delivery payload.");
-                ServiceLoggerMessages.LogJobDeserializationError(logger, invalid, job.Id);
-                throw invalid;
-            }
-            ServiceLoggerMessages.LogJobDeserializationError(logger, LogRedaction.MaskEmails(ex), job.Id);
-            throw new JobPayloadException($"Job {job.Id} has a payload that could not be deserialized", ex);
+            // Parser messages and paths can quote the payload. Only the worker should report
+            // the outcome, after the handler has classified it and the queue has saved it.
+            throw new JobPayloadException();
         }
     }
 }

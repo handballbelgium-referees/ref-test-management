@@ -2,6 +2,7 @@ using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Handball.Belgium.RefTestManagement.UnitTests;
@@ -76,11 +77,20 @@ public class JobClaimTests
         var id = await SeedPendingJobAsync(database);
         await using var db = database.CreateContext();
         await db.Jobs.Where(j => j.Id == id).ExecuteUpdateAsync(s => s.SetProperty(j => j.Attempts, 1), ct);
-        Assert.Null(await Store(db).ClaimJobAsync(id, MaxAttempts, LockDuration, ct, maintenance: paused));
+        using var capture = new DiagnosticCapture();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(capture));
+        var queue = new EfJobQueueStore(db, factory.CreateLogger<EfJobQueueStore>());
+        Assert.Null(await queue.ClaimJobAsync(id, MaxAttempts, LockDuration, ct, maintenance: paused));
         var stored = await db.Jobs.AsNoTracking().SingleAsync(ct);
         Assert.Equal(JobStatus.Failed, stored.Status);
         Assert.Equal(JobDisposition.ReconciliationRequired, stored.Disposition);
         Assert.Equal("DISPATCH_UNCERTAIN", stored.ErrorMessage);
+        Assert.False(capture.Leaked);
+        var entry = Assert.Single(capture.Entries);
+        Assert.Equal(93804, entry.Id.Id);
+        Assert.Equal(JobDiagnosticCode.DispatchUncertain, entry.Fields["Code"]);
+        Assert.Equal("ReviewRequired", entry.Fields["Outcome"]);
+        Assert.False(entry.Rendered.Contains(id.ToString(), StringComparison.OrdinalIgnoreCase));
     }
 
     [Theory]

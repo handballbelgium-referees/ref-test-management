@@ -67,6 +67,16 @@ const privateOperations = new Set([
   'RetireRefTestTemplate',
 ]);
 
+// Keep the standard transport and retry policy for these public requests while
+// excluding privacy work from diagnostics, just like private notice operations.
+const privacyOperations = new Set([
+  'RequestPersonalDataExport',
+  'ConfirmPersonalDataExport',
+  'RequestPrivacyWithdrawal',
+  'ConfirmPrivacyWithdrawal',
+  'WithdrawConsent',
+]);
+
 const staffSubscriptions = new Set(['RefTestsUpdated', 'RefTestUpdated', 'ExamSessionsInvalidated']);
 const capabilityRefusals = new Set([
   'FEATURE_DISABLED', 'SETTINGS_UNAVAILABLE', 'REPORT_FORMATS_STALE',
@@ -338,32 +348,15 @@ export const appConfig: ApplicationConfig = {
           },
         });
 
-        // Only public GraphQL and network failures pass through this observer.
-        // Components still handle their own errors. Private responses stay out of telemetry.
-        //
-        // The operation name is safe to record because it is developer-authored. The error itself
-        // is not, so it goes through ErrorReporter, which withholds the contents in production.
-        const errorLink = new ErrorLink(({ error, operation }) => {
-          const containsParticipantCredential =
-            operation.operationName === 'GetRefTestByToken' ||
-            operation.operationName === 'CreateRefTestSession' ||
-            operation.operationName === 'AcceptPrivacyNotice' ||
-            operation.operationName === 'StartRefTest' ||
-            operation.operationName === 'SaveRefTestProgress' ||
-            operation.operationName === 'CompleteRefTest' ||
-            operation.operationName === 'WithdrawConsent' ||
-            operation.operationName === 'RefTestSessionLock';
-          const containsPrivacyChallengeCredential =
-            operation.operationName === 'RequestPersonalDataExport' ||
-            operation.operationName === 'ConfirmPersonalDataExport' ||
-            operation.operationName === 'RequestPrivacyWithdrawal' ||
-            operation.operationName === 'ConfirmPrivacyWithdrawal';
-          const reportedError = containsParticipantCredential
-            ? new Error('Participant credential operation failed.')
-            : containsPrivacyChallengeCredential
-              ? new Error('Privacy challenge operation failed.')
-            : error;
-          reporter.report(`graphql:${operation.operationName ?? 'anonymous'}`, reportedError);
+        // Observe public failures after retries. Neither request details nor the
+        // original error can cross the diagnostic boundary, even during development.
+        const errorLink = new ErrorLink(({ operation }) => {
+          try {
+            reporter.report(operation.operationType === OperationTypeNode.SUBSCRIPTION
+              ? 'CLIENT_STREAM' : 'CLIENT_OPERATION');
+          } catch {
+            // A broken reporter must leave the original response available to the component.
+          }
         });
 
         // Standard transport uses SSE for subscriptions and HTTP with retry otherwise.
@@ -399,7 +392,11 @@ export const appConfig: ApplicationConfig = {
             (operation.operationName === 'GetRefTestByToken' && operation.variables['includeNotice'] === true) ||
             (operation.operationType === OperationTypeNode.MUTATION && audience(operation) === 'staff'),
           dispatch.concat(privateHttp),
-          ApolloLink.split(op => audience(op) === 'public', errorLink.concat(transport), transport),
+          ApolloLink.split(
+            op => audience(op) === 'public' && !privacyOperations.has(op.operationName ?? ''),
+            errorLink.concat(transport),
+            transport,
+          ),
         );
 
         return {

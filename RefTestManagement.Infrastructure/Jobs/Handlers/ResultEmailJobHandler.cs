@@ -14,8 +14,7 @@ using Microsoft.Extensions.Logging;
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 
 /// <summary>A legacy or malformed payload must be cleared without forwarding its contents.</summary>
-public sealed class UnboundResultPayloadException()
-    : JobPayloadException("Unverifiable result delivery. Review the stored publication and delivery history.");
+public sealed class UnboundResultPayloadException() : JobPayloadException();
 
 /// <summary>Render the exact released scope of one durable delivery. Never grade or release from a job.</summary>
 public sealed class ResultEmailJobHandler(
@@ -29,7 +28,6 @@ public sealed class ResultEmailJobHandler(
     IDbContextFactory<RefTestManagementContext>? factory = null,
     FeatureAccess? features = null) : IJobHandler
 {
-    private const string Uncertain = "Provider acceptance is uncertain. Reconcile this delivery before retrying.";
     private DateTime Now => (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
     public async Task HandleAsync(Job job, CancellationToken cancellationToken)
@@ -94,7 +92,7 @@ public sealed class ResultEmailJobHandler(
             await db.SaveChangesWithRetryAsync(cancellationToken);
         }
         if (intent.Status == ResultDeliveryStatus.Reconciliation)
-            throw new JobPayloadException(Uncertain);
+            throw new JobPayloadException(DiagnosticCode.DispatchUncertain);
         if (intent.Status != ResultDeliveryStatus.Queued)
             return;
         if (intent.DueAtUtc > Now)
@@ -116,7 +114,7 @@ public sealed class ResultEmailJobHandler(
             attempt.Passed, attempt.CompletionId, attempt.AnswerScore, attempt.AnswerTotal);
         if (attempt.QuestionScore is not { } questions || attempt.AnswerScore is not { } points ||
             attempt.AnswerTotal is not { } total || attempt.Percentage is not { } percentage)
-            throw new JobPayloadException("Incomplete stored grade. Check the completion before delivery.");
+            throw new JobPayloadException(DiagnosticCode.ResultIncomplete);
 
         async Task<bool> IsCurrentAsync(CancellationToken ct)
         {
@@ -159,7 +157,6 @@ public sealed class ResultEmailJobHandler(
         bool accepted;
         try
         {
-            ServiceLoggerMessages.LogSendingResultEmail(logger, attempt.Id);
             if (intent.Content == PublicationContent.Score)
                 accepted = await emailService.SendRefTestScoreAsync(attempt.Id, attempt.FullName, attempt.Email,
                     questions, points, attempt.QuestionTotal, total, percentage, cancellationToken, outcome,
@@ -185,7 +182,7 @@ public sealed class ResultEmailJobHandler(
             intent.MarkForReconciliation(Now);
             await db.SaveChangesWithRetryAsync(CancellationToken.None);
             cancellationToken.ThrowIfCancellationRequested();
-            throw new JobPayloadException(Uncertain);
+            throw new JobPayloadException(DiagnosticCode.DispatchUncertain);
         }
 
         if (skipped)
@@ -292,7 +289,7 @@ public sealed class ResultEmailJobHandler(
         }
 
         if (others.Any(d => d.Status == ResultDeliveryStatus.Reconciliation))
-            throw new JobPayloadException(Uncertain);
+            throw new JobPayloadException(DiagnosticCode.DispatchUncertain);
         if (others.FirstOrDefault(d => d.Status == ResultDeliveryStatus.InFlight) is { } pending)
         {
             if (!await OtherWorkerAsync(db, job, pending, Now, logger, ct))
@@ -305,7 +302,7 @@ public sealed class ResultEmailJobHandler(
                     {
                         previous.MarkForReconciliation(Now);
                         await db.SaveChangesWithRetryAsync(ct);
-                        throw new JobPayloadException(Uncertain);
+                        throw new JobPayloadException(DiagnosticCode.DispatchUncertain);
                     }
                 }
             }
@@ -317,35 +314,63 @@ public sealed class ResultEmailJobHandler(
     }
 
     /// <summary>A final lease failure gets no further worker pass. Preserve ambiguous handoffs for staff.</summary>
-    public static async Task ReconcileFailedJobAsync(IDbContextFactory<RefTestManagementContext> factory,
-        Guid jobId, DateTime now, ILogger logger, CancellationToken ct)
+    /// <returns>True only when this call committed the transition to reconciliation.</returns>
+    public static Task<bool> ReconcileFailedJobAsync(IDbContextFactory<RefTestManagementContext> factory,
+        Guid jobId, DateTime now, ILogger logger, CancellationToken ct) =>
+        TryReconcileFailedJobAsync(factory, jobId, now, logger, ct, originalIntent: null);
+
+    private static async Task<bool> TryReconcileFailedJobAsync(IDbContextFactory<RefTestManagementContext> factory,
+        Guid jobId, DateTime now, ILogger logger, CancellationToken ct, (Guid Id, long Version)? originalIntent)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
-        var job = await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == jobId &&
+        var job = await db.Jobs.SingleOrDefaultAsync(j => j.Id == jobId &&
             j.JobType == JobType.ResultEmail && j.Status == JobStatus.Failed, ct);
         if (job == null)
-            return;
+            return false;
 
         ResultEmailPayload payload;
         try { payload = JobPayload.Deserialize<ResultEmailPayload>(job, logger); }
-        catch (JobPayloadException) { return; }
+        catch (JobPayloadException) { return false; }
         if (payload.Version != 2 || payload.RefTestId != job.RefTestId || payload.IntentId is not { } id)
-            return;
+            return false;
         var intent = await db.ResultDeliveryIntents.SingleOrDefaultAsync(i => i.Id == id &&
             i.RefTestId == payload.RefTestId && i.CompletionKey == payload.CompletionId &&
             i.Content == payload.Content, ct);
-        if (intent == null || intent.Status is not (ResultDeliveryStatus.Queued or ResultDeliveryStatus.InFlight) ||
+        if (intent == null || intent.Status is not (ResultDeliveryStatus.Queued or ResultDeliveryStatus.InFlight
+                or ResultDeliveryStatus.Reconciliation) ||
+            originalIntent is { } original && original != (intent.Id, intent.Version) ||
             await OtherWorkerAsync(db, job, intent, now, logger, ct, includePending: true))
-            return;
+            return false;
 
-        if (intent.Status == ResultDeliveryStatus.InFlight)
-            intent.MarkForReconciliation(now);
+        // Shutdown can interrupt the worker after it records the handoff but before the
+        // queue save. The existing reconciliation is already authoritative in that case.
+        var uncertain = intent.Status is ResultDeliveryStatus.InFlight or ResultDeliveryStatus.Reconciliation;
+        var intentVersion = intent.Version;
+        if (uncertain)
+        {
+            if (intent.Status == ResultDeliveryStatus.InFlight)
+                intent.MarkForReconciliation(now);
+            job.RecordDispatchUncertainty();
+        }
         else
             intent.Cancel(now);
-        try { await db.SaveChangesWithRetryAsync(ct); }
+        try
+        {
+            // The diagnostic must never outlive a losing intent transition.
+            await db.SaveChangesWithRetryAsync(ct);
+            return uncertain;
+        }
+        catch (DbUpdateConcurrencyException conflict) when (uncertain && originalIntent is null &&
+            conflict.Entries.Count > 0 && conflict.Entries.All(entry => ReferenceEquals(entry.Entity, job)))
+        {
+            // A job-only version change can roll back the entire save. Recheck the failed job,
+            // binding and other claims once in a fresh context, never replacing a newer intent.
+            return await TryReconcileFailedJobAsync(factory, jobId, now, logger, ct, (id, intentVersion));
+        }
         catch (DbUpdateConcurrencyException)
         {
             // A newer intent transition, including a late provider acknowledgement, wins.
+            return false;
         }
     }
 

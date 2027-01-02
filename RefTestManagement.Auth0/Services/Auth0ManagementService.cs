@@ -11,7 +11,7 @@ namespace Handball.Belgium.RefTestManagement.Auth0.Services;
 /// <summary>
 /// Calls the Auth0 Management API using a cached M2M client credentials token.
 /// </summary>
-internal sealed partial class Auth0ManagementService(
+internal sealed class Auth0ManagementService(
     HttpClient httpClient,
     IOptions<Auth0ManagementConfiguration> options,
     Auth0ManagementTokenCache tokenCache,
@@ -73,9 +73,8 @@ internal sealed partial class Auth0ManagementService(
         catch (HttpRequestException exception)
         {
             logger.LogWarning(
-                "Auth0 Management API token acquisition failed; exception type: {ExceptionType}; HTTP status: {HttpStatusCode}.",
-                exception.GetType().Name,
-                exception.StatusCode is { } statusCode ? (int)statusCode : null);
+                "Auth0 Management API token acquisition failed; HTTP status: {HttpStatusCode}.",
+                DiagnosticStatus(exception.StatusCode));
             throw;
         }
     }
@@ -197,7 +196,7 @@ internal sealed partial class Auth0ManagementService(
 
         if (matchingUserIds.Count == 0)
         {
-            LogNoUsersFoundWithPermissionPermission(permission);
+            Auth0ManagementLogger.NoUsersFoundWithPermission(logger);
             IReadOnlyList<IdentityUser> noUsers = [];
             approverCache.Set(cacheKey, noUsers, ApproverCacheLifetime);
             return noUsers;
@@ -226,7 +225,7 @@ internal sealed partial class Auth0ManagementService(
 
         ThrowIfApproverDiscoveryLimitReached(requestBudget);
 
-        LogFoundCountUserSWithPermissionPermission(users.Count, permission);
+        Auth0ManagementLogger.UsersFoundWithPermission(logger, users.Count);
 
         IReadOnlyList<IdentityUser> discoveredUsers = users.ToArray();
         approverCache.Set(cacheKey, discoveredUsers, ApproverCacheLifetime);
@@ -314,9 +313,8 @@ internal sealed partial class Auth0ManagementService(
         catch (HttpRequestException exception)
         {
             logger.LogWarning(
-                "Auth0 Management API permission lookup failed; exception type: {ExceptionType}; HTTP status: {HttpStatusCode}.",
-                exception.GetType().Name,
-                exception.StatusCode is { } statusCode ? (int)statusCode : null);
+                "Auth0 Management API permission lookup failed; HTTP status: {HttpStatusCode}.",
+                DiagnosticStatus(exception.StatusCode));
             throw;
         }
     }
@@ -340,17 +338,13 @@ internal sealed partial class Auth0ManagementService(
 
         if (api is null)
         {
-            logger.LogWarning(
-                "Auth0 resource server with audience '{Audience}' not found — skipping permission sync",
-                _config.Audience);
+            logger.LogWarning("Auth0 resource server not found — skipping permission sync");
             return;
         }
 
         if (api.Scopes is null)
         {
-            logger.LogWarning(
-                "Auth0 resource server scopes were unavailable for audience '{Audience}' — skipping permission sync",
-                _config.Audience);
+            logger.LogWarning("Auth0 resource server scopes were unavailable — skipping permission sync");
             return;
         }
 
@@ -448,7 +442,8 @@ internal sealed partial class Auth0ManagementService(
         var response = await httpClient.SendAsync(request, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
-            logger.LogWarning("Could not fetch Auth0 user. Status: {Status}", response.StatusCode);
+            logger.LogWarning("Auth0 Management API permission lookup failed; HTTP status: {HttpStatusCode}.",
+                DiagnosticStatus(response.StatusCode));
             return null;
         }
 
@@ -516,11 +511,15 @@ internal sealed partial class Auth0ManagementService(
         }
     }
     
-    // --- Logger messages --------------------------------------------------
+    private static int? DiagnosticStatus(System.Net.HttpStatusCode? status) =>
+        (int?)status is >= 100 and <= 599 ? (int?)status : null;
+}
 
-    [LoggerMessage(LogLevel.Information, "No users found with permission '{Permission}'")]
-    partial void LogNoUsersFoundWithPermissionPermission(string permission);
+internal static partial class Auth0ManagementLogger
+{
+    [LoggerMessage(LogLevel.Information, "No users found with permission")]
+    internal static partial void NoUsersFoundWithPermission(ILogger logger);
 
-    [LoggerMessage(LogLevel.Information, "Found {Count} user(s) with permission '{Permission}'")]
-    partial void LogFoundCountUserSWithPermissionPermission(int count, string permission);
+    [LoggerMessage(LogLevel.Information, "Found {Count} user(s) with permission")]
+    internal static partial void UsersFoundWithPermission(ILogger logger, int count);
 }

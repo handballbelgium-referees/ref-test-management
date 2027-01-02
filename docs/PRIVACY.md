@@ -275,7 +275,19 @@ These are bounded, deliberate limits rather than gaps, and are disclosed here so
 - **A provider handoff already in progress may still deliver.** Privacy challenge and export handlers recheck persisted state immediately before provider submission; if erasure committed before that check, the provider call is skipped. Erasure concurrent with or after the final check can still race with submission because no database lock is held across network I/O. A provider-accepted message cannot be recalled.
 - **Completed jobs keep other payload data briefly.** Erasure removes rejection text from related approval-decision payloads, including completed jobs, but leaves their remaining payload (which may include names, email, and score) for normal cleanup — 7 days for completed jobs, 30 for failed ones.
 - **Audit events lose personal data on the audit retention schedule, not on request.** Erasing or deleting a specific RefTest redacts *that* RefTest's audit trail immediately. For other events, the daily audit cleanup redacts the payload and actor identity once the event passes `AuditLogConfiguration.RetentionDays` (90 days by default), keeping only what happened and when. It also repairs residual rejection reasons on aged `RefTestRejected` events in bounded batches, even if `RedactedAt` was already stamped or the related RefTest was deleted; it changes the event payload without resetting existing archive or redaction metadata.
-- **Application logs.** Logs no longer record participant names, email addresses, invitation tokens, test URLs, or scores; records are identified by their RefTest id, and recipient addresses are masked. Logs written before this change may still contain personal data and are subject to the hosting provider's own retention, not the application's.
+- **Application diagnostics.** The API and Worker report fixed events with limited details
+  such as retry counts and HTTP status codes. The application's browser error reporter
+  writes only fixed codes to the local console. The upgrade replaces previous free text in
+  `Jobs.ErrorMessage` with approved codes while preserving job state, receipts and audit evidence.
+  Payloads can still contain personal data. [Issue #944](https://github.com/handballbelgium-referees/ref-test-management/issues/944)
+  covers reducing the data they retain.
+
+Earlier logs, hosting access logs, independent collectors and backups may retain personal data.
+Review access, retention and any holds with the controller. Follow the
+[operator guide](OPERATIONAL-DIAGNOSTICS.md) to check an isolated restore even when its
+migration history is current. A clean diagnostic count alone cannot establish that the database
+is safe to reconnect. [Restore safeguards (#948)](https://github.com/handballbelgium-referees/ref-test-management/issues/948)
+also depend on reconciling prior erasures and outstanding work.
 
 Backups, email-provider retention, and third-party logs are outside the application's database cleanup.
 This also applies to export PDFs after email delivery: application cleanup cannot recall a message or
@@ -572,6 +584,7 @@ Before releasing a privacy-related change, confirm:
 - the invitation email includes a link to the public privacy notice
 - processor agreements and international-transfer safeguards are current
 - the controller's records of processing activities and legitimate-interests assessment are current
+- operators have verified active log destinations, access and retention, including downstream exports, using synthetic checks and private evidence
 - backup and restore procedures do not reintroduce erased participant data without a documented follow-up deletion process
 
 ## Limitations

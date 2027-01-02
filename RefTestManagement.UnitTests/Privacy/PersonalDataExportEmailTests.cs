@@ -455,7 +455,7 @@ public sealed class PersonalDataExportEmailTests
         var providerResponse = $"Provider echoed /ref-test?lang=en#{token} and {ParticipantEmail}.";
         var handler = new RecordingHttpMessageHandler(HttpStatusCode.BadRequest, providerResponse);
         using var client = new HttpClient(handler);
-        using var loggerProvider = new CapturingLoggerProvider();
+        using var loggerProvider = new DiagnosticCapture();
         using var loggerFactory = LoggerFactory.Create(builder => builder.AddProvider(loggerProvider));
         var service = CreateService(client, loggerFactory.CreateLogger<EmailService>());
 
@@ -471,21 +471,8 @@ public sealed class PersonalDataExportEmailTests
             TestContext.Current.CancellationToken);
 
         Assert.False(wasAccepted);
-        var failedLog = Assert.Single(
-            loggerProvider.Entries,
-            entry => entry.Template.Contains("rejected by provider", StringComparison.Ordinal));
-        Assert.Equal("Email to {recipient} rejected by provider with status code {statusCode}", failedLog.Template);
-        Assert.Equal((int)HttpStatusCode.BadRequest, failedLog.Properties["statusCode"]);
-        Assert.DoesNotContain("responseBody", failedLog.Template, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("responseBody", failedLog.Properties.Keys, StringComparer.OrdinalIgnoreCase);
-
-        var loggedData = string.Join(
-            Environment.NewLine,
-            loggerProvider.Entries.Select(entry =>
-                $"{entry.Template} {string.Join(" ", entry.Properties.Values)}"));
-        Assert.DoesNotContain(providerResponse, loggedData, StringComparison.Ordinal);
-        Assert.DoesNotContain(token, loggedData, StringComparison.Ordinal);
-        Assert.DoesNotContain(ParticipantEmail, loggedData, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(1, handler.Calls);
+        AssertMailFailure(loggerProvider, "MAIL_REJECTED", "Invitation", 400, providerResponse, token);
     }
 
     [Fact]
@@ -497,7 +484,7 @@ public sealed class PersonalDataExportEmailTests
             HttpStatusCode.Accepted,
             exception: new HttpRequestException(providerError));
         using var client = new HttpClient(handler);
-        using var loggerProvider = new CapturingLoggerProvider();
+        using var loggerProvider = new DiagnosticCapture();
         using var loggerFactory = LoggerFactory.Create(builder => builder.AddProvider(loggerProvider));
         var service = CreateService(client, loggerFactory.CreateLogger<EmailService>());
 
@@ -513,17 +500,12 @@ public sealed class PersonalDataExportEmailTests
                 static _ => Task.FromResult(true),
                 TestContext.Current.CancellationToken));
 
-        Assert.DoesNotContain(token, exception.Message, StringComparison.Ordinal);
-        var errorLog = Assert.Single(
-            loggerProvider.Entries,
-            entry => entry.Template.StartsWith("Error sending email", StringComparison.Ordinal));
-        Assert.Equal("HttpRequestException", errorLog.Properties["errorType"]);
-        var loggedData = string.Join(
-            Environment.NewLine,
-            loggerProvider.Entries.Select(entry =>
-                $"{entry.Template} {string.Join(" ", entry.Properties.Values)}"));
-        Assert.DoesNotContain(providerError, loggedData, StringComparison.Ordinal);
-        Assert.DoesNotContain(token, loggedData, StringComparison.Ordinal);
+        Assert.Equal(1, handler.Calls);
+        Assert.False(exception.ConfirmedRejection);
+        Assert.Null(exception.StatusCode);
+        Assert.Null(exception.InnerException);
+        Assert.True(exception.Message == "Email delivery failed.");
+        AssertMailFailure(loggerProvider, "DISPATCH_UNCERTAIN", "Invitation", null, providerError, token);
     }
 
     [Theory]
@@ -602,35 +584,25 @@ public sealed class PersonalDataExportEmailTests
         var providerResponse = $"Provider echoed a private value and {ParticipantEmail}.";
         var statusCode = providerAccepts ? HttpStatusCode.Accepted : HttpStatusCode.BadRequest;
         using var client = new HttpClient(new RecordingHttpMessageHandler(statusCode, providerResponse));
-        using var loggerProvider = new CapturingLoggerProvider();
+        using var loggerProvider = new DiagnosticCapture();
         using var loggerFactory = LoggerFactory.Create(builder => builder.AddProvider(loggerProvider));
         var service = CreateService(client, loggerFactory.CreateLogger<EmailService>());
 
         if (providerAccepts)
         {
             await SendJobBackedEmailAsync(service, emailType);
+            AssertSafeMail(loggerProvider, providerResponse);
+            Assert.Single(loggerProvider.Entries, entry => entry.Rendered == "Email sent successfully");
+            Assert.Equal(emailType == "report", loggerProvider.Entries.Any(entry => entry.Rendered == "Report email sent"));
         }
         else
         {
             var failure = await Assert.ThrowsAsync<EmailException>(() => SendJobBackedEmailAsync(service, emailType));
             Assert.True(failure.ConfirmedRejection);
-            var rejectedLog = Assert.Single(
-                loggerProvider.Entries,
-                entry => entry.Template.Contains("rejected by provider", StringComparison.Ordinal));
-            Assert.Equal((int)statusCode, rejectedLog.Properties["statusCode"]);
+            Assert.Equal((int)statusCode, failure.StatusCode);
+            AssertMailFailure(loggerProvider, "MAIL_REJECTED", emailType == "report" ? "Report" : "Approval",
+                (int)statusCode, providerResponse);
         }
-
-        Assert.Equal(
-            providerAccepts,
-            loggerProvider.Entries.Any(entry =>
-                entry.Template == "Email sent successfully to {recipient}"));
-
-        var loggedData = string.Join(
-            Environment.NewLine,
-            loggerProvider.Entries.Select(entry =>
-                $"{entry.Template} {string.Join(" ", entry.Properties.Values)}"));
-        Assert.DoesNotContain(providerResponse, loggedData, StringComparison.Ordinal);
-        Assert.DoesNotContain(ParticipantEmail, loggedData, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -640,21 +612,14 @@ public sealed class PersonalDataExportEmailTests
         using var client = new HttpClient(new RecordingHttpMessageHandler(
             HttpStatusCode.Accepted,
             exception: new HttpRequestException(providerError)));
-        using var loggerProvider = new CapturingLoggerProvider();
+        using var loggerProvider = new DiagnosticCapture();
         using var loggerFactory = LoggerFactory.Create(builder => builder.AddProvider(loggerProvider));
         var service = CreateService(client, loggerFactory.CreateLogger<EmailService>());
 
         await Assert.ThrowsAsync<EmailException>(() =>
             SendJobBackedEmailAsync(service, "approval-notification"));
 
-        var loggedData = string.Join(
-            Environment.NewLine,
-            loggerProvider.Entries.Select(entry =>
-                $"{entry.Template} {string.Join(" ", entry.Properties.Values)}"));
-        Assert.DoesNotContain(providerError, loggedData, StringComparison.Ordinal);
-        Assert.DoesNotContain(
-            loggerProvider.Entries,
-            entry => entry.Template == "Email sent successfully to {recipient}");
+        AssertMailFailure(loggerProvider, "DISPATCH_UNCERTAIN", "Approval", null, providerError);
     }
 
     [Fact]
@@ -664,7 +629,7 @@ public sealed class PersonalDataExportEmailTests
             $"Provider echoed {ChallengeKey} and {ParticipantEmail} from the rejected message.";
         var handler = new RecordingHttpMessageHandler(HttpStatusCode.BadRequest, providerResponse);
         using var client = new HttpClient(handler);
-        using var loggerProvider = new CapturingLoggerProvider();
+        using var loggerProvider = new DiagnosticCapture();
         using var loggerFactory = LoggerFactory.Create(builder => builder.AddProvider(loggerProvider));
         var service = CreateService(client, loggerFactory.CreateLogger<EmailService>());
 
@@ -676,11 +641,73 @@ public sealed class PersonalDataExportEmailTests
                 _ => Task.FromResult(true),
                 TestContext.Current.CancellationToken));
 
-        var logs = string.Join(Environment.NewLine, loggerProvider.Messages);
-        Assert.DoesNotContain(ChallengeKey, logs, StringComparison.Ordinal);
-        Assert.DoesNotContain(ParticipantEmail, logs, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(ChallengeKey, exception.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain(ParticipantEmail, exception.Message, StringComparison.OrdinalIgnoreCase);
+        AssertMailFailure(loggerProvider, "MAIL_REJECTED", "Verification", 400, ChallengeKey, providerResponse);
+        Assert.True(exception.Message == "Email delivery failed.");
+        Assert.True(exception.ConfirmedRejection);
+        Assert.Equal(400, exception.StatusCode);
+    }
+
+    [Fact]
+    public async Task VerificationGatewayFailurePreservesRetryWithoutClaimingProviderRefusal()
+    {
+        var handler = new RecordingHttpMessageHandler(HttpStatusCode.BadGateway, DiagnosticCapture.Marker);
+        using var client = new HttpClient(handler);
+        using var capture = new DiagnosticCapture();
+        using var factory = LoggerFactory.Create(builder => builder.AddProvider(capture));
+        var service = CreateService(client, factory.CreateLogger<EmailService>());
+
+        var failure = await Assert.ThrowsAsync<EmailException>(() =>
+            service.SendPersonalDataExportVerificationAsync(ParticipantEmail, ChallengeKey, DateTime.UtcNow.AddHours(24),
+                static _ => Task.FromResult(true), TestContext.Current.CancellationToken));
+
+        Assert.Equal(1, handler.Calls);
+        Assert.True(failure.ConfirmedRejection); // Existing non-reconciling verification retry contract.
+        Assert.Equal(502, failure.StatusCode);
+        AssertMailFailure(capture, "MAIL_FAILED", "Verification", 502, ChallengeKey);
+    }
+
+    [Fact]
+    public async Task GatewayLossAfterExportHandoffIsUncertainAndNeverLogsAttachmentContent()
+    {
+        var handler = new RecordingHttpMessageHandler(HttpStatusCode.BadGateway, DiagnosticCapture.Marker);
+        using var client = new HttpClient(handler);
+        using var capture = new DiagnosticCapture();
+        using var factory = LoggerFactory.Create(builder => builder.AddProvider(capture));
+        var service = CreateService(client, factory.CreateLogger<EmailService>());
+        var document = System.Text.Encoding.UTF8.GetBytes(DiagnosticCapture.Marker);
+
+        var failure = await Assert.ThrowsAsync<EmailException>(() =>
+            service.SendPersonalDataExportAsync(ParticipantEmail, [new EmailAttachment("export.pdf", document)],
+                static _ => Task.FromResult(true), TestContext.Current.CancellationToken));
+
+        Assert.Equal(1, handler.Calls);
+        Assert.False(failure.ConfirmedRejection);
+        AssertMailFailure(capture, "DISPATCH_UNCERTAIN", "Export", 502, Convert.ToBase64String(document));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Accepted, true)]
+    [InlineData(HttpStatusCode.BadRequest, true)]
+    [InlineData(HttpStatusCode.Forbidden, false)]
+    public async Task FailedLoggerCannotUndoProviderEvidence(HttpStatusCode status, bool accepted)
+    {
+        const string duplicate = """{"code":"duplicate_parameter","message":"idempotencyKey already used"}""";
+        var handler = new RecordingHttpMessageHandler(status, duplicate);
+        using var client = new HttpClient(handler);
+        var logger = new FailingLogger();
+        var service = CreateService(client, logger, new JobExecutionContext { CurrentJobId = Guid.NewGuid() });
+
+        if (accepted)
+            await SendJobBackedEmailAsync(service, "report");
+        else
+        {
+            var failure = await Assert.ThrowsAsync<EmailException>(() => SendJobBackedEmailAsync(service, "report"));
+            Assert.True(failure.ConfirmedRejection);
+            Assert.Equal(403, failure.StatusCode);
+        }
+
+        Assert.Equal(1, handler.Calls);
+        Assert.Equal(accepted ? 2 : 1, logger.Attempts);
     }
 
     [Fact]
@@ -972,14 +999,21 @@ public sealed class PersonalDataExportEmailTests
     [InlineData("Email for the idempotency key has already been processed")]
     public async Task ADuplicateKeyRejectionMeansAnEarlierAttemptAlreadySentTheEmail(string message)
     {
-        var duplicate = JsonSerializer.Serialize(new { code = "duplicate_parameter", message });
-        using var client = new HttpClient(new RecordingHttpMessageHandler(HttpStatusCode.BadRequest, duplicate));
-        var inJob = CreateService(client, NullLogger<EmailService>.Instance,
+        var duplicate = JsonSerializer.Serialize(new { code = "duplicate_parameter", message = message + DiagnosticCapture.Marker });
+        var handler = new RecordingHttpMessageHandler(HttpStatusCode.BadRequest, duplicate);
+        using var client = new HttpClient(handler);
+        using var capture = new DiagnosticCapture();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(capture));
+        var inJob = CreateService(client, factory.CreateLogger<EmailService>(),
             new JobExecutionContext { CurrentJobId = Guid.NewGuid() });
         var outsideJob = CreateService(client, NullLogger<EmailService>.Instance);
 
         Assert.True(await inJob.SendRefTestInvitationAsync(Guid.NewGuid(), "Ada", ParticipantEmail,
             new string('t', 32), 10, 30, Window, static _ => Task.FromResult(true), TestContext.Current.CancellationToken));
+        Assert.Equal(1, handler.Calls);
+        AssertSafeMail(capture, message);
+        Assert.True(Assert.Single(capture.Entries).Rendered ==
+            "Email was already handed to the provider by an earlier attempt of this job");
         Assert.False(await outsideJob.SendRefTestInvitationAsync(Guid.NewGuid(), "Ada", ParticipantEmail,
             new string('t', 32), 10, 30, Window, static _ => Task.FromResult(true), TestContext.Current.CancellationToken));
     }
@@ -1131,45 +1165,47 @@ public sealed class PersonalDataExportEmailTests
         }
     }
 
-    private sealed class CapturingLoggerProvider : ILoggerProvider
+    private static void AssertMailFailure(DiagnosticCapture capture, string code, string operation,
+        int? status, params string[] probes)
     {
-        public List<string> Messages { get; } = [];
-        public List<CapturedLog> Entries { get; } = [];
+        AssertSafeMail(capture, probes);
+        var entry = Assert.Single(capture.Entries);
+        Assert.Equal(93804, entry.Id.Id);
+        Assert.True(Equals(code, entry.Fields["Code"]));
+        Assert.True(Equals(operation, entry.Fields["Operation"]));
+        Assert.True(Equals(status, entry.Fields["Status"]));
+        Assert.True(Guid.TryParseExact(entry.Fields["Reference"] as string, "N", out _));
+        Assert.False(entry.Fields.ContainsKey("responseBody"));
+        Assert.False(entry.Rendered.Contains("Exception", StringComparison.Ordinal));
+    }
 
-        public ILogger CreateLogger(string categoryName) => new CapturingLogger(this);
-
-        public void Dispose()
+    private static void AssertSafeMail(DiagnosticCapture capture, params string[] probes)
+    {
+        Assert.False(capture.Leaked);
+        foreach (var entry in capture.Entries)
         {
-        }
-
-        private sealed class CapturingLogger(CapturingLoggerProvider provider) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => true;
-
-            public void Log<TState>(
-                LogLevel logLevel,
-                EventId eventId,
-                TState state,
-                Exception? exception,
-                Func<TState, Exception?, string> formatter)
+            Assert.Null(entry.Exception);
+            Assert.Empty(entry.Scopes);
+            foreach (var text in entry.Fields.Keys.Concat(entry.Fields.Values.OfType<string>()).Append(entry.Rendered))
             {
-                var properties = state is IEnumerable<KeyValuePair<string, object?>> values
-                    ? values.ToDictionary(value => value.Key, value => value.Value)
-                    : new Dictionary<string, object?>();
-                var message = formatter(state, exception);
-                var template = properties.TryGetValue("{OriginalFormat}", out var originalFormat)
-                    ? originalFormat?.ToString() ?? string.Empty
-                    : message;
-                provider.Messages.Add(message);
-                provider.Entries.Add(new CapturedLog(template, properties, message));
+                Assert.False(text.Contains(ParticipantEmail, StringComparison.OrdinalIgnoreCase));
+                Assert.False(text.Contains(ParticipantEmail.Split('@')[1], StringComparison.OrdinalIgnoreCase));
+                foreach (var probe in probes)
+                    Assert.False(text.Contains(probe, StringComparison.Ordinal));
             }
         }
     }
 
-    private sealed record CapturedLog(
-        string Template,
-        IReadOnlyDictionary<string, object?> Properties,
-        string Message);
+    private sealed class FailingLogger : ILogger<EmailService>
+    {
+        public int Attempts { get; private set; }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Attempts++;
+            throw new InvalidOperationException(DiagnosticCapture.Marker);
+        }
+    }
 }

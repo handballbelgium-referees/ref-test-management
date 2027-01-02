@@ -4,7 +4,6 @@ using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
-using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Handball.Belgium.RefTestManagement.Infrastructure.Persistence;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
@@ -66,17 +65,12 @@ public sealed class RefTestExpirationJobHandler(
         var refTest = (await work.GetRefTestsAsync([payload.RefTestId], cancellationToken)).SingleOrDefault();
 
         if (refTest == null)
-        {
-            logger.LogWarning("RefTest {Id} not found for expiration job", payload.RefTestId);
             return;
-        }
 
         // The sweep is only a hint. A reschedule, time extension or withdrawal may have
         // committed since selection. A subsequent sweep will pick up the new deadline.
         var now = _clock.GetUtcNow().UtcDateTime;
-        var due = refTest.IsExpired(_expirationIfNotStarted, now);
-        ServiceLoggerMessages.LogRefTestExpirationCheck(logger, refTest.Id, due, refTest.Status);
-        if (!due)
+        if (!refTest.IsExpired(_expirationIfNotStarted, now))
             return;
 
         switch (payload.Action)
@@ -92,14 +86,12 @@ public sealed class RefTestExpirationJobHandler(
                         work,
                         cancellationToken);
 
-                ServiceLoggerMessages.LogAutoCompleted(logger, refTest.Id);
                 break;
             }
             case RefTestExpirationAction.MarkAsExpired when refTest.Status == RefTestStatus.Pending:
                 refTest.Expire(now);
                 await work.SaveChangesAsync(cancellationToken);
                 await subscriptionService.PublishRefTestExpiredAsync(refTest.Id, refTest.Status, now, cancellationToken);
-                ServiceLoggerMessages.LogExpired(logger, refTest.Id, refTest.Status);
                 break;
         }
     }

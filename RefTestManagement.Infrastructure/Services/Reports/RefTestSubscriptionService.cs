@@ -34,14 +34,11 @@ public class RefTestSubscriptionService(
         {
             throw;
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            // Only type names: the event and the transport error can both carry participant data.
-            var eventType = message is RefTestSubscriptionMessage envelope
-                ? envelope.EventType
-                : message?.GetType().Name ?? typeof(TMessage).Name;
-            ServiceLoggerMessages.LogSubscriptionPublishFailed(
-                logger, eventType, exception.GetType().Name);
+            // This is a missed refresh hint. The committed change must never be replayed.
+            OperationalDiagnostic.Write(logger, DiagnosticCode.SubscriptionFailed, DiagnosticOperation.Subscription,
+                DiagnosticOutcome.Failed, LogLevel.Warning);
             if (reportFailure)
                 throw new InvalidOperationException("The schedule refresh could not be published.");
         }

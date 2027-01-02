@@ -4,6 +4,8 @@ using Handball.Belgium.RefTestManagement.Domain.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
 using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
+using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace Handball.Belgium.RefTestManagement.Hosting.BackgroundServices;
@@ -28,8 +30,10 @@ public class BackgroundJobService : PollingBackgroundService
     private readonly TimeSpan _retainFailedJobs;
     private DateTime _lastCleanupTime;
 
-    private const string MaskingFailedMessage =
-        "Job failed. The original error message was withheld because it could not be scrubbed of personal data.";
+    private static readonly IReadOnlyDictionary<string, DiagnosticCode> FailureCodes =
+        Enum.GetValues<DiagnosticCode>().Where(code => JobDiagnosticCode.IsKnown(OperationalDiagnostic.NameOf(code)))
+            .ToDictionary(OperationalDiagnostic.NameOf, StringComparer.Ordinal);
+
     public BackgroundJobService(
         IServiceProvider serviceProvider,
         ILogger<BackgroundJobService> logger,
@@ -81,13 +85,13 @@ public class BackgroundJobService : PollingBackgroundService
         }
     }
 
-    // Anything raised while processing jobs can have travelled through a payload or an email
-    // provider response, so mask before the exception reaches a log sink.
     protected override void LogFailure(Exception exception) =>
-        ServiceLoggerMessages.LogServiceError(_logger, LogRedaction.MaskEmails(exception), nameof(BackgroundJobService));
+        OperationalDiagnostic.Write(_logger, OperationalDiagnostic.Classify(exception, DiagnosticCode.JobFailed),
+            DiagnosticOperation.Queue);
 
     internal async Task ProcessJobsAsync(CancellationToken cancellationToken)
     {
+        using var diagnostics = DiagnosticReference.Begin();
         using var scope = _serviceProvider.CreateScope();
         var jobQueueStore = scope.ServiceProvider.GetRequiredService<IJobQueueStore>();
         var exportRequestCleanup =
@@ -201,15 +205,16 @@ public class BackgroundJobService : PollingBackgroundService
             pausedTypes is null ? null : CanExhaustLeaseAsync);
         foreach (var failedJob in failedJobs)
         {
-            ServiceLoggerMessages.LogJobFailedPermanently(
-                logger,
-                failedJob.JobId,
-                failedJob.JobType,
-                failedJob.Attempts);
+            using var diagnostics = DiagnosticReference.Begin();
 
-            if (failedJob.JobType == JobType.ResultEmail && factory != null)
-                await ResultEmailJobHandler.ReconcileFailedJobAsync(
+            if (failedJob.JobType == JobType.ResultEmail)
+            {
+                var uncertain = factory != null && await ResultEmailJobHandler.ReconcileFailedJobAsync(
                     factory, failedJob.JobId, now, logger, cancellationToken);
+                OperationalDiagnostic.Write(logger, uncertain ? DiagnosticCode.DispatchUncertain : DiagnosticCode.LeaseExhausted,
+                    DiagnosticOperation.Job, uncertain ? DiagnosticOutcome.ReviewRequired : DiagnosticOutcome.Terminal,
+                    kind: failedJob.JobType, attempt: failedJob.Attempts, limit: maxAttempts);
+            }
 
             if (failedJob.JobType != JobType.PersonalDataExportDeliveryEmail)
                 continue;
@@ -228,7 +233,8 @@ public class BackgroundJobService : PollingBackgroundService
             {
                 // The failed job is already durable. The duplicate-aware cleanup service retries
                 // clearing a verified request after active delivery work ends.
-                ServiceLoggerMessages.LogTerminalExportCleanupFailed(logger, failedJob.JobId);
+                OperationalDiagnostic.Write(logger, DiagnosticCode.CleanupFailed, DiagnosticOperation.Export,
+                    kind: failedJob.JobType, attempt: failedJob.Attempts);
             }
         }
 
@@ -251,18 +257,20 @@ public class BackgroundJobService : PollingBackgroundService
         int maxAttempts,
         CancellationToken cancellationToken)
     {
+        using var diagnostics = DiagnosticReference.Begin();
         var clock = serviceProvider.GetService<TimeProvider>();
+        int? status = null;
+        var failedAttempt = false;
 
         try
         {
             // The job is already locked — <see cref="IJobQueueStore.ClaimJobAsync"/> took ownership in one statement
             // before this method was reached.
-            ServiceLoggerMessages.LogProcessingJob(logger, job.Id, job.JobType, job.Attempts + 1, maxAttempts);
+            ServiceLoggerMessages.LogProcessingJob(logger, job.JobType, job.Attempts + 1, maxAttempts);
 
-            // Resolved by key rather than through GetRequiredKeyedService so an unregistered job
-            // type still reports itself by name instead of as a DI resolution failure.
+            // Missing registration remains a retryable failure, distinct from an invalid payload.
             var handler = serviceProvider.GetKeyedService<IJobHandler>(job.JobType)
-                          ?? throw new InvalidOperationException($"Unknown job type: {job.JobType}");
+                          ?? throw new HandlerUnavailableException();
 
             // Jobs run one at a time on this scope, so the current job id is unambiguous.
             var jobExecution = serviceProvider.GetService<JobExecutionContext>();
@@ -279,17 +287,8 @@ public class BackgroundJobService : PollingBackgroundService
             }
 
             // A hold, reschedule or explicit terminal outcome is already the handler's decision.
-            if (job.Status != JobStatus.Processing)
-            {
-                await jobQueueStore.SaveChangesAsync(cancellationToken);
-                return;
-            }
-
-            job.MarkAsCompleted(clock?.GetUtcNow().UtcDateTime);
-            await jobQueueStore.SaveChangesAsync(cancellationToken);
-
-            if (job.Status == JobStatus.Completed)
-                ServiceLoggerMessages.LogJobCompleted(logger, job.Id, job.JobType);
+            if (job.Status == JobStatus.Processing)
+                job.MarkAsCompleted(clock?.GetUtcNow().UtcDateTime);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -303,64 +302,101 @@ public class BackgroundJobService : PollingBackgroundService
             // Maintenance may encounter a transient directory or eligibility failure.
             // It was never authorized to send, so do not spend a delivery attempt.
             job.Hold((clock ?? TimeProvider.System).GetUtcNow().UtcDateTime.AddMinutes(1));
-            await jobQueueStore.SaveChangesAsync(cancellationToken);
         }
         catch (Exception ex)
         {
-            // Mark as failed. The message is persisted to Job.ErrorMessage and that column is not
-            // reached by the privacy erasure path, so scrub any address an exception or a
-            // third-party API response may have embedded before it is stored or logged.
-            //
-            // Masking runs a regex with a timeout, so it can throw in its own right. If that were
-            // allowed to escape, MarkAsFailed and the save below would never run and the job
-            // would be stranded at Processing.
-            string errorMessage;
-            try
-            {
-                // Data from a renderer or provider can include much more than an address.
-                errorMessage = job.JobType == JobType.ResultEmail && ex is not JobPayloadException
-                    ? "Result delivery failed. Check the publication and delivery history."
-                    : LogRedaction.MaskEmailsInText(ex.Message) ?? string.Empty;
-            }
-            catch (Exception maskEx)
-            {
-                ServiceLoggerMessages.LogErrorMessageMaskingFailed(logger, maskEx, job.Id);
-                errorMessage = MaskingFailedMessage;
-            }
-
+            var reason = Reason(ex);
+            var code = OperationalDiagnostic.NameOf(reason);
+            var now = clock?.GetUtcNow().UtcDateTime;
+            status = (ex as EmailException)?.StatusCode;
             if (ex is LegacyReportPayloadException or UnboundResultPayloadException)
-            {
-                // Unbound payloads cannot be safely associated with a participant and completion.
-                // Quarantine them before they can send data, and clear the payload.
-                job.Cancel(errorMessage, clock?.GetUtcNow().UtcDateTime);
-            }
+                job.Cancel(code, now);
             else if (ex is JobPayloadException)
-            {
-                // The payload will not parse on a retry either, so stop here instead of holding a
-                // slot in the queue for two more passes.
-                job.MarkAsPermanentlyFailed(errorMessage, clock?.GetUtcNow().UtcDateTime);
-            }
+                job.MarkAsPermanentlyFailed(code, now);
             else
-            {
-                job.MarkAsFailed(errorMessage, maxAttempts, clock?.GetUtcNow().UtcDateTime);
-            }
-
-            await jobQueueStore.SaveChangesAsync(cancellationToken);
-
-            if (job.Status == JobStatus.Failed)
-            {
-                ServiceLoggerMessages.LogJobFailedPermanently(logger, job.Id, job.JobType, job.Attempts);
-                if (job.JobType == JobType.ResultEmail &&
-                    serviceProvider.GetService<IDbContextFactory<RefTestManagementContext>>() is { } factory)
-                    await ResultEmailJobHandler.ReconcileFailedJobAsync(factory, job.Id,
-                        (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, logger, cancellationToken);
-            }
-            else if (job.Status == JobStatus.Pending)
-            {
-                ServiceLoggerMessages.LogJobFailed(logger, job.Id, job.JobType, job.Attempts, maxAttempts,
-                    errorMessage);
-            }
+                job.MarkAsFailed(code, maxAttempts, now);
+            failedAttempt = true;
         }
+
+        // A failure of this save is not a second handler failure. In particular, never
+        // retry a handoff, increment the attempt again or claim success until it commits.
+        try
+        {
+            await jobQueueStore.SaveChangesAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            OperationalDiagnostic.Write(logger, DiagnosticCode.WriteUnconfirmed, DiagnosticOperation.Database,
+                DiagnosticOutcome.Unconfirmed, kind: job.JobType);
+            throw;
+        }
+
+        if (jobQueueStore is EfJobQueueStore { LastSaveSuperseded: true })
+        {
+            OperationalDiagnostic.Write(logger, DiagnosticCode.JobSuperseded, DiagnosticOperation.Job,
+                DiagnosticOutcome.Superseded, LogLevel.Information, job.JobType);
+            return;
+        }
+
+        if (failedAttempt && job.JobType == JobType.ResultEmail && job.Status == JobStatus.Failed &&
+            serviceProvider.GetService<IDbContextFactory<RefTestManagementContext>>() is { } factory &&
+            await ResultEmailJobHandler.ReconcileFailedJobAsync(factory, job.Id,
+                (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, logger, cancellationToken))
+        {
+            OperationalDiagnostic.Write(logger, DiagnosticCode.DispatchUncertain, DiagnosticOperation.Job,
+                DiagnosticOutcome.ReviewRequired, kind: job.JobType, attempt: job.Attempts, limit: maxAttempts);
+            return;
+        }
+
+        if (job.Status == JobStatus.Completed)
+            ServiceLoggerMessages.LogJobCompleted(logger, job.JobType);
+        else if (job.Status is JobStatus.Failed or JobStatus.Cancelled ||
+                 failedAttempt && job.Status == JobStatus.Pending && job.Disposition != JobDisposition.Held)
+            ReportOutcome(logger, job, maxAttempts, status);
+    }
+
+    private sealed class HandlerUnavailableException : Exception;
+
+    private static DiagnosticCode Reason(Exception error) => error switch
+    {
+        HandlerUnavailableException => DiagnosticCode.HandlerUnavailable,
+        LegacyReportPayloadException => DiagnosticCode.ReportUnbound,
+        UnboundResultPayloadException => DiagnosticCode.ResultUnbound,
+        JobPayloadException payload => payload.Reason,
+        PersonalDataExportEmailDeliveryException or PrivacyWithdrawalEmailDeliveryException =>
+            DiagnosticCode.VerificationFailed,
+        PersonalDataExportDeliveryException => DiagnosticCode.ExportFailed,
+        PrivacyWithdrawalBatchProcessingException => DiagnosticCode.PrivacyProcessingFailed,
+        ScoringUnavailableException => DiagnosticCode.ScoringUnavailable,
+        RulesQuestionsUnavailableException => DiagnosticCode.QuestionsUnavailable,
+        EmailException { ConfirmedRejection: true, StatusCode: null or (>= 400 and < 500 and not 408) } =>
+            DiagnosticCode.MailRejected,
+        EmailException => DiagnosticCode.MailFailed,
+        _ => OperationalDiagnostic.Classify(error, DiagnosticCode.JobFailed)
+    };
+
+    private static void ReportOutcome(ILogger logger, Job job, int maxAttempts, int? status)
+    {
+        // Read the saved decision, including handler-owned terminal states. A later hold
+        // or a superseding claim must never inherit the losing worker's provider facts.
+        var code = job.ErrorMessage is { } value && FailureCodes.TryGetValue(value, out var saved)
+            ? saved : job.Status == JobStatus.Cancelled ? DiagnosticCode.JobCancelled : DiagnosticCode.JobFailed;
+        var outcome = code switch
+        {
+            DiagnosticCode.DispatchUncertain or DiagnosticCode.PrivacyReviewRequired
+                or DiagnosticCode.ReportReissueRequired => DiagnosticOutcome.ReviewRequired,
+            DiagnosticCode.ReportUnbound or DiagnosticCode.ResultUnbound => DiagnosticOutcome.Quarantined,
+            _ when job.Status == JobStatus.Cancelled => DiagnosticOutcome.Cancelled,
+            _ when job.Status == JobStatus.Pending => DiagnosticOutcome.RetryPending,
+            _ => DiagnosticOutcome.Terminal
+        };
+        OperationalDiagnostic.Write(logger, code, DiagnosticOperation.Job, outcome,
+            outcome == DiagnosticOutcome.Cancelled ? LogLevel.Information : LogLevel.Warning,
+            job.JobType, job.Attempts, maxAttempts, status);
     }
 
     private bool ShouldRunCleanup()
@@ -388,9 +424,9 @@ public class BackgroundJobService : PollingBackgroundService
                 cancellationToken);
             ServiceLoggerMessages.LogCleanupCompleted(_logger, "Jobs", deletedCount);
         }
-        catch (Exception ex)
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
-            ServiceLoggerMessages.LogCleanupError(_logger, ex, "Jobs");
+            OperationalDiagnostic.Write(_logger, DiagnosticCode.CleanupFailed, DiagnosticOperation.Cleanup);
         }
     }
 }

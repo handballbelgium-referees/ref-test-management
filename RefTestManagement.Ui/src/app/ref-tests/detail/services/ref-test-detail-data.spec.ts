@@ -19,7 +19,7 @@ import { FeatureCapabilities } from '../../../services/feature-capabilities';
 import { RefTestCacheUpdater } from '../../services/ref-test-cache-updater';
 import { RefTestDetailData } from './ref-test-detail-data';
 
-describe('Participant correction transport', () => {
+describe('RefTest detail transport', () => {
   const { ViewDetail, UpdateDetails, SendInvitations } = Permissions.RefTests;
   const snapshot = { __typename: 'RefTest', id: 'target', version: 7, invitationSent: true };
   const input: UpdateRefTestDetailsInput = {
@@ -32,6 +32,8 @@ describe('Participant correction transport', () => {
   const features = signal<string[]>([]);
   const revision = signal(1);
   const report = vi.fn();
+  const subscribe = vi.fn(() => updates.asObservable());
+  const updateCacheFromSubscription = vi.fn(() => false);
   const invalidateSchedules = vi.fn();
   const refreshActiveDetail = vi.fn();
   const onSuccess = vi.fn();
@@ -44,6 +46,10 @@ describe('Participant correction transport', () => {
   }));
   let response: Subject<unknown>;
   let reads: BehaviorSubject<unknown>;
+  let updates: Subject<unknown>;
+  let suspend: () => void;
+  let resume: () => void;
+  let retire: () => void;
   let detail: RefTestDetailData;
   let destroy: DestroyRef;
 
@@ -56,24 +62,32 @@ describe('Participant correction transport', () => {
     // StaffLiveUpdates and discretionary RotateLink are intentionally off.
     features.set(['RequestInvitations', 'DispatchInvitations']);
     response = new Subject();
+    updates = new Subject();
     reads = new BehaviorSubject<unknown>({ data: { refTest: snapshot }, loading: false });
+    const session = {
+      locked: () => false,
+      onSuspend: (callback: () => void) => { suspend = callback; return vi.fn(); },
+      onReady: (callback: () => void) => { resume = callback; return vi.fn(); },
+      onRetire: (callback: () => void) => { retire = callback; return vi.fn(); },
+    };
     TestBed.configureTestingModule({
       providers: [
         RefTestDetailData,
-        { provide: Auth, useValue: { user, authenticationState } },
+        { provide: Auth, useValue: { user, authenticationState, session } },
         { provide: PermissionsService, useValue: { permissions, refresh, hasPermission: (key: string) => permissions().includes(key) } },
         { provide: FeatureCapabilities, useValue: { has: (key: string) => features().includes(key) } },
         { provide: Router, useValue: { navigate: vi.fn() } },
         { provide: ErrorReporter, useValue: { report } },
         { provide: RefTestCacheUpdater, useValue: {
           revision, readRevision: () => revision(), setDetailQueryLoading: vi.fn(), replayPendingEvents: vi.fn(),
-          clearSchedules: vi.fn(), invalidateSchedules, refreshActiveDetail,
+          clearSchedules: vi.fn(), invalidateSchedules, refreshActiveDetail, updateCacheFromSubscription,
         } },
         { provide: GetRefTestByIdGQL, useValue: { watch: () => ({
           valueChanges: reads.asObservable(), getCurrentResult: () => reads.value,
         }) } },
         { provide: UpdateRefTestDetailsGQL, useValue: { mutate } },
-        ...[ExtendRefTestTimeGQL, RefTestUpdatedGQL, RegenerateRefTestTokenGQL, ResetRefTestsGQL, ReviveRefTestsGQL,
+        { provide: RefTestUpdatedGQL, useValue: { subscribe } },
+        ...[ExtendRefTestTimeGQL, RegenerateRefTestTokenGQL, ResetRefTestsGQL, ReviveRefTestsGQL,
           SendRefTestInvitationsGQL, SendRefTestResultsGQL, UpdateRefTestConfigurationGQL, UpdateRefTestNotificationSettingsGQL]
           .map(provide => ({ provide, useValue: {} })),
       ],
@@ -85,6 +99,52 @@ describe('Participant correction transport', () => {
   });
 
   afterEach(() => { TestBed.resetTestingModule(); });
+
+  function watchUpdates() {
+    features.update(actions => [...actions, 'StaffLiveUpdates']);
+    TestBed.runInInjectionContext(() => detail.subscribeToRefTestUpdates(destroy).subscribe());
+    TestBed.tick();
+    expect(subscribe).toHaveBeenCalledExactlyOnceWith({ variables: { id: 'target' }, fetchPolicy: 'no-cache' });
+  }
+
+  it('only signals an unknown detail event and keeps receiving updates if reporting fails', () => {
+    watchUpdates();
+    const readPayload = vi.fn(() => { throw new Error('Unexpected access'); });
+    const event = { id: 'target', __typename: 'UnknownDetailEvent', get payload() { return readPayload(); } };
+    report.mockImplementationOnce(() => { throw new Error('Unavailable'); });
+    updates.next({ data: { refTestUpdated: event } });
+    updates.next({ data: { refTestUpdated: { id: 'target', __typename: 'RefTestRescheduled' } } });
+
+    expect(report.mock.calls).toEqual([['CLIENT_STREAM']]);
+    expect(readPayload).not.toHaveBeenCalled();
+    expect(invalidateSchedules).toHaveBeenCalledOnce();
+    expect(detail.manualUpdates()).toBe(false);
+  });
+
+  it('silently falls back after a private stream failure and reconnects only for a valid session', () => {
+    watchUpdates();
+    updates.error(new Error('Disconnected'));
+    TestBed.tick();
+    expect(detail.manualUpdates()).toBe(true);
+    expect(subscribe).toHaveBeenCalledOnce();
+    suspend();
+    updates = new Subject();
+    resume();
+    TestBed.tick();
+    expect(subscribe).toHaveBeenCalledTimes(2);
+    expect(updates.observed).toBe(true);
+    expect(detail.manualUpdates()).toBe(false);
+
+    retire();
+    updates.next({ data: { refTestUpdated: { id: 'target', __typename: 'UnknownDetailEvent' } } });
+    TestBed.tick();
+    resume();
+    TestBed.tick();
+    expect(updates.observed).toBe(false);
+    expect(subscribe).toHaveBeenCalledTimes(2);
+    expect(updateCacheFromSubscription).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+  });
 
   const submit = (changes: Partial<UpdateRefTestDetailsInput> = {}) =>
     detail.editParticipantDetails({ ...input, ...changes }, destroy, { onSuccess, onError });

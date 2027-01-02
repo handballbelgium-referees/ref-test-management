@@ -39,7 +39,7 @@ public sealed class SettingsStartup(IServiceScopeFactory scopeFactory, HostingMo
                     .SetProperty(job => job.Disposition, JobDisposition.ReissueRequired)
                     .SetProperty(job => job.Payload, string.Empty)
                     .SetProperty(job => job.ProtectedRecipientKey, (string?)null)
-                    .SetProperty(job => job.ErrorMessage, "REPORT_REISSUE_REQUIRED")
+                    .SetProperty(job => job.ErrorMessage, JobDiagnosticCode.ReportReissueRequired)
                     .SetProperty(job => job.LockedUntil, (DateTime?)null)
                     .SetProperty(job => job.HeldUntil, (DateTime?)null)
                     .SetProperty(job => job.CompletedAt, now)

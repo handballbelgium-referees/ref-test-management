@@ -2,26 +2,29 @@ using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Services;
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
+using Microsoft.Extensions.Logging;
 
 namespace Handball.Belgium.RefTestManagement.Infrastructure.IhfRules;
 
 public class IhfRulesQuestionsService(
     IIHFRulesQuestionsClient client,
-    LanguageConfiguration languageConfiguration)
+    LanguageConfiguration languageConfiguration,
+    ILogger<IhfRulesQuestionsService>? logger = null)
     : IIhfRulesQuestionsService
 {
-    public async Task<List<string>> GetRandomQuestionIdsAsync(int count,
-        CancellationToken cancellationToken = default)
+    public Task<List<string>> GetRandomQuestionIdsAsync(int count,
+        CancellationToken cancellationToken = default) => LookupAsync<string>(cancellationToken, async () =>
     {
         var result = await client.GetRandomQuestionIds.ExecuteAsync(count, cancellationToken);
-        if (result.Errors.Any())
-            throw new Exception(result.Errors[0].Message);
-        var nodes = result.Data?.Questions.Nodes?.OfType<IGetRandomQuestionIds_Questions_Nodes>();
+        if (result.Errors.Any() || result.Data is null)
+            throw InvalidLookup();
+        var nodes = result.Data.Questions.Nodes?.OfType<IGetRandomQuestionIds_Questions_Nodes>();
         return nodes is null ? [] : [.. nodes.Select(x => x.Id)];
-    }
+    });
 
-    public async Task<List<string>> GetQuestionIdsByNumberAsync(List<string> numbers,
-        CancellationToken cancellationToken = default)
+    public Task<List<string>> GetQuestionIdsByNumberAsync(List<string> numbers,
+        CancellationToken cancellationToken = default) => LookupAsync<string>(cancellationToken, async () =>
     {
         var result = await client.GetQuestionsByNumber.ExecuteAsync([.. numbers], cancellationToken);
         if (result.Errors.Any() || result.Data?.QuestionsByNumber is not { } nodes)
@@ -46,7 +49,7 @@ public class IhfRulesQuestionsService(
             .. numbers.Where(questionDict.ContainsKey)
                 .Select(number => questionDict[number])
         ];
-    }
+    });
 
     public async Task<List<Question>> GetQuestionsByIdAsync(IReadOnlyList<string> ids, bool includeNumber = false,
         bool includeIsCorrect = false, bool randomAnswerOrder = true,
@@ -65,9 +68,9 @@ public class IhfRulesQuestionsService(
                         Number = SortEnumType.Asc
                     }
                 ], cancellationToken);
-            if (result.Errors.Any())
-                throw new Exception(result.Errors[0].Message);
-            var nodes = result.Data?.QuestionsById.OfType<GetQuestionsById_QuestionsById_Question>();
+            if (result.Errors.Any() || result.Data is null)
+                throw InvalidLookup();
+            var nodes = result.Data.QuestionsById.OfType<GetQuestionsById_QuestionsById_Question>();
 
             // Convert nodes to dictionary for fast lookup
             var questionDict = nodes?.ToDictionary(x => x.Id, x =>
@@ -112,20 +115,21 @@ public class IhfRulesQuestionsService(
                     .Select(id => questionDict[id])
             ];
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            // Preserve the application exception contract without retaining any upstream graph.
             throw new RulesQuestionsUnavailableException(
-                "Failed to load questions from the IHF Rules service.", ex);
+                "Failed to load questions from the IHF Rules service.", QuestionFailure());
         }
     }
 
-    public async Task<List<Question>> SearchQuestionsByNumberAsync(string? number,
-        CancellationToken cancellationToken = default)
+    public Task<List<Question>> SearchQuestionsByNumberAsync(string? number,
+        CancellationToken cancellationToken = default) => LookupAsync<Question>(cancellationToken, async () =>
     {
         var result = await client.SearchQuestionsByNumber.ExecuteAsync(number, cancellationToken);
-        if (result.Errors.Any())
-            throw new Exception(result.Errors[0].Message);
-        var nodes = result.Data?.Questions.Nodes?.OfType<SearchQuestionsByNumber_Questions_Nodes_Question>();
+        if (result.Errors.Any() || result.Data is null)
+            throw InvalidLookup();
+        var nodes = result.Data.Questions.Nodes?.OfType<SearchQuestionsByNumber_Questions_Nodes_Question>();
         return nodes?.Select(x =>
         {
             var questionPhrases = x.Translations?.Deserialize<Dictionary<string, string>>() ??
@@ -138,10 +142,10 @@ public class IhfRulesQuestionsService(
                 Number = x.Number ?? string.Empty
             };
         }).ToList() ?? [];
-    }
+    });
 
-    public async Task<List<Question>> GetQuestionsByNumberAsync(List<string> numbers,
-        CancellationToken cancellationToken = default)
+    public Task<List<Question>> GetQuestionsByNumberAsync(List<string> numbers,
+        CancellationToken cancellationToken = default) => LookupAsync<Question>(cancellationToken, async () =>
     {
         var result = await client.GetQuestionsByNumbers.ExecuteAsync(numbers, cancellationToken);
         if (result.Errors.Any() || result.Data?.QuestionsByNumber is not { } nodes)
@@ -161,6 +165,27 @@ public class IhfRulesQuestionsService(
             questions.Add(new Question(x.Id, questionPhrases, []) { Number = x.Number });
         }
         return questions;
+    });
+
+    private async Task<List<T>> LookupAsync<T>(CancellationToken cancellationToken, Func<Task<List<T>>> read)
+    {
+        try
+        {
+            return await read();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // GraphQL errors, transport exceptions and deserialization failures can contain
+            // the request and response. Keep their contents inside the adapter.
+            throw QuestionFailure();
+        }
+    }
+
+    private InvalidOperationException QuestionFailure()
+    {
+        OperationalDiagnostic.Write(logger, DiagnosticCode.QuestionsUnavailable, DiagnosticOperation.Questions,
+            DiagnosticOutcome.Unavailable, LogLevel.Warning);
+        return InvalidLookup();
     }
 
     private static InvalidOperationException InvalidLookup() =>
@@ -198,13 +223,14 @@ public class IhfRulesQuestionsService(
                     [.. score.WrongQuestionsIds], [.. score.WrongAnswerIds]);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             // Transport and deserialization exceptions can include the upstream response.
             // Neither the participant nor a retried expiration job should receive that data.
-            throw new ScoringUnavailableException();
         }
 
+        OperationalDiagnostic.Write(logger, DiagnosticCode.ScoringUnavailable, DiagnosticOperation.Scoring,
+            DiagnosticOutcome.Unavailable, LogLevel.Warning);
         throw new ScoringUnavailableException();
     }
 }

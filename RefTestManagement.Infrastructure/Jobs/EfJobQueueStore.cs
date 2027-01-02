@@ -1,4 +1,6 @@
+using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -9,8 +11,9 @@ public sealed class EfJobQueueStore(
     ILogger<EfJobQueueStore> logger,
     TimeProvider? timeProvider = null) : IJobQueueStore
 {
-    private const string ExhaustedLeaseMessage =
-        "Job processing lease expired after all attempts were exhausted.";
+    /// <summary>A competing transition was reloaded instead of committing the last queue-only save.</summary>
+    public bool LastSaveSuperseded { get; private set; }
+
     private static readonly JobType[] ReceiptTypes = Enum.GetValues<JobType>().Where(Job.UsesMailReceipts).ToArray();
 
     private IQueryable<Job> Claimable(DateTime now, int maxAttempts, bool maintenance)
@@ -97,20 +100,32 @@ public sealed class EfJobQueueStore(
                     await SaveChangesAsync(cancellationToken);
                     continue;
                 }
-                else if (!job.MarkAsFailedAfterAttemptsExhausted(now, maxAttempts, ExhaustedLeaseMessage))
+                else if (!job.MarkAsFailedAfterAttemptsExhausted(now, maxAttempts,
+                    await AbandonedLeaseCodeAsync(job, cancellationToken)))
                     continue;
 
                 await context.SaveChangesWithRetryAsync(cancellationToken);
                 failedJobs.Add(new ExpiredFinalAttemptJob(job.Id, job.JobType, job.Attempts));
+                // Only the result intent can distinguish a failed lease from an unknown handoff.
+                // The worker reports this case after reconciling that intent.
+                if (job.JobType == JobType.ResultEmail)
+                    continue;
+                using var diagnostic = DiagnosticReference.Begin();
+                var uncertain = job.ErrorMessage == JobDiagnosticCode.DispatchUncertain;
+                OperationalDiagnostic.Write(logger, uncertain ? DiagnosticCode.DispatchUncertain : DiagnosticCode.LeaseExhausted,
+                    DiagnosticOperation.Job, uncertain ? DiagnosticOutcome.ReviewRequired : DiagnosticOutcome.Terminal,
+                    kind: job.JobType, attempt: job.Attempts, limit: maxAttempts);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }
-            catch (Exception)
+            catch (Exception failure)
             {
                 context.ChangeTracker.Clear();
-                logger.LogError("Could not terminalize exhausted background job {JobId}", candidateId);
+                OperationalDiagnostic.Write(logger,
+                    OperationalDiagnostic.Classify(failure, DiagnosticCode.WriteUnconfirmed),
+                    DiagnosticOperation.Queue, DiagnosticOutcome.Unconfirmed);
             }
         }
 
@@ -180,10 +195,29 @@ public sealed class EfJobQueueStore(
         {
             job.RetireDelivery(JobDisposition.ReconciliationRequired, now);
             await SaveChangesAsync(cancellationToken);
+            if (!LastSaveSuperseded)
+                OperationalDiagnostic.Write(logger, DiagnosticCode.DispatchUncertain, DiagnosticOperation.Queue,
+                    DiagnosticOutcome.ReviewRequired, kind: job.JobType, attempt: job.Attempts, limit: maxAttempts);
             return null;
         }
         job.RegisterClaim(maintenance, previous.Status == JobStatus.Processing);
         return job;
+    }
+
+    // Export handoffs use the request's delivery lease rather than a mail receipt. A
+    // rejection clears it. Cleanup may cover unrelated requests, so never use its count.
+    private async Task<string> AbandonedLeaseCodeAsync(Job job, CancellationToken ct)
+    {
+        if (job.JobType != JobType.PersonalDataExportDeliveryEmail)
+            return JobDiagnosticCode.LeaseExhausted;
+
+        PersonalDataExportDeliveryEmailPayload delivery;
+        try { delivery = JobPayload.Deserialize<PersonalDataExportDeliveryEmailPayload>(job, logger); }
+        catch (JobPayloadException) { return JobDiagnosticCode.LeaseExhausted; }
+
+        return await context.PersonalDataExportRequests.AsNoTracking().AnyAsync(request =>
+            request.Id == delivery.RequestId && request.VerifiedAt != null && request.LastDeliveryAttemptAt != null, ct)
+            ? JobDiagnosticCode.DispatchUncertain : JobDiagnosticCode.LeaseExhausted;
     }
 
     // Neither a pre-upgrade retry without a binding nor an abandoned reservation proves
@@ -200,6 +234,7 @@ public sealed class EfJobQueueStore(
 
     public async Task SaveChangesAsync(CancellationToken cancellationToken)
     {
+        LastSaveSuperseded = false;
         try
         {
             // Receipt creation binds the key in another context. A tracked cancellation
@@ -219,6 +254,7 @@ public sealed class EfJobQueueStore(
                 && entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted))
                 throw;
             await stale.ReloadAsync(cancellationToken);
+            LastSaveSuperseded = true;
         }
     }
 

@@ -193,7 +193,7 @@ public sealed class RecipientCorrectionPrivacyTests
         {
             Assert.Empty(j.Payload);
             Assert.Null(j.LockedUntil);
-            Assert.Equal("Participant contact corrected", j.ErrorMessage);
+            Assert.Equal(JobDiagnosticCode.JobSuperseded, j.ErrorMessage);
         });
         Assert.Equal(JobStatus.Pending, jobs.Single(j => j.Id == delivery.Id).Status);
         Assert.Equal(JobStatus.Pending, jobs.Single(j => j.Id == unrelated.Id).Status);

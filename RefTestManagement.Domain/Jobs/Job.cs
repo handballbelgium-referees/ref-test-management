@@ -56,6 +56,7 @@ public class Job
     public bool Reclaimed { get; private set; }
     private bool _refundReclaimOnHold;
     public DateTime? CompletedAt { get; private set; }
+    /// <summary>A closed diagnostic code, never the exception or provider message. Cleared on success.</summary>
     public string? ErrorMessage { get; private set; }
     public Guid? PrivacyWithdrawalBatchId { get; private set; }
 
@@ -211,13 +212,26 @@ public class Job
         if (reason == JobDisposition.ReconciliationRequired)
         {
             Status = JobStatus.Failed;
-            ErrorMessage = "DISPATCH_UNCERTAIN";
+            ErrorMessage = JobDiagnosticCode.DispatchUncertain;
             CompletedAt = now;
             LockedUntil = null;
         }
-        else Cancel(reason.ToString(), now);
+        else
+        {
+            Cancel(reason == JobDisposition.ReissueRequired
+                ? JobDiagnosticCode.ReportReissueRequired
+                : JobDiagnosticCode.DeliveryObsolete, now);
+        }
         HeldUntil = null;
         Disposition = reason;
+    }
+
+    /// <summary>Commit the diagnostic alongside a final result intent entering reconciliation.</summary>
+    public void RecordDispatchUncertainty()
+    {
+        if (JobType != JobType.ResultEmail || Status != JobStatus.Failed)
+            throw new InvalidOperationException("Only a failed result delivery can require reconciliation.");
+        ErrorMessage = JobDiagnosticCode.DispatchUncertain;
     }
 
     /// <summary>Release an early claim without consuming a retry or changing the delivery key.</summary>
@@ -262,7 +276,7 @@ public class Job
             return;
 
         Attempts++;
-        ErrorMessage = errorMessage;
+        ErrorMessage = JobDiagnosticCode.Normalize(errorMessage);
 
         Status = Attempts >= maxAttempts ? JobStatus.Failed : JobStatus.Pending;
 
@@ -284,7 +298,7 @@ public class Job
             return;
 
         Attempts++;
-        ErrorMessage = errorMessage;
+        ErrorMessage = JobDiagnosticCode.Normalize(errorMessage);
         Status = JobStatus.Failed;
         CompletedAt = Clock(now);
         LockedUntil = null;
@@ -303,7 +317,7 @@ public class Job
         Attempts++;
         Status = JobStatus.Failed;
         CompletedAt = failedAt;
-        ErrorMessage = errorMessage;
+        ErrorMessage = JobDiagnosticCode.Normalize(errorMessage, JobDiagnosticCode.LeaseExhausted);
         LockedUntil = null;
         return true;
     }
@@ -318,7 +332,7 @@ public class Job
     {
         Status = JobStatus.Cancelled;
         Disposition = JobDisposition.None;
-        ErrorMessage = reason;
+        ErrorMessage = JobDiagnosticCode.Normalize(reason, JobDiagnosticCode.JobCancelled);
         LockedUntil = null;
         CompletedAt = Clock(now);
         Payload = string.Empty;

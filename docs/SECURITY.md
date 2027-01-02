@@ -671,6 +671,13 @@ automatic replay. Follow [delivery recovery](FEATURE-TOGGLES.md#resolve-a-partia
 | `audit-logs:view` | `auditLogs` query (paginated, with filters) | Query    |
 | `audit-logs:*`    | Wildcard — grants all `audit-logs:*` perms  | Wildcard |
 
+Restrict [operational diagnostics](OPERATIONAL-DIAGNOSTICS.md) to authorized operators
+through deployment access controls. Application roles and audit permissions grant no
+access to host logs. A server-generated reference groups events within one operation.
+Keep references private and use the original job, receipt and audit records in the
+restricted systems to verify what happened. A diagnostic code or reference cannot
+authorize a retry, release a hold or establish delivery.
+
 ## GraphQL Request Limits
 
 The endpoint is reachable anonymously for the participant flow, so it enforces limits independent of

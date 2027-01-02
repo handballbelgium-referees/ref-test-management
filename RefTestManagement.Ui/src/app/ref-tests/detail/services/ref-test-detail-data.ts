@@ -611,7 +611,11 @@ export class RefTestDetailData {
                 : undefined;
             const handled = this._cacheUpdater.updateCacheFromSubscription(event, before, 'detail');
             if (!handled) {
-              this._errorReporter.report('ref-test-detail.subscription.unknown-event', event);
+              try {
+                this._errorReporter.report('CLIENT_STREAM');
+              } catch {
+                // A reporting failure must not end a healthy subscription.
+              }
               return;
             }
 

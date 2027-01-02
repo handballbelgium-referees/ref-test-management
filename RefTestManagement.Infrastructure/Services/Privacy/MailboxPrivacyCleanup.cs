@@ -18,9 +18,6 @@ namespace Handball.Belgium.RefTestManagement.Infrastructure.Services;
 internal static class MailboxPrivacyCleanup
 {
     private static readonly JsonSerializerOptions JobPayloadOptions = new(JsonSerializerDefaults.Web);
-    private const string ErasureReason = "Participant personal data was erased";
-    private const string CorrectionReason = "Participant contact corrected";
-    private const string IneligibleReason = "Delivery no longer eligible";
 
     /// <summary>
     /// Retire the existing credentials and jobs in the caller's transaction. Only verified
@@ -36,8 +33,8 @@ internal static class MailboxPrivacyCleanup
             if (request.HoldForReview(requirementId, nowUtc))
                 await StageExportFollowUpAsync(context, request, ct);
 
-        await ClearExportRequestsAsync(context, requests, nowUtc, IneligibleReason, ct);
-        await ClearWithdrawalChallengesAsync(context, addresses, nowUtc, IneligibleReason, ct);
+        await ClearExportRequestsAsync(context, requests, nowUtc, JobDiagnosticCode.PrivacyReviewRequired, ct);
+        await ClearWithdrawalChallengesAsync(context, addresses, nowUtc, JobDiagnosticCode.PrivacyReviewRequired, ct);
     }
 
     internal const string ExportFollowUp = "PersonalDataExportFollowUpRequired";
@@ -120,8 +117,8 @@ internal static class MailboxPrivacyCleanup
         if (requests.Any(r => r.VerifiedAt.HasValue))
             throw new RecipientCorrectionException(RecipientCorrectionException.Review);
 
-        await ClearExportRequestsAsync(context, requests, nowUtc, CorrectionReason, ct);
-        await ClearWithdrawalChallengesAsync(context, addresses, nowUtc, CorrectionReason, ct);
+        await ClearExportRequestsAsync(context, requests, nowUtc, JobDiagnosticCode.JobSuperseded, ct);
+        await ClearWithdrawalChallengesAsync(context, addresses, nowUtc, JobDiagnosticCode.JobSuperseded, ct);
     }
 
     /// <summary>Remove stale deliveries without removing a mailbox's remaining withdrawal rights.</summary>
@@ -168,7 +165,7 @@ internal static class MailboxPrivacyCleanup
         DateTime nowUtc, CancellationToken ct)
     {
         var requests = await MatchingExportsAsync(context, addresses, ct);
-        await ClearExportRequestsAsync(context, requests, nowUtc, ErasureReason, ct);
+        await ClearExportRequestsAsync(context, requests, nowUtc, JobDiagnosticCode.JobCancelled, ct);
     }
 
     private static async IAsyncEnumerable<Guid> MatchingExportIdsAsync(RefTestManagementContext context,
@@ -246,7 +243,7 @@ internal static class MailboxPrivacyCleanup
     internal static Task ClearWithdrawalAsync(RefTestManagementContext context, string normalizedEmail,
         DateTime nowUtc, CancellationToken ct) =>
         ClearWithdrawalChallengesAsync(context, new HashSet<string>(StringComparer.Ordinal) { normalizedEmail },
-            nowUtc, ErasureReason, ct);
+            nowUtc, JobDiagnosticCode.JobCancelled, ct);
 
     private static async Task ClearWithdrawalChallengesAsync(RefTestManagementContext context,
         HashSet<string> addresses, DateTime nowUtc, string reason, CancellationToken ct)
@@ -267,7 +264,7 @@ internal static class MailboxPrivacyCleanup
     }
 
     internal static Task CancelWithdrawalJobAsync(RefTestManagementContext context, Guid id, DateTime now, CancellationToken ct) =>
-        CancelWithdrawalJobsAsync(context, [id], now, IneligibleReason, ct);
+        CancelWithdrawalJobsAsync(context, [id], now, JobDiagnosticCode.PrivacyReviewRequired, ct);
 
     private static async Task CancelWithdrawalJobsAsync(RefTestManagementContext context, HashSet<Guid> challengeIds,
         DateTime nowUtc, string reason, CancellationToken ct)

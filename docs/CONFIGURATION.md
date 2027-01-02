@@ -669,6 +669,12 @@ Restart the Worker or combined All process for these changes to take effect. Che
 | `RetainCompletedJobsDays` | Days to keep completed jobs               | `7`     |
 | `RetainFailedJobsDays`    | Days to keep failed jobs                  | `30`    |
 
+**Diagnostics.** `Logging:LogLevel` controls the volume of approved API and Worker
+events. Even at `Trace`, the application restricts diagnostic fields and uses fixed
+failure codes. No feature switch disables this protection. Limit log access to
+authorized operators. Job cleanup and audit retention settings do not govern
+external logs, traces or backups. See the [operator guide](OPERATIONAL-DIAGNOSTICS.md).
+
 **Invitation jobs.** A scheduled send can precede opening. The worker waits until both
 the job and the planned dispatch are due. An early claim is deferred without consuming a
 retry. A missed send becomes eligible after approval while the start window remains valid.
@@ -839,10 +845,11 @@ dotnet ef migrations add Initial \
 
 ### Applying migrations
 
-When the API runs with `Hosting:Mode=All` (the default), it applies pending migrations before
-serving requests. Its database identity therefore needs schema-change permissions. For split
-deployments, keep the API in `Hosting:Mode=Api` and run the Worker executable's one-shot migration
-mode as a separate deployment job before starting or updating the API and Worker apps:
+Split deployments run the one-shot Worker command before updating the API and
+Worker apps. The default `Hosting:Mode=All` applies pending migrations on startup
+and needs schema-change permissions. For the [diagnostic cutover](DEPLOYMENT.md#diagnostic-cutover)
+in either topology, stop all writers, prevent automatic restarts and run the
+command from the matching Worker package before starting any host.
 
 ```bash
 dotnet RefTestManagement.Worker.dll --migrate
@@ -853,13 +860,15 @@ start background pollers or require Redis. Give this migration job database sche
 permissions separately from the runtime API/Worker identities. `Hosting:Mode=Api` does not apply
 migrations automatically.
 
-The Azure App Service release workflow deploys the application but does not run a separate
-migration job. With `Hosting:Mode=All`, the API applies migrations at startup; split deployments
-must run the Worker command from an authorized deployment/operator environment before updating the
-API and Worker. Use the same database provider and connection string that the application will use;
-keep the connection string out of command text, logs, and source control.
+The Azure App Service release workflow deploys the application without a separate
+migration job. Arrange the Worker command in an authorized operator environment
+before deploying #938 and for every split deployment. Use the application's database
+provider and connection string. Keep the connection string out of command text,
+logs and source control.
 
-For local development, run it manually with the matching provider and connection string:
+For disposable local schema work only, the EF command below applies pending
+migrations, including irreversible data changes. Use the Worker command above
+for application initialization and release rehearsals.
 
 ```bash
 DatabaseProvider=PostgreSQL \
@@ -879,6 +888,19 @@ dotnet ef migrations list \
 
 # Other providers — add the same env var pair as shown above
 ```
+
+### Job diagnostic migration
+
+On all four providers, `NormalizeJobDiagnostics` follows `AddPrivacyNoticeEditions`.
+It replaces every non-null `Jobs.ErrorMessage` using structured job facts alone.
+Ambiguous rows receive `LEGACY_REVIEW`. The update preserves nulls, versions,
+attempts, schedules, holds, payloads and receipts. A downgrade cannot recover
+the original text.
+
+Follow the [operator guide](OPERATIONAL-DIAGNOSTICS.md) to check the count for the
+selected provider after migration and on every isolated restore. A current migration
+history can coexist with invalid diagnostics. Keep delivery blocked until the
+[cutover checks](DEPLOYMENT.md#diagnostic-cutover) pass.
 
 ### Shared mailbox verification migration
 
@@ -1096,10 +1118,11 @@ No new application setting or participant account is required.
    effective grants separately. Deploy the matching UI once the API exposes the new
    operations, then enable staff access.
 
-**Rollback.** Before the first session is written, the previous binaries can run against the
-additive schema. Retain the schema when reverting binaries. Once there is session data, stop
-affected writes and workers, preserve the database and pending jobs, and correct the deployment
-before resuming. Downgrading to `AddDataProtectionKeys` discards session membership, settings
+**Rollback.** Before the first session is written, retain the additive schema and use
+only binaries that preserve the [diagnostic safeguards](DEPLOYMENT.md#diagnostic-cutover).
+Once there is session data, stop affected writes and workers, preserve the database
+and pending jobs, and correct the deployment before resuming.
+Downgrading to `AddDataProtectionKeys` discards session membership, settings
 and replay receipts. Rehearse that downgrade only on disposable databases.
 
 **Verification.** `ExamSessionPersistenceTests` exercises creation, downgrade, upgrade of

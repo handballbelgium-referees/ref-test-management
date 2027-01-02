@@ -4,6 +4,7 @@ using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure;
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -14,51 +15,53 @@ namespace Handball.Belgium.RefTestManagement.UnitTests;
 public class RefTestEmailMutationLoggingTests
 {
     [Fact]
-    public async Task SendInvitationsAsync_MasksEmailAddressesBeforeLoggingJobFailures()
+    public async Task SendInvitationsAsync_LogsOnlyTheOperationAndSafeFailure()
     {
         var (database, titleId) = await SeedTitleAsync();
         using var _ = database;
         var refTestId = await SeedPendingRefTestAsync(database, titleId);
 
-        using var loggerProvider = new CapturingLoggerProvider();
+        using var scope = DiagnosticReference.Begin();
+        using var loggerProvider = new DiagnosticCapture();
         using var loggerFactory = CreateLoggerFactory(loggerProvider);
 
         await using var context = database.CreateContext();
         var result = await RefTestEmailMutations.SendInvitationsAsync(
             new SendInvitationsInput([refTestId]),
             context,
-            ThrowingJobEnqueueService.ForInvitation(new InvalidOperationException("SMTP rejected john.doe@example.com")),
+            ThrowingJobEnqueueService.ForInvitation(new InvalidOperationException(DiagnosticCapture.Mailbox)),
             loggerFactory,
-            HttpContextAccessorWith("trace-invite"),
+            HttpContextAccessorWith(DiagnosticCapture.Marker),
             TestContext.Current.CancellationToken, features: FeatureCreationTests.Access());
 
         Assert.Equal(1, result.Failed);
         Assert.Single(result.Errors);
-        AssertLoggedFailure(loggerProvider, "trace-invite", "SendInvitationsAsync");
+        AssertLoggedFailure(loggerProvider, "Invitation", refTestId);
     }
 
     [Fact]
-    public async Task SendResultsAsync_MasksEmailAddressesBeforeLoggingJobFailures()
+    public async Task SendResultsAsync_LogsOnlyTheOperationAndSafeFailure()
     {
         var (database, titleId) = await SeedTitleAsync();
         using var _ = database;
         var refTestId = await SeedCompletedRefTestAsync(database, titleId);
 
-        using var loggerProvider = new CapturingLoggerProvider();
+        using var scope = DiagnosticReference.Begin();
+        using var loggerProvider = new DiagnosticCapture();
         using var loggerFactory = CreateLoggerFactory(loggerProvider);
 
         await using var context = database.CreateContext();
         var result = await RefTestEmailMutations.SendResultsAsync(
             new SendResultsInput([refTestId]),
             context,
-            ThrowingJobEnqueueService.ForResult(new InvalidOperationException("SMTP rejected john.doe@example.com")),
+            ThrowingJobEnqueueService.ForResult(new InvalidOperationException(DiagnosticCapture.Mailbox)),
             loggerFactory,
-            HttpContextAccessorWith("trace-result"),
+            HttpContextAccessorWith(DiagnosticCapture.Marker),
             TestContext.Current.CancellationToken, features: FeatureCreationTests.Access());
 
         Assert.Equal(1, result.Failed);
         Assert.Single(result.Errors);
-        AssertLoggedFailure(loggerProvider, "trace-result", "SendResultsAsync");
+        AssertLoggedFailure(loggerProvider, "Results", refTestId);
     }
 
     [Fact]
@@ -66,7 +69,7 @@ public class RefTestEmailMutationLoggingTests
     {
         using var database = SqliteTestDatabase.Create();
         await using var context = database.CreateContext();
-        using var loggerProvider = new CapturingLoggerProvider();
+        using var loggerProvider = new DiagnosticCapture();
         using var loggerFactory = CreateLoggerFactory(loggerProvider);
         var result = await RefTestEmailMutations.SendReportAsync(
             new SendReportInput([Guid.NewGuid()], ["PDF"]),
@@ -81,18 +84,18 @@ public class RefTestEmailMutationLoggingTests
         Assert.Equal("REPORT_FORMATS_STALE", result.ErrorCode);
         Assert.Contains("request a new report", result.Message);
         Assert.Equal(0, result.RefTestCount);
-        Assert.Empty(loggerProvider.Exceptions);
-        Assert.Empty(loggerProvider.Messages);
+        Assert.Empty(loggerProvider.Entries);
     }
 
     [Fact]
-    public async Task SendReportAsync_MasksEmailAddressesBeforeLoggingJobFailures()
+    public async Task SendReportAsync_LogsOnlyTheOperationAndSafeFailure()
     {
         var (database, titleId) = await SeedTitleAsync();
         using var _ = database;
         var refTestId = await SeedCompletedRefTestAsync(database, titleId);
 
-        using var loggerProvider = new CapturingLoggerProvider();
+        using var scope = DiagnosticReference.Begin();
+        using var loggerProvider = new DiagnosticCapture();
         using var loggerFactory = CreateLoggerFactory(loggerProvider);
 
         await using var context = database.CreateContext();
@@ -100,15 +103,15 @@ public class RefTestEmailMutationLoggingTests
             new SendReportInput([refTestId]),
             new RefTestReportDataSource(context),
             new ThrowingReportEmailJobQueue(
-                new InvalidOperationException("SMTP rejected john.doe@example.com")),
+                new InvalidOperationException(DiagnosticCapture.Mailbox)),
             new ReportConfiguration { RecipientEmails = ["staff@example.org"] },
             loggerFactory,
-            HttpContextAccessorWith("trace-report"),
+            HttpContextAccessorWith(DiagnosticCapture.Marker),
             TestContext.Current.CancellationToken, features: FeatureCreationTests.Access());
 
         Assert.False(result.Success);
         Assert.Equal("Failed to enqueue report job. Please try again later.", result.Message);
-        AssertLoggedFailure(loggerProvider, "trace-report", "SendReportAsync");
+        AssertLoggedFailure(loggerProvider, "Report", refTestId);
     }
 
     private sealed class ThrowingReportEmailJobQueue(Exception exception) : IReportEmailJobQueue
@@ -126,25 +129,25 @@ public class RefTestEmailMutationLoggingTests
             }
         };
 
-    private static ILoggerFactory CreateLoggerFactory(CapturingLoggerProvider provider) =>
+    private static ILoggerFactory CreateLoggerFactory(DiagnosticCapture provider) =>
         LoggerFactory.Create(builder =>
             builder
                 .AddProvider(provider)
                 .SetMinimumLevel(LogLevel.Trace));
 
-    private static void AssertLoggedFailure(
-        CapturingLoggerProvider provider,
-        string expectedCorrelationId,
-        string expectedOperationName)
+    private static void AssertLoggedFailure(DiagnosticCapture provider, string operation, Guid refTestId)
     {
-        var loggedException = Assert.Single(provider.Exceptions);
-        Assert.NotNull(loggedException);
-        Assert.DoesNotContain("john.doe@example.com", loggedException.ToString(), StringComparison.Ordinal);
-        Assert.Contains("j***@example.com", loggedException.ToString(), StringComparison.Ordinal);
-
-        var message = Assert.Single(provider.Messages);
-        Assert.Contains(expectedCorrelationId, message, StringComparison.Ordinal);
-        Assert.Contains(expectedOperationName, message, StringComparison.Ordinal);
+        Assert.False(provider.Leaked);
+        var entry = Assert.Single(provider.Entries);
+        Assert.Equal(93802, entry.Id.Id);
+        Assert.Equal(LogLevel.Error, entry.Level);
+        Assert.Null(entry.Exception);
+        Assert.Equal("REQUEST_FAILED", entry.Fields["Code"]);
+        Assert.Equal(operation, entry.Fields["Operation"]);
+        Assert.Equal("Failed", entry.Fields["Outcome"]);
+        Assert.Equal(DiagnosticReference.Current.Value, entry.Fields["Reference"]);
+        Assert.DoesNotContain(refTestId.ToString(), entry.Rendered, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(refTestId.ToString("N"), entry.Rendered, StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task<(SqliteTestDatabase Database, Guid TitleId)> SeedTitleAsync()
@@ -312,35 +315,5 @@ public class RefTestEmailMutationLoggingTests
             IJobPersistenceContext? unitOfWorkContext = null,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
-    }
-
-    private sealed class CapturingLoggerProvider : ILoggerProvider
-    {
-        public List<Exception?> Exceptions { get; } = [];
-        public List<string> Messages { get; } = [];
-
-        public ILogger CreateLogger(string categoryName) => new CapturingLogger(this);
-
-        public void Dispose()
-        {
-        }
-
-        private sealed class CapturingLogger(CapturingLoggerProvider provider) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => true;
-
-            public void Log<TState>(
-                LogLevel logLevel,
-                EventId eventId,
-                TState state,
-                Exception? exception,
-                Func<TState, Exception?, string> formatter)
-            {
-                provider.Exceptions.Add(exception);
-                provider.Messages.Add(formatter(state, exception));
-            }
-        }
     }
 }

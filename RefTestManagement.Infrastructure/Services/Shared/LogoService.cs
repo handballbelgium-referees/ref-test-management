@@ -25,7 +25,9 @@ public class LogoService(ILogger<LogoService> logger, EmailConfiguration configu
         // A missing logo degrades the document; a cancelled caller must still stop.
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            ServiceLoggerMessages.LogLogoDownloadFailed(logger, ex, logoUrl);
+            OperationalDiagnostic.Write(logger, DiagnosticCode.LogoUnavailable, DiagnosticOperation.Logo,
+                DiagnosticOutcome.Unavailable, LogLevel.Warning,
+                status: ex is HttpRequestException { StatusCode: { } status } ? (int)status : null);
             return null;
         }
     }

@@ -9,6 +9,7 @@ using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.Privacy.Events;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.Security;
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Handball.Belgium.RefTestManagement.Infrastructure.Queries;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
@@ -91,7 +92,7 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
                     PersonalDataExportDeliveryFailureCode.NoCurrentRecords,
                     isTerminal: true,
                     cancellationToken);
-                throw new JobPayloadException("No current records are available for this export.");
+                throw new JobPayloadException(DiagnosticCode.DeliveryObsolete);
             }
 
             attachments = await pdfService.GenerateAttachmentsAsync(document);
@@ -148,7 +149,7 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
                 PersonalDataExportDeliveryFailureCode.SizeLimitExceeded,
                 isTerminal: true,
                 cancellationToken);
-            throw new JobPayloadException("The personal-data export exceeds the email provider's size limits.");
+            throw new JobPayloadException(DiagnosticCode.ExportLimit);
         }
         catch (JobPayloadException)
         {
@@ -156,8 +157,8 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
         }
         catch (Exception)
         {
-            // Provider and rendering exceptions can contain message content. The job queue stores
-            // exception messages, so only this fixed, non-sensitive text crosses the boundary.
+            // Keep the terminal and retryable outcomes separate without retaining provider
+            // or rendering exceptions, which may contain the document itself.
             var isTerminal = request.DeliveryAttemptCount >= Math.Max(1, jobConfiguration.MaxAttempts);
             await RecordFailureAsync(
                 request,
@@ -166,7 +167,7 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
                 cancellationToken);
 
             if (isTerminal)
-                throw new JobPayloadException("Personal-data export delivery failed after all retry attempts.");
+                throw new JobPayloadException(DiagnosticCode.ExportFailed);
 
             throw new PersonalDataExportDeliveryException();
         }
@@ -193,7 +194,7 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
                     PersonalDataExportDeliveryFailureCode.DeliveryOutcomeUnknown, isTerminal: true)) return;
             await MailboxPrivacyCleanup.StageExportFollowUpAsync(context, request, ct);
             if (job.Status == JobStatus.Processing)
-                job.MarkAsPermanentlyFailed("Export delivery requires private reconciliation.");
+                job.MarkAsPermanentlyFailed(JobDiagnosticCode.DispatchUncertain);
             if (ownsSave)
                 await context.SaveChangesWithRetryAsync(ct);
             else

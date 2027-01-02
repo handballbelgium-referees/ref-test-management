@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Claims;
 using Handball.Belgium.RefTestManagement.Api.Services;
+using Handball.Belgium.RefTestManagement.Infrastructure.Logging;
 using Handball.Belgium.RefTestManagement.Security;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -110,6 +111,7 @@ public sealed class PermissionSnapshotServiceTests
     [Theory]
     [InlineData(HttpStatusCode.TooManyRequests)]
     [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [InlineData((HttpStatusCode)600)]
     [InlineData(null)]
     public async Task FailedRefreshNeverReturnsStaleGrantsAndSuppressesImmediateRetries(
         HttpStatusCode? statusCode)
@@ -120,7 +122,7 @@ public sealed class PermissionSnapshotServiceTests
         const string sentinelToken = "sentinel-token-never-log";
         const string sentinelExceptionText =
             "sentinel-exception-never-log https://sentinel.invalid/?access_token=sentinel-token-never-log";
-        var logger = new CapturingLogger();
+        using var logger = new DiagnosticCapture();
         var shouldFail = false;
         var managementService = new FakeIdentityPermissionSync((_, _) =>
             shouldFail
@@ -138,22 +140,18 @@ public sealed class PermissionSnapshotServiceTests
             (await permissionService.GetCurrentPermissionsAsync(user, cancellationToken))!);
         clock.Advance(TimeSpan.FromMinutes(4));
         shouldFail = true;
+        using var request = DiagnosticReference.Begin();
 
         Assert.Null(await permissionService.GetCurrentPermissionsAsync(user, cancellationToken));
         Assert.Null(await permissionService.GetCurrentPermissionsAsync(user, cancellationToken));
         Assert.Equal(2, managementService.PermissionCalls);
 
-        var log = Assert.Single(logger.Entries);
-        Assert.Contains("HttpFailure", log.Message);
-        Assert.Contains(nameof(HttpRequestException), log.Message);
-        if (statusCode is { } value)
-            Assert.Contains($"HTTP status: {(int)value}", log.Message);
-        else
-            Assert.Contains("HTTP status: (null)", log.Message);
-        Assert.DoesNotContain(sentinelSubject, log.Message);
-        Assert.DoesNotContain(sentinelToken, log.Message);
-        Assert.DoesNotContain(sentinelExceptionText, log.Message);
-        Assert.Null(log.Exception);
+        var log = AssertDiagnostic(logger, "IDENTITY_UNAVAILABLE", "Unavailable");
+        Assert.True(Equals(DiagnosticReference.Current.Value, log.Fields["Reference"]));
+        Assert.Equal((int?)statusCode is >= 100 and <= 599 ? (int?)statusCode : null, log.Fields["Status"]);
+        Assert.False(log.Rendered.Contains(sentinelSubject, StringComparison.Ordinal));
+        Assert.False(log.Rendered.Contains(sentinelToken, StringComparison.Ordinal));
+        Assert.False(log.Rendered.Contains(sentinelExceptionText, StringComparison.Ordinal));
 
         clock.Advance(TimeSpan.FromSeconds(30));
         shouldFail = false;
@@ -166,7 +164,7 @@ public sealed class PermissionSnapshotServiceTests
     [Fact]
     public async Task MissingSubjectFailsClosedAndLogsOnlyTheFailureCategory()
     {
-        var logger = new CapturingLogger();
+        using var logger = new DiagnosticCapture();
         var managementService = new FakeIdentityPermissionSync((_, _) =>
             Task.FromResult(Set("ref-tests:view-list")));
         using var provider = CreateProvider(
@@ -181,16 +179,14 @@ public sealed class PermissionSnapshotServiceTests
             TestContext.Current.CancellationToken));
         Assert.Equal(0, managementService.PermissionCalls);
 
-        var log = Assert.Single(logger.Entries);
-        Assert.Contains("MissingSubject", log.Message);
-        Assert.Null(log.Exception);
+        AssertDiagnostic(logger, "PERMISSION_CHECK_FAILED", "Refused");
     }
 
     [Fact]
     public async Task MissingIdentityPermissionSyncFailsClosedAndLogsSpecificCategory()
     {
         const string sentinelSubject = "sentinel-unregistered-management-service";
-        var logger = new CapturingLogger();
+        using var logger = new DiagnosticCapture();
         using var provider = CreateProvider(
             null,
             new ManualTimeProvider(DateTimeOffset.UtcNow),
@@ -201,21 +197,17 @@ public sealed class PermissionSnapshotServiceTests
             AuthenticatedUser(sentinelSubject),
             TestContext.Current.CancellationToken));
 
-        var log = Assert.Single(logger.Entries);
-        Assert.Contains("ManagementServiceUnavailable", log.Message);
-        Assert.DoesNotContain(sentinelSubject, log.Message);
-        Assert.Null(log.Exception);
+        var log = AssertDiagnostic(logger, "IDENTITY_UNAVAILABLE", "Unavailable");
+        Assert.False(log.Rendered.Contains(sentinelSubject, StringComparison.Ordinal));
     }
 
     [Theory]
-    [InlineData(false, nameof(TimeoutException))]
-    [InlineData(true, nameof(TaskCanceledException))]
-    public async Task TimedOutRefreshFailsClosedAndLogsNoExceptionText(
-        bool useTaskCanceledException,
-        string expectedExceptionType)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TimedOutRefreshFailsClosedAndLogsNoExceptionText(bool useTaskCanceledException)
     {
         const string sentinelExceptionText = "sentinel-timeout-exception-never-log";
-        var logger = new CapturingLogger();
+        using var logger = new DiagnosticCapture();
         Exception failure = useTaskCanceledException
             ? new TaskCanceledException(sentinelExceptionText)
             : new TimeoutException(sentinelExceptionText);
@@ -231,11 +223,8 @@ public sealed class PermissionSnapshotServiceTests
             AuthenticatedUser("auth0|timeout-test"),
             TestContext.Current.CancellationToken));
 
-        var log = Assert.Single(logger.Entries);
-        Assert.Contains("Timeout", log.Message);
-        Assert.Contains(expectedExceptionType, log.Message);
-        Assert.DoesNotContain(sentinelExceptionText, log.Message);
-        Assert.Null(log.Exception);
+        var log = AssertDiagnostic(logger, "DEPENDENCY_TIMEOUT", "Unavailable");
+        Assert.False(log.Rendered.Contains(sentinelExceptionText, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -245,7 +234,7 @@ public sealed class PermissionSnapshotServiceTests
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-10-04T17:00:00Z"));
         const string sentinelSubject = "sentinel-account-subject-never-log";
         const string sentinelExceptionText = "sentinel-account-status-exception-never-log";
-        var logger = new CapturingLogger();
+        using var logger = new DiagnosticCapture();
         var accountStatusVerified = true;
         var managementService = new FakeIdentityPermissionSync((_, _) =>
             accountStatusVerified
@@ -266,12 +255,9 @@ public sealed class PermissionSnapshotServiceTests
         Assert.Null(await permissionService.GetCurrentPermissionsAsync(user, cancellationToken));
         Assert.Equal(2, managementService.PermissionCalls);
 
-        var log = Assert.Single(logger.Entries);
-        Assert.Contains("RefreshFailure", log.Message);
-        Assert.Contains(nameof(InvalidOperationException), log.Message);
-        Assert.DoesNotContain(sentinelSubject, log.Message);
-        Assert.DoesNotContain(sentinelExceptionText, log.Message);
-        Assert.Null(log.Exception);
+        var log = AssertDiagnostic(logger, "PERMISSION_CHECK_FAILED", "Refused");
+        Assert.False(log.Rendered.Contains(sentinelSubject, StringComparison.Ordinal));
+        Assert.False(log.Rendered.Contains(sentinelExceptionText, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -346,7 +332,7 @@ public sealed class PermissionSnapshotServiceTests
             TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new SemaphoreSlim(0);
         var firstCachedResponse = 0;
-        var logger = new CapturingLogger();
+        using var logger = new DiagnosticCapture();
         var managementService = new FakeIdentityPermissionSync((userId, _) =>
         {
             if (userId == cachedUserId && Interlocked.Exchange(ref firstCachedResponse, 1) == 0)
@@ -377,7 +363,7 @@ public sealed class PermissionSnapshotServiceTests
         await Task.WhenAll(pendingRefreshes);
 
         Assert.Null(await rejectedRefresh);
-        Assert.Contains("Capacity", Assert.Single(logger.Entries).Message);
+        AssertDiagnostic(logger, "DEPENDENCY_UNAVAILABLE", "Unavailable");
         var recovered = await permissionService.GetCurrentPermissionsAsync(cachedUser, cancellationToken);
         Assert.Contains("ref-tests:current", recovered!);
         Assert.DoesNotContain("ref-tests:stale", recovered!);
@@ -469,13 +455,13 @@ public sealed class PermissionSnapshotServiceTests
     private static ServiceProvider CreateProvider(
         FakeIdentityPermissionSync? managementService,
         TimeProvider timeProvider,
-        ILogger<PermissionSnapshotService>? logger = null,
+        DiagnosticCapture? logger = null,
         int? permissionCacheSeconds = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         if (logger is not null)
-            services.AddSingleton(logger);
+            services.AddSingleton<ILoggerProvider>(logger);
         services.AddSingleton<TimeProvider>(timeProvider);
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
             .AddInMemoryCollection(permissionCacheSeconds is null
@@ -532,24 +518,17 @@ public sealed class PermissionSnapshotServiceTests
             throw new NotSupportedException();
     }
 
-    private sealed class CapturingLogger : ILogger<PermissionSnapshotService>
+    private static DiagnosticCapture.Entry AssertDiagnostic(DiagnosticCapture logger, string code, string outcome)
     {
-        public List<CapturedLog> Entries { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state)
-            where TState : notnull =>
-            null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter) =>
-            Entries.Add(new CapturedLog(formatter(state, exception), exception));
+        Assert.False(logger.Leaked);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Null(entry.Exception);
+        Assert.True(Equals("Permission", entry.Fields["Operation"]));
+        Assert.True(Equals(code, entry.Fields["Code"]));
+        Assert.True(Equals(outcome, entry.Fields["Outcome"]));
+        Assert.True(Guid.TryParseExact(entry.Fields["Reference"] as string, "N", out _));
+        Assert.False(entry.Rendered.Contains("Exception", StringComparison.Ordinal));
+        return entry;
     }
-
-    private sealed record CapturedLog(string Message, Exception? Exception);
 }

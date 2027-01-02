@@ -100,7 +100,8 @@ public static class MutationErrorHandling
         RecipientCorrectionException { Code: RecipientCorrectionException.Stale or RecipientCorrectionException.Review
             or RecipientCorrectionException.Confirmation or RecipientCorrectionException.Unavailable
             or RecipientCorrectionException.Invalid } correction => correction.Code,
-        FixedQuestionSelectionException refusal => refusal.Code,
+        FixedQuestionSelectionException { Code: "REFTEST_QUESTIONS_INVALID" or "REFTEST_QUESTIONS_MISSING"
+            or "REFTEST_QUESTIONS_UNAVAILABLE" } refusal => refusal.Code,
         SettingsValidationException { Code: FeatureAccess.Disabled } => FeatureAccess.Disabled,
         SettingsValidationException { Code: "CREATION_DEFAULTS_STALE" } => "CREATION_DEFAULTS_STALE",
         SettingsValidationException => "SETTINGS_UNAVAILABLE",
@@ -141,15 +142,61 @@ public static class MutationErrorHandling
         RefTestScheduleConflictException or DbUpdateConcurrencyException =>
             "The RefTest changed or delivery is in progress. Refresh before trying again.",
         UnauthorizedAccessException => "You do not have permission for this action.",
-        RefTestValidationException => exception.Message,
-        InvalidRefTestStatusException => exception.Message,
-        ArgumentException => exception.Message,
+        // These domain exceptions currently carry text, not a reason enum. Only a reviewed
+        // literal on the exact domain type is public. A subclass may override Message.
+        RefTestValidationException when exception.GetType() == typeof(RefTestValidationException) =>
+            ValidationMessage(exception.Message),
+        InvalidRefTestStatusException when exception.GetType() == typeof(InvalidRefTestStatusException) =>
+            StatusMessage(exception.Message),
         RefTestNotFoundException => NotFoundFailure,
         _ => GenericFailure
     };
 
+    internal static bool IsReviewedDomainMessage(string message) =>
+        ValidationMessage(message) != GenericFailure || StatusMessage(message) != GenericFailure;
+
+    private static string ValidationMessage(string message) => message switch
+    {
+        "A rejection reason is required." or "Rejection reason is required" or
+        "A replacement window requires one attempt and its current version." or
+        "Supply an expected version only with a replacement window." or
+        "A replacement window is only allowed after the start deadline." or
+        "Select token regeneration to issue a new invitation." or "Select a valid reset type." or
+        "Choose a valid time zone." or "Choose a valid IANA time zone or UTC." or
+        "Check the schedule and automatic invitation settings." or
+        "A new opening cannot be in the past." or "The invitation time must match the invitation mode." or
+        "Choose either a fixed deadline or a validity interval." or
+        "Specify the deadline or validity when editing a schedule." or
+        "Choose a positive whole-second interval within range." or
+        "The last-start deadline must be in the future." or
+        "The time or offset does not exist in the selected time zone." or
+        "The start deadline must follow opening." or "The validity interval must match the start window." or
+        "A time zone is required." or "The invitation time does not match the delivery mode or opening." or
+        "Schedule instants must be supported whole UTC seconds." => message,
+        _ => GenericFailure
+    };
+
+    private static string StatusMessage(string message) => message switch
+    {
+        "Only an unstarted RefTest can be rescheduled." or
+        "Only an approved pending RefTest can be invited." or
+        "Only an outstanding or rejected RefTest can be approved." or
+        "Only RefTests in PendingApproval or Rejected status can be approved" or
+        "Only RefTests in PendingApproval status can be rejected" or
+        "Participant details are fixed for an exam session." or "Participant details are fixed for this RefTest." or
+        "Cannot update participant details for in-progress or completed tests" or
+        "Cannot correct the recipient after the test has started." or
+        "Cannot update test configuration for in-progress or completed tests" or
+        "Can only extend time for in-progress tests" or "Can only regenerate token for pending or expired tests" or
+        "A published result must be preserved. Create a new RefTest instead." or
+        "Cannot reset a pending or expired test - it's already in initial state when state is pending, when expired use revive instead" or
+        "Can only revive expired tests" => message,
+        _ => GenericFailure
+    };
+
+    // Keep existing resolver signatures. Only the server-owned scope can supply the reference.
     public static string GetCorrelationId(IHttpContextAccessor? httpContextAccessor) =>
-        httpContextAccessor?.HttpContext?.TraceIdentifier ?? "(none)";
+        DiagnosticReference.Current.Value;
 
     public static void LogMutationFailure(
         ILogger logger,
@@ -158,11 +205,31 @@ public static class MutationErrorHandling
         string correlationId,
         Guid? refTestId = null)
     {
-        logger.LogError(
-            LogRedaction.MaskEmails(exception),
-            "Mutation {OperationName} failed for RefTest {RefTestId}. CorrelationId={CorrelationId}",
-            operationName,
-            refTestId ?? Guid.Empty,
-            correlationId);
+        var operation = operationName switch
+        {
+            "CreateRefTestsAsync" => DiagnosticOperation.Creation,
+            "ApproveRefTestsAsync" or "RejectRefTestsAsync" => DiagnosticOperation.Approval,
+            "DeleteRefTestsAsync" => DiagnosticOperation.Deletion,
+            "ResetRefTestsAsync" or "ReviveRefTestsAsync" => DiagnosticOperation.Reset,
+            "SendInvitationsAsync" => DiagnosticOperation.Invitation,
+            "SendResultsAsync" => DiagnosticOperation.Results,
+            "SendReportAsync" => DiagnosticOperation.Report,
+            _ => DiagnosticOperation.Mutation
+        };
+        var code = exception switch
+        {
+            RefTestScheduleConflictException => DiagnosticCode.ConcurrencyConflict,
+            RefTestValidationException or InvalidRefTestStatusException or RefTestExpiredException
+                or RefTestNotFoundException or UnauthorizedAccessException => DiagnosticCode.ValidationRefused,
+            _ => OperationalDiagnostic.Classify(exception, DiagnosticCode.RequestFailed)
+        };
+        var outcome = code switch
+        {
+            DiagnosticCode.ConcurrencyConflict => DiagnosticOutcome.Conflict,
+            DiagnosticCode.ValidationRefused => DiagnosticOutcome.Refused,
+            _ => DiagnosticOutcome.Failed
+        };
+        OperationalDiagnostic.Write(logger, code, operation, outcome,
+            outcome == DiagnosticOutcome.Failed ? LogLevel.Error : LogLevel.Warning);
     }
 }

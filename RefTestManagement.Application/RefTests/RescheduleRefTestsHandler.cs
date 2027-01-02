@@ -160,7 +160,7 @@ public sealed class RescheduleRefTestsHandler(
         {
             change.Attempt.ChangeSchedule(change.Previous, proposed, now, isOverride, change.Legacy);
             foreach (var invitation in change.Invitations)
-                invitation.Job.Cancel("Invitation superseded by a schedule change.", now);
+                invitation.Job.Cancel(JobDiagnosticCode.JobSuperseded, now);
             if (change.Request is { } request)
                 await unitOfWork.StageInvitationAsync(change.Attempt, request.Intent, request.ExecuteAfter, ct);
         }
