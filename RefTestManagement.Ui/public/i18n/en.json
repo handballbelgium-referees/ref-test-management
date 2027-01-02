@@ -1820,7 +1820,7 @@
     },
     "recipients": {
       "title": "Recipients and service providers",
-      "body": "Participant data is shared with Handball Belgium assessment administrators who manage assessments and receive result reports, and, where approval is required, with designated approvers who receive approval notifications. We also use Auth0 for authentication, Brevo to deliver emails, and the IHF Rules Questions service to retrieve assessment content and calculate results. These recipients and providers receive data only as needed for these purposes."
+      "body": "Participant data is shared with Handball Belgium assessment administrators who manage assessments and receive result reports, and, where approval is required, with designated approvers who receive approval notifications. Staff sign in with {{identityProvider}}. Participants use their invitation link to access the assessment without an account. We use Brevo to deliver emails, and the IHF Rules Questions service to retrieve assessment content and calculate results. These recipients and providers receive data only as needed for these purposes."
     },
     "retention": {
       "title": "Retention",

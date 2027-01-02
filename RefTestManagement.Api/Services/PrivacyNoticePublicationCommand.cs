@@ -1,3 +1,4 @@
+using Handball.Belgium.RefTestManagement.Api.Identity;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Privacy;
 using Handball.Belgium.RefTestManagement.Hosting;
@@ -48,7 +49,9 @@ internal static class PrivacyNoticePublicationCommand
                 locales.Add(language, await File.ReadAllTextAsync(file.FullName, new System.Text.UTF8Encoding(false, true)));
             }
 
-            var candidate = PrivacyNoticePublication.Create(section.Get<PrivacyConfiguration>()!, locales);
+            // Use the same public display name as the sign-in information query for both preview and publication.
+            var provider = IdentityProviderSelector.SchemeName(IdentityProviderSelector.Resolve(configuration));
+            var candidate = PrivacyNoticePublication.Create(section.Get<PrivacyConfiguration>()!, locales, provider);
             builder.Services.AddRefTestManagementMigrationServices(configuration);
             await using var application = builder.Build();
             await using var scope = application.Services.CreateAsyncScope();

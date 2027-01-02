@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Handball.Belgium.RefTestManagement.Application.Privacy;
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.Privacy;
@@ -22,32 +24,76 @@ public sealed class PrivacyNoticePublicationTests
     {
         var source = Locales();
         var settings = Settings(First, "V1");
-        var original = PrivacyNoticePublication.Create(settings, source);
+        var original = PrivacyNoticePublication.Create(settings, source, "Auth0");
         Assert.Equal("v1", original.NoticeVersion);
         Assert.Equal(4, original.Translations.Length);
         Assert.DoesNotContain("{{", original.Document);
         Assert.Contains(settings.ContactEmail, original.Document);
         var reordered = source.Reverse().ToDictionary(p => p.Key, p => "  " + p.Value);
-        Assert.Equal(original.Digest, PrivacyNoticePublication.Create(settings, reordered).Digest);
+        Assert.Equal(original.Digest, PrivacyNoticePublication.Create(settings, reordered, "Auth0").Digest);
 
         foreach (var language in source.Keys)
         {
             var changed = new Dictionary<string, string>(source);
             changed.Remove(language);
-            Assert.Throws<ArgumentException>(() => PrivacyNoticePublication.Create(settings, changed));
+            Assert.Throws<ArgumentException>(() => PrivacyNoticePublication.Create(settings, changed, "Auth0"));
             changed[language] = source[language].Replace("test notice", "updated notice", StringComparison.Ordinal);
-            Assert.NotEqual(original.Digest, PrivacyNoticePublication.Create(settings, changed).Digest);
+            Assert.NotEqual(original.Digest, PrivacyNoticePublication.Create(settings, changed, "Auth0").Digest);
         }
 
         Assert.NotEqual(original.Digest, PrivacyNoticePublication.Create(
-            Settings(First, contact: "new@example.invalid"), source).Digest);
-        Assert.NotEqual(original.Digest, PrivacyNoticePublication.Create(Settings(First, retention: 1), source).Digest);
+            Settings(First, contact: "new@example.invalid"), source, "Auth0").Digest);
+        Assert.NotEqual(original.Digest, PrivacyNoticePublication.Create(Settings(First, retention: 1), source, "Auth0").Digest);
         Assert.NotEqual(original.Digest, Create(First.AddDays(1)).Digest);
         Assert.NotEqual(original.Digest, Create(First, "v2").Digest);
         Assert.Throws<ArgumentException>(() => Create(default));
-        Assert.Throws<ArgumentException>(() => PrivacyNoticePublication.Create(Settings(First, retention: 9), source));
-        Assert.Throws<ArgumentException>(() => PrivacyNoticePublication.Create(Settings(First, contact: "invalid"), source));
+        Assert.Throws<ArgumentException>(() => PrivacyNoticePublication.Create(Settings(First, retention: 9), source, "Auth0"));
+        Assert.Throws<ArgumentException>(() => PrivacyNoticePublication.Create(Settings(First, contact: "invalid"), source, "Auth0"));
     }
+
+    [Fact]
+    public async Task ChangingOnlyTheStaffProviderRequiresANewReviewInAllFourLanguages()
+    {
+        var source = Locales();
+        var settings = Settings(First);
+        var reviewed = PrivacyNoticePublication.Create(settings, source, "Auth0");
+        var changed = PrivacyNoticePublication.Create(settings, source, "Keycloak");
+        Assert.NotEqual(reviewed.Digest, changed.Digest);
+        foreach (var edition in new[] { reviewed, changed })
+        {
+            var provider = edition == reviewed ? "Auth0" : "Keycloak";
+            Assert.All(edition.Translations, translation =>
+            {
+                var recipients = Assert.Single(translation.Sections, section => section.Key == "recipients");
+                Assert.Equal($"Test recipients use {provider}", Assert.Single(recipients.Paragraphs));
+            });
+        }
+
+        await using var database = await TemplateDatabase.OpenAsync(Ct);
+        await using var db = await Audited(database).CreateDbContextAsync(Ct);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            PrivacyNoticeArchive.PublishAsync(db, changed, reviewed.Digest, Ct, new Clock(Now)));
+        Assert.False(await db.PrivacyNoticeEditions.AnyAsync(Ct));
+        Assert.False(await db.AuditEvents.AnyAsync(Ct));
+    }
+
+    [Fact]
+    public void EarlierFormatOneDocumentsRetainTheirOriginalRecipientDisclosure()
+    {
+        var sample = Create(First);
+        var legacy = sample.Document.Replace("Test recipients use Auth0", "Test recipients", StringComparison.Ordinal);
+        Assert.NotEqual(sample.Document, legacy);
+        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(legacy)));
+        var edition = PrivacyNoticeEdition.Publish(sample.NoticeVersion, First, sample.EffectiveAtUtc, legacy, digest, Now);
+        Assert.Equal(legacy, PrivacyNoticePublication.Read(edition).Document);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("unknown")]
+    [InlineData("https://example.invalid/")]
+    public void OnlyCanonicalProviderNamesCanEnterTheDocument(string provider) =>
+        Assert.Throws<ArgumentException>(() => PrivacyNoticePublication.Create(Settings(First), Locales(), provider));
 
     [Theory]
     [InlineData("\"privacy_consent\"", "\"missing\"")]
@@ -55,6 +101,11 @@ public sealed class PrivacyNoticePublicationTests
     [InlineData("{{controllerName}}", "{{other}}")]
     [InlineData("{{retentionYears}}", "")]
     [InlineData("{{noticeVersion}}", "{{noticeVersion}} {{noticeVersion}}")]
+    [InlineData("{{identityProvider}}", "")]
+    [InlineData("{{identityProvider}}", "{{identityProvider}} {{identityProvider}}")]
+    [InlineData("{{identityProvider}}", "{{other}}")]
+    [InlineData("{{identityProvider}}", "Keycloak or {{identityProvider}}")]
+    [InlineData("{{identityProvider}}", "auth0 and {{identityProvider}}")]
     [InlineData("Test basis", "<b>Test</b>")]
     [InlineData("Test recipients", "https://example.invalid/")]
     [InlineData("\"fr test notice\"", "true")]
@@ -64,7 +115,7 @@ public sealed class PrivacyNoticePublicationTests
         var source = Locales();
         Assert.Contains(original, source["fr"]);
         source["fr"] = source["fr"].Replace(original, replacement, StringComparison.Ordinal);
-        Assert.Throws<ArgumentException>(() => PrivacyNoticePublication.Create(Settings(First), source));
+        Assert.Throws<ArgumentException>(() => PrivacyNoticePublication.Create(Settings(First), source, "Auth0"));
     }
 
     [Theory]
@@ -190,9 +241,9 @@ public sealed class PrivacyNoticePublicationTests
 
         var source = Locales();
         source["de"] = source["de"].Replace("Test basis", "Revised basis", StringComparison.Ordinal);
-        await RejectAsync(PrivacyNoticePublication.Create(Settings(First), source));
-        await RejectAsync(PrivacyNoticePublication.Create(Settings(First, retention: 3), Locales()));
-        await RejectAsync(PrivacyNoticePublication.Create(Settings(First, contact: "new@example.invalid"), Locales()));
+        await RejectAsync(PrivacyNoticePublication.Create(Settings(First), source, "Auth0"));
+        await RejectAsync(PrivacyNoticePublication.Create(Settings(First, retention: 3), Locales(), "Auth0"));
+        await RejectAsync(PrivacyNoticePublication.Create(Settings(First, contact: "new@example.invalid"), Locales(), "Auth0"));
         await RejectAsync(Create(First, "other"));
         await RejectAsync(Create(First.AddDays(-1), "prior"));
         await RejectAsync(Create(First.AddDays(1), "V1"));

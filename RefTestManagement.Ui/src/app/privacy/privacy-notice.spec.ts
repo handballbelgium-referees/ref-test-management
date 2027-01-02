@@ -58,7 +58,9 @@ describe('PrivacyNotice', () => {
           section('participantGroups', groups.title, [groups.purpose, groups.retention, groups.corrections]),
           section('purposes', copy.purposes.title, [copy.purposes.body]),
           section('basis', copy.basis.title, [copy.basis.body]),
-          section('recipients', copy.recipients.title, [copy.recipients.body]),
+          section('recipients', copy.recipients.title, [
+            copy.recipients.body.replace('{{identityProvider}}', revision === current ? 'Keycloak' : 'Auth0'),
+          ]),
           section('retention', copy.retention.title, [copy.retention.body.replace('{{retentionYears}}', '3')]),
           section('rights', copy.rights.title, [copy.rights.body.replace('{{contactEmail}}', notice.contactEmail)]),
           section('dataExport', copy.dataExport.title, [copy.dataExport.description], copy.dataExport.requestLink),
@@ -115,6 +117,10 @@ describe('PrivacyNotice', () => {
     const { root } = await renderPrivacyNotice('/privacy#privacy-assistance');
     expect(root.querySelector('article')?.lang).toBe(language);
     expect(root.querySelector('h1')?.textContent).toContain(locale.privacy.title);
+    expect(locale.privacy.recipients.body.match(/\{\{identityProvider\}\}/g)).toHaveLength(1);
+    expect(locale.privacy.recipients.body).not.toMatch(/Auth0|Keycloak/i);
+    expect(root.textContent).toContain(locale.privacy.recipients.body.replace('{{identityProvider}}', 'Keycloak'));
+    expect(root.textContent).not.toContain('{{identityProvider}}');
     const assistance = root.querySelector('#privacy-assistance');
     expect(document.activeElement).toBe(assistance);
     expect(assistance?.textContent).toContain(locale.privacy.assistance.guidance);
@@ -216,6 +222,8 @@ describe('PrivacyNotice', () => {
     expect(root.querySelector('h1')?.textContent).toContain(pinned.document.title);
     expect(root.querySelector('app-banner')?.textContent).toContain(de.privacy.edition.superseded);
     expect(root.textContent).toContain('Archived paragraph');
+    expect(root.textContent).toContain(fr.privacy.recipients.body.replace('{{identityProvider}}', 'Auth0'));
+    expect(root.textContent).not.toContain('Keycloak');
     expect(root.textContent).not.toContain(fr.privacy.data.body);
     expect(root.textContent).not.toContain(de.privacy.data.body);
     expect(root.querySelector('#notice-current')?.getAttribute('href')).toBe('/privacy?lang=fr');

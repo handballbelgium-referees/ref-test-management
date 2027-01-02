@@ -52,10 +52,13 @@ public sealed class PrivacyNoticePublication
     }
 
     /// <summary>Validate all four original catalogues and extract only the reviewed public fields.</summary>
-    public static PrivacyNoticePublication Create(PrivacyConfiguration settings, IReadOnlyDictionary<string, string> locales)
+    public static PrivacyNoticePublication Create(PrivacyConfiguration settings,
+        IReadOnlyDictionary<string, string> locales, string identityProvider)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(locales);
+        if (identityProvider is not ("Auth0" or "Keycloak"))
+            throw new ArgumentException("Unsupported notice identity provider.", nameof(identityProvider));
         if (locales.Count != Languages.Length || locales.Keys.Any(key => !Languages.Contains(key)))
             throw new ArgumentException("Expected one catalogue for each supported notice language.");
 
@@ -63,6 +66,8 @@ public sealed class PrivacyNoticePublication
             settings.NoticeEffectiveDate, settings.ControllerName, settings.ControllerAddress, settings.ContactEmail,
             settings.RetentionYears, []);
         var values = PublicValues(package);
+        // The rendered text is covered by the digest. Historical reads never consult the live provider.
+        values.Add("identityProvider", identityProvider);
         try
         {
             var translations = Languages.Select(language =>

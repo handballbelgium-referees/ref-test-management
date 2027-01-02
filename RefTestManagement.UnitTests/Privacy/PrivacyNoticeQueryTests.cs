@@ -72,7 +72,7 @@ public sealed class PrivacyNoticeQueryTests
         var first = await PublishAsync(db, Now);
         var original = PrivacyNoticePublication.Read(first);
         var second = PrivacyNoticePublication.Create(
-            Settings(original.EffectiveDate.AddDays(1), "v2", "changed@example.invalid"), Locales());
+            Settings(original.EffectiveDate.AddDays(1), "v2", "changed@example.invalid"), Locales(), "Keycloak");
         var staged = await PrivacyNoticeArchive.PublishAsync(db, second, second.Digest, Ct, clock);
         const string scheme = CookieAuthenticationDefaults.AuthenticationScheme;
         var authenticated = false;
@@ -128,6 +128,8 @@ public sealed class PrivacyNoticeQueryTests
             Assert.Equal(staged.Id, old.GetProperty("currentRevision").GetGuid());
             Assert.True(old.GetProperty("superseded").GetBoolean());
             Assert.Equal(original.ContactEmail, old.GetProperty("contactEmail").GetString());
+            Assert.Contains("Auth0", old.GetRawText());
+            Assert.DoesNotContain("Keycloak", old.GetRawText());
             AssertDocument(translation, old);
 
             var active = await ReadAsync(client, staged.Id.ToString("D"), translation.Language);
@@ -135,6 +137,8 @@ public sealed class PrivacyNoticeQueryTests
             Assert.Equal(staged.Id, active.GetProperty("currentRevision").GetGuid());
             Assert.False(active.GetProperty("superseded").GetBoolean());
             Assert.Equal(second.ContactEmail, active.GetProperty("contactEmail").GetString());
+            Assert.Contains("Keycloak", active.GetRawText());
+            Assert.DoesNotContain("Auth0", active.GetRawText());
             AssertDocument(second.Translations.Single(t => t.Language == translation.Language), active);
         }
         Assert.False(await db.RefTestNoticeEvidence.AnyAsync(Ct));

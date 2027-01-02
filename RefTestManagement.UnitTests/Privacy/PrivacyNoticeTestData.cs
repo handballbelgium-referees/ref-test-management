@@ -50,7 +50,7 @@ internal static class PrivacyNoticeTestData
                     },
                     purposes = new { title = "Purposes", body = "Test purpose" },
                     basis = new { title = "Basis", body = "Test basis" },
-                    recipients = new { title = "Recipients", body = "Test recipients" },
+                    recipients = new { title = "Recipients", body = "Test recipients use {{identityProvider}}" },
                     retention = new { title = "Retention", body = "For {{retentionYears}} years" },
                     rights = new { title = "Rights", body = "Write to {{contactEmail}}" },
                     dataExport = new { title = "Export", description = "Access", requestLink = "Request copy" },
@@ -59,7 +59,7 @@ internal static class PrivacyNoticeTestData
             }), StringComparer.Ordinal);
 
     internal static PrivacyNoticePublication Create(DateOnly date, string version = "v1") =>
-        PrivacyNoticePublication.Create(Settings(date, version), Locales());
+        PrivacyNoticePublication.Create(Settings(date, version), Locales(), "Auth0");
 
     internal static Task<PrivacyNoticeEdition> PublishAsync(RefTestManagementContext db, DateTime now, string version = "v1")
     {
