@@ -184,7 +184,7 @@ function notice(language: Language, revision: string, serverTimeUtc: string): Ge
     revision, currentRevision: revision, superseded: false, format: 1,
     serverTimeUtc, refreshAtUtc: '2027-02-18T23:00:00Z',
     document: {
-      language, title: locale.privacy.title, linkLabel: locale.footer.privacy,
+      language, title: locale.privacy.title, linkLabel: locale.ref_test.privacy_consent_link,
       consent: locale.ref_test.privacy_consent, updated: '01/02/2027 ' + version,
       sections: [
         section('controller', ['Assistance', 'Test controller, Test address, notice@example.invalid'], 'Contact'),

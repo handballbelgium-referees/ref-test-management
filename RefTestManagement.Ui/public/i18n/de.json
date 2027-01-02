@@ -1715,6 +1715,7 @@
     "instruction_4": "Schlie\u00dfen Sie den RefTest innerhalb des Zeitlimits ab",
     "start_button": "RefTest starten",
     "privacy_consent": "Ich habe den folgenden Hinweis gelesen und akzeptiere ihn:",
+    "privacy_consent_link": "Datenschutzhinweis",
     "privacy_consent_error": "Ihre Annahme des Datenschutzhinweises konnte nicht gespeichert werden. Bitte versuchen Sie es erneut.",
     "notice_changed": "Der Test oder der Datenschutzhinweis wurde ge\u00e4ndert. Lesen Sie den aktuellen Hinweis und best\u00e4tigen Sie ihn erneut, bevor Sie beginnen.",
     "notice_unavailable": "Der Datenschutzhinweis ist nicht verf\u00fcgbar. Pr\u00fcfen Sie vor dem Start erneut die Verf\u00fcgbarkeit.",

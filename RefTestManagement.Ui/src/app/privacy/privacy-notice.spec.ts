@@ -49,7 +49,7 @@ describe('PrivacyNotice', () => {
       document: {
         language,
         consent: locale.ref_test.privacy_consent,
-        linkLabel: locale.footer.privacy,
+        linkLabel: locale.ref_test.privacy_consent_link,
         title: revision === current ? copy.title : 'Archived ' + language,
         updated: copy.updated.replace('{{effectiveDate}}', '22/09/2026').replace('{{noticeVersion}}', notice.noticeVersion),
         sections: [
@@ -150,6 +150,14 @@ describe('PrivacyNotice', () => {
 
     expect(read).toHaveBeenLastCalledWith('nl', revision);
     expect(recipients()).toBe(nl.privacy.recipients.body.replace('{{identityProvider}}', provider));
+  });
+
+  it('uses the French article in the consent link and keeps the standalone footer label', async () => {
+    const { root } = await renderPrivacyNotice('/privacy?lang=fr');
+
+    expect(root.querySelector('article')?.textContent).toContain('J’ai lu et j’accepte l’avis de confidentialité');
+    expect(fr.ref_test.privacy_consent_link).toBe('l’avis de confidentialité');
+    expect(fr.footer.privacy).toBe('Avis de confidentialité');
   });
 
   it('renders the backend privacy notice metadata instead of hard-coded copy', async () => {
