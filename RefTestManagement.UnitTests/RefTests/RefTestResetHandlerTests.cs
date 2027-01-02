@@ -20,6 +20,36 @@ public sealed class RefTestResetHandlerTests
 {
     private static readonly DateTime Now = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void ResetClearsStartAuthorityEvenWithTheSameInvitation(bool hard, bool regenerate)
+    {
+        var attempt = Completed();
+        Assert.Throws<RefTestValidationException>(() => attempt.AcceptPrivacyNotice("other", Now));
+        Assert.Equal("v1", attempt.PrivacyNoticeVersion);
+        if (hard) attempt.HardReset(Now);
+        else attempt.SoftReset(regenerate);
+
+        Assert.Null(attempt.PrivacyNoticeAcceptedAt);
+        Assert.Null(attempt.PrivacyNoticeVersion);
+        Assert.Throws<RefTestValidationException>(() => attempt.Start("v1", Now));
+    }
+
+    [Fact]
+    public void RevivalRequiresANewConfirmation()
+    {
+        var attempt = RefTest.Create(Guid.NewGuid(), "Synthetic", "Attempt", "test@example.invalid", 1, 15,
+            ["q1"], false, false, now: Now.AddDays(-10));
+        attempt.AcceptPrivacyNotice("v1", Now.AddDays(-9));
+        attempt.Expire(Now.AddDays(-1));
+        attempt.Revive(Now);
+        Assert.Null(attempt.PrivacyNoticeAcceptedAt);
+        Assert.Null(attempt.PrivacyNoticeVersion);
+        Assert.Throws<RefTestValidationException>(() => attempt.Start("v1", Now));
+    }
+
     private static RefTestSchedule ClosedWindow =>
         new(InvitationMode.Disabled, null, Now.AddHours(-2), Now, "UTC");
 

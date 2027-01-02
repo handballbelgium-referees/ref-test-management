@@ -1,8 +1,9 @@
-query GetRefTestByToken($token: String!, $includePublication: Boolean! = true) {
+query GetRefTestByToken($token: String!, $includePublication: Boolean! = true, $includeNotice: Boolean! = false) {
   refTestByToken(token: $token) {
     __typename
     ... on ParticipantRefTest {
       id
+      noticeOfferRevision @include(if: $includeNotice)
       name
       email
       numberOfQuestions

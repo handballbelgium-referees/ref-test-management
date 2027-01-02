@@ -48,6 +48,8 @@ const participantGroupOperations = [
 
 const privateOperations = new Set([
   'GetEnabledLanguages',
+  'GetPrivacyNotice',
+  'AcceptPrivacyNotice',
   'GetExamCreationDefaults',
   'CreateRefTests',
   'UpdateRefTestDetails',
@@ -384,6 +386,8 @@ export const appConfig: ApplicationConfig = {
         // retryLink so an operation is reported once after its retries are exhausted rather than
         // once per failed attempt.
         // Route every staff mutation outside RetryLink, including report and bulk writes.
+        // An offer belongs to one invitation and display language. Only a fresh participant
+        // choice can retry a lost acceptance. Ordinary reads and idempotent Start keep retries.
         // Apollo cache and query deduplication are disabled at the call site, before links run.
         const privateHttp = httpLink.create({
           uri: '/graphql',
@@ -392,6 +396,7 @@ export const appConfig: ApplicationConfig = {
         });
         const link = ApolloLink.split(
           operation => privateOperations.has(operation.operationName ?? '') ||
+            (operation.operationName === 'GetRefTestByToken' && operation.variables['includeNotice'] === true) ||
             (operation.operationType === OperationTypeNode.MUTATION && audience(operation) === 'staff'),
           dispatch.concat(privateHttp),
           ApolloLink.split(op => audience(op) === 'public', errorLink.concat(transport), transport),

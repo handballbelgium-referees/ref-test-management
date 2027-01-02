@@ -221,14 +221,14 @@ public sealed class ExamSessionWorkflowTests
         var originals = await db.RefTests.ToListAsync(Cancellation);
         var first = originals.Single(t => t.ExamSessionEntryId == Id(Rows(firstPage)[0]));
         var second = originals.Single(t => t.ExamSessionEntryId == Id(Rows(firstPage)[2]));
+        var receipts = new Dictionary<Guid, Guid>();
         foreach (var test in new[] { first, second })
-            test.AcceptPrivacyNotice("v1", Now.UtcDateTime);
-        await db.SaveChangesAsync(Cancellation);
+            receipts.Add(test.Id, await PrivacyNoticeTestData.ConfirmAsync(db, test, Now.UtcDateTime));
         var tokens = new RefTestSessionTokenService(new EphemeralDataProtectionProvider(), fixture);
         async Task<string> ExchangeAsync(RefTest attempt)
         {
             var link = host.InvitationProtection.Unprotect(attempt.ProtectedInvitationToken!);
-            var browser = await RefTestLifecycleMutations.CreateRefTestSessionAsync(link, db, tokens, Cancellation);
+            var browser = await RefTestLifecycleMutations.CreateRefTestSessionAsync(link, db, tokens, Cancellation, fixture);
             return browser.SessionToken;
         }
         var firstBrowser = await ExchangeAsync(first);
@@ -241,8 +241,8 @@ public sealed class ExamSessionWorkflowTests
         {
             await using var start = fixture.CreateDbContext();
             var view = await RefTestLifecycleMutations.StartRefTestAsync(browser, start,
-                new RefTestExpirationConfiguration(), new PrivacyConfiguration { NoticeVersion = "v1" },
-                tokens, Subscriptions(), Cancellation, fixture);
+                new RefTestExpirationConfiguration(),
+                tokens, Subscriptions(), Cancellation, fixture, receipts[expectedId]);
             Assert.Equal(expectedId, view.Id);
             Assert.Equal(fixture.Now.UtcDateTime, view.StartedAt);
         }

@@ -765,9 +765,12 @@ internal sealed class ExamSessionFixture : TimeProvider, IDbContextFactory<RefTe
             DbConnection connection, TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result,
             CancellationToken cancellationToken = default)
         {
-            // Competing writes must precede the submission or expiry sweep's serializable lock on SQLite.
+            // Run competitors before SQLite takes the write lock for submission, expiry or first start.
             var tracker = eventData.Context?.ChangeTracker;
-            if (tracker?.Entries<ExamSessionSubmission>().Any(e => e.State == EntityState.Added) == true ||
+            if (tracker?.Entries<RefTestNoticeEvidence>().Any(e => e.State == EntityState.Modified &&
+                    e.Entity.Purpose == NoticePurpose.Confirmation && e.Entity.StartedAtUtc.HasValue &&
+                    !e.Property(proof => proof.StartedAtUtc).OriginalValue.HasValue) == true ||
+                tracker?.Entries<ExamSessionSubmission>().Any(e => e.State == EntityState.Added) == true ||
                 tracker?.Entries<ExamSessionEntry>().Any(e => e.State == EntityState.Modified &&
                     e.Entity.DomainEvents.Any(change => change.ActionName == "ExamSessionEntryRetryExpired")) == true)
                 await fixture.RunHookAsync(cancellationToken);

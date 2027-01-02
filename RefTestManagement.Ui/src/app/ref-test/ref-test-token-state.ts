@@ -3,20 +3,38 @@ import type { Router } from '@angular/router';
 export const REF_TEST_SESSION_TOKEN_STATE_KEY = 'refTestSessionToken';
 export const REF_TEST_LEGACY_TOKEN_STATE_KEY = 'refTestToken';
 
-// Navigation info is transient. A reload of /take cannot replay the participant's Start click.
-export const REF_TEST_START_INTENT = Symbol('refTestStart');
+const REF_TEST_START_INTENT = Symbol('refTestStart');
 export const REF_TEST_RECHECK = Symbol('refTestRecheck');
+export type NoticeRecheckReason = 'changed' | 'unavailable' | 'uncertain';
 
-export function hasRefTestStartIntent(router: Router): boolean {
+/** Only for NavigationExtras.info. Symbol keys also keep the receipt out of serialized navigation. */
+export function refTestStartIntent(noticeReceiptId: string) {
+  return { [REF_TEST_START_INTENT]: noticeReceiptId };
+}
+
+/** Consume once, even when Angular has already moved the click to lastSuccessfulNavigation. */
+export function takeRefTestStartReceipt(router: Router): string | null {
   const navigation = router.currentNavigation() ?? router.lastSuccessfulNavigation();
-  return navigation?.extras.info === REF_TEST_START_INTENT;
+  const info = navigation?.extras.info;
+  if (!isStateRecord(info) || !(REF_TEST_START_INTENT in info)) return null;
+  const receipt = info[REF_TEST_START_INTENT];
+  delete info[REF_TEST_START_INTENT];
+  return typeof receipt === 'string' && receipt && !/\s/.test(receipt) ? receipt : null;
+}
+
+export function noticeRecheckReason(info: unknown): NoticeRecheckReason | null {
+  if (!isStateRecord(info) || info['kind'] !== REF_TEST_RECHECK) return null;
+  const reason = info['reason'];
+  return reason === 'changed' || reason === 'unavailable' || reason === 'uncertain' ? reason : null;
 }
 
 /** Recheck with the current credential. Never put it in a path, query or fragment. */
-export function returnToRefTestWelcome(router: Router, token: string): Promise<boolean> {
+export function returnToRefTestWelcome(
+  router: Router, token: string, reason?: NoticeRecheckReason,
+): Promise<boolean> {
   return router.navigate(['/ref-test/welcome'], {
     replaceUrl: true,
-    info: REF_TEST_RECHECK,
+    info: reason ? { kind: REF_TEST_RECHECK, reason } : REF_TEST_RECHECK,
     state: { [REF_TEST_SESSION_TOKEN_STATE_KEY]: token },
   });
 }

@@ -15,7 +15,8 @@ import { ErrorReporter } from './services/error-reporter';
 import { FeatureCapabilities } from './services/feature-capabilities';
 import { LanguageConfig } from './services/language-config';
 import {
-  GetParticipantGroupMembersGQL, GetRefTestTemplatesGQL, RetireRefTestTemplateGQL, UpdateRefTestDetailsGQL,
+  AcceptPrivacyNoticeGQL, GetParticipantGroupMembersGQL, GetPrivacyNoticeGQL, GetRefTestByTokenDocument,
+  GetRefTestTemplatesGQL, RetireRefTestTemplateGQL, StartRefTestDocument, UpdateRefTestDetailsGQL,
 } from '../../graphql/generated';
 
 const subscriptionOperations = [
@@ -280,7 +281,11 @@ describe('private GraphQL transport', () => {
     http.verify();
   });
 
-  it.each(['query GetEnabledLanguages', 'mutation StartRefTest', 'mutation ConfirmPrivacyWithdrawal'])(
+  it.each([
+    'query GetEnabledLanguages', 'query GetPrivacyNotice', 'query GetRefTestByToken',
+    'mutation AcceptPrivacyNotice', 'mutation CreateRefTestSession', 'mutation StartRefTest',
+    'mutation ConfirmPrivacyWithdrawal',
+  ])(
     'keeps %s independent of a retired staff session', async operation => {
       const { http, session, lifetime } = privateTransport();
       session.phase.set('retired');
@@ -390,6 +395,102 @@ describe('private GraphQL transport', () => {
     expect(cache.extract()).toEqual(before);
     expect(report).not.toHaveBeenCalled();
     http.verify();
+  });
+
+  it.each(['received', 'dropped'])('submits one uncached notice choice when the response is %s', async outcome => {
+    const { http, report, session } = privateTransport();
+    const cache = TestBed.inject(Apollo).client.cache;
+    const before = cache.extract();
+    const next = vi.fn();
+    const error = vi.fn();
+    const input = {
+      token: 'synthetic', noticeRevision: 'edition', noticeLanguage: 'fr', noticeVersion: 'v1',
+      expectedAttemptId: 'attempt', noticeOfferRevision: '12',
+    };
+    const subscription = TestBed.inject(AcceptPrivacyNoticeGQL).mutate({
+      variables: { input }, fetchPolicy: 'no-cache', useMutationLoading: false,
+    }).subscribe({ next, error });
+
+    const request = http.expectOne('/graphql');
+    expect(request.request.body.operationName).toBe('AcceptPrivacyNotice');
+    expect(request.request.body.variables.input).toEqual(input);
+    expect(request.request.headers.has('X-RTM-Staff-Session')).toBe(false);
+    expect(request.request.headers.get('Cache-Control')).toBe('no-store');
+    expect(request.request.headers.get('ngsw-bypass')).toBe('true');
+    expect(session.beforeWrite).not.toHaveBeenCalled();
+    if (outcome === 'dropped') {
+      request.error(new ProgressEvent('error'));
+    } else {
+      request.flush({ data: { acceptPrivacyNotice: {
+        __typename: 'AcceptPrivacyNoticePayload', errors: null,
+        participantRefTest: { __typename: 'ParticipantRefTest', id: 'attempt', noticeReceiptId: 'receipt-marker' },
+      } } });
+    }
+
+    await vi.waitFor(() => expect(subscription.closed).toBe(true));
+    expect(next).toHaveBeenCalledTimes(outcome === 'received' ? 1 : 0);
+    expect(error).toHaveBeenCalledTimes(outcome === 'dropped' ? 1 : 0);
+    expect(report).not.toHaveBeenCalled();
+    expect(cache.extract()).toEqual(before);
+    http.verify();
+  });
+
+  it('keeps offer reads independent and bypasses the service worker for both public requests', async () => {
+    const { http, report, session } = privateTransport();
+    const client = TestBed.inject(Apollo).client;
+    const before = client.cache.extract();
+    const notice = TestBed.inject(GetPrivacyNoticeGQL);
+    const read = () => notice.fetch({
+      variables: { language: 'nl' }, fetchPolicy: 'no-cache', context: { queryDeduplication: false },
+    }).subscribe();
+    const first = read();
+    const second = read();
+    const attempt = ApolloLink.execute(client.link, {
+      query: GetRefTestByTokenDocument, variables: { token: 'synthetic', includeNotice: true },
+    }, { client }).subscribe();
+    const requests = http.match('/graphql');
+    expect(requests.map(r => r.request.body.operationName))
+      .toEqual(['GetPrivacyNotice', 'GetPrivacyNotice', 'GetRefTestByToken']);
+    for (const request of requests) {
+      expect(request.request.headers.has('X-RTM-Staff-Session')).toBe(false);
+      expect(request.request.headers.get('Cache-Control')).toBe('no-store');
+      expect(request.request.headers.get('ngsw-bypass')).toBe('true');
+    }
+    requests[2].flush({ data: { refTestByToken: null } });
+    requests[1].flush({ data: { privacyNotice: null } });
+    requests[0].flush({ data: { privacyNotice: null } });
+    await vi.waitFor(() => expect([first, second, attempt].every(s => s.closed)).toBe(true));
+    expect(session.beforeWrite).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+    expect(client.cache.extract()).toEqual(before);
+    http.verify();
+  });
+
+  it('retries Start with the same receipt and reports only a generic failure', async () => {
+    vi.useFakeTimers();
+    try {
+      const { http, report, session } = privateTransport();
+      const client = TestBed.inject(Apollo).client;
+      const error = vi.fn();
+      const input = { token: 'synthetic', noticeReceiptId: 'receipt-marker' };
+      ApolloLink.execute(client.link, { query: StartRefTestDocument, variables: { input } }, { client })
+        .subscribe({ error });
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const request = http.expectOne('/graphql');
+        expect(request.request.headers.has('X-RTM-Staff-Session')).toBe(false);
+        expect(request.request.body.variables.input).toEqual(input);
+        request.flush('receipt-marker', { status: 503, statusText: 'Unavailable' });
+        await vi.advanceTimersByTimeAsync(5000);
+      }
+      expect(session.beforeWrite).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledOnce();
+      expect(report).toHaveBeenCalledExactlyOnceWith(
+        'graphql:StartRefTest', new Error('Participant credential operation failed.'),
+      );
+      http.verify();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps simultaneous private member reads independent, abortable and out of the cache', async () => {
@@ -564,13 +665,13 @@ describe('private GraphQL transport', () => {
       const client = TestBed.inject(Apollo).client;
       ApolloLink.execute(
         client.link,
-        { query: parse('query GetPrivacyNotice { __typename }') },
+        { query: parse('query GetIdentityProvider { __typename }') },
         { client },
       ).subscribe();
-      const notice = http.expectOne('/graphql');
-      expect(notice.request.headers.has('X-RTM-Staff-Session')).toBe(false);
-      notice.flush(failure);
-      expect(report).toHaveBeenCalledWith('graphql:GetPrivacyNotice', expect.any(Error));
+      const identity = http.expectOne('/graphql');
+      expect(identity.request.headers.has('X-RTM-Staff-Session')).toBe(false);
+      identity.flush(failure);
+      expect(report).toHaveBeenCalledWith('graphql:GetIdentityProvider', expect.any(Error));
       http.verify();
     },
   );

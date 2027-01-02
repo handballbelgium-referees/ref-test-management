@@ -1,3 +1,6 @@
+using System.Globalization;
+using Handball.Belgium.RefTestManagement.Application.Privacy;
+using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Api.Graphql.ReadModels;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
@@ -23,11 +26,11 @@ public static partial class RefTestLifecycleMutations
     /// <param name="token"></param>
     /// <param name="context"></param>
     /// <param name="configuration"></param>
-    /// <param name="privacyConfiguration"></param>
     /// <param name="sessionTokenService"></param>
     /// <param name="subscriptionService"></param>
     /// <param name="cancellationToken"></param>
     /// <param name="timeProvider">Server clock used for every start or resume decision.</param>
+    /// <param name="noticeReceiptId">Receipt for a pending confirmation. A resume ignores it.</param>
     /// <returns></returns>
     /// <exception cref="RefTestNotFoundException"></exception>
     /// <exception cref="RefTestExpiredException"></exception>
@@ -36,21 +39,23 @@ public static partial class RefTestLifecycleMutations
     [Error<RefTestExpiredException>]
     [Error<InvalidRefTestStatusException>]
     [Error<RefTestValidationException>]
+    [Error<PrivacyNoticeChangedException>]
+    [Error<PrivacyNoticeUnavailableException>]
     public static async Task<ParticipantRefTestDto> StartRefTestAsync(
         string token,
         RefTestManagementContext context,
         [Service] RefTestExpirationConfiguration configuration,
-        [Service] PrivacyConfiguration privacyConfiguration,
         [Service] IRefTestSessionTokenService sessionTokenService,
         [Service] IRefTestSubscriptionService subscriptionService,
         CancellationToken cancellationToken,
-        [Service] TimeProvider? timeProvider = null)
+        [Service] TimeProvider? timeProvider = null,
+        Guid? noticeReceiptId = null)
     {
         token = ParticipantInput.Token(token);
 
         var validity = configuration.ExpirationIfNotStarted;
         var (refTest, now, changed) = await ExamSessionLifecycle.StartAsync(context, token, sessionTokenService,
-            privacyConfiguration.NoticeVersion, validity, timeProvider ?? TimeProvider.System, cancellationToken);
+            noticeReceiptId, validity, timeProvider ?? TimeProvider.System, cancellationToken);
 
         if (refTest.Status == RefTestStatus.Expired)
         {
@@ -73,14 +78,18 @@ public static partial class RefTestLifecycleMutations
     /// <param name="context">The database context used to resolve the participant.</param>
     /// <param name="sessionTokenService">Creates the protected session credential.</param>
     /// <param name="cancellationToken">Token for cancellation of the operation.</param>
+    /// <param name="timeProvider">The server clock for the active edition.</param>
     /// <returns>The participant session credential.</returns>
     [Error<RefTestNotFoundException>]
     [Error<RefTestValidationException>]
+    [Error<PrivacyNoticeChangedException>]
+    [Error<PrivacyNoticeUnavailableException>]
     public static async Task<ParticipantSessionDto> CreateRefTestSessionAsync(
         string token,
         RefTestManagementContext context,
         [Service] IRefTestSessionTokenService sessionTokenService,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [Service] TimeProvider? timeProvider = null)
     {
         token = ParticipantInput.Token(token);
 
@@ -89,9 +98,14 @@ public static partial class RefTestLifecycleMutations
             ?? throw new RefTestNotFoundException();
         refTest.EnsureParticipantAccess();
 
-        if (!refTest.PrivacyNoticeAcceptedAt.HasValue)
+        if (refTest.Status is not (RefTestStatus.InProgress or RefTestStatus.Completed) &&
+            !refTest.PrivacyNoticeAcceptedAt.HasValue)
             throw new RefTestValidationException(
                 "The privacy notice must be accepted before creating a participant session.");
+
+        if (refTest.Status == RefTestStatus.Pending)
+            await PrivacyNoticeEvidenceStore.RequirePendingAsync(context, refTest, timeProvider ?? TimeProvider.System,
+                cancellationToken);
 
         // A browser credential is never a renewal grant. The validator accounts for running timers.
         return new ParticipantSessionDto(RefTest.IsValidTokenFormat(token)
@@ -104,27 +118,42 @@ public static partial class RefTestLifecycleMutations
     /// </summary>
     [Error<RefTestNotFoundException>]
     [Error<RefTestValidationException>]
+    [Error<PrivacyNoticeChangedException>]
+    [Error<PrivacyNoticeUnavailableException>]
     public static async Task<ParticipantRefTestDto> AcceptPrivacyNoticeAsync(
         string token,
         string noticeVersion,
-        [Service] PrivacyConfiguration privacyConfiguration,
         [Service] IPrivacyNoticeAcceptanceUnitOfWork unitOfWork,
         CancellationToken cancellationToken,
         [Service] TimeProvider timeProvider,
         [Service] RefTestExpirationConfiguration configuration,
-        [Service] IDbContextFactory<RefTestManagementContext>? factory = null)
+        [Service] IDbContextFactory<RefTestManagementContext>? factory = null,
+        string? noticeRevision = null,
+        string? noticeLanguage = null,
+        [ID<RefTestDto>] Guid? expectedAttemptId = null,
+        string? noticeOfferRevision = null,
+        bool acknowledgeOnly = false)
     {
-        if (noticeVersion != privacyConfiguration.NoticeVersion)
-            throw new RefTestValidationException("The privacy notice has changed. Please review the current version.");
-
         token = ParticipantInput.Token(token);
+        PrivacyNoticeChoice? choice = null;
+        if (expectedAttemptId.HasValue && noticeLanguage != null && noticeRevision != null && noticeOfferRevision != null)
+        {
+            _ = Guid.TryParseExact(noticeRevision, "D", out var edition);
+            _ = long.TryParse(noticeOfferRevision, NumberStyles.None, CultureInfo.InvariantCulture, out var offered);
+            choice = new PrivacyNoticeChoice(expectedAttemptId.Value, offered, edition, noticeVersion, noticeLanguage,
+                acknowledgeOnly ? NoticePurpose.Acknowledgement : NoticePurpose.Confirmation);
+        }
 
-        var refTest = await new AcceptPrivacyNoticeHandler(unitOfWork, timeProvider)
-            .HandleAsync(token, noticeVersion, cancellationToken);
+        var (refTest, receipt) = await new AcceptPrivacyNoticeHandler(unitOfWork, timeProvider)
+            .HandleAsync(token, choice, cancellationToken);
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
         if (factory == null || refTest.Status != RefTestStatus.Completed || !refTest.ExamSessionEntryId.HasValue)
-            return refTest.ToParticipantDto(now, configuration.ExpirationIfNotStarted);
+        {
+            var projection = refTest.ToParticipantDto(now, configuration.ExpirationIfNotStarted);
+            projection.NoticeReceiptId = receipt;
+            return projection;
+        }
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         return await refTest.ToParticipantDtoAsync(now, configuration.ExpirationIfNotStarted, db, cancellationToken);
     }

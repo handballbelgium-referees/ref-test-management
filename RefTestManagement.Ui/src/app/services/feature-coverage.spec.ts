@@ -4,7 +4,7 @@ import {
   ActivatedRouteSnapshot, CanActivateFn, convertToParamMap, provideRouter, Route, Routes,
   RouterStateSnapshot, UrlTree,
 } from '@angular/router';
-import { DocumentNode, getOperationAST, parse } from 'graphql';
+import { DocumentNode, getOperationAST, Kind, parse, visit } from 'graphql';
 import { firstValueFrom, Observable, of } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as generated from '../../../graphql/generated';
@@ -21,7 +21,7 @@ type ActionPolicy = { actions?: readonly FeatureAction[]; reason?: string };
 // Keep redirects and essential participants in the same inventory as optional staff entry points.
 const paths: Record<string, RoutePolicy> = {
   '/': { guards: 0, reason: 'Public landing page and staff recovery' },
-  '/privacy': { guards: 0, reason: 'Privacy notice' },
+  '/privacy': { guards: 0, reason: 'Current and archived notices remain available without staff capabilities' },
   '/privacy/export-request': { guards: 0, reason: 'Start a personal data request' },
   '/privacy/export-confirmation': { guards: 1, reason: 'Verify a personal data request' },
   '/privacy/withdrawal-request': { guards: 0, reason: 'Request consent withdrawal' },
@@ -204,6 +204,34 @@ describe('Staff feature coverage', () => {
       'ConfirmPersonalDataExport', 'RequestPrivacyWithdrawal', 'ConfirmPrivacyWithdrawal',
       'RefTestTimeExtended', 'RefTestSessionLock',
     ]);
+  });
+
+  it('confines the offer revision and confirmation receipt to the intended public operations', () => {
+    const offers: string[] = [];
+    const receipts: string[] = [];
+    for (const document of documents) {
+      const operation = getOperationAST(document)!;
+      const name = operation.name!.value;
+      visit(operation, {
+        Field(field) {
+          if (field.name.value === 'noticeReceiptId') receipts.push(name);
+          if (field.name.value !== 'noticeOfferRevision') return;
+          offers.push(name);
+          const include = field.directives?.find(d => d.name.value === 'include');
+          expect(include?.arguments?.find(a => a.name.value === 'if')?.value).toMatchObject({
+            kind: Kind.VARIABLE, name: { value: 'includeNotice' },
+          });
+          const optIn = operation.variableDefinitions?.find(v => v.variable.name.value === 'includeNotice');
+          expect(optIn?.defaultValue).toMatchObject({ kind: Kind.BOOLEAN, value: false });
+        },
+      });
+    }
+    expect(offers).toEqual(['GetRefTestByToken']);
+    expect(receipts).toEqual(['AcceptPrivacyNotice']);
+    for (const name of ['GetPrivacyNotice', 'GetRefTestByToken'])
+      expect(operationAudience(name, 'query')).toBe('public');
+    for (const name of ['AcceptPrivacyNotice', 'CreateRefTestSession', 'StartRefTest'])
+      expect(operationAudience(name, 'mutation')).toBe('public');
   });
 
   it('rejects unknown, mis-cased or misclassified operations', () => {

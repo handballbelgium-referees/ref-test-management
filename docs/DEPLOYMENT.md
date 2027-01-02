@@ -694,6 +694,63 @@ a completion receipt is rejected before migration. Keep it isolated and recover 
 consistent schema and data together. Repeat the access, stale-link,
 interrupted delivery, direct withdrawal and worker restart checks before reopening.
 
+## Privacy notice cutover
+
+Deploy the API, worker, database and UI for #937 together. A newly migrated
+database has **no active notice** until an operator publishes a reviewed edition.
+A valid invitation and a legacy version string alone cannot start an exam.
+
+1. **Prepare the release.** Back up the primary, published bundle and shared
+   protection keys. Record the expected active and scheduled notice IDs and
+   approved candidate digest outside the database. Verify the four published
+   locale files, UTC clock on the primary, Brussels time-zone data and the runtime
+   retention, controller and contact settings. Confirm each API host uses the
+   intended writable primary. A different or restored database can look internally
+   consistent while missing the approved revision.
+2. **Control traffic.** Drain old writers, delayed deployments and old worker
+   versions. Prevent pending starts on older API instances, including direct
+   GraphQL calls. Keep a compatible service and shared keys available for running
+   exams. If traffic cannot be separated, schedule the change outside active
+   exams. Ask participants with old pending tabs to reload the latest application
+   and review the new notice. A cached client missing the new fields will fail
+   validation. Do not ask participants to restart running attempts.
+3. **Migrate once.** Use the established worker migration path against the intended
+   provider. Confirm `AddPrivacyNoticeEditions` is applied, creating
+   `PrivacyNoticeEditions` and `RefTestNoticeEvidence`. Preserve existing version
+   and acceptance times. Never populate missing historical languages or documents
+   from current translations.
+
+   ```powershell
+   dotnet RefTestManagement.Worker.dll --migrate
+   ```
+
+4. **Publish and verify.** Follow [Publishing a privacy notice](CONFIGURATION.md#publishing-a-privacy-notice)
+   from the reviewed API package. Check both active and scheduled identifiers on
+   each host before and after the Brussels boundary. Query `privacyNotice` in all
+   four languages against each host, with and without the earlier published
+   revision. Verify the returned language, revision, effective date and
+   superseded status. A future link must not expose the new text early. Keep
+   instances with unexpected IDs, clock skew, missing content or unsupported
+   formats out of first-start traffic. Repeat on each new deployment or restore.
+5. **Reopen after verification.** In an isolated rehearsal, confirm on one host
+   and exchange and start on another. Verify that changing the active edition
+   before first start requires a fresh confirmation without starting the timer.
+   Verify a running exam resumes at its original time, a held result stays held
+   and an old notice opens in its original language. Check normal and disabled
+   optional features. Keep diagnostic records free of participant details,
+   invitations, credentials and receipts.
+
+**Recovery.** If the result of a command is uncertain, check the candidate
+and current IDs before retrying it. If only a previous edition is present after a
+restore, keep new starts closed and recover a consistent archive, evidence, audit
+history and keys from the approved recovery point. Reconcile changes after that
+point with the controller in the restricted register. Never silently republish
+an old backup as current. Use a corrected, archive-aware build. Avoid downgrading
+the schema, rolling back to code that accepts only a version string, deleting
+evidence or replacing published text. A correction requires a new reviewed
+edition. Recheck all serving hosts and refresh cached pending clients before
+reopening. Running and completed access must not depend on a new confirmation.
+
 ## Deployment gates
 
 - Azure App Service: configured Web App names, runtime settings, database connectivity, and

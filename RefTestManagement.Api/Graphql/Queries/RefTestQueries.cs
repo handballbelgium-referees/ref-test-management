@@ -25,18 +25,42 @@ namespace Handball.Belgium.RefTestManagement.Api.Graphql.Queries;
 [QueryType]
 public static partial class RefTestQueries
 {
-    /// <summary>
-    /// Gets the public privacy notice details for test participants.
-    /// </summary>
-    [CacheControl(MaxAge = 3600)]
-    public static PrivacyNoticeDto GetPrivacyNotice([Service] PrivacyConfiguration privacyConfiguration)
-        => new(
-            privacyConfiguration.ControllerName,
-            privacyConfiguration.ControllerAddress,
-            privacyConfiguration.ContactEmail,
-            privacyConfiguration.NoticeVersion,
-            privacyConfiguration.NoticeEffectiveDate,
-            privacyConfiguration.RetentionYears);
+    /// <summary>Read one public translation, optionally pinned to an already published edition.</summary>
+    [CacheControl(MaxAge = 0, Scope = CacheControlScope.Private)]
+    public static async Task<PrivacyNoticeDto?> GetPrivacyNoticeAsync(
+        RefTestManagementContext context, [Service] IHttpContextAccessor http,
+        CancellationToken cancellationToken, string? revision = null, string? language = null,
+        [Service] TimeProvider? timeProvider = null)
+    {
+        SettingsQueries.PreventCaching(http);
+        language ??= "en";
+        if (language is not ("en" or "nl" or "fr" or "de")) return null;
+
+        Guid? edition = null;
+        if (revision != null)
+        {
+            if (revision.Length is not (32 or 36) ||
+                !Guid.TryParseExact(revision, revision.Length == 32 ? "N" : "D", out var id))
+                return null;
+            edition = id;
+        }
+
+        try
+        {
+            var result = await PrivacyNoticeArchive.LoadAsync(context, edition, cancellationToken, timeProvider);
+            if (result == null) return null;
+            var content = result.Content;
+            return new PrivacyNoticeDto(content.ControllerName, content.ControllerAddress, content.ContactEmail,
+                content.NoticeVersion, content.EffectiveDate, content.RetentionYears, result.Edition.Id.ToString("D"),
+                result.Current.Id.ToString("D"), result.Edition.Id != result.Current.Id, 1, result.NowUtc,
+                result.RefreshAtUtc, content.Translations.Single(t => t.Language == language));
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Neither invalid archive contents nor database diagnostics belong on the public endpoint.
+            return null;
+        }
+    }
 
     /// <summary>
     /// Get a RefTest by invitation or session token

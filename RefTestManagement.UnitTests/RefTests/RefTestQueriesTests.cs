@@ -147,6 +147,7 @@ public sealed class RefTestQueriesTests
         Assert.NotNull(queryResult);
         Assert.Equal(RefTestStatus.Completed, queryResult.Status);
         Assert.Equal(ParticipantResultAvailability.Released, queryResult.ScoreAvailability);
+        Assert.Null(queryResult.NoticeReceiptId);
         Assert.Equal(ParticipantResultAvailability.Pending, queryResult.ReviewAvailability);
         Assert.Empty(queryResult.QuestionIds);
         Assert.Empty(queryResult.SelectedAnswerIds);
@@ -193,6 +194,8 @@ public sealed class RefTestQueriesTests
                 NewSessionTokenService(), NewJobEnqueueService(before), ct, clock);
             Assert.NotNull(ready);
             Assert.Equal(ParticipantAvailability.Ready, ready.Availability);
+            Assert.Equal(refTest.Version.ToString(System.Globalization.CultureInfo.InvariantCulture), ready.NoticeOfferRevision);
+            Assert.Null(ready.NoticeReceiptId);
             Assert.Equal(ParticipantResultAvailability.Unavailable, ready.ScoreAvailability);
             Assert.Equal(ParticipantResultAvailability.Unavailable, ready.ReviewAvailability);
             Assert.Equal(refTest.CreatedAt, ready.OpensAtUtc);

@@ -57,11 +57,12 @@ public sealed class RecipientCorrectionWorkflowTests : TimeProvider
         var attempt = RefTest.Create(title.Id, "Test", "Fixture", "original@example.invalid", 1, 30, ["q1"],
             true, false, now: Now, schedule: new(InvitationMode.Scheduled, Now, Opening, Cutoff, "UTC"));
         attempt.SendInvitation(Now);
-        attempt.AcceptPrivacyNotice("v1", Now);
+        Guid previousReceipt;
         await using (var seed = await factory.CreateDbContextAsync(ct))
         {
             seed.AddRange(title, attempt);
             await seed.SaveChangesAsync(ct);
+            previousReceipt = await PrivacyNoticeTestData.ConfirmAsync(seed, attempt, Now);
         }
 
         var tokens = new RefTestSessionTokenService(_keys, this);
@@ -117,6 +118,7 @@ public sealed class RecipientCorrectionWorkflowTests : TimeProvider
             var stored = await read.RefTests.SingleAsync(ct);
             Assert.True(stored.Token != attempt.Token && stored.Email == Corrected);
             Assert.Null(stored.PrivacyNoticeAcceptedAt);
+            Assert.False(await read.RefTestNoticeEvidence.AnyAsync(e => e.RefTestId == attempt.Id, ct));
             Assert.Null(stored.InvitationSentAt);
             Assert.Equal(requestNow ? 1 : 0, await read.Jobs.CountAsync(ct));
             Assert.False(await read.MailDispatchReceipts.AnyAsync(ct));
@@ -148,11 +150,20 @@ public sealed class RecipientCorrectionWorkflowTests : TimeProvider
         Assert.Equal(Opening, welcome.GetProperty("opensAtUtc").GetDateTime().ToUniversalTime());
         Assert.Equal(Cutoff, welcome.GetProperty("startBeforeUtc").GetDateTime().ToUniversalTime());
         AssertError(await SessionAsync(client, replacement), "RefTestValidationError");
-        var accepted = await RequestAsync(client, Document("ref-test", "accept-privacy-notice"),
-            new { input = new { token = replacement, noticeVersion = "v1" } });
+        var choice = new { input = await PrivacyNoticeTestData.OfferedChoiceAsync(client, replacement) };
+        var accepted = await RequestAsync(client, Document("ref-test", "accept-privacy-notice"), choice);
         Assert.Equal(JsonValueKind.Null, accepted.GetProperty("acceptPrivacyNotice").GetProperty("errors").ValueKind);
+        // The corrected recipient can recover the same receipt after a lost response.
+        var retry = await RequestAsync(client, """
+            mutation ConfirmAgain($input: AcceptPrivacyNoticeInput!) {
+              acceptPrivacyNotice(input: $input) { participantRefTest { noticeReceiptId } }
+            }
+            """, choice);
+        var receipt = Guid.Parse(retry.GetProperty("acceptPrivacyNotice").GetProperty("participantRefTest")
+            .GetProperty("noticeReceiptId").GetString()!);
+        Assert.True(receipt != previousReceipt);
         var session = await ExchangeAsync(client, replacement);
-        AssertError(await StartAsync(client, session), "RefTestValidationError");
+        AssertError(await StartAsync(client, session, receipt), "RefTestValidationError");
 
         // The stale tab has not yet renewed or disconnected when the corrected participant joins.
         await using var newReader = await factory.CreateDbContextAsync(ct);
@@ -165,7 +176,8 @@ public sealed class RecipientCorrectionWorkflowTests : TimeProvider
         oldClock.Tick();
         Assert.False(await oldTab.MoveNextAsync());
         _now = Opening;
-        var started = (await StartAsync(client, session)).GetProperty("participantRefTest");
+        AssertError(await StartAsync(client, session, previousReceipt), "PrivacyNoticeChangedError");
+        var started = (await StartAsync(client, session, receipt)).GetProperty("participantRefTest");
         Assert.Equal("RUNNING", started.GetProperty("availability").GetString());
         await using var check = await factory.CreateDbContextAsync(ct);
         var current = await check.RefTests.SingleAsync(ct);
@@ -269,12 +281,12 @@ public sealed class RecipientCorrectionWorkflowTests : TimeProvider
             }
             """, new { token })).GetProperty("refTestByToken");
 
-    private static async Task<JsonElement> StartAsync(HttpClient client, string token) =>
+    private static async Task<JsonElement> StartAsync(HttpClient client, string token, Guid? noticeReceiptId = null) =>
         (await RequestAsync(client, """
             mutation Start($input: StartRefTestInput!) {
               startRefTest(input: $input) { participantRefTest { availability } errors { __typename } }
             }
-            """, new { input = new { token } })).GetProperty("startRefTest");
+            """, new { input = new { token, noticeReceiptId } })).GetProperty("startRefTest");
 
     private static async Task<JsonElement> SessionAsync(HttpClient client, string token) =>
         (await RequestAsync(client, Document("ref-test", "create-ref-test-session"),

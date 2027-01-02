@@ -60,16 +60,16 @@ public sealed class RedisRefTestSessionServiceTests
         var attempt = RefTest.Create(title.Id, "Test", "Participant", "first@example.org",
             1, 30, ["q1"], sendInvitationAutomatically: false, sendResultsAutomatically: false,
             now: clock.GetUtcNow().UtcDateTime);
-        attempt.AcceptPrivacyNotice("v1", clock.GetUtcNow().UtcDateTime);
         var invitation = attempt.GetIssuedToken();
         var originalKey = attempt.ParticipantLeaseKey();
         editor.RefTestTitles.Add(title);
         editor.RefTests.Add(attempt);
         await editor.SaveChangesAsync(ct);
+        await PrivacyNoticeTestData.ConfirmAsync(editor, attempt, clock.GetUtcNow().UtcDateTime);
 
         await using var contextA = database.CreateContext();
         await using var contextB = database.CreateContext();
-        var exchanged = await RefTestLifecycleMutations.CreateRefTestSessionAsync(invitation, contextB, sessionsB, ct);
+        var exchanged = await RefTestLifecycleMutations.CreateRefTestSessionAsync(invitation, contextB, sessionsB, ct, clock);
         using var disconnect = CancellationTokenSource.CreateLinkedTokenSource(ct);
         await using var original = RefTestSubscriptions.SubscribeToRefTestSessionLock(
             exchanged.SessionToken, "tab-1", contextA, replicaA, sessionsA, clock, disconnect.Token)

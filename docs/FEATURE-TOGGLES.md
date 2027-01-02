@@ -98,6 +98,23 @@ export verification and publication checks intact. Protect retained records and
 recheck held work on every retry, including when restoring an optional capability.
 Future settings and live updates (#931 and #930) must preserve this boundary.
 
+### Mandatory privacy notice checks
+
+There is no switch for [notice publication](CONFIGURATION.md#publishing-a-privacy-notice),
+public reading, confirmation, the exchange and first-start checks, recovery or
+the evidence lifecycle. These controls apply to standalone and session exams
+with every optional feature off, locked or unavailable. Staff live updates can
+be disconnected. The server still checks the current edition at each decision.
+An unavailable edition blocks new starts. Keep authorized resume, extensions,
+progress, submission, released results and privacy requests available during
+[recovery](DEPLOYMENT.md#privacy-notice-cutover).
+
+Optional controls may prevent a new reset or revival. Once one succeeds,
+the next start requires a fresh [participant choice](PRIVACY.md#evidence-of-a-participant-choice).
+A mailbox correction revokes outstanding proof even with optional delivery paused.
+Templates, group selections and staff authorization for contact storage can never
+make that choice. Turning off staff audit browsing does not stop evidence recording.
+
 ## Before pausing email
 
 Review pending, held and processing totals and their observation time. They count
@@ -338,6 +355,7 @@ Saving a different address always revokes old access, even when `RotateLink`,
 | IHF questions for existing tests, grading and frozen policies | Official answers, confirmed draws and saved scores must stay consistent. |
 | Closure, disclosure checks, owed manual release and access to released results | A customization setting cannot publish withheld data or retract released information. |
 | Participant language, question navigation, answer controls and accessibility | Participants must be able to complete a timed exam with their invitation link. |
+| Privacy notice archive, confirmation and pending start checks | Keep [mandatory notice checks](#mandatory-privacy-notice-checks) independent of optional settings and the settings store. |
 | Consent, export, withdrawal, challenges, erasure, privacy mail and retention | Privacy workflows keep their existing eligibility, rendering, expiry and retry rules. |
 | Audit recording, redaction, essential job processing and monitoring | Suspending browsing or dispatch cannot suppress evidence or cleanup. |
 | Shared navigation, required updates, privacy links, translations and accessibility | Essential application controls remain usable across devices and languages. |
@@ -384,12 +402,18 @@ The [template reuse boundary](REFTEST-TEMPLATES.md#reuse-by-later-features)
 separates the draft mapper and question selection specification from the staff
 library. Keep group and import data outside these reusable settings.
 
+For deployment-specific wording (#945), publish a complete new edition. Collection
+records (#946) can reuse the public edition, version, effective date and translation
+without requiring an exam. Record source, delivery date, any exception and authority
+separately. An exam choice cannot establish that information was supplied at collection.
+Future event delivery (#930) may prompt a fresh read but cannot confirm a choice.
+
 | Issue | What the future control must preserve |
 | --- | --- |
 | [#930](https://github.com/handballbelgium-referees/ref-test-management/issues/930) Cross-device updates | Reuse the verified viewer, cancellable request lifetime, stream cleanup and operation inventory. Extend stale-response tests to cross-device events, Redis, worker delivery and latency. Keep sign-in values out of events. Session isolation must work even when delivery stops. |
 | [#899](https://github.com/handballbelgium-referees/ref-test-management/issues/899) File import | Separate file parsing from text paste. Reuse the [roster preview](PARTICIPANT-GROUPS.md#reuse-for-file-import) and destination limits. Keep file-only use independent of both group controls. |
-| [#907](https://github.com/handballbelgium-referees/ref-test-management/issues/907) Duplication | Reuse the draft mapper with independent grants and a separate switch. Check source and destination. Require a choice for unknown draw modes. Exclude links, answers and activation side effects. |
-| [#901](https://github.com/handballbelgium-referees/ref-test-management/issues/901) Retakes | Gate new attempts and check eligibility. Preserve linked history, prior scores, releases and attempts in progress. |
+| [#907](https://github.com/handballbelgium-referees/ref-test-management/issues/907) Duplication | Reuse the draft mapper with independent grants and a separate switch. Check source and destination. Require a choice for unknown draw modes. Exclude links, notice confirmations, answers and activation side effects. |
+| [#901](https://github.com/handballbelgium-referees/ref-test-management/issues/901) Retakes | Gate new attempts and check eligibility. Require each new attempt's own notice confirmation. Preserve linked history, prior scores, releases and attempts in progress. |
 | [#908](https://github.com/handballbelgium-referees/ref-test-management/issues/908) Delivery management | Separate inspection from retry. Respect category admission, dispatch, consent and receipt state. Keep reconciliation available. |
 | [#900](https://github.com/handballbelgium-referees/ref-test-management/issues/900) Reminders | Separate new requests from dispatch. Require a delivered invitation and a still-open start window. |
 | [#912](https://github.com/handballbelgium-referees/ref-test-management/issues/912) Filtered selection | Control server expansion beyond loaded pages. Recheck filters, target actions and applicable bulk restrictions. Keep ordinary selection. |

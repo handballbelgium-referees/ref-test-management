@@ -305,8 +305,7 @@ public sealed class ExamSessionMutationTests
         Assert.False(await context.ExamSessions.AnyAsync(Cancellation));
         Assert.NotNull(attempt.ProtectedInvitationToken);
         var invitation = host.InvitationProtection.Unprotect(attempt.ProtectedInvitationToken);
-        attempt.AcceptPrivacyNotice("v1", host.Fixture.Now.UtcDateTime);
-        await context.SaveChangesAsync(Cancellation);
+        await PrivacyNoticeTestData.ConfirmAsync(context, attempt, host.Fixture.Now.UtcDateTime);
 
         const string exchange = """
             mutation Exchange($input: CreateRefTestSessionInput!) {

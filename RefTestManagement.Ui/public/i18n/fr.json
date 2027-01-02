@@ -1717,6 +1717,9 @@
     "start_button": "Commencer le RefTest",
     "privacy_consent": "J'ai lu et j'accepte la",
     "privacy_consent_error": "Nous n'avons pas pu enregistrer votre acceptation de l'avis de confidentialité. Veuillez réessayer.",
+    "notice_changed": "Le test ou l’avis de confidentialité a changé. Consultez l’avis en vigueur et confirmez à nouveau avant de commencer.",
+    "notice_unavailable": "L’avis de confidentialité est indisponible. Vérifiez à nouveau la disponibilité avant de commencer.",
+    "notice_uncertain": "Nous n’avons pas pu vérifier votre dernière demande. Si le test n’a pas commencé, consultez l’avis et confirmez à nouveau.",
     "session_creation_error": "Nous n'avons pas pu créer une session sécurisée pour le participant. Veuillez réessayer.",
     "withdraw_link": "Retirer mon consentement et demander l'anonymisation",
     "withdraw_error": "Nous n'avons pas pu traiter votre retrait. Veuillez réessayer ou nous contacter.",
@@ -1790,6 +1793,16 @@
     "empty": "L'avis de confidentialité n'est pas disponible.",
     "error": "Impossible de charger l'avis de confidentialité. Veuillez réessayer.",
     "updated": "En vigueur à partir du {{effectiveDate}} (version {{noticeVersion}}).",
+    "edition": {
+      "superseded": "Cette version a été remplacée. Consultez l’avis en vigueur pour connaître les coordonnées du service.",
+      "current": "Lire l’avis en vigueur",
+      "assistance": "Coordonnées actuelles",
+      "language": "Langue de lecture",
+      "translation": "Vous lisez une autre traduction du même avis.",
+      "original": "Revenir à la langue d’origine",
+      "confirmation": "Confirmation de lecture par le participant",
+      "invalid": "Ce lien vers l’avis de confidentialité n’est pas valide."
+    },
     "controller": {
       "title": "Responsable du traitement et contact",
       "body": "{{controllerName}}, {{controllerAddress}}, est responsable de ce traitement. Pour les demandes relatives à la confidentialité, contactez {{contactEmail}}."
@@ -1952,6 +1965,8 @@
       "ParticipantGroupExpired": "Adhésion expirée",
       "RefTestStarted": "Démarré",
       "RefTestPrivacyNoticeAccepted": "Politique de confidentialité acceptée",
+      "RefTestPrivacyNoticeAcknowledged": "Lecture du nouvel avis de confidentialité confirmée",
+      "PrivacyNoticePublished": "Avis de confidentialité publié",
       "RefTestCompleted": "Terminé",
       "PersonalDataExportChallengeEmailDelivered": "E-mail de vérification envoyé",
       "PersonalDataExportChallengeEmailDeliveryFailed": "Échec de l’e-mail de vérification",
@@ -1984,6 +1999,7 @@
     },
     "entityType": {
       "RefTest": "RefTest",
+      "PrivacyNoticeEdition": "Avis de confidentialité",
       "RefTestTitle": "Titre RefTest",
       "RefTestTemplate": "Modèle",
       "ParticipantGroup": "Groupe de participants",

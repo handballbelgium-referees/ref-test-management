@@ -493,14 +493,72 @@ later. A report that loses a required format at dispatch needs a new request.
 | `ControllerName`      | Data controller name shown in the privacy notice                          | –       |
 | `ControllerAddress`   | Data controller correspondence address                                    | –       |
 | `ContactEmail`        | Privacy contact email                                                     | –       |
-| `NoticeVersion`       | Current privacy-notice version string; participants must accept it        | –       |
-| `NoticeEffectiveDate` | Effective date of the current notice version                              | –       |
+| `NoticeVersion`       | Proposed publication version, unique after normalization                  | –       |
+| `NoticeEffectiveDate` | Proposed publication date, effective at Brussels midnight                 | –       |
 | `RetentionYears`      | Years to retain terminal RefTests before automatic anonymization; accepted range is 1–3 years | `3` |
 
 `RetentionYears` applies to terminal RefTests. Each [reusable membership](PRIVACY.md#reusable-participant-groups)
 has a separate fixed lifetime of 12 calendar months after its last explicit
 confirmation in UTC. The daily retention process deletes expired memberships
 independently of challenge cleanup and both group switches.
+
+### Publishing a privacy notice
+
+A deployment supplies the six `PrivacyConfiguration` fields above and the published
+API package supplies `wwwroot/i18n/{en,nl,fr,de}.json`. A provider setting such as
+`PrivacyConfiguration__NoticeVersion` supplies publication input. Changing it or
+restarting a host does not change the notice that participants see. All API hosts
+use the same archive on the primary database. The retention job continues to use
+its configured lifetime. Compare that lifetime and the controller and contact
+information with the disclosures before allowing starts.
+
+1. Complete the [cutover checks](DEPLOYMENT.md#privacy-notice-cutover). Run the
+   commands from the **API distribution directory**, in an authorized operator
+   environment pointing to the intended migrated primary. Do not pass credentials
+   on the command line. Supply all four files even if the application currently
+   offers fewer languages. A missing, incomplete or malformed translation stops
+   publication.
+2. Choose a new version of 1–32 ASCII characters, starting with a letter or digit.
+   Subsequent characters may also be a period, hyphen or underscore. Versions are
+   normalized to lowercase. Never reuse a previous version, including a legacy
+   value. Specify the effective calendar date in `yyyy-MM-dd` form. The first
+   edition can be effective immediately if its midnight has already passed.
+   Each subsequent edition must have a later date than every scheduled edition
+   and be published **before** its own midnight in Europe/Brussels.
+3. Preview interactively, once per candidate. The check is read-only. Inspect
+   all four rendered documents, confirmation statements, link labels, public
+   values, version and effective date. Keep the approved uppercase digest and
+   intended environment in the controller's restricted release record. Redirected
+   output omits the rendered documents, so it cannot replace the human review.
+
+   ```powershell
+   dotnet RefTestManagement.Api.dll --check-privacy-notice
+   ```
+
+4. Once authorized, supply the independently reviewed digest as `$reviewedDigest`.
+   Use the same distribution and configuration. If the check or command fails,
+   investigate the package, selected primary and approved input before proceeding.
+
+   ```powershell
+   dotnet RefTestManagement.Api.dll --publish-privacy-notice --expected-digest $reviewedDigest
+   if ($LASTEXITCODE -ne 0) { throw 'Publication was not confirmed' }
+   dotnet RefTestManagement.Api.dll --check-privacy-notice
+   ```
+
+5. Compare the candidate version, date and digest to the private approval.
+   Record the confirmed public revision ID. Compare `Matching publication`
+   to this ID and `Current` to the expected active ID, on every serving host.
+   A successful check alone is insufficient. A missing candidate can print
+   `absent` and an absent or unsupported current edition can print `unavailable`.
+   For a future publication, the previous ID must remain current until the new
+   boundary. Verify again after the boundary.
+
+An identical publication retry returns the existing ID without another event.
+After an interrupted command, check first and retry only the exact approved
+package if needed. Stop on any conflict. A changed sentence, contact, date or
+retention disclosure needs a newly approved version. The operator command cannot
+edit or withdraw previous translations, run schema migrations or create historical
+acceptances. The UI offers no publication or bypass switch.
 
 ### PrivacyChallengeConfiguration
 

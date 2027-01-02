@@ -229,29 +229,30 @@ public sealed class RefTestSessionTokenTests
         var clock = new ManualTimeProvider(new DateTimeOffset(refTest.CreatedAt.Date.AddDays(1)));
         var opening = clock.GetUtcNow().UtcDateTime.AddDays(10);
         refTest.ReplaceSchedule(new RefTestSchedule(InvitationMode.Disabled, null, opening, opening.AddDays(7), "UTC"));
-        refTest.AcceptPrivacyNotice("v1", clock.GetUtcNow().UtcDateTime);
+        Guid receipt;
         await using (var seed = database.CreateContext())
         {
             seed.RefTests.Add(refTest);
             await seed.SaveChangesAsync(ct);
+            receipt = await PrivacyNoticeTestData.ConfirmAsync(seed, refTest, clock.GetUtcNow().UtcDateTime);
         }
 
         var service = NewSessionTokenService(clock);
         await using var context = database.CreateContext();
-        var early = await RefTestLifecycleMutations.CreateRefTestSessionAsync(invitation, context, service, ct);
+        var early = await RefTestLifecycleMutations.CreateRefTestSessionAsync(invitation, context, service, ct, clock);
         clock.Advance(TimeSpan.FromHours(11));
-        var exchanged = await RefTestLifecycleMutations.CreateRefTestSessionAsync(early.SessionToken, context, service, ct);
+        var exchanged = await RefTestLifecycleMutations.CreateRefTestSessionAsync(early.SessionToken, context, service, ct, clock);
         clock.Advance(TimeSpan.FromHours(1));
         await Assert.ThrowsAsync<RefTestNotFoundException>(() =>
-            RefTestLifecycleMutations.CreateRefTestSessionAsync(exchanged.SessionToken, context, service, ct));
+            RefTestLifecycleMutations.CreateRefTestSessionAsync(exchanged.SessionToken, context, service, ct, clock));
 
         clock.Advance(TimeSpan.FromDays(10) - TimeSpan.FromHours(12));
         var started = await RefTestLifecycleMutations.StartRefTestAsync(
-            invitation, context, new RefTestExpirationConfiguration(), new PrivacyConfiguration { NoticeVersion = "v1" },
-            service, SessionStartFixture.Subscriptions(), ct, clock);
+            invitation, context, new RefTestExpirationConfiguration(),
+            service, SessionStartFixture.Subscriptions(), ct, clock, noticeReceiptId: receipt);
         Assert.Equal(opening, started.StartedAt);
         await Assert.ThrowsAsync<RefTestNotFoundException>(() =>
-            RefTestLifecycleMutations.CreateRefTestSessionAsync(early.SessionToken, context, service, ct));
+            RefTestLifecycleMutations.CreateRefTestSessionAsync(early.SessionToken, context, service, ct, clock));
     }
 
     [Fact]
@@ -262,12 +263,12 @@ public sealed class RefTestSessionTokenTests
         var titleId = await SeedTitleAsync(database);
         var refTest = NewRefTest(titleId);
         var invitationToken = refTest.GetIssuedToken();
-        refTest.AcceptPrivacyNotice("v1");
 
         await using (var seedContext = database.CreateContext())
         {
             seedContext.RefTests.Add(refTest);
             await seedContext.SaveChangesAsync(ct);
+            await PrivacyNoticeTestData.ConfirmAsync(seedContext, refTest, DateTime.UtcNow);
         }
 
         var sessionTokenService = NewSessionTokenService();
@@ -518,9 +519,8 @@ public sealed class RefTestSessionTokenTests
         var clock = new ManualTimeProvider(attempt.CreatedAt);
         var tokens = NewSessionTokenService(clock);
         var invitation = attempt.GetIssuedToken();
-        var session = await RefTestLifecycleMutations.CreateRefTestSessionAsync(invitation, reader, tokens, ct);
+        var session = await RefTestLifecycleMutations.CreateRefTestSessionAsync(invitation, reader, tokens, ct, clock);
         var credential = exchanged ? session.SessionToken : invitation;
-        var privacy = new PrivacyConfiguration { NoticeVersion = "v1" };
         var expiration = new RefTestExpirationConfiguration();
         var jobs = NewJobEnqueueService(reader);
         var subscriptions = SessionStartFixture.Subscriptions();
@@ -538,9 +538,9 @@ public sealed class RefTestSessionTokenTests
         await Assert.ThrowsAsync<RefTestNotFoundException>(() => RefTestLifecycleMutations.CreateRefTestSessionAsync(
             credential, reader, tokens, ct));
         await Assert.ThrowsAsync<RefTestNotFoundException>(() => RefTestLifecycleMutations.AcceptPrivacyNoticeAsync(
-            credential, "v1", privacy, new EfPrivacyNoticeAcceptanceUnitOfWork(reader, tokens), ct, clock, expiration));
+            credential, "v1", new EfPrivacyNoticeAcceptanceUnitOfWork(reader, tokens), ct, clock, expiration));
         await Assert.ThrowsAsync<RefTestNotFoundException>(() => RefTestLifecycleMutations.StartRefTestAsync(
-            credential, reader, expiration, privacy, tokens, subscriptions, ct, clock));
+            credential, reader, expiration, tokens, subscriptions, ct, clock));
         await Assert.ThrowsAsync<RefTestNotFoundException>(() => RefTestLifecycleMutations.SaveRefTestProgressAsync(
             new(credential, 0, ["a1"], "en"), reader, tokens, ct, clock, expiration));
         await Assert.ThrowsAsync<RefTestNotFoundException>(() => RefTestLifecycleMutations.CompleteRefTestAsync(
@@ -708,10 +708,10 @@ public sealed class RefTestSessionTokenTests
         var now = new DateTime(2031, 1, 1, 9, 0, 0, DateTimeKind.Utc);
         var attempt = RefTest.Create(await SeedTitleAsync(database), "Test", "Fixture", "test@example.invalid",
             1, 30, ["q1"], false, false, now: now);
-        attempt.AcceptPrivacyNotice("v1", now);
         // Keep the original row tracked so a stream cannot rely on its context's stale values.
         reader.RefTests.Add(attempt);
         await reader.SaveChangesAsync(TestContext.Current.CancellationToken);
+        await PrivacyNoticeTestData.ConfirmAsync(reader, attempt, now);
         return attempt;
     }
 

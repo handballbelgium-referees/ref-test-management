@@ -12,7 +12,8 @@ import { provideApollo } from 'apollo-angular';
 import { concat, firstValueFrom, NEVER, of, Subject } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
-  GetRefTestByTokenQuery, RescheduleExamSessionInput, StaffScheduleFragment,
+  AcceptPrivacyNoticeInput, GetPrivacyNoticeQuery, GetRefTestByTokenQuery, RescheduleExamSessionInput,
+  StaffScheduleFragment, StartRefTestInput,
 } from '../../../graphql/generated';
 import de from '../../../public/i18n/de.json';
 import en from '../../../public/i18n/en.json';
@@ -169,6 +170,39 @@ async function review(browser: Awaited<ReturnType<typeof open>>) {
   await click('scheduleEdit.review');
 }
 
+const original = '70000000-0000-4000-8000-000000000001';
+const replacement = '70000000-0000-4000-8000-000000000002';
+
+function notice(language: Language, revision: string, serverTimeUtc: string): GetPrivacyNoticeQuery {
+  const locale = dictionaries[language];
+  const version = revision === original ? 'v1' : 'v2';
+  const section = (key: string, paragraphs: string[], linkLabel: string | null = null) =>
+    ({ key, title: key, paragraphs, linkLabel });
+  return { privacyNotice: {
+    controllerName: 'Test controller', controllerAddress: 'Test address', contactEmail: 'notice@example.invalid',
+    noticeVersion: version, noticeEffectiveDate: '2027-02-01', retentionYears: 3,
+    revision, currentRevision: revision, superseded: false, format: 1,
+    serverTimeUtc, refreshAtUtc: '2027-02-18T23:00:00Z',
+    document: {
+      language, title: locale.privacy.title, linkLabel: locale.footer.privacy,
+      consent: locale.ref_test.privacy_consent, updated: '01/02/2027 ' + version,
+      sections: [
+        section('controller', ['Assistance', 'Test controller, Test address, notice@example.invalid'], 'Contact'),
+        section('data', ['Exam records']),
+        section('participantGroups', ['Purpose', 'Lifetime', 'Corrections']),
+        section('purposes', ['Purposes']),
+        section('basis', ['Basis']),
+        section('recipients', ['Recipients']),
+        section('retention', ['3 years']),
+        section('rights', ['Contact notice@example.invalid']),
+        section('dataExport', ['Copy'], 'Request a copy'),
+        section('consentWithdrawal', ['Withdrawal'], 'Request withdrawal'),
+        section('cookies', ['Cookies'], 'Cookies'),
+      ],
+    },
+  } };
+}
+
 /** Each synthetic invitation has its own attempt, lock stream and in-memory session credential.
  * The server clock can move independently of the browser clock. */
 function participant(profile: 'a' | 'b', effectiveSchedule = () => schedule) {
@@ -176,8 +210,11 @@ function participant(profile: 'a' | 'b', effectiveSchedule = () => schedule) {
   const credential = 'rts1.' + profile;
   const operations: string[] = [];
   const extension = new Subject<ApolloLink.Result>();
-  const attempt = { now: issued, startedAt: null as string | null, minutes: 30, starts: 0 };
+  const attempt = { now: issued, startedAt: null as string | null, minutes: 30, starts: 0, changeAtStart: false };
   const id = profile === 'a' ? 'attempt-1' : 'attempt-2';
+  let revision = original;
+  let receipt: string | undefined;
+  let language: Language = 'en';
   function snapshot(): GetRefTestByTokenQuery['refTestByToken'] {
     const { now, startedAt, minutes } = attempt;
     const window = effectiveSchedule();
@@ -200,19 +237,25 @@ function participant(profile: 'a' | 'b', effectiveSchedule = () => schedule) {
   }
   const link = new ApolloLink(({ operationName, variables }) => {
     operations.push(operationName ?? '');
-    const input = variables['input'] as { token?: string; noticeVersion?: string } | undefined;
+    const input = variables['input'] as Partial<AcceptPrivacyNoticeInput & StartRefTestInput> | undefined;
     const token = input?.token ?? variables['token'];
     if (token && token !== invitation && token !== credential) throw new Error('Wrong profile');
     switch (operationName) {
       case 'GetRefTestByToken':
-        return of({ data: { refTestByToken: snapshot() } });
+        return of({ data: { refTestByToken: {
+          ...snapshot(), ...(variables['includeNotice'] === true && { noticeOfferRevision: revision === original ? '1' : '2' }),
+        } } });
       case 'GetPrivacyNotice':
-        return of({ data: { privacyNotice: { noticeVersion: 'v1' } } });
+        language = variables['language'] as Language;
+        return of({ data: notice(language, revision, attempt.now) });
       case 'AcceptPrivacyNotice':
-        if (input?.noticeVersion !== 'v1') throw new Error('Wrong notice');
-        return of({ data: { acceptPrivacyNotice: { participantRefTest: { id }, errors: [] } } });
+        if (input?.expectedAttemptId !== id || input.noticeLanguage !== language ||
+            input.noticeOfferRevision !== (revision === original ? '1' : '2') || input.noticeRevision !== revision ||
+            input.noticeVersion !== (revision === original ? 'v1' : 'v2')) throw new Error('Wrong notice');
+        receipt = revision === original ? '80000000-0000-4000-8000-000000000001' : '80000000-0000-4000-8000-000000000002';
+        return of({ data: { acceptPrivacyNotice: { participantRefTest: { id, noticeReceiptId: receipt }, errors: [] } } });
       case 'CreateRefTestSession':
-        if (token !== invitation) throw new Error('Expected the original invitation');
+        if (token !== (revision === original ? invitation : credential)) throw new Error('Unexpected exchange credential');
         return of({ data: { createRefTestSession: { participantSessionDto: { sessionToken: credential }, errors: [] } } });
       case 'getResultsEmailDelayMinutes':
         return of({ data: { resultsEmailDelayMinutes: 0 } });
@@ -222,6 +265,15 @@ function participant(profile: 'a' | 'b', effectiveSchedule = () => schedule) {
       case 'StartRefTest':
         if (token !== credential) throw new Error('Expected a session credential');
         if (!attempt.startedAt) {
+          if (!receipt || input?.noticeReceiptId !== receipt) throw new Error('Expected the accepted notice receipt');
+          if (attempt.changeAtStart) {
+            attempt.changeAtStart = false;
+            revision = replacement;
+            receipt = undefined;
+            return of({ data: { startRefTest: {
+              participantRefTest: null, errors: [{ __typename: 'PrivacyNoticeChangedError' }],
+            } } });
+          }
           attempt.startedAt = attempt.now;
           attempt.starts++;
         }
@@ -323,6 +375,35 @@ describe('Exam scheduling through the application routes', () => {
     expect(server.changes[0].previewFingerprint).toBeUndefined();
   });
 
+  it('requires a new choice after a changed edition at first start and retries with the current credential', async () => {
+    const guest = participant('a');
+    guest.attempt.now = '2027-02-18T07:59:00Z';
+    guest.attempt.changeAtStart = true;
+    const browser = await guest.visit();
+    const checkbox = () => browser.root.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+    const link = () => browser.root.querySelector('#exam-notice-link')?.getAttribute('href');
+    expect(link()).toContain(original);
+    checkbox().click();
+    await browser.settle();
+    await browser.click('ref_test.start_button');
+    await vi.waitFor(() => expect(link()).toContain(replacement));
+    expect(browser.router.url).toBe('/ref-test/welcome');
+    expect(guest.attempt.starts).toBe(0);
+    expect(checkbox().checked).toBe(false);
+    expect(browser.button('ref_test.start_button')?.disabled).toBe(true);
+    expect(browser.root.querySelector('#exam-notice-message')?.textContent).toContain(en.ref_test.notice_changed);
+    expect(browser.root.querySelector('app-question-card, app-ref-test-header')).toBeNull();
+    checkbox().click();
+    await browser.settle();
+    await browser.click('ref_test.start_button');
+    await vi.waitFor(() => expect(browser.root.querySelector('app-question-card')).not.toBeNull());
+    expect(browser.router.url).toBe('/ref-test/take');
+    expect(guest.attempt.starts).toBe(1);
+    for (const operation of ['AcceptPrivacyNotice', 'CreateRefTestSession', 'RefTestSessionLock', 'StartRefTest']) {
+      expect(guest.operations.filter(op => op === operation)).toHaveLength(2);
+    }
+  });
+
   it('starts once with consent, resumes after cutoff with no answers and submits with extra time', async () => {
     vi.spyOn(performance, 'now').mockReturnValue(0);
     const first = participant('a');
@@ -356,6 +437,7 @@ describe('Exam scheduling through the application routes', () => {
     await vi.waitFor(() => expect(clock()).toContain('38:53'));
     expect(first.attempt.starts).toBe(1);
     expect(first.operations.filter(op => op === 'AcceptPrivacyNotice')).toHaveLength(1);
+    expect(first.operations.filter(op => op === 'GetPrivacyNotice')).toHaveLength(2);
     await resumed.click('ref_test.submit');
     await resumed.click('ref_test.dialog.submit.confirm');
     await vi.waitFor(() => expect(resumed.root.querySelector('app-ref-test-results')).not.toBeNull());
@@ -373,6 +455,6 @@ describe('Exam scheduling through the application routes', () => {
     await other.click('examAccess.check');
     expect(other.root.querySelector('[data-availability=CLOSED]')).not.toBeNull();
     expect(other.root.querySelector('app-question-card, app-ref-test-header, input[type=checkbox]')).toBeNull();
-    expect(second.operations).toEqual(['GetRefTestByToken', 'GetRefTestByToken']);
+    expect(second.operations).toEqual(['GetRefTestByToken', 'GetPrivacyNotice', 'GetRefTestByToken']);
   });
 });

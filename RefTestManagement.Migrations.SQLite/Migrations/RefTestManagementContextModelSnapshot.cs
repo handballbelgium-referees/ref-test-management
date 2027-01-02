@@ -15,7 +15,7 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20270101210814_AddMailboxReviewRequirements";
+    public override string LastMigrationId => "20270101230752_AddPrivacyNoticeEditions";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -569,6 +569,47 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                 b.ToTable("PersonalDataExportRequests");
             });
 
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.Privacy.PrivacyNoticeEdition", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Digest")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .IsUnicode(false)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Document")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("EffectiveAtUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateOnly>("EffectiveDate")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("NoticeVersion")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .IsUnicode(false)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("EffectiveAtUtc")
+                    .IsUnique();
+
+                b.HasIndex("EffectiveDate")
+                    .IsUnique();
+
+                b.HasIndex("NoticeVersion")
+                    .IsUnique();
+
+                b.ToTable("PrivacyNoticeEditions");
+            });
+
         modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.Privacy.PrivacyWithdrawalBatch", b =>
             {
                 b.Property<Guid>("Id")
@@ -723,6 +764,57 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("IX_PrivacyWithdrawalChallenges_VerifiedAt_ExpiresAt");
 
                 b.ToTable("PrivacyWithdrawalChallenges");
+            });
+
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.Privacy.RefTestNoticeEvidence", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("AcceptedAtUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("EditionId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Language")
+                    .IsRequired()
+                    .HasMaxLength(2)
+                    .IsUnicode(false)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("OfferedRevision")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Purpose")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("RefTestId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ReplayKey")
+                    .IsRequired()
+                    .HasMaxLength(40)
+                    .IsUnicode(false)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("StartedAtUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("Version")
+                    .IsConcurrencyToken()
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("EditionId");
+
+                b.HasIndex("RefTestId", "ReplayKey")
+                    .IsUnique();
+
+                b.HasIndex("RefTestId", "Purpose", "OfferedRevision");
+
+                b.ToTable("RefTestNoticeEvidence");
             });
 
         modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.RefTestTemplates.RefTestTemplate", b =>
@@ -1306,6 +1398,21 @@ partial class RefTestManagementContextModelSnapshot : ModelSnapshot
                     .WithMany()
                     .HasForeignKey("MailboxReviewRequirementId")
                     .OnDelete(DeleteBehavior.ClientNoAction);
+            });
+
+        modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.Privacy.RefTestNoticeEvidence", b =>
+            {
+                b.HasOne("Handball.Belgium.RefTestManagement.Domain.Privacy.PrivacyNoticeEdition", null)
+                    .WithMany()
+                    .HasForeignKey("EditionId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Handball.Belgium.RefTestManagement.Domain.RefTests.RefTest", null)
+                    .WithMany()
+                    .HasForeignKey("RefTestId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("Handball.Belgium.RefTestManagement.Domain.RefTests.RefTest", b =>

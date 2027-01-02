@@ -118,6 +118,7 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
                     // document even when the recipient stays the same. Rebuild on retry.
                     if (!snapshot.Exams.SequenceEqual(current.Exams) ||
                         !snapshot.Members.SequenceEqual(current.Members) ||
+                        !document.RefTests.SequenceEqual(current.Document.RefTests) ||
                         !document.AuditEvents.SequenceEqual(current.Document.AuditEvents))
                         throw new PersonalDataExportDeliveryException();
                     handedOff = true;
@@ -405,22 +406,38 @@ public sealed class PersonalDataExportDeliveryEmailJobHandler(
         string recipientEmail,
         CancellationToken cancellationToken)
     {
-        var streamIds = refTests.Select(refTest => refTest.Id.ToString()).ToArray();
         var retainedEvents = new List<AuditEvent>();
+        var notices = new List<(Guid RefTestId, PersonalDataExportNotice Proof)>();
 
         // Keep each IN-list below common provider parameter limits without excluding any matched
         // stream. No archive predicate is applied: archived rows are still retained audit data.
-        foreach (var streamIdBatch in streamIds.Chunk(AuditStreamBatchSize))
+        foreach (var ids in refTests.Select(record => record.Id).Chunk(AuditStreamBatchSize))
         {
+            var streamIdBatch = ids.Select(id => id.ToString()).ToArray();
             var batch = await context.AuditEvents
                 .AsNoTracking()
                 .Where(auditEvent => streamIdBatch.Contains(auditEvent.StreamId))
                 .OrderBy(auditEvent => auditEvent.SeqId)
                 .ToListAsync(cancellationToken);
             retainedEvents.AddRange(batch);
+
+            // Read only the public revision and participant evidence in the same verified snapshot.
+            // The archive body, confirmation ID and replay fields never enter the export pipeline.
+            var proof = await (
+                from evidence in context.RefTestNoticeEvidence.AsNoTracking()
+                join edition in context.PrivacyNoticeEditions on evidence.EditionId equals edition.Id
+                where ids.Contains(evidence.RefTestId)
+                orderby evidence.RefTestId, evidence.OfferedRevision
+                select new
+                {
+                    evidence.RefTestId,
+                    Notice = new PersonalDataExportNotice(edition.NoticeVersion, evidence.Language,
+                        evidence.Purpose, evidence.AcceptedAtUtc, evidence.StartedAtUtc)
+                }).ToListAsync(cancellationToken);
+            notices.AddRange(proof.Select(n => (n.RefTestId, n.Notice)));
         }
 
-        return PersonalDataExportAuditSanitizer.ForExport(retainedEvents, recipientEmail, refTests);
+        return PersonalDataExportAuditSanitizer.ForExport(retainedEvents, recipientEmail, refTests, notices);
     }
 
     private async Task RecordFailureAsync(

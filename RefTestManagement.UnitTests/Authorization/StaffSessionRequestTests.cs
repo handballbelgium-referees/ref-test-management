@@ -471,9 +471,9 @@ public sealed class StaffSessionRequestTests : IPermissionSnapshotService, ILive
             var title = RefTestTitle.Create("Test");
             _attempt = RefTest.Create(title.Id, "Test", "Fixture", "original@example.invalid", 1, 30, ["q1"], true, false);
             _attempt.SendInvitation(DateTime.UtcNow);
-            _attempt.AcceptPrivacyNotice("v1", DateTime.UtcNow);
             seed.AddRange(title, _attempt);
             await seed.SaveChangesAsync(Ct);
+            await PrivacyNoticeTestData.ConfirmAsync(seed, _attempt, DateTime.UtcNow);
             _initialEvents = await seed.AuditEvents.CountAsync(Ct);
         }
 

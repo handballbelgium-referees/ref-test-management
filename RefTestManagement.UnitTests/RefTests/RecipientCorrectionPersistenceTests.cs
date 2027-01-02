@@ -4,6 +4,7 @@ using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure;
@@ -97,6 +98,64 @@ public sealed class RecipientCorrectionPersistenceTests
             Assert.Equal(1, await read.AuditEvents.CountAsync(e => e.StreamId == stream &&
                 e.Type == "RefTestTokenRegenerated", ct));
         }
+    }
+
+    [Fact]
+    public async Task MailboxCorrectionRemovesEveryPendingEditionOnlyOnCommit()
+    {
+        var ct = Cancellation;
+        await using var database = await OpenAsync();
+        var db = database.Db;
+        PrivacyNoticeMigrationTests.AssertProvider(db);
+        var prior = await PrivacyNoticeTestData.PublishAsync(db, Now.AddDays(-1), "v0");
+        var candidate = PrivacyNoticeTestData.Create(DateOnly.FromDateTime(Now));
+        var current = await PrivacyNoticeArchive.PublishAsync(db, candidate, candidate.Digest, ct,
+            new PrivacyNoticeTestData.Clock(Now.AddDays(-1)));
+        var attempt = await SeedAsync(database);
+        var other = RefTest.Create(attempt.TitleId, "Other", "Fixture", "other@example.invalid",
+            1, 30, ["q1"], false, false, now: Now);
+        db.AddRange(other,
+            RefTestNoticeEvidence.Record(attempt.Id, prior.Id, "nl", NoticePurpose.Confirmation, 1, Now.AddDays(-1)),
+            RefTestNoticeEvidence.Record(attempt.Id, current.Id, "fr", NoticePurpose.Confirmation, 2, Now),
+            RefTestNoticeEvidence.Record(other.Id, current.Id, "fr", NoticePurpose.Confirmation, 1, Now));
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+
+        var renamed = await Work(database).ExecuteAsync(Edit(attempt) with
+        {
+            FirstName = "Changed", Email = Original, ConfirmSameParticipant = false
+        }, ct);
+        Assert.Equal(2, await db.RefTestNoticeEvidence.CountAsync(e => e.RefTestId == attempt.Id, ct));
+        Assert.Equal("v1", renamed.Attempt.PrivacyNoticeVersion);
+        var correction = Edit(renamed.Attempt, send: true);
+        var interrupted = Work(database, interceptors: [new SaveProbe("commit")]);
+        await Assert.ThrowsAsync<InjectedFailure>(() => interrupted.ExecuteAsync(correction, ct));
+        Assert.Equal(2, await db.RefTestNoticeEvidence.CountAsync(e => e.RefTestId == attempt.Id, ct));
+        Assert.Equal("v1", await db.RefTests.Where(r => r.Id == attempt.Id).Select(r => r.PrivacyNoticeVersion).SingleAsync(ct));
+
+        var committed = await Work(database).ExecuteAsync(correction, ct);
+        Assert.Null(committed.Attempt.PrivacyNoticeAcceptedAt);
+        Assert.Null(committed.Attempt.PrivacyNoticeVersion);
+        Assert.True(committed.Attempt.Token != attempt.Token);
+        Assert.Equal(other.Id, (await db.RefTestNoticeEvidence.SingleAsync(ct)).RefTestId);
+        Assert.Equal(2, await db.PrivacyNoticeEditions.CountAsync(ct));
+    }
+
+    [Fact]
+    public async Task BoundNoticeProofContradictingAnUnstartedHistoryRequiresPrivateReview()
+    {
+        var ct = Cancellation;
+        await using var database = await OpenAsync();
+        PrivacyNoticeMigrationTests.AssertProvider(database.Db);
+        var edition = await PrivacyNoticeTestData.PublishAsync(database.Db, Now);
+        var attempt = await SeedAsync(database);
+        var proof = RefTestNoticeEvidence.Record(attempt.Id, edition.Id, "de", NoticePurpose.Confirmation, 1, Now);
+        proof.BindStart(Now);
+        database.Db.Add(proof);
+        await database.Db.SaveChangesAsync(ct);
+        await DeniedAsync(Work(database), Edit(attempt), RecipientCorrectionException.Review);
+        await AssertUnchangedAsync(database, attempt);
+        Assert.Equal(proof.Id, (await database.Db.RefTestNoticeEvidence.AsNoTracking().SingleAsync(ct)).Id);
     }
 
     [Fact]

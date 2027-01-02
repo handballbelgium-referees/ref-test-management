@@ -1716,6 +1716,9 @@
     "start_button": "RefTest starten",
     "privacy_consent": "Ich habe den folgenden Hinweis gelesen und akzeptiere ihn:",
     "privacy_consent_error": "Ihre Annahme des Datenschutzhinweises konnte nicht gespeichert werden. Bitte versuchen Sie es erneut.",
+    "notice_changed": "Der Test oder der Datenschutzhinweis wurde ge\u00e4ndert. Lesen Sie den aktuellen Hinweis und best\u00e4tigen Sie ihn erneut, bevor Sie beginnen.",
+    "notice_unavailable": "Der Datenschutzhinweis ist nicht verf\u00fcgbar. Pr\u00fcfen Sie vor dem Start erneut die Verf\u00fcgbarkeit.",
+    "notice_uncertain": "Wir konnten Ihre letzte Anfrage nicht \u00fcberpr\u00fcfen. Falls der Test noch nicht begonnen hat, lesen und best\u00e4tigen Sie den Hinweis erneut.",
     "session_creation_error": "Eine sichere Teilnehmersitzung konnte nicht erstellt werden. Bitte versuchen Sie es erneut.",
     "withdraw_link": "Einwilligung widerrufen und Anonymisierung beantragen",
     "withdraw_error": "Ihr Widerruf konnte nicht verarbeitet werden. Bitte versuchen Sie es erneut oder kontaktieren Sie uns.",
@@ -1789,6 +1792,16 @@
     "empty": "Der Datenschutzhinweis ist nicht verf\u00fcgbar.",
     "error": "Der Datenschutzhinweis konnte nicht geladen werden. Bitte versuchen Sie es erneut.",
     "updated": "G\u00fcltig ab {{effectiveDate}} (Version {{noticeVersion}}).",
+    "edition": {
+      "superseded": "Diese Fassung wurde ersetzt. Die Kontaktdaten finden Sie im aktuellen Datenschutzhinweis.",
+      "current": "Aktuellen Datenschutzhinweis lesen",
+      "assistance": "Aktuelle Kontaktdaten",
+      "language": "Lesesprache",
+      "translation": "Sie lesen eine andere \u00dcbersetzung desselben Datenschutzhinweises.",
+      "original": "Zur\u00fcck zur urspr\u00fcnglichen Sprache",
+      "confirmation": "Best\u00e4tigung durch die teilnehmende Person",
+      "invalid": "Dieser Link zum Datenschutzhinweis ist ung\u00fcltig."
+    },
     "controller": {
       "title": "Verantwortlicher und Kontakt",
       "body": "{{controllerName}}, {{controllerAddress}}, ist f\u00fcr diese Verarbeitung verantwortlich. F\u00fcr Datenschutzanfragen wenden Sie sich bitte an {{contactEmail}}."
@@ -1951,6 +1964,8 @@
       "ParticipantGroupExpired": "Mitgliedschaft abgelaufen",
       "RefTestStarted": "Gestartet",
       "RefTestPrivacyNoticeAccepted": "Datenschutzhinweis akzeptiert",
+      "RefTestPrivacyNoticeAcknowledged": "Neuerer Datenschutzhinweis zur Kenntnis genommen",
+      "PrivacyNoticePublished": "Datenschutzhinweis ver\u00f6ffentlicht",
       "RefTestCompleted": "Abgeschlossen",
       "PersonalDataExportChallengeEmailDelivered": "Verifizierungs-E-Mail gesendet",
       "PersonalDataExportChallengeEmailDeliveryFailed": "Verifizierungs-E-Mail fehlgeschlagen",
@@ -1983,6 +1998,7 @@
     },
     "entityType": {
       "RefTest": "RefTest",
+      "PrivacyNoticeEdition": "Datenschutzhinweis",
       "RefTestTitle": "RefTest Titel",
       "RefTestTemplate": "Vorlage",
       "ParticipantGroup": "Teilnehmergruppe",

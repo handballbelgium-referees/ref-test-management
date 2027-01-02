@@ -325,6 +325,8 @@ public sealed class PersonalDataExportPdfService(
                 // Repeat this on continuations so a split audit section also explains its omissions.
                 if (section.RefTest.PriorResultWithheld)
                     column.Item().PaddingVertical(6).Text(translations["historyWithheld"]).SemiBold();
+                if (section.RefTest.NoticeHistoryWithheld)
+                    column.Item().PaddingVertical(6).Text(translations["noticeHistoryWithheld"]).SemiBold();
                 if (section.RefTest.CompletedAt.HasValue && section.RefTest.Published != PublicationContent.FullReview)
                     column.Item().PaddingVertical(6).Text(translations[section.RefTest.Published == PublicationContent.Score
                         ? "reviewWithheld" : "resultWithheld"]).SemiBold();
@@ -407,7 +409,9 @@ public sealed class PersonalDataExportPdfService(
             {
                 AddField(column, translations["version"], auditEvent.Version.ToString(culture));
                 AddField(column, translations["eventType"], LocalizeEventType(auditEvent.Type, translations));
-                AddField(column, translations["timestamp"], FormatDate(auditEvent.Timestamp, culture, translations));
+                AddField(column, translations["timestamp"], auditEvent.Notice is { } proof
+                    ? BrusselsTime.Format(proof.AcceptedAtUtc, culture, "dd/MM/yyyy HH:mm:ss.fffffff")
+                    : FormatDate(auditEvent.Timestamp, culture, translations));
                 AddField(column, translations["actor"], LocalizeActor(auditEvent, translations));
                 if (!string.IsNullOrEmpty(auditEvent.ActorEmail))
                     AddField(column, translations["actorEmail"], auditEvent.ActorEmail);
@@ -415,6 +419,16 @@ public sealed class PersonalDataExportPdfService(
                     FormatBoolean(auditEvent.IsArchived, translations));
                 AddField(column, translations["redactedAt"],
                     FormatDate(auditEvent.RedactedAt, culture, translations));
+                if (auditEvent.Notice is { } notice)
+                {
+                    // The translated event type identifies confirmation versus later acknowledgement.
+                    AddField(column, translations["privacyNoticeVersion"], notice.NoticeVersion);
+                    AddField(column, translations["noticeLanguage"], notice.Language);
+                    if (notice.StartedAtUtc is { } started)
+                        AddField(column, translations["noticeStartedAt"],
+                            BrusselsTime.Format(started, culture, "dd/MM/yyyy HH:mm:ss.fffffff"));
+                    return;
+                }
                 column.Item().PaddingTop(4).PaddingBottom(2).Text(translations["details"])
                     .FontColor(Colors.Grey.Darken2)
                     .SemiBold();
@@ -454,7 +468,8 @@ public sealed class PersonalDataExportPdfService(
         IReadOnlyDictionary<string, string> translations) =>
         auditEvent.ActorKind switch
         {
-            PersonalDataExportActorKind.Participant => auditEvent.ActorName,
+            PersonalDataExportActorKind.Participant => string.IsNullOrEmpty(auditEvent.ActorName)
+                ? translations["actorParticipant"] : auditEvent.ActorName,
             PersonalDataExportActorKind.VerifiedParticipant => translations["actorVerifiedParticipant"],
             PersonalDataExportActorKind.System => translations["actorSystem"],
             PersonalDataExportActorKind.Staff => translations["actorStaff"],

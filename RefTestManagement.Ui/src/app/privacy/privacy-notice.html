@@ -1,169 +1,109 @@
 <div class="bg-linear-to-r from-primary-600 to-primary-700 text-white py-12 px-4 sm:px-6 lg:px-8">
-  <div class="max-w-7xl mx-auto">
-    <h1 class="text-3xl md:text-4xl font-bold mb-2">{{ 'privacy.title' | translate }}</h1>
+  <div class="max-w-7xl mx-auto wrap-anywhere">
+    <h1 class="text-3xl md:text-4xl font-bold mb-2" [attr.lang]="privacyNotice()?.document?.language">
+      {{ privacyNotice()?.document?.title ?? ('privacy.title' | translate) }}
+    </h1>
     @if (privacyNotice(); as notice) {
-      <p class="text-primary-100 text-lg">
-        {{
-          'privacy.updated'
-            | translate
-              : {
-                  effectiveDate: effectiveDate(),
-                  noticeVersion: notice.noticeVersion,
-                }
-        }}
-      </p>
+      <p class="text-primary-100 text-lg" [attr.lang]="notice.document.language">{{ notice.document.updated }}</p>
     }
   </div>
 </div>
 
-@if (loading() && !privacyNotice()) {
-  <p role="status" class="max-w-7xl mx-auto px-4 pt-6 text-sm text-neutral-600">
-    {{ 'privacy.loading' | translate }}
-  </p>
-}
-
-@if (error()) {
-  <div
-    role="alert"
-    class="max-w-7xl mx-auto mt-6 flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
-  >
-    <p>{{ 'privacy.error' | translate }}</p>
-    <button type="button" (click)="retry()" class="shrink-0 font-medium underline">
-      {{ 'common.retry' | translate }}
-    </button>
-  </div>
-} @else if (!loading() && !privacyNotice()) {
-  <div
-    role="status"
-    class="max-w-7xl mx-auto mt-6 flex items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white p-4 text-sm text-neutral-700"
-  >
-    <p>{{ 'privacy.empty' | translate }}</p>
-    <button type="button" (click)="retry()" class="shrink-0 font-medium underline">
-      {{ 'common.retry' | translate }}
-    </button>
-  </div>
-}
-
-<article class="max-w-7xl mx-auto px-4 py-10 sm:px-6 lg:px-8 space-y-9 text-neutral-700 leading-7">
-  <section
-    id="privacy-assistance"
-    aria-labelledby="privacy-assistance-title"
-    tabindex="-1"
-    class="scroll-mt-24 space-y-2 rounded-sm focus-visible:outline-2 focus-visible:outline-primary-600"
-  >
-    <h2 id="privacy-assistance-title" class="text-xl font-bold text-neutral-900">
-      {{ 'privacy.controller.title' | translate }}
-    </h2>
-    <p>{{ 'privacy.assistance.guidance' | translate }}</p>
+<div class="max-w-7xl mx-auto space-y-5 px-4 py-8 sm:px-6 lg:px-8 text-neutral-700 wrap-anywhere">
+  @if (original()) {
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <label for="notice-language" class="font-medium">{{ 'privacy.edition.language' | translate }}</label>
+      <select #languageSelect id="notice-language" [value]="language()"
+        [disabled]="!privacyNotice() && !reading()?.revision"
+        (change)="readLanguage(languageSelect.value)"
+        class="rounded-lg border border-neutral-300 bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-primary-600">
+        <option value="en" lang="en">English</option>
+        <option value="nl" lang="nl">Nederlands</option>
+        <option value="fr" lang="fr">Français</option>
+        <option value="de" lang="de">Deutsch</option>
+      </select>
+      @if (translated()) {
+        <span>{{ 'privacy.edition.translation' | translate }}</span>
+        <button id="notice-original" type="button" class="font-medium text-primary-700 underline"
+          (click)="readLanguage(original()!.language); languageSelect.focus()">
+          {{ 'privacy.edition.original' | translate }}
+        </button>
+      }
+    </div>
+  }
+  <app-banner [bannerManager]="banner" />
+  @if (page().state === 'loading') {
+    <p role="status">{{ 'privacy.loading' | translate }}</p>
+  } @else {
+    @if (page().state === 'invalid' || page().state === 'missing') {
+      <p role="status">{{ (page().state === 'invalid' ? 'privacy.edition.invalid' : 'privacy.empty') | translate }}</p>
+    }
+    @if (!privacyNotice() || privacyNotice()?.superseded) {
+      <div class="flex flex-wrap gap-x-6 gap-y-3 font-medium text-primary-700">
+        @if (page().state === 'missing' || page().state === 'error') {
+          <button type="button" id="notice-retry" class="underline" (click)="retry()">
+            {{ 'common.retry' | translate }}
+          </button>
+        }
+        <a id="notice-current" class="underline" routerLink="/privacy" [queryParams]="{ lang: language() }">
+          {{ 'privacy.edition.current' | translate }}
+        </a>
+        <a id="notice-assistance" class="underline" routerLink="/privacy" fragment="privacy-assistance"
+          [queryParams]="{ lang: language() }">{{ 'privacy.edition.assistance' | translate }}</a>
+      </div>
+    }
     @if (privacyNotice(); as notice) {
-      <p class="wrap-anywhere">
-        {{
-          'privacy.controller.body'
-            | translate
-              : {
-                  controllerName: notice.controllerName,
-                  controllerAddress: notice.controllerAddress,
-                  contactEmail: notice.contactEmail,
+      <article [attr.lang]="notice.document.language" class="space-y-8 leading-7">
+        @for (section of notice.document.sections; track section.key) {
+          <section [attr.aria-labelledby]="heading(section.key)"
+            [attr.id]="section.key === 'controller' ? 'privacy-assistance' : section.key === 'cookies' ? 'cookies' : null"
+            [attr.tabindex]="section.key === 'controller' || section.key === 'cookies' ? -1 : null"
+            class="scroll-mt-24 space-y-2 rounded-sm focus-visible:outline-2 focus-visible:outline-primary-600">
+            <h2 [id]="heading(section.key)" class="text-xl font-bold text-neutral-900">{{ section.title }}</h2>
+            @for (paragraph of section.paragraphs; track $index) {
+              <p>{{ paragraph }}</p>
+            }
+            @if (section.linkLabel) {
+              <p class="font-medium text-primary-700">
+                @if (section.key === 'controller') {
+                  @if (notice.superseded) {
+                    <a class="underline" routerLink="/privacy" fragment="privacy-assistance"
+                      [queryParams]="{ lang: language() }">{{ section.linkLabel }}</a>
+                  } @else {
+                    <a class="underline" [href]="'mailto:' + notice.contactEmail">{{ section.linkLabel }}</a>
+                  }
+                } @else {
+                  <a class="underline" [queryParams]="{ lang: language() }"
+                    [routerLink]="section.key === 'dataExport' ? '/privacy/export-request'
+                      : section.key === 'consentWithdrawal' ? '/privacy/withdrawal-request' : '/cookies'">
+                    {{ section.linkLabel }}
+                  </a>
                 }
-        }}
-      </p>
-      <p>
-        <a
-          [href]="'mailto:' + notice.contactEmail"
-          class="rounded-sm font-medium text-primary-700 underline hover:text-primary-800 focus:outline-none focus:ring-2 focus:ring-primary-600 focus:ring-offset-2"
-        >
-          {{ 'privacy.assistance.contact' | translate }}
+              </p>
+            }
+          </section>
+        }
+        <section>
+          <h2 class="text-xl font-bold text-neutral-900" [attr.lang]="uiLanguage()">
+            {{ 'privacy.edition.confirmation' | translate }}
+          </h2>
+          <p>{{ notice.document.consent }} {{ notice.document.linkLabel }}</p>
+        </section>
+      </article>
+    } @else {
+      <section id="privacy-assistance" tabindex="-1" class="scroll-mt-24 space-y-3">
+        <h2 class="text-xl font-bold text-neutral-900">{{ 'privacy.controller.title' | translate }}</h2>
+        <p>{{ 'privacy.assistance.unavailable' | translate }}</p>
+        <p><a routerLink="/privacy/export-request" [queryParams]="{ lang: language() }"
+          class="text-primary-700 underline">{{ 'privacy.dataExport.title' | translate }}</a></p>
+        <p><a routerLink="/privacy/withdrawal-request" [queryParams]="{ lang: language() }"
+          class="text-primary-700 underline">{{ 'privacy.consentWithdrawal.title' | translate }}</a></p>
+      </section>
+      <p id="cookies" tabindex="-1" class="scroll-mt-24">
+        <a routerLink="/cookies" [queryParams]="{ lang: language() }" class="text-primary-700 underline">
+          {{ 'footer.cookies' | translate }}
         </a>
       </p>
-    } @else if (!loading()) {
-      <p>{{ 'privacy.assistance.unavailable' | translate }}</p>
     }
-  </section>
-
-  <section>
-    <h2 class="text-xl font-bold text-neutral-900">{{ 'privacy.data.title' | translate }}</h2>
-    <p>{{ 'privacy.data.body' | translate }}</p>
-  </section>
-
-  <section aria-labelledby="privacy-groups-title" class="space-y-2">
-    <h2 id="privacy-groups-title" class="text-xl font-bold text-neutral-900">
-      {{ 'privacy.participantGroups.title' | translate }}
-    </h2>
-    <p>{{ 'privacy.participantGroups.purpose' | translate }}</p>
-    <p>{{ 'privacy.participantGroups.retention' | translate }}</p>
-    <p>{{ 'privacy.participantGroups.corrections' | translate }}</p>
-  </section>
-
-  <section>
-    <h2 class="text-xl font-bold text-neutral-900">{{ 'privacy.purposes.title' | translate }}</h2>
-    <p>{{ 'privacy.purposes.body' | translate }}</p>
-  </section>
-
-  <section>
-    <h2 class="text-xl font-bold text-neutral-900">{{ 'privacy.basis.title' | translate }}</h2>
-    <p>{{ 'privacy.basis.body' | translate }}</p>
-  </section>
-
-  <section>
-    <h2 class="text-xl font-bold text-neutral-900">{{ 'privacy.recipients.title' | translate }}</h2>
-    <p>{{ 'privacy.recipients.body' | translate }}</p>
-  </section>
-
-  @if (privacyNotice(); as notice) {
-    <section>
-      <h2 class="text-xl font-bold text-neutral-900">
-        {{ 'privacy.retention.title' | translate }}
-      </h2>
-      <p>{{ 'privacy.retention.body' | translate: { retentionYears: notice.retentionYears } }}</p>
-    </section>
-
-    <section>
-      <h2 class="text-xl font-bold text-neutral-900">{{ 'privacy.rights.title' | translate }}</h2>
-      <p>{{ 'privacy.rights.body' | translate: { contactEmail: notice.contactEmail } }}</p>
-    </section>
   }
-
-  <section aria-labelledby="privacy-data-export-title" class="space-y-4">
-    <h2 id="privacy-data-export-title" class="text-xl font-bold text-neutral-900">
-      {{ 'privacy.dataExport.title' | translate }}
-    </h2>
-    <p>{{ 'privacy.dataExport.description' | translate }}</p>
-    <p>
-      <a
-        routerLink="/privacy/export-request"
-        queryParamsHandling="preserve"
-        class="rounded-sm text-primary-700 underline decoration-2 underline-offset-2 hover:text-primary-800 focus:outline-none focus:ring-2 focus:ring-primary-600 focus:ring-offset-2"
-      >
-        {{ 'privacy.dataExport.requestLink' | translate }} </a
-      >.
-    </p>
-  </section>
-
-  <section aria-labelledby="privacy-withdrawal-title" class="space-y-4">
-    <h2 id="privacy-withdrawal-title" class="text-xl font-bold text-neutral-900">
-      {{ 'privacy.consentWithdrawal.title' | translate }}
-    </h2>
-    <p>{{ 'privacy.consentWithdrawal.description' | translate }}</p>
-    <p>
-      <a
-        routerLink="/privacy/withdrawal-request"
-        queryParamsHandling="preserve"
-        class="rounded-sm text-primary-700 underline decoration-2 underline-offset-2 hover:text-primary-800 focus:outline-none focus:ring-2 focus:ring-primary-600 focus:ring-offset-2"
-      >
-        {{ 'privacy.consentWithdrawal.requestLink' | translate }} </a
-      >.
-    </p>
-  </section>
-
-  <section id="cookies" aria-labelledby="privacy-cookies-title" class="scroll-mt-24 space-y-4">
-    <h2 id="privacy-cookies-title" class="text-xl font-bold text-neutral-900">
-      {{ 'cookies.title' | translate }}
-    </h2>
-    <p>{{ 'cookies.intro' | translate }}</p>
-    <p>
-      <a routerLink="/cookies" class="font-medium text-primary-700 underline">
-        {{ 'footer.cookies' | translate }}
-      </a>
-    </p>
-  </section>
-</article>
+</div>

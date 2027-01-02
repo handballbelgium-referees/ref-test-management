@@ -39,8 +39,8 @@ public sealed class ExamSessionAuditTests
         {
             var first = await db.RefTests.FirstAsync(Cancellation);
             first.RegenerateToken();
-            first.AcceptPrivacyNotice("v1", fixture.Now.UtcDateTime);
             await db.SaveChangesAsync(Cancellation);
+            await PrivacyNoticeTestData.ConfirmAsync(db, first, fixture.Now.UtcDateTime);
             await using var start = fixture.CreateDbContext();
             await StartAsync(start, first.GetIssuedToken(), fixture);
         }

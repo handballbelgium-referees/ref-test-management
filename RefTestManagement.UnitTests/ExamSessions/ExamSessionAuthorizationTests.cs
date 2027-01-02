@@ -715,6 +715,12 @@ public sealed class ExamSessionAuthorizationTests
         Assert.Equal(["errorMessage", "inputIndex", "user"], OutputFields("CreateRefTestsError"));
         Assert.Equal(["token"], schema.Types.GetType<InputObjectType>("CreateRefTestSessionInput").Fields.Select(f => f.Name));
         Assert.Equal(["sessionToken"], OutputFields("ParticipantSessionDto"));
+        Assert.Equal(["acknowledgeOnly", "expectedAttemptId", "noticeLanguage", "noticeOfferRevision",
+                "noticeRevision", "noticeVersion", "token"],
+            schema.Types.GetType<InputObjectType>("AcceptPrivacyNoticeInput").Fields
+                .Select(f => f.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["noticeReceiptId", "token"], schema.Types.GetType<InputObjectType>("StartRefTestInput").Fields
+            .Select(f => f.Name).Order(StringComparer.Ordinal));
     }
 
     [Fact]

@@ -2,6 +2,7 @@ using System.Data;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Services;
 using Microsoft.AspNetCore.DataProtection;
@@ -81,6 +82,12 @@ public sealed class EfRecipientCorrectionUnitOfWork(
         }
 
         await RequireUnstartedHistoryAsync(db, attempt, ct);
+        // A superseded edition can leave another unbound confirmation on the same attempt.
+        // A bound start or later acknowledgement contradicts an unstarted history.
+        var notices = await db.RefTestNoticeEvidence.Where(e => e.RefTestId == attempt.Id).ToListAsync(ct);
+        if (notices.Any(e => e.StartedAtUtc.HasValue || e.Purpose != NoticePurpose.Confirmation))
+            throw new RecipientCorrectionException(RecipientCorrectionException.Review);
+        db.RefTestNoticeEvidence.RemoveRange(notices);
         await MailboxPrivacyCleanup.BeforeCorrectionAsync(db, attempt.Id, attempt.Email, command.Email, Now, ct);
         var invitations = await RecipientInvitationWork.RetireAsync(db, attempt, Now, ct, receiptKeys);
         attempt.UpdateBasicDetails(command.FirstName, command.LastName, command.Email);

@@ -23,6 +23,12 @@ mutation StartRefTest($input: StartRefTestInput!) {
     }
     errors {
       __typename
+      ... on PrivacyNoticeChangedError {
+        __typename
+      }
+      ... on PrivacyNoticeUnavailableError {
+        __typename
+      }
       ... on RefTestNotFoundError {
         message
       }
