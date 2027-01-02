@@ -522,10 +522,13 @@ dotnet ef database update --project ../RefTestManagement.Migrations.SqlServer
 
 Replace `RefTestManagement.Migrations.SqlServer` with the project matching your chosen `DatabaseProvider` (`RefTestManagement.Migrations.PostgreSQL`, `RefTestManagement.Migrations.SQLite`, `RefTestManagement.Migrations.MySQL`). See [docs/CONFIGURATION.md#databaseprovider](docs/CONFIGURATION.md#databaseprovider) for connection string formats.
 
-**2. Secrets** (development) — configure the minimum required settings via user secrets. The examples use Auth0, the default provider:
+**2. Secrets** (development) — configure the minimum required settings via user secrets. The examples use Auth0, the default provider.
+For the Local provider in Development, use the same local HTTPS port for both [mail origin settings](docs/CONFIGURATION.md#emailtrust).
 
 ```bash
 dotnet user-secrets set "DatabaseProvider" "SqlServer"
+dotnet user-secrets set "EmailTrust:ApplicationOrigin" "https://localhost:7039"
+dotnet user-secrets set "EmailConfiguration:BaseUrl" "https://localhost:7039"
 dotnet user-secrets set "ConnectionStrings:RefTestManagement" "Server=localhost;Database=RefTestManagement;Trusted_Connection=True;TrustServerCertificate=True;"
 dotnet user-secrets set "Identity:Auth0:Domain" "your-tenant.auth0.com"
 dotnet user-secrets set "Identity:Auth0:ClientId" "your-client-id"
