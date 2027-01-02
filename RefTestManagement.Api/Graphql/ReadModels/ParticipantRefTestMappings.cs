@@ -56,6 +56,8 @@ public static class ParticipantRefTestMappings
         return new ParticipantRefTestDto
         {
             Id = refTest.Id,
+            NoticeOfferRevision = refTest.Status is RefTestStatus.Pending or RefTestStatus.InProgress or RefTestStatus.Completed
+                ? refTest.Version.ToString(System.Globalization.CultureInfo.InvariantCulture) : null,
             Name = refTest.FullName,
             Email = refTest.Email,
             NumberOfQuestions = refTest.NumberOfQuestions,

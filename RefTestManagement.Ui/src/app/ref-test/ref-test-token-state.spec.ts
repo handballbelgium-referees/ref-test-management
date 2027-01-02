@@ -1,9 +1,10 @@
 import { Router } from '@angular/router';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  hasRefTestStartIntent,
+  noticeRecheckReason,
   REF_TEST_RECHECK,
-  REF_TEST_START_INTENT,
+  refTestStartIntent,
+  takeRefTestStartReceipt,
   returnToRefTestWelcome,
   refTestInvitationTokenFromState,
   refTestSessionTokenFromState,
@@ -12,17 +13,25 @@ import {
 } from './ref-test-token-state';
 
 describe('RefTest token state', () => {
-  it('only treats transient start navigation as a start request, including after navigation ends', () => {
-    const click = { extras: { info: REF_TEST_START_INTENT } };
-    const currentNavigation = vi.fn<() => unknown>(() => click);
-    const lastSuccessfulNavigation = vi.fn(() => click);
-    const router = { currentNavigation, lastSuccessfulNavigation } as unknown as Router;
-    expect(hasRefTestStartIntent(router)).toBe(true);
-    currentNavigation.mockReturnValue(null);
-    expect(hasRefTestStartIntent(router)).toBe(true);
-    // Restored history, a copied state field or a previous Start cannot authorize the next visit.
-    currentNavigation.mockReturnValue({ extras: { state: { info: REF_TEST_START_INTENT } } });
-    expect(hasRefTestStartIntent(router)).toBe(false);
+  it.each([true, false])('consumes a transient receipt once (navigation active: %s)', active => {
+    const click = { extras: { info: refTestStartIntent('receipt') } };
+    const router = {
+      currentNavigation: () => active ? click : null,
+      lastSuccessfulNavigation: () => click,
+    } as unknown as Router;
+    expect(JSON.stringify(click)).not.toContain('receipt');
+    expect(takeRefTestStartReceipt(router)).toBe('receipt');
+    expect(takeRefTestStartReceipt(router)).toBeNull();
+  });
+
+  it('cannot reconstruct a start from history, a previous click or ordinary data', () => {
+    const previous = { extras: { info: refTestStartIntent('receipt') } };
+    const currentNavigation = vi.fn<() => unknown>();
+    const router = { currentNavigation, lastSuccessfulNavigation: () => previous } as unknown as Router;
+    for (const info of [undefined, { noticeReceiptId: 'receipt' }, refTestStartIntent(' '), REF_TEST_RECHECK]) {
+      currentNavigation.mockReturnValue({ extras: { info, state: previous.extras } });
+      expect(takeRefTestStartReceipt(router)).toBeNull();
+    }
   });
 
   it('returns a refused start to a clean welcome URL with only the session in history', async () => {
@@ -31,6 +40,23 @@ describe('RefTest token state', () => {
     expect(navigate).toHaveBeenCalledWith(['/ref-test/welcome'], {
       replaceUrl: true, info: REF_TEST_RECHECK, state: { refTestSessionToken: 'rts1.test-session' },
     });
+  });
+
+  it.each(['changed', 'unavailable', 'uncertain'] as const)(
+    'passes only the %s reason in transient info', async reason => {
+      const navigate = vi.fn().mockResolvedValue(true);
+      await returnToRefTestWelcome({ navigate } as unknown as Router, 'rts1.test-session', reason);
+      const options = navigate.mock.calls[0][1];
+      expect(options.state).toEqual({ refTestSessionToken: 'rts1.test-session' });
+      expect(noticeRecheckReason(options.info)).toBe(reason);
+      expect(noticeRecheckReason(options.state)).toBeNull();
+    },
+  );
+
+  it('ignores untagged and unknown recheck reasons', () => {
+    expect(noticeRecheckReason(REF_TEST_RECHECK)).toBeNull();
+    expect(noticeRecheckReason({ reason: 'changed' })).toBeNull();
+    expect(noticeRecheckReason({ kind: REF_TEST_RECHECK, reason: 'other' })).toBeNull();
   });
 
   it('rejects empty or malformed session handles', () => {

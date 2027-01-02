@@ -3,9 +3,11 @@ using Handball.Belgium.RefTestManagement.Api.Graphql.Mutations.Lifecycle;
 using Handball.Belgium.RefTestManagement.Application.Configurations;
 using Handball.Belgium.RefTestManagement.Application.ExamSessions;
 using Handball.Belgium.RefTestManagement.Application.Models;
+using Handball.Belgium.RefTestManagement.Application.Privacy;
 using Handball.Belgium.RefTestManagement.Application.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.Jobs;
+using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure;
@@ -43,8 +45,8 @@ public sealed class ExamSessionConcurrencyTests
         await using var seed = fixture.CreateDbContext();
         var attempt = await seed.RefTests.FirstAsync(Cancellation);
         attempt.RegenerateToken();
-        attempt.AcceptPrivacyNotice("v1", fixture.Now.UtcDateTime);
         await seed.SaveChangesAsync(Cancellation);
+        await PrivacyNoticeTestData.ConfirmAsync(seed, attempt, fixture.Now.UtcDateTime);
 
         await AssertLostScheduleEditAsync(fixture, async () =>
         {
@@ -179,7 +181,7 @@ public sealed class ExamSessionConcurrencyTests
     [Fact]
     public async Task Rejected_consent_and_expired_links_leave_the_roster_open()
     {
-        using var fixture = new ExamSessionFixture();
+        using var fixture = ScheduleFixture();
         var credentials = await SeedAsync(fixture, 1, accept: false);
         await using var context = fixture.CreateDbContext();
         await Assert.ThrowsAsync<RefTestValidationException>(() => StartAsync(context, credentials[0], fixture));
@@ -217,7 +219,7 @@ public sealed class ExamSessionConcurrencyTests
     [Fact]
     public async Task Simultaneous_starts_commit_both_attempts_but_lock_once_and_keep_lock_on_reset()
     {
-        using var fixture = new ExamSessionFixture();
+        using var fixture = ScheduleFixture();
         var credentials = await SeedAsync(fixture, 2);
         await using var first = fixture.CreateDbContext();
         var winningTime = fixture.Now.AddSeconds(1);
@@ -252,7 +254,7 @@ public sealed class ExamSessionConcurrencyTests
     [Fact]
     public async Task First_start_beats_a_stale_addition_and_rolls_back_its_entire_submission()
     {
-        using var fixture = new ExamSessionFixture();
+        using var fixture = ScheduleFixture();
         var credentials = await SeedAsync(fixture, 1);
         await using var read = fixture.CreateDbContext();
         var session = await read.ExamSessions.AsNoTracking().SingleAsync(Cancellation);
@@ -274,7 +276,7 @@ public sealed class ExamSessionConcurrencyTests
     [InlineData(false)]
     public async Task Start_after_a_winning_addition_rechecks_the_current_session_version_and_time(bool expires)
     {
-        using var fixture = new ExamSessionFixture();
+        using var fixture = ScheduleFixture();
         var credentials = await SeedAsync(fixture, 1);
         await using var context = fixture.CreateDbContext();
         var session = await context.ExamSessions.AsNoTracking().SingleAsync(Cancellation);
@@ -301,7 +303,7 @@ public sealed class ExamSessionConcurrencyTests
     [InlineData(false)]
     public async Task Start_revalidates_credentials_and_consent_after_a_lost_write(bool rotate)
     {
-        using var fixture = new ExamSessionFixture();
+        using var fixture = ScheduleFixture();
         var credentials = await SeedAsync(fixture, 1);
         fixture.BeforeSave = async () =>
         {
@@ -316,7 +318,7 @@ public sealed class ExamSessionConcurrencyTests
         if (rotate)
             await AssertDeniedRetryAsync<RefTestNotFoundException>(fixture, credentials[0]);
         else
-            await AssertDeniedRetryAsync<RefTestValidationException>(fixture, credentials[0]);
+            await AssertDeniedRetryAsync<PrivacyNoticeChangedException>(fixture, credentials[0]);
     }
 
     [Theory]
@@ -381,10 +383,10 @@ public sealed class ExamSessionConcurrencyTests
         var title = RefTestTitle.Create("Standalone");
         var attempt = RefTest.Create(title.Id, Participant.FirstName, Participant.LastName, Participant.Email,
             1, 30, ["q"], false, false, now: fixture.Now.UtcDateTime);
-        attempt.AcceptPrivacyNotice("v1", fixture.Now.UtcDateTime);
         await using var seed = fixture.CreateDbContext();
         seed.AddRange(title, attempt);
         await seed.SaveChangesAsync(Cancellation);
+        await PrivacyNoticeTestData.ConfirmAsync(seed, attempt, fixture.Now.UtcDateTime);
         fixture.BeforeSave = async () =>
         {
             await using var winner = fixture.CreateDbContext();
@@ -408,16 +410,18 @@ public sealed class ExamSessionConcurrencyTests
             return Task.CompletedTask;
         };
         await using var first = fixture.CreateDbContext();
+        var receipt = await first.RefTestNoticeEvidence.Select(e => e.Id).SingleAsync(Cancellation);
         await Assert.ThrowsAsync<TException>(() => RefTestLifecycleMutations.StartRefTestAsync(
-            token, first, new RefTestExpirationConfiguration(), new PrivacyConfiguration { NoticeVersion = "v1" },
+            token, first, new RefTestExpirationConfiguration(),
             tokens ?? new RefTestSessionTokenService(new EphemeralDataProtectionProvider(), fixture),
-            subscriptions, Cancellation, fixture));
+            subscriptions, Cancellation, fixture, receipt));
 
         Assert.Null(fixture.BeforeSave);
         Assert.DoesNotContain(nameof(IRefTestSubscriptionService.PublishRefTestStartedAsync), published);
         await using var read = fixture.CreateDbContext();
         var saved = await read.RefTests.SingleAsync(Cancellation);
         Assert.Null(saved.StartedAt);
+        Assert.False(await read.RefTestNoticeEvidence.AnyAsync(e => e.StartedAtUtc != null, Cancellation));
         if (saved.ExamSessionEntryId.HasValue)
             Assert.Null((await read.ExamSessions.SingleAsync(Cancellation)).RosterLockedAtUtc);
         Assert.False(await read.AuditEvents.AnyAsync(
@@ -431,23 +435,33 @@ internal static class SessionStartFixture
     {
         await fixture.Handler().HandleAsync(Create(count), Cancellation);
         await using var context = fixture.CreateDbContext();
+        await PrivacyNoticeTestData.EnsurePublishedAsync(context, fixture.Now.UtcDateTime);
         var attempts = await context.RefTests.ToListAsync(Cancellation);
         foreach (var attempt in attempts)
-        {
             attempt.RegenerateToken();
-            if (accept)
-                attempt.AcceptPrivacyNotice("v1", fixture.Now.UtcDateTime);
-        }
         await context.SaveChangesAsync(Cancellation);
+        if (accept)
+        {
+            foreach (var attempt in attempts)
+                await PrivacyNoticeTestData.ConfirmAsync(context, attempt, fixture.Now.UtcDateTime);
+        }
         return attempts.Select(attempt => attempt.GetIssuedToken()).ToArray();
     }
 
     internal static IRefTestSubscriptionService Subscriptions() =>
         DispatchProxy.Create<IRefTestSubscriptionService, RefTestAtomicMutationTests.NoOpSubscriptionServiceProxy>();
 
-    internal static Task StartAsync(RefTestManagementContext context, string token, TimeProvider clock) =>
-        RefTestLifecycleMutations.StartRefTestAsync(
-            token, context, new RefTestExpirationConfiguration(), new PrivacyConfiguration { NoticeVersion = "v1" },
+    internal static async Task StartAsync(RefTestManagementContext context, string token, TimeProvider clock)
+    {
+        var receipt = await (from test in context.RefTests.WithParticipantToken(token)
+                             join proof in context.RefTestNoticeEvidence on test.Id equals proof.RefTestId
+                             where proof.StartedAtUtc == null && proof.OfferedRevision != null &&
+                                   proof.Purpose == NoticePurpose.Confirmation
+                             orderby proof.OfferedRevision descending
+                             select (Guid?)proof.Id).FirstOrDefaultAsync(Cancellation);
+        await RefTestLifecycleMutations.StartRefTestAsync(
+            token, context, new RefTestExpirationConfiguration(),
             new RefTestSessionTokenService(new EphemeralDataProtectionProvider(), clock),
-            Subscriptions(), Cancellation, clock);
+            Subscriptions(), Cancellation, clock, receipt);
+    }
 }

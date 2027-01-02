@@ -54,6 +54,7 @@ public sealed class ExamScoringWorkflowTests : ILivePermissionVerifier
                 .UseSqlite(db.Database.GetDbConnection()).Options;
         }
         await db.Database.MigrateAsync(Cancellation);
+        await PrivacyNoticeTestData.EnsurePublishedAsync(db, DateTime.UtcNow);
         var factory = new Factory(options);
         using var mail = new CapturedMail();
         await using var app = await StartApiTestServerAsync(factory, services => Configure(services, factory, mail));
@@ -104,13 +105,15 @@ public sealed class ExamScoringWorkflowTests : ILivePermissionVerifier
         foreach (var mark in Thresholds)
         {
             var link = protection.Unprotect(attempts[mark].ProtectedInvitationToken!);
-            var consent = await MutateAsync(client, "acceptPrivacyNotice", new { token = link, noticeVersion = "v1" },
-                "participantRefTest { id }");
+            var consent = await MutateAsync(client, "acceptPrivacyNotice",
+                await PrivacyNoticeTestData.OfferedChoiceAsync(client, link), "participantRefTest { id noticeReceiptId }");
             Assert.Equal(JsonValueKind.Object, consent.GetProperty("participantRefTest").ValueKind);
+            var noticeReceiptId = Guid.Parse(consent.GetProperty("participantRefTest").GetProperty("noticeReceiptId").GetString()!);
             var exchange = await MutateAsync(client, "createRefTestSession", new { token = link },
                 "participantSessionDto { sessionToken }");
             var token = exchange.GetProperty("participantSessionDto").GetProperty("sessionToken").GetString();
-            var start = await MutateAsync(client, "startRefTest", new { token }, "participantRefTest { questions { id } }");
+            var start = await MutateAsync(client, "startRefTest", new { token, noticeReceiptId },
+                "participantRefTest { questions { id } }");
             Assert.Equal(4, start.GetProperty("participantRefTest").GetProperty("questions").GetArrayLength());
             var finish = await MutateAsync(client, "completeRefTest",
                 new { token, selectedAnswerIds = Selected, language = "en" }, $"participantRefTest {{ {ParticipantGrade} }}");

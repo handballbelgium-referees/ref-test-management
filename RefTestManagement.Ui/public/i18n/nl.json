@@ -1716,6 +1716,9 @@
     "start_button": "RefTest starten",
     "privacy_consent": "Ik heb de volgende tekst gelezen en aanvaard:",
     "privacy_consent_error": "We konden uw aanvaarding van de privacyverklaring niet vastleggen. Probeer het opnieuw.",
+    "notice_changed": "De test of de privacyverklaring is gewijzigd. Lees de huidige verklaring en bevestig opnieuw voor u start.",
+    "notice_unavailable": "De privacyverklaring is niet beschikbaar. Controleer de beschikbaarheid opnieuw voor u start.",
+    "notice_uncertain": "We konden uw laatste verzoek niet verifiëren. Als de test nog niet gestart is, lees dan de verklaring en bevestig opnieuw.",
     "session_creation_error": "We konden geen beveiligde deelnemerssessie aanmaken. Probeer het opnieuw.",
     "withdraw_link": "Toestemming intrekken en anonimisatie aanvragen",
     "withdraw_error": "We konden uw intrekking niet verwerken. Probeer het opnieuw of neem contact met ons op.",
@@ -1789,6 +1792,16 @@
     "empty": "De privacyverklaring is niet beschikbaar.",
     "error": "De privacyverklaring kon niet worden geladen. Probeer het opnieuw.",
     "updated": "Van kracht vanaf {{effectiveDate}} (versie {{noticeVersion}}).",
+    "edition": {
+      "superseded": "Deze versie is vervangen. Raadpleeg de huidige privacyverklaring voor de contactgegevens.",
+      "current": "Lees de huidige privacyverklaring",
+      "assistance": "Huidige contactgegevens",
+      "language": "Leestaal",
+      "translation": "U leest een andere vertaling van dezelfde privacyverklaring.",
+      "original": "Terug naar de oorspronkelijke taal",
+      "confirmation": "Bevestiging door de deelnemer",
+      "invalid": "Deze link naar de privacyverklaring is ongeldig."
+    },
     "controller": {
       "title": "Verwerkingsverantwoordelijke en contact",
       "body": "{{controllerName}}, {{controllerAddress}}, is verantwoordelijk voor deze verwerking. Voor privacyverzoeken kunt u contact opnemen via {{contactEmail}}."
@@ -1951,6 +1964,8 @@
       "ParticipantGroupExpired": "Lidmaatschap verlopen",
       "RefTestStarted": "Gestart",
       "RefTestPrivacyNoticeAccepted": "Privacyverklaring geaccepteerd",
+      "RefTestPrivacyNoticeAcknowledged": "Kennisname van nieuwere privacyverklaring bevestigd",
+      "PrivacyNoticePublished": "Privacyverklaring gepubliceerd",
       "RefTestCompleted": "Voltooid",
       "PersonalDataExportChallengeEmailDelivered": "Verificatiemail verzonden",
       "PersonalDataExportChallengeEmailDeliveryFailed": "Verificatiemail mislukt",
@@ -1983,6 +1998,7 @@
     },
     "entityType": {
       "RefTest": "RefTest",
+      "PrivacyNoticeEdition": "Privacyverklaring",
       "RefTestTitle": "RefTest titel",
       "RefTestTemplate": "Sjabloon",
       "ParticipantGroup": "Deelnemersgroep",

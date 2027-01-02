@@ -27,14 +27,14 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
 
     /// <summary>
     /// Event types raised for anonymous, token-based participant actions (see
-    /// <see cref="AuditSaveChangesInterceptor"/>), whose ActorName/ActorEmail are attributed to
-    /// the RefTest holder's own identity rather than "System". These are always redacted on
-    /// erasure since the streamId already scopes them to this RefTest — no need to match names.
+    /// <see cref="AuditSaveChangesInterceptor"/>) whose actor fields may contain the holder's
+    /// identity, including legacy notice events. The stream ID already scopes them to this RefTest.
     /// </summary>
     private static readonly HashSet<string> ParticipantActorEventTypes =
     [
         DomainEvents.RefTestStartedEvent.EventType,
         DomainEvents.RefTestPrivacyNoticeAcceptedEvent.EventType,
+        DomainEvents.RefTestPrivacyNoticeAcknowledgedEvent.EventType,
         DomainEvents.RefTestCompletedEvent.EventType
     ];
 
@@ -181,6 +181,7 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
                 supplied?.ClearDomainEvents();
                 foreach (var entry in context.ChangeTracker.Entries().Where(e =>
                     e.Entity is RefTest test && test.Id == id ||
+                    e.Entity is RefTestNoticeEvidence proof && proof.RefTestId == id ||
                     e.Entity is ExamSession or ExamSessionEntry or ResultDeliveryIntent or Job or MailDispatchReceipt
                         or AuditEvent or PersonalDataExportRequest
                         or PrivacyWithdrawalChallenge or MailboxReviewRequirement
@@ -290,6 +291,17 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
             session!.TouchPublication(now);
         }
 
+        // Retention and withdrawal leave the attempt in place. Keep only the proof used for
+        // actual starts across its cycles. A physical deletion cascades to the remaining rows.
+        var notices = await context.RefTestNoticeEvidence.Where(e => e.RefTestId == refTest.Id).ToListAsync(ct);
+        foreach (var evidence in notices)
+        {
+            if (evidence.Purpose == NoticePurpose.Confirmation && evidence.StartedAtUtc.HasValue)
+                evidence.Anonymize();
+            else
+                context.RefTestNoticeEvidence.Remove(evidence);
+        }
+
         refTest.Anonymize(now);
         if (wasAlreadyAnonymized)
             await context.SaveChangesAsync(ct);
@@ -322,12 +334,13 @@ public sealed class RefTestPrivacyErasureService(RefTestManagementContext contex
             if (redacted != auditEvent.Data)
                 context.Entry(auditEvent).Property(e => e.Data).CurrentValue = redacted;
 
-            // Participant-triggered events (started, privacy notice accepted, completed) are
-            // attributed to the RefTest holder's own name/email instead of "System". Since
-            // these events are already scoped to this RefTest by StreamId, no name/email
-            // matching is needed — just redact by event Type. Staff/system actor
-            // attribution on other event types is left untouched.
+            // Preserve staff/system attribution and the neutral actor on newer notice events.
+            // Older participant events may carry the holder's identity, regardless of name changes.
             if (!participantActorEventTypes.Contains(auditEvent.Type))
+                continue;
+            if (auditEvent.Type is DomainEvents.RefTestPrivacyNoticeAcceptedEvent.EventType
+                    or DomainEvents.RefTestPrivacyNoticeAcknowledgedEvent.EventType &&
+                auditEvent.ActorName == "Participant" && auditEvent.ActorEmail.Length == 0)
                 continue;
 
             context.Entry(auditEvent).Property(e => e.ActorName).CurrentValue = AuditPiiRedactor.RedactedValue;

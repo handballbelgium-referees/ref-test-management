@@ -1,65 +1,117 @@
-import { afterNextRender, Component, computed, DOCUMENT, inject } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { RouterLink } from '@angular/router';
-import { TranslatePipe } from '@ngx-translate/core';
-import { catchError, map, of, startWith, Subject, switchMap } from 'rxjs';
-import { GetPrivacyNoticeGQL } from '../../../graphql/generated';
-import { LocalizedDate } from '../shared/pipes/localized-date';
+import {
+  afterRenderEffect, Component, computed, DOCUMENT, effect, inject, linkedSignal, signal, untracked,
+} from '@angular/core';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { TranslatePipe, TranslateService } from '@ngx-translate/core';
+import { catchError, map, of, startWith, switchMap, timer } from 'rxjs';
+import { IsolatedBannerManager } from '../services/banner';
+import { Banner } from '../shared/components/banner/banner';
+import {
+  isNoticeLanguage, isNoticeRevision, PrivacyNotice as PublishedNotice, PrivacyNoticeData,
+} from './privacy-notice-data';
+
+type Page = { state: 'loading' | 'invalid' | 'missing' | 'error' | 'ready'; notice: PublishedNotice | null };
+const loading: Page = { state: 'loading', notice: null };
 
 @Component({
   selector: 'app-privacy-notice',
-  imports: [RouterLink, TranslatePipe],
-  providers: [LocalizedDate],
+  imports: [RouterLink, TranslatePipe, Banner],
   templateUrl: './privacy-notice.html',
-  host: {
-    class: 'block',
-  },
+  host: { class: 'block' },
 })
 export class PrivacyNotice {
-  private readonly _getPrivacyNoticeGQL = inject(GetPrivacyNoticeGQL);
-  private readonly _localizedDate = inject(LocalizedDate);
-  private readonly _retry = new Subject<void>();
+  private readonly route = inject(ActivatedRoute);
+  private readonly translate = inject(TranslateService);
+  private readonly data = inject(PrivacyNoticeData);
+  private readonly document = inject(DOCUMENT);
+  private readonly params = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
+  private readonly fragment = toSignal(this.route.fragment, { initialValue: this.document.location.hash.slice(1) });
+  private readonly retries = signal(0);
 
-  private readonly _privacyNoticeResult = toSignal(
-    this._retry.pipe(
-      startWith(undefined),
-      switchMap(() =>
-        this._getPrivacyNoticeGQL
-          .watch()
-          .valueChanges.pipe(
-            map((result) => ({
-              notice: result.data?.privacyNotice ?? null,
-              loading: result.loading,
-              error: result.error ?? null,
-            })),
-            catchError((error: unknown) => of({ notice: null, loading: false, error })),
-          ),
-      ),
-    ),
-    { initialValue: { notice: null, loading: true, error: null } },
-  );
+  protected readonly banner = new IsolatedBannerManager();
+  protected readonly uiLanguage = this.translate.currentLang;
+  protected readonly original = computed(() => {
+    const params = this.params();
+    const revision = params.get('revision');
+    const language = params.get('lang');
+    if (params.getAll('lang').length > 1 || params.getAll('revision').length > 1 ||
+        (language !== null && !isNoticeLanguage(language)) ||
+        (revision !== null && (!language || !isNoticeRevision(revision)))) return null;
+    const preferred = language ?? this.translate.currentLang() ?? 'en';
+    return { language: isNoticeLanguage(preferred) ? preferred : 'en', revision: revision ?? undefined };
+  });
 
-  readonly privacyNotice = computed(() => this._privacyNoticeResult().notice);
-  readonly loading = computed(() => this._privacyNoticeResult().loading);
-  readonly error = computed(() => this._privacyNoticeResult().error);
+  // Only an explicit choice on this page changes the reading language of a pinned link.
+  protected readonly reading = linkedSignal(() => this.original());
+  protected readonly language = computed(() => this.reading()?.language ?? this.original()?.language ?? 'en');
+  protected readonly translated = computed(() => this.language() !== this.original()?.language && !!this.original());
+  private readonly request = computed(() => ({ choice: this.reading(), retry: this.retries() }));
+
+  private readonly result = toSignal(toObservable(this.request).pipe(
+    switchMap(request => {
+      const read = request.choice ? this.data.read(request.choice.language, request.choice.revision).pipe(
+        map((notice): Page => ({ notice, state: notice ? 'ready' : 'missing' })),
+        catchError(() => of<Page>({ state: 'error', notice: null })),
+      ) : of<Page>({ state: 'invalid', notice: null });
+      return read.pipe(startWith(loading), map(page => ({ page, request })));
+    }),
+  ));
+
+  // Hide old copy synchronously, including the render before toObservable emits a route change.
+  protected readonly page = computed(() => {
+    const result = this.result();
+    return result?.request === this.request() ? result.page : loading;
+  });
+  readonly privacyNotice = computed(() => this.page().notice);
 
   constructor() {
-    // The request forms link directly here. The browser may look for the fragment
-    // before Angular has rendered the lazy-loaded notice.
-    const document = inject(DOCUMENT);
-    afterNextRender(() => {
-      if (document.location.hash === '#privacy-assistance') {
-        document.getElementById('privacy-assistance')?.focus();
-      }
+    effect(() => {
+      this.translate.currentLang();
+      const page = this.page();
+      // The manager reads its list to prevent duplicates. Only the edition and UI language
+      // should cause a new announcement, never dismissal of the previous banner.
+      untracked(() => {
+        this.banner.clear();
+        if (page.state === 'error') this.banner.error(this.translate.instant('privacy.error'), '', 0);
+        else if (page.notice?.superseded)
+          this.banner.status(this.translate.instant('privacy.edition.superseded'), true);
+      });
+    });
+
+    effect(onCleanup => {
+      const notice = this.privacyNotice();
+      if (!notice) return;
+      const delay = Date.parse(notice.refreshAtUtc) - Date.parse(notice.serverTimeUtc);
+      const refresh = timer(Math.max(1000, delay)).subscribe(() => this.retry());
+      onCleanup(() => refresh.unsubscribe());
+    });
+
+    // The target may be absent until the requested edition arrives. Never treat a URL
+    // fragment as a selector, or move focus away from the language picker on a switch.
+    afterRenderEffect(() => {
+      const target = this.fragment() || this.document.location.hash.slice(1);
+      if (this.page().state === 'loading' || this.document.activeElement?.id === 'notice-language') return;
+      if (target === 'privacy-assistance' || target === 'cookies') this.document.getElementById(target)?.focus();
     });
   }
 
   protected retry(): void {
-    this._retry.next();
+    this.retries.update(n => n + 1);
   }
 
-  readonly effectiveDate = computed(() => {
-    const effectiveDate = this.privacyNotice()?.noticeEffectiveDate;
-    return this._localizedDate.transform(effectiveDate, 'longDate') ?? effectiveDate ?? '';
-  });
+  protected readLanguage(language: string): void {
+    const revision = this.privacyNotice()?.revision ?? this.reading()?.revision;
+    if (revision && isNoticeLanguage(language)) this.reading.set({ language, revision });
+  }
+
+  protected heading(key: string): string {
+    switch (key) {
+      case 'controller': return 'privacy-assistance-title';
+      case 'participantGroups': return 'privacy-groups-title';
+      case 'dataExport': return 'privacy-data-export-title';
+      case 'consentWithdrawal': return 'privacy-withdrawal-title';
+      default: return 'privacy-' + key + '-title';
+    }
+  }
 }

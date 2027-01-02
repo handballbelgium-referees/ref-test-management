@@ -1728,6 +1728,49 @@ public sealed class PersonalDataExportDeliveryTests
         Assert.Contains(("unmapped — nested — value", "retained value"), details);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EqualTimeNoticeProofRequiresAttributableHistoryEvenAfterReset(bool transferred)
+    {
+        var id = Guid.NewGuid();
+        var stream = id.ToString();
+        var row = new PersonalDataExportRefTestData(id, "Test", "Fixture", ParticipantEmail,
+            12, 30, Now, Now, null, null, null, null, null, null, "en", "v2", Now,
+            new RefTestWindow(Now, Now.AddDays(7), "Europe/Brussels"));
+        var first = new PersonalDataExportNotice("v1", "fr", NoticePurpose.Confirmation, Now, Now);
+        var current = new PersonalDataExportNotice("v2", "nl", NoticePurpose.Confirmation, Now, Now);
+
+        AuditEvent Acceptance(long index, PersonalDataExportNotice proof) => new()
+        {
+            SeqId = index, StreamId = stream, Version = index, Timestamp = Now,
+            Type = "RefTestPrivacyNoticeAccepted", ActorName = "Participant", ActorEmail = "",
+            Data = JsonSerializer.Serialize(new { noticeVersion = proof.NoticeVersion, language = proof.Language })
+        };
+        var change = transferred
+            ? CreateDetailsUpdatedAuditEvent(2, stream, "Initial", "Test", "Record", "Fixture",
+                "former@example.invalid", ParticipantEmail)
+            : CreateAuditEvent(2, stream, "RefTestSoftReset", null);
+        var document = PersonalDataExportAuditSanitizer.ForExport(
+            [Acceptance(1, first), change, Acceptance(3, current)], ParticipantEmail, [row],
+            [(id, first), (id, current)]);
+        var result = Assert.Single(document.RefTests);
+        Assert.True(result.RequiresPrivacyFollowUp);
+        Assert.Equal(transferred, result.NoticeHistoryWithheld);
+        if (transferred)
+        {
+            Assert.Null(result.PrivacyNoticeVersion);
+            Assert.Null(result.PrivacyNoticeAcceptedAt);
+            Assert.All(document.AuditEvents, e => Assert.Null(e.Notice));
+            Assert.DoesNotContain("v1", JsonSerializer.Serialize(document));
+        }
+        else
+        {
+            Assert.Equal(first, Assert.Single(document.AuditEvents, e => e.Version == 1).Notice);
+            Assert.Equal(current, Assert.Single(document.AuditEvents, e => e.Version == 3).Notice);
+        }
+    }
+
     [Fact]
     public void OversizedSingleRefTestSplitsEventsIntoAContinuationWithoutRepeatingFields()
     {

@@ -30,7 +30,7 @@ public sealed class ParticipantPublicationTests : IAsyncLifetime
     private static readonly DateTime Start = new(2031, 2, 1, 8, 0, 0, DateTimeKind.Utc);
     private static readonly string[] Selected = ["q1-right"];
     private const string Fields = """
-        id status availability scoreAvailability reviewAvailability numberOfQuestions
+        id status availability scoreAvailability reviewAvailability numberOfQuestions noticeOfferRevision noticeReceiptId
         currentQuestionIndex selectedAnswerIds questionScore questionTotal answerScore answerTotal
         points: percentage passingPercentage scoringOutcome resultsSent
         questions {
@@ -101,11 +101,13 @@ public sealed class ParticipantPublicationTests : IAsyncLifetime
     public async Task OriginalLinkAndSessionObserveTheSameReleasesAcrossSubmissionAndRefresh()
     {
         var (id, link) = await SeedAsync(completed: false);
-        var accepted = await ChangeAsync("acceptPrivacyNotice", new { token = link, noticeVersion = "v1" });
+        var choice = await PrivacyNoticeTestData.OfferedChoiceAsync(_client, link);
+        var accepted = await ChangeAsync("acceptPrivacyNotice", choice);
         Assert.Equal("READY", accepted.GetProperty("availability").GetString());
         Assert.Empty(accepted.GetProperty("questions").EnumerateArray());
         var token = await ExchangeAsync(link);
-        var running = await ChangeAsync("startRefTest", new { token });
+        var running = await ChangeAsync("startRefTest",
+            new { token, noticeReceiptId = accepted.GetProperty("noticeReceiptId").GetString() });
         Assert.Equal("RUNNING", running.GetProperty("availability").GetString());
         var order = AnswerOrder(running);
         Assert.NotEmpty(order);
@@ -129,7 +131,9 @@ public sealed class ParticipantPublicationTests : IAsyncLifetime
         // Reconcile a lost submission response and check that accepting the notice again cannot reveal more.
         AssertHeld(await ReadAsync(token));
         AssertHeld(await ReadAsync(link));
-        AssertHeld(await ChangeAsync("acceptPrivacyNotice", new { token = link, noticeVersion = "v1" }));
+        var replay = await ChangeAsync("acceptPrivacyNotice", choice);
+        AssertHeld(replay);
+        Assert.Equal(JsonValueKind.Null, replay.GetProperty("noticeReceiptId").ValueKind);
         Assert.Equal(1, _grades);
         Assert.Equal(examLoads, _loads);
         Assert.Equal(0, _reviewLoads);
@@ -222,7 +226,7 @@ public sealed class ParticipantPublicationTests : IAsyncLifetime
     public async Task PublishedResultsRequireTheCurrentCredentialAndAnActiveAttempt(bool delete)
     {
         var (id, original) = await SeedAsync(completed: false);
-        await ChangeAsync("acceptPrivacyNotice", new { token = original, noticeVersion = "v1" });
+        await ChangeAsync("acceptPrivacyNotice", await PrivacyNoticeTestData.OfferedChoiceAsync(_client, original));
         var oldSession = await ExchangeAsync(original);
         await using var db = _fixture.CreateDbContext();
         var attempt = await db.RefTests.SingleAsync(Cancellation);
@@ -287,6 +291,8 @@ public sealed class ParticipantPublicationTests : IAsyncLifetime
             Complete(attempt);
         }
         await using var db = _fixture.CreateDbContext();
+        if (!completed)
+            await PrivacyNoticeTestData.EnsurePublishedAsync(db, Start);
         db.AddRange(title, attempt);
         await db.SaveChangesAsync(Cancellation);
         return (attempt.Id, attempt.GetIssuedToken());

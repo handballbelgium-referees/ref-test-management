@@ -28,23 +28,19 @@ public sealed record RefTestStartedEvent(
 /// <summary>
 /// Raised when the participant explicitly accepts the currently published privacy notice.
 /// </summary>
-public sealed record RefTestPrivacyNoticeAcceptedEvent(
-    string NoticeVersion,
-    string FirstName,
-    string LastName,
-    string Email) : DomainEventBase
+public sealed record RefTestPrivacyNoticeAcceptedEvent(string NoticeVersion, string? Language) : DomainEventBase
 {
     public const string EventType = "RefTestPrivacyNoticeAccepted";
-
     public override string ActionName => EventType;
+    public override object GetChanges() => new { noticeVersion = NoticeVersion, language = Language };
+}
 
-    public override object? GetChanges() => new
-    {
-        noticeVersion = NoticeVersion,
-        firstName = FirstName,
-        lastName = LastName,
-        email = Email
-    };
+/// <summary>Separate from the confirmation that authorized the original start.</summary>
+public sealed record RefTestPrivacyNoticeAcknowledgedEvent(string NoticeVersion, string Language) : DomainEventBase
+{
+    public const string EventType = "RefTestPrivacyNoticeAcknowledged";
+    public override string ActionName => EventType;
+    public override object GetChanges() => new { noticeVersion = NoticeVersion, language = Language };
 }
 
 /// <summary>

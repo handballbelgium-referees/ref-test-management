@@ -4,14 +4,61 @@ This document describes the privacy controls implemented by RefTest Management a
 
 ## Controller and Contact
 
-| Item                   | Value                                      |
-| ---------------------- | ------------------------------------------ |
-| Data controller        | Kristof Gilis                              |
-| Correspondence address | Pipelstraat 26, 3800 Sint-Truiden, Belgium |
-| Privacy contact        | kristof.gilis@outlook.be                   |
-| Current notice version | `1.0`, effective 3 August 2026             |
+Open `/privacy` on the deployed application to check the current controller, address,
+privacy contact, notice version and effective date. Use `/privacy#privacy-assistance`
+for current contact details, including when a participant sends an old notice link.
+If these details are unavailable, ask the exam organizer for the approved private
+contact channel. Staff should follow the [outage procedure](#staff-assisted-requests-correction-erasure-and-export-support).
 
-The public privacy notice is available at `/privacy` in English, Dutch, French, and German.
+## Which notice applies
+
+The shared publication archive supplies the notice in English, Dutch, French and
+German. All four translations, the confirmation wording and the public details
+take effect together at midnight in `Europe/Brussels` on the approved date.
+The public version identifies the edition. The language identifies the wording
+that was offered. The [publication procedure](CONFIGURATION.md#publishing-a-privacy-notice)
+requires review of each translation and the controller details that will remain
+public in the archive.
+
+1. **Before starting.** The welcome screen shows the version, effective date,
+   language and link beside an unchecked box. The participant can read the notice
+   in another tab without checking the box. A link with `revision` and `lang`
+   keeps that edition and language. Older editions are marked as superseded.
+   Choosing another translation there leaves the original exam choice alone.
+2. **If the offer changes.** Review the new offer and check the box again.
+   A language change on welcome also clears the choice. If an old tab cannot
+   confirm, reload the application and reopen the valid invitation. If a response
+   was lost, check the attempt status first. Resume a running exam with its
+   original timer. Never reset an exam just to recover the notice screen.
+3. **If the notice cannot be verified.** A new start must wait. Report a missing
+   or inconsistent edition to the operator using the
+   [cutover and recovery guide](DEPLOYMENT.md#privacy-notice-cutover).
+   Keep progress, extensions, submission and access to released results available
+   for existing attempts. The export and withdrawal request paths remain available.
+
+### Evidence of a participant choice
+
+The same rules apply to standalone exams and session entries. An affirmative choice
+records the edition, language, purpose and server time against the attempt. Only the
+confirmation used to start that cycle is bound to its start time. Repeating an
+unchanged confirmation after a lost response can return the same evidence.
+A successful soft reset, hard reset or revival requires a fresh choice, even with
+the same link and edition. Earlier start records remain separate.
+
+Running and completed exams need no new choice. If the original start has matching
+evidence in the archive and a newer edition is now current, the participant can
+explicitly acknowledge it through the API. That adds a separate record without
+changing the original choice, timer or result access.
+There is no second prompt. Opening a page, switching languages and resuming cannot
+create this acknowledgement.
+
+For exams predating the archive, use only the version and time actually recorded.
+Treat missing wording and language as unknown. Do not assign a modern translation
+to a historical record. Pending exams require a new confirmation after upgrade.
+If a participant disputes a choice or the history cannot be attributed, route it
+privately to the owner or deputy under the
+[#933 request procedure](GDPR/GDPR-DSAR-PROCEDURE.md). Record the original time
+and scope in the restricted register. Keep evidence and links out of support tickets.
 
 ## Data Processing
 
@@ -31,7 +78,11 @@ and expiry times, revisions and a derived mailbox lookup value.
 | Optional assessment    | Run, score, and communicate an assessment result   | Explicit consent     |
 | Service security       | Prevent misuse and investigate operational changes | Legitimate interests |
 
-The application requires an affirmative acceptance of the current privacy-notice version before a participant can start an assessment. The server persists the accepted version and timestamp, and rejects attempts to start without it. Because the controller must be able to demonstrate that consent was given (Art. 7(1)), the accepted version and timestamp are retained when a record is anonymized — on their own, detached from the redacted name and email, they no longer identify anyone.
+The server requires [an affirmative choice](#evidence-of-a-participant-choice)
+for the current notice before the first start. The record establishes which
+wording was offered and when a choice was recorded. It cannot establish that
+the participant read or understood the text. The controller must assess the
+applicable legal basis and approve the evidence retention policy.
 
 ### Recipients
 
@@ -73,8 +124,9 @@ These cookies serve necessary authentication and security purposes. The app has 
 optional-cookie setting. The identity provider may set its own cookies on its domain.
 The policy text requires legal review before publication.
 
-The browser stores the language preference (`app-language`) and notice acknowledgement
-in `localStorage`. Keep the [staff session](SECURITY.md#staff-browser-sessions) comparison
+The browser stores the language preference (`app-language`) and cookie banner
+acknowledgement in `localStorage`. The exam notice choice and start receipt stay
+in memory. Keep the [staff session](SECURITY.md#staff-browser-sessions) comparison
 marker and private drafts in application memory only. Tabs exchange a fixed request to
 recheck access. Never copy an identity, marker, contact, record ID or draft into that
 message, recovery URLs, saved browser state, telemetry or support evidence.
@@ -96,6 +148,21 @@ Erasure is a two-step, irreversible process:
 2. **Permanent delete.** The RefTest row itself is removed entirely. Personal data is redacted from its audit trail first, so nothing identifying is left behind; the (now redacted) trail then follows the normal audit-log retention schedule (see `AuditLogConfiguration.RetentionDays`) rather than being force-deleted.
 
 The standard administrative `deleteRefTests` operation and the participant-facing `withdrawConsent` operation both use this same erasure path. `withdrawConsent` performs step 1; `deleteRefTests` performs step 1 followed by step 2, so a staff delete leaves no personal data whether or not the RefTest was already anonymized. An already delivered email cannot be recalled from a participant's inbox.
+
+### Notice evidence after erasure
+
+Withdrawal and the daily retention sweep anonymize the exam in place. They remove
+unused confirmations and optional acknowledgements from the evidence records.
+For each actual start, the retained record links the edition, language, choice time
+and start time to the redacted attempt. Its offer and replay data can no longer be
+used. The existing notice version and acceptance time on the exam are retained.
+Treat the remaining history as restricted. There is no separate mailbox index or
+renewal of exam retention for these records.
+
+Permanently deleting the exam removes its linked evidence. The redacted audit trail
+follows its own schedule. The published translations remain available independently
+of individual exams. Review the impact of public historical contact information
+before approving an edition.
 
 ### Reusable participant groups
 
@@ -221,7 +288,9 @@ backup/restore process and for preventing restoration from reintroducing erased 
 
 ## Handling Requests
 
-Access and portability requests for current RefTests and stored group memberships can be made through the public self-service export request form at `/privacy/export-request`, linked from the privacy notice at `/privacy`. Other requests, including corrections and requests that cannot be completed through the self-service flow, can be sent to `kristof.gilis@outlook.be`.
+Use `/privacy/export-request` for the self-service copy of current RefTests and
+stored group memberships. For corrections, inaccessible self-service requests
+and other questions, use the [current controller contact](#controller-and-contact).
 
 ### Self-service access and portability export
 
@@ -270,6 +339,14 @@ handoff. Changed records, revisions or expiry invalidate a prepared PDF. A permi
 retry builds a fresh document. No database lock spans the call to the provider.
 Changes after the final check can still race with delivery. The application cannot
 recall an accepted message or its attachments.
+
+For [notice evidence](#evidence-of-a-participant-choice), the protected PDF can
+include the version, language, purpose, recorded time and associated start time,
+including earlier starts when attributable. The delivery check matches evidence
+to retained audit events for the verified recipient. An uncertain match is withheld
+and flagged for [private follow-up](#staff-assisted-requests-correction-erasure-and-export-support).
+Never infer the language or reconstruct a receipt. Existing result restrictions
+and [shared mailbox review](#shared-mailbox-review) still apply.
 
 ### Self-service email-verified withdrawal of consent
 
@@ -463,7 +540,8 @@ operator. Never bypass a denial or assume a hidden screen means there are no rec
 3. **Review the invitation choice.** Saving a different address invalidates the old
    link and browser sessions because anyone holding them could otherwise see the
    corrected details. The participant must accept the current notice again before
-   starting. Historical evidence and exam dates remain intact. Only an eligible
+   starting. Correction removes unused confirmations for the old address across
+   all editions. The historical audit trail and exam dates remain intact. Only an eligible
    pending exam can queue mail now. An [existing invitation](FEATURE-TOGGLES.md#correcting-an-invitation-address)
    may still go to the corrected address even if the replacement box is unchecked.
 4. **Check the outcome.** A committed correction retires unverified export and
@@ -486,9 +564,9 @@ record and verify eligibility again.
 
 Before releasing a privacy-related change, confirm:
 
-- the published controller contact details and notice version are correct in `PrivacyConfiguration`
+- the [published edition](CONFIGURATION.md#publishing-a-privacy-notice) agrees with the controller-approved text, contact details, effective date and actual processing, including Worker retention
 - the database migrations are applied
-- the privacy notice is complete in all four supported languages
+- all hosts return the same approved notice in all four supported languages and any [restored archive](DEPLOYMENT.md#privacy-notice-cutover) matches the private publication record
 - the owner and deputy have verified the restricted register, private escalation channel and outage fallback using the [operations checklist](GDPR/GDPR-OPERATIONS-EVIDENCE.md)
 - before enabling groups, prior-scope challenges have completed or expired, pending verified exports are resolved and a private staff-verification channel is available
 - the invitation email includes a link to the public privacy notice

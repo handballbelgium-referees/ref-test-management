@@ -114,21 +114,40 @@
       }
       @if (test.availability === 'READY') {
         <app-ref-test-instructions [hasTimeLimit]="!!test.details?.maxTimeInMinutes" />
-        <label class="flex items-start gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-4 text-sm text-neutral-700">
-          <input #notice type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-primary-600 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
-            [checked]="privacyAccepted()" [disabled]="acceptingPrivacyNotice()"
-            (change)="privacyAccepted.set(notice.checked)" />
-          <span>
-            {{ 'ref_test.privacy_consent' | translate }}
-            <a href="/privacy" target="_blank" rel="noopener noreferrer"
-              class="font-semibold text-primary-700 underline underline-offset-2 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2">
-              {{ 'footer.privacy' | translate }}</a>.
-          </span>
-        </label>
-        @if (privacyNoticeError()) {
-          <p class="mt-3 text-sm text-red-800" role="alert">
-            {{ 'ref_test.privacy_consent_error' | translate }}
-          </p>
+        @if (noticeReason()) {
+          <div #noticeMessage id="exam-notice-message" tabindex="-1"
+            class="mb-4 rounded-xl focus-visible:outline-2 focus-visible:outline-primary-600">
+            <app-banner [bannerManager]="messages" />
+          </div>
+        }
+        @if (offer(); as offered) {
+          <div class="space-y-2 rounded-lg border border-neutral-200 bg-neutral-50 p-4 text-sm text-neutral-700"
+            [attr.lang]="offered.choice.noticeLanguage">
+            <div class="flex flex-wrap items-start gap-x-1 gap-y-2">
+              <label for="exam-notice" class="inline-flex cursor-pointer items-start gap-3">
+                <input #notice type="checkbox" id="exam-notice" aria-describedby="exam-notice-version"
+                  aria-labelledby="exam-notice-label exam-notice-link"
+                  class="mt-0.5 size-4 shrink-0 accent-primary-600 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
+                  [checked]="privacyAccepted()" [disabled]="!canStart()"
+                  (change)="chooseNotice(notice.checked)" />
+                <span id="exam-notice-label">{{ offered.notice.document.consent }}</span>
+              </label>
+              <a id="exam-notice-link" target="_blank" rel="noopener noreferrer"
+                [href]="'/privacy?revision=' + offered.choice.noticeRevision + '&lang=' + offered.choice.noticeLanguage"
+                class="inline-flex items-center gap-1 font-semibold text-primary-700 underline underline-offset-2 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2">
+                {{ offered.notice.document.linkLabel }}
+                <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2"
+                  viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M14 4h6v6m0-6L10 14m0-9H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5" />
+                </svg>
+              </a>
+            </div>
+            <p id="exam-notice-version" class="ml-7 wrap-anywhere text-xs leading-5 text-neutral-600">
+              {{ offered.notice.document.updated }} · {{ languageNames[offered.choice.noticeLanguage] }}
+            </p>
+          </div>
+        } @else if (checking()) {
+          <p role="status" class="text-sm text-neutral-700">{{ 'privacy.loading' | translate }}</p>
         }
         <button
           type="button"

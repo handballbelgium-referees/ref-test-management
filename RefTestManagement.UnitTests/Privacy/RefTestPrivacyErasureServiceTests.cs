@@ -338,6 +338,122 @@ public class RefTestPrivacyErasureServiceTests
     }
 
     [Fact]
+    public async Task RetryingRetentionKeepsOnlyStartedProofAndNeverRestoresReplayData()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await TemplateDatabase.OpenAsync(ct);
+        var db = database.Db;
+        PrivacyNoticeMigrationTests.AssertProvider(db);
+        var accepted = new DateTime(2029, 1, 5, 12, 0, 0, DateTimeKind.Utc);
+        var started = accepted.AddMinutes(1);
+        var clock = new PrivacyNoticeTestData.Clock(accepted);
+        var first = await PrivacyNoticeTestData.PublishAsync(db, accepted);
+        var candidate = PrivacyNoticeTestData.Create(first.EffectiveDate.AddDays(1), "v2");
+        var later = await PrivacyNoticeArchive.PublishAsync(db, candidate, candidate.Digest, ct, clock);
+        var title = RefTestTitle.Create("Fixture");
+        var exam = RefTest.Create(title.Id, "Synthetic", "Exam", "exam@example.invalid",
+            1, 15, ["q1"], false, false, now: accepted);
+        exam.AcceptPrivacyNotice(first.NoticeVersion, accepted, "fr");
+        exam.Start(first.NoticeVersion, started);
+        exam.Complete(1, 1, 1, 100, [], [], [], language: "en", now: started.AddMinutes(1));
+        var proof = RefTestNoticeEvidence.Record(exam.Id, first.Id, "fr", NoticePurpose.Confirmation, 2, accepted);
+        proof.BindStart(started);
+        var key = proof.ReplayKey;
+        db.AddRange(title, exam, proof,
+            RefTestNoticeEvidence.Record(exam.Id, first.Id, "nl", NoticePurpose.Confirmation, 1, accepted),
+            RefTestNoticeEvidence.Record(exam.Id, later.Id, "de", NoticePurpose.Acknowledgement, 4, accepted.AddDays(1)),
+            new AuditEvent
+            {
+                StreamId = exam.Id.ToString(), Version = 1, ActorName = "Participant", ActorEmail = string.Empty,
+                Type = DomainEvents.RefTestPrivacyNoticeAcknowledgedEvent.EventType
+            });
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+
+        clock.NowUtc = accepted.AddYears(2);
+        var conflict = new RejectFirstNoticeErasure();
+        await using var worker = await database.Factory(conflict).CreateDbContextAsync(ct);
+        var service = new RefTestPrivacyErasureService(worker, clock);
+        Assert.True(await service.EraseIfDueForRetentionAsync(exam.Id, accepted.AddYears(1), ct));
+        Assert.True(conflict.Interrupted);
+        var anonymized = await db.RefTests.SingleAsync(ct);
+        Assert.True(anonymized.IsAnonymized);
+        Assert.Equal(first.NoticeVersion, anonymized.PrivacyNoticeVersion);
+        Assert.Equal(accepted, anonymized.PrivacyNoticeAcceptedAt);
+        var retained = await db.RefTestNoticeEvidence.SingleAsync(ct);
+        Assert.Equal(proof.Id, retained.Id);
+        Assert.Equal(first.Id, retained.EditionId);
+        Assert.Equal("fr", retained.Language);
+        Assert.Equal(accepted, retained.AcceptedAtUtc);
+        Assert.Equal(started, retained.StartedAtUtc);
+        Assert.Null(retained.OfferedRevision);
+        Assert.NotEqual(key, retained.ReplayKey);
+        var audit = await db.AuditEvents.SingleAsync(ct);
+        Assert.Equal("Participant", audit.ActorName);
+        Assert.Empty(audit.ActorEmail);
+
+        await new RefTestPrivacyErasureService(db, clock).EraseAndDeleteAsync(anonymized, ErasureInitiator.Operator, ct);
+        Assert.False(await db.RefTestNoticeEvidence.AnyAsync(ct));
+        Assert.Equal(2, await db.PrivacyNoticeEditions.CountAsync(ct));
+    }
+
+    private sealed class RejectFirstNoticeErasure : SaveChangesInterceptor
+    {
+        internal bool Interrupted { get; private set; }
+
+        public override ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!Interrupted && eventData.Context!.ChangeTracker.Entries<RefTestNoticeEvidence>()
+                    .Any(e => e.Entity.OfferedRevision == null))
+            {
+                Interrupted = true;
+                throw new DbUpdateConcurrencyException("Synthetic conflict before erasure commits.");
+            }
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task VerifiedSingleExamWithdrawalDiscardsOnlyThatAttemptsUnusedConfirmation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await TemplateDatabase.OpenAsync(ct);
+        var db = database.Db;
+        PrivacyNoticeMigrationTests.AssertProvider(db);
+        var now = new DateTime(2029, 1, 5, 12, 0, 0, DateTimeKind.Utc);
+        var edition = await PrivacyNoticeTestData.PublishAsync(db, now);
+        var title = RefTestTitle.Create("Fixture");
+        RefTest Pending()
+        {
+            var attempt = RefTest.Create(title.Id, "Synthetic", "Exam", "exam@example.invalid",
+                1, 15, ["q1"], false, false, now: now);
+            attempt.AcceptPrivacyNotice(edition.NoticeVersion, now, "de");
+            db.AddRange(attempt, RefTestNoticeEvidence.Record(attempt.Id, edition.Id, "de",
+                NoticePurpose.Confirmation, 1, now));
+            return attempt;
+        }
+        var requested = Pending();
+        var other = Pending();
+        var batch = PrivacyWithdrawalBatch.Create(now, 1);
+        var claim = PrivacyWithdrawalBatchTarget.Create(batch.Id, requested.Id, PrivacyWithdrawalAuthority.SingleExam);
+        Assert.True(claim.TryStartAttempt(now));
+        Assert.True(claim.MarkErasureStarted(now));
+        db.AddRange(title, batch, claim);
+        await db.SaveChangesAsync(ct);
+
+        var service = new RefTestPrivacyErasureService(db, new PrivacyNoticeTestData.Clock(now));
+        Assert.True(await service.EraseWithdrawalAsync(requested, claim, ct));
+        Assert.True(await service.EraseWithdrawalAsync(requested, claim, ct));
+        db.ChangeTracker.Clear();
+        Assert.Equal(requested.Id, await db.RefTests.Where(r => r.IsAnonymized).Select(r => r.Id).SingleAsync(ct));
+        var unaffected = await db.RefTestNoticeEvidence.SingleAsync(ct);
+        Assert.Equal(other.Id, unaffected.RefTestId);
+        Assert.NotNull(unaffected.OfferedRevision);
+        Assert.Null(unaffected.StartedAtUtc);
+    }
+
+    [Fact]
     public async Task ErasureRemovesPersonalDataFromTheRecord()
     {
         var (database, titleId) = await SeedTitleAsync();
@@ -927,6 +1043,7 @@ public class RefTestPrivacyErasureServiceTests
     [Theory]
     [InlineData(DomainEvents.RefTestStartedEvent.EventType)]
     [InlineData(DomainEvents.RefTestPrivacyNoticeAcceptedEvent.EventType)]
+    [InlineData(DomainEvents.RefTestPrivacyNoticeAcknowledgedEvent.EventType)]
     [InlineData(DomainEvents.RefTestCompletedEvent.EventType)]
     public async Task ErasureRedactsTheActorOnParticipantAttributedEvents(string eventType)
     {

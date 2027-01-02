@@ -5,6 +5,7 @@ using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.Application.Services;
 using Handball.Belgium.RefTestManagement.AuditLog;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
+using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Domain.RefTestTitles;
 using Handball.Belgium.RefTestManagement.Infrastructure.Jobs;
@@ -22,6 +23,111 @@ public sealed class PublicationExportTests
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
     private static readonly DateTime Start = new(2025, 2, 1, 8, 0, 0, DateTimeKind.Utc);
     private const string Email = "fixture@example.invalid";
+
+    [Theory]
+    [InlineData(PublicationContent.None)]
+    [InlineData(PublicationContent.FullReview)]
+    public async Task VerifiedExportKeepsOriginalAndLaterNoticeProofSeparate(PublicationContent content)
+    {
+        using var database = SqliteTestDatabase.Create();
+        var requestId = await SeedAsync(database, content);
+        Guid receipt;
+        var later = Start.AddDays(1);
+        await using (var db = database.CreateContext())
+        {
+            var attempt = await db.RefTests.SingleAsync(Cancellation);
+            var first = Edition(Start, "v1");
+            var next = Edition(later, "v2");
+            var confirmation = RefTestNoticeEvidence.Record(attempt.Id, first.Id, "nl", NoticePurpose.Confirmation, 1, Start);
+            confirmation.BindStart(Start);
+            receipt = confirmation.Id;
+            db.AddRange(first, next, confirmation,
+                RefTestNoticeEvidence.Record(attempt.Id, next.Id, "de", NoticePurpose.Acknowledgement, 5, later),
+                new AuditEvent
+                {
+                    StreamId = attempt.Id.ToString(), Version = 3, Type = "RefTestPrivacyNoticeAccepted",
+                    Timestamp = Start, ActorName = "Participant", ActorEmail = "", IsArchived = true,
+                    Data = """{"noticeVersion":"v1","language":"nl"}"""
+                },
+                new AuditEvent
+                {
+                    StreamId = attempt.Id.ToString(), Version = 4, Type = "RefTestPrivacyNoticeAcknowledged",
+                    Timestamp = later, ActorName = "Participant", ActorEmail = "",
+                    Data = """{"noticeVersion":"v2","language":"de","details":"held-marker"}"""
+                });
+            await db.SaveChangesAsync(Cancellation);
+        }
+
+        var pdf = new RecordingPdfService();
+        var mail = new RecordingEmailService();
+        await DeliverAsync(database, requestId, pdf, mail);
+        Assert.Single(mail.Recipients);
+        var document = Assert.IsType<PersonalDataExportDocumentData>(pdf.Document);
+        var row = Assert.Single(document.RefTests);
+        Assert.Equal("v1", row.PrivacyNoticeVersion);
+        Assert.Equal("fr", row.Language);
+        Assert.False(row.NoticeHistoryWithheld);
+        Assert.Equal(content == PublicationContent.None, row.Percentage is null);
+        var choices = document.AuditEvents.Where(e => e.Notice is not null).ToList();
+        Assert.All(choices, e =>
+        {
+            Assert.Equal(PersonalDataExportActorKind.Participant, e.ActorKind);
+            Assert.Empty(e.ActorEmail);
+            Assert.Empty(e.ActorName);
+            Assert.Null(e.Data);
+        });
+        Assert.Equal(new PersonalDataExportNotice("v1", "nl", NoticePurpose.Confirmation, Start, Start),
+            Assert.Single(choices, e => e.IsArchived).Notice);
+        Assert.Equal(new PersonalDataExportNotice("v2", "de", NoticePurpose.Acknowledgement, later, null),
+            Assert.Single(choices, e => !e.IsArchived).Notice);
+        var output = JsonSerializer.Serialize(document);
+        Assert.DoesNotContain(receipt.ToString(), output);
+        Assert.DoesNotContain("held-marker", output);
+        Assert.DoesNotContain("Synthetic controller", output);
+        await RenderAsync(document);
+    }
+
+    private static PrivacyNoticeEdition Edition(DateTime date, string version)
+    {
+        var source = PrivacyNoticeTestData.Create(DateOnly.FromDateTime(date), version);
+        return PrivacyNoticeEdition.Publish(version, source.EffectiveDate, source.EffectiveAtUtc,
+            source.Document, source.Digest, date);
+    }
+
+    [Fact]
+    public async Task ChangedNoticeProofRequiresANewSnapshotBeforeHandoff()
+    {
+        using var database = SqliteTestDatabase.Create();
+        var requestId = await SeedAsync(database, PublicationContent.FullReview);
+        await using (var db = database.CreateContext())
+        {
+            var attempt = await db.RefTests.SingleAsync(Cancellation);
+            var first = Edition(Start, "v1");
+            var confirmation = RefTestNoticeEvidence.Record(attempt.Id, first.Id, "nl", NoticePurpose.Confirmation, 1, Start);
+            confirmation.BindStart(Start);
+            db.AddRange(first, confirmation, new AuditEvent
+            {
+                StreamId = attempt.Id.ToString(), Version = 3, Type = "RefTestPrivacyNoticeAccepted",
+                Timestamp = Start, ActorName = "Participant", ActorEmail = "",
+                Data = """{"noticeVersion":"v1","language":"nl"}"""
+            });
+            await db.SaveChangesAsync(Cancellation);
+        }
+
+        var pdf = new RecordingPdfService();
+        var mail = new RecordingEmailService
+        {
+            PrepareEmailAsync = async ct =>
+            {
+                await using var update = database.CreateContext();
+                update.Remove(await update.RefTestNoticeEvidence.SingleAsync(ct));
+                await update.SaveChangesAsync(ct);
+            }
+        };
+        await Assert.ThrowsAsync<PersonalDataExportDeliveryException>(() => DeliverAsync(database, requestId, pdf, mail));
+        Assert.Empty(mail.Recipients);
+        Assert.Contains(pdf.Document!.AuditEvents, e => e.Notice is not null);
+    }
 
     [Theory]
     [InlineData(PublicationContent.None)]
@@ -149,6 +255,7 @@ public sealed class PublicationExportTests
                 attempt.HardReset(Start.AddMinutes(10));
                 if (missingResetEvent)
                     attempt.ClearDomainEvents(); // Legacy history retained the grades but lost the reset.
+                attempt.AcceptPrivacyNotice("v1", Start.AddMinutes(11));
                 attempt.Start("v1", Start.AddMinutes(11));
                 attempt.Complete(3, 4, 4, 100, [], [], [], now: Start.AddMinutes(13));
                 var stamp = new PublicationStamp(Start.AddMinutes(15), PublicationTrigger.Manual, null);

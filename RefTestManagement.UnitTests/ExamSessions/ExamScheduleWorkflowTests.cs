@@ -70,13 +70,13 @@ public sealed class ExamScheduleWorkflowTests : IAsyncLifetime, ILivePermissionV
         Assert.Empty(early.GetProperty("selectedAnswerIds").EnumerateArray());
         Assert.Equal(JsonValueKind.Null, early.GetProperty("questionScore").ValueKind);
         Assert.Equal(JsonValueKind.Null, early.GetProperty("startedAt").ValueKind);
-        await ConsentAsync(_first, first);
-        await ConsentAsync(_second, second);
-        await DeniedStartAsync(_first, first, "RefTestValidationError");
+        var firstReceipt = await ConsentAsync(_first, first);
+        var secondReceipt = await ConsentAsync(_second, second);
+        await DeniedStartAsync(_first, first, firstReceipt, "RefTestValidationError");
         await ExpectErrorAsync(_second, RosterQuery, new { id = session }, "AUTH_NOT_AUTHENTICATED");
 
         _clock.Now = Opening.AddSeconds(-1);
-        await DeniedStartAsync(_second, second, "RefTestValidationError");
+        await DeniedStartAsync(_second, second, secondReceipt, "RefTestValidationError");
         Assert.Equal(0, _starts);
         Assert.Equal(0, _questionReads);
         await using var db = _clock.CreateDbContext();
@@ -89,7 +89,7 @@ public sealed class ExamScheduleWorkflowTests : IAsyncLifetime, ILivePermissionV
         _clock.Now = Cutoff.AddSeconds(-1);
         Assert.Empty(await DueAsync(db));
         var credential = await ExchangeAsync(_first, first);
-        var started = await ParticipantAsync(_first, "startRefTest", new { token = credential });
+        var started = await ParticipantAsync(_first, "startRefTest", new { token = credential, noticeReceiptId = firstReceipt });
         Assert.Equal(2, started.GetProperty("questions").GetArrayLength());
         var start = _clock.Now;
         Assert.Equal(start, started.GetProperty("startedAt").GetDateTimeOffset());
@@ -98,7 +98,7 @@ public sealed class ExamScheduleWorkflowTests : IAsyncLifetime, ILivePermissionV
         _clock.Now = Cutoff;
         var pendingId = Assert.Single(await DueAsync(db));
         Assert.True(await db.RefTests.AnyAsync(t => t.Id == pendingId && t.Status == RefTestStatus.Pending, Cancellation));
-        await DeniedStartAsync(_second, second, "RefTestExpiredError");
+        await DeniedStartAsync(_second, second, secondReceipt, "RefTestExpiredError");
         var resumed = await ParticipantAsync(_first, "startRefTest", new { token = first });
         Assert.Equal(start, resumed.GetProperty("startedAt").GetDateTimeOffset());
         Assert.Empty(resumed.GetProperty("selectedAnswerIds").EnumerateArray());
@@ -146,8 +146,8 @@ public sealed class ExamScheduleWorkflowTests : IAsyncLifetime, ILivePermissionV
         await ProcessAsync(JobType.InvitationEmail, 2);
         var (first, second) = await LinksAsync(session);
         _clock.Now = Opening;
-        await ConsentAsync(_first, first);
-        await ParticipantAsync(_first, "startRefTest", new { token = first });
+        var noticeReceiptId = await ConsentAsync(_first, first);
+        await ParticipantAsync(_first, "startRefTest", new { token = first, noticeReceiptId });
         var page = await PageAsync(session);
         var locked = await ChangeAsync("rescheduleExamSession", session, page.GetProperty("version").GetInt64(),
             Opening.AddDays(1));
@@ -362,8 +362,18 @@ public sealed class ExamScheduleWorkflowTests : IAsyncLifetime, ILivePermissionV
         return result.GetProperty("participantSessionDto").GetProperty("sessionToken").GetString()!;
     }
 
-    private static Task<JsonElement> ConsentAsync(HttpClient client, string token) =>
-        ParticipantAsync(client, "acceptPrivacyNotice", new { token, noticeVersion = "v1" });
+    private async Task<Guid> ConsentAsync(HttpClient client, string token)
+    {
+        await using var db = _clock.CreateDbContext();
+        await PrivacyNoticeTestData.EnsurePublishedAsync(db, _clock.Now.UtcDateTime);
+        var input = await PrivacyNoticeTestData.OfferedChoiceAsync(client, token);
+        var accepted = await CallAsync(client,
+            Mutation("acceptPrivacyNotice", "participantRefTest { noticeReceiptId " + ParticipantFields + " }"),
+            new { input });
+        var participant = accepted.GetProperty("participantRefTest");
+        Assert.Equal(JsonValueKind.Object, participant.ValueKind);
+        return Guid.Parse(participant.GetProperty("noticeReceiptId").GetString()!);
+    }
 
     private static async Task<JsonElement> ParticipantAsync(HttpClient client, string operation, object input)
     {
@@ -374,10 +384,10 @@ public sealed class ExamScheduleWorkflowTests : IAsyncLifetime, ILivePermissionV
         return participant;
     }
 
-    private static async Task DeniedStartAsync(HttpClient client, string token, string expected)
+    private static async Task DeniedStartAsync(HttpClient client, string token, Guid noticeReceiptId, string expected)
     {
         var result = await CallAsync(client, Mutation("startRefTest", "participantRefTest { startedAt } errors { __typename }"),
-            new { input = new { token } });
+            new { input = new { token, noticeReceiptId } });
         Assert.Equal(JsonValueKind.Null, result.GetProperty("participantRefTest").ValueKind);
         Assert.Equal(expected, Assert.Single(result.GetProperty("errors").EnumerateArray()).GetProperty("__typename").GetString());
     }

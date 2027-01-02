@@ -2,9 +2,16 @@ mutation AcceptPrivacyNotice($input: AcceptPrivacyNoticeInput!) {
   acceptPrivacyNotice(input: $input) {
     participantRefTest {
       id
+      noticeReceiptId
     }
     errors {
       __typename
+      ... on PrivacyNoticeChangedError {
+        __typename
+      }
+      ... on PrivacyNoticeUnavailableError {
+        __typename
+      }
       ... on RefTestNotFoundError {
         message
       }

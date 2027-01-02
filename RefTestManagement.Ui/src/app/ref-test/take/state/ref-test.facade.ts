@@ -39,7 +39,7 @@ import {
   WithdrawConsentMutation,
 } from '../../../../../graphql/generated';
 import { runMutation } from '../../../shared/utils/apollo-utils';
-import { hasRefTestStartIntent, returnToRefTestWelcome } from '../../ref-test-token-state';
+import { type NoticeRecheckReason, returnToRefTestWelcome, takeRefTestStartReceipt } from '../../ref-test-token-state';
 import { Question as QuestionModel, RefTestResult } from './ref-test.models';
 import { RefTestStore } from './ref-test.store';
 
@@ -154,7 +154,7 @@ export class RefTestFacade {
 
     this._store.loading.set(true);
 
-    const requestedStart = hasRefTestStartIntent(this._router);
+    const noticeReceiptId = takeRefTestStartReceipt(this._router);
     this.lookup(token)
       .pipe(
         catchError(() => of(null)),
@@ -175,29 +175,30 @@ export class RefTestFacade {
 
         // A reloaded session is not permission to start a pending exam. Conversely a
         // running exam with no saved answer is resumable even after the start cutoff.
-        if (
-          (refTest.status === 'IN_PROGRESS' && refTest.availability === 'RUNNING') ||
-          (requestedStart && refTest.status === 'PENDING' && refTest.availability === 'READY')
-        ) {
-          this.acquireSessionLockAndStart(token);
+        if (refTest.status === 'IN_PROGRESS' && refTest.availability === 'RUNNING') {
+          this.acquireSessionLockAndStart(token, { id: refTest.id });
+        } else if (noticeReceiptId && refTest.status === 'PENDING' && refTest.availability === 'READY') {
+          this.acquireSessionLockAndStart(token, { id: refTest.id, noticeReceiptId });
         } else {
           this.returnToWelcome(token);
         }
       });
   }
 
-  private returnToWelcome(token: string): void {
+  private returnToWelcome(token: string, reason?: NoticeRecheckReason): void {
     this._releaseSession.next();
     this._store.startRefused.set(true);
-    void returnToRefTestWelcome(this._router, token).catch(() => false).then((navigated) => {
-      if (!navigated && !this._destroyRef.destroyed) {
+    void returnToRefTestWelcome(this._router, token, reason).catch(() => false).then((navigated) => {
+      if (!navigated && !this._destroyRef.destroyed && this._sessionToken === token) {
         this._store.error.set('general');
         this._store.loading.set(false);
       }
     });
   }
 
-  private acquireSessionLockAndStart(token: string, recovering = false): void {
+  private acquireSessionLockAndStart(
+    token: string, attempt: { id: string; noticeReceiptId?: string } | 'recover',
+  ): void {
     const sessionId = crypto.randomUUID();
     let acquired = false;
 
@@ -210,8 +211,11 @@ export class RefTestFacade {
           next: status => {
             if (status === 'ACQUIRED') {
               acquired = true;
-              if (!recovering) this.start(token);
-              else {
+              if (attempt !== 'recover') {
+                this.start(token, attempt.id, attempt.noticeReceiptId);
+                // The lock subscription can live for the entire exam.
+                delete attempt.noticeReceiptId;
+              } else {
                 this._store.error.set(null);
                 this._store.loading.set(false);
               }
@@ -223,16 +227,16 @@ export class RefTestFacade {
           complete: () => {
             if (this._store.completed() || this._store.withdrawalQueued() ||
                 this._submissionInProgress || this._submissionReconciliationInProgress) return;
-            if (!this._store.startTime()) return this.returnToWelcome(token);
+            if (!this._store.startTime()) return this.returnToWelcome(token, acquired ? 'uncertain' : undefined);
             this._store.loading.set(true);
             // A recovered lease can be lost again much later. Only stop an acquisition
             // loop if the replacement stream closed before it ever granted a lease.
-            this._lockRecovery = recovering && !acquired ? 'stop' : 'reacquire';
+            this._lockRecovery = attempt === 'recover' && !acquired ? 'stop' : 'reacquire';
             this._lockEnded.next();
           },
         }),
         catchError(() => {
-          if (!this._store.startTime()) this.returnToWelcome(token);
+          if (!this._store.startTime()) this.returnToWelcome(token, acquired ? 'uncertain' : undefined);
           else {
             this._lockRecovery = 'reacquire';
             this._store.error.set('general');
@@ -276,10 +280,10 @@ export class RefTestFacade {
     this._store.error.set('session_already_active');
   }
 
-  private start(token: string): void {
+  private start(token: string, id: string, noticeReceiptId?: string): void {
     this._store.error.set(null);
     this._startRefTestGQL.mutate({
-      variables: { input: { token } },
+      variables: { input: { token, ...(noticeReceiptId && { noticeReceiptId }) } },
       fetchPolicy: 'no-cache',
       useMutationLoading: false,
     }).pipe(
@@ -290,22 +294,46 @@ export class RefTestFacade {
       catchError(() => of(null)),
       takeUntil(this._releaseSession),
       takeUntilDestroyed(this._destroyRef),
-    ).subscribe(data => this.handleStart(token, data));
+    ).subscribe(data => {
+      if (data?.errors?.length) {
+        // The schedule, access or notice may have changed during the exchange or lock.
+        const reason = data.errors.some(e => e.__typename === 'PrivacyNoticeChangedError') ? 'changed'
+          : data.errors.some(e => e.__typename === 'PrivacyNoticeUnavailableError') ? 'unavailable'
+          : undefined;
+        this.returnToWelcome(token, reason);
+      } else if (!this.installRunning(token, id, data?.participantRefTest)) {
+        this.reconcileStart(token, id);
+      }
+    });
   }
 
-  private handleStart(token: string, data?: StartRefTestPayload | null): void {
-    const refTest = data?.participantRefTest;
+  /** A lost response may follow a committed start. Read once under the same lease, never replay the click. */
+  private reconcileStart(token: string, id: string): void {
+    this.lookup(token).pipe(
+      catchError(() => of(null)),
+      takeUntil(this._releaseSession),
+      takeUntilDestroyed(this._destroyRef),
+    ).subscribe(test => {
+      if (test?.__typename === 'ParticipantRefTest' && test.id === id) {
+        if (test.status === 'COMPLETED' && test.availability === 'COMPLETED') {
+          this.restoreCompleted(token, test);
+          return;
+        }
+        if (this.installRunning(token, id, test)) return;
+      }
+      this.returnToWelcome(token, 'uncertain');
+    });
+  }
+
+  private installRunning(token: string, id: string, refTest?: StartRefTestPayload['participantRefTest']): boolean {
     const started = Date.parse(refTest?.startedAt ?? '');
     const now = Date.parse(refTest?.serverTimeUtc ?? '');
     if (
-      data?.errors?.length || refTest?.status !== 'IN_PROGRESS' ||
-      refTest.availability !== 'RUNNING' || !refTest.questions?.length ||
+      refTest?.status !== 'IN_PROGRESS' || refTest.id !== id ||
+      refTest.availability !== 'RUNNING' || !refTest.questions?.some(q => !!q) ||
+      !Number.isFinite(refTest.maxTimeInMinutes) || refTest.maxTimeInMinutes <= 0 ||
       !Number.isFinite(started) || !Number.isFinite(now)
-    ) {
-      // The window, consent or status may have changed after the initial read.
-      this.returnToWelcome(token);
-      return;
-    }
+    ) return false;
 
     this._store.token.set(token);
 
@@ -331,6 +359,7 @@ export class RefTestFacade {
     this._store.loading.set(false);
     this.subscribeToTimeExtension(token);
     this.revalidateTimer(token, started);
+    return true;
   }
 
   /** A sleeping tab may miss an extension, auto-completion or loss of access. */
@@ -383,7 +412,7 @@ export class RefTestFacade {
         if (this._lockRecovery === 'stop') return this.blockSession();
         this._lockRecovery = null;
         this._store.loading.set(true);
-        this.acquireSessionLockAndStart(token, true);
+        this.acquireSessionLockAndStart(token, 'recover');
       }
     });
   }

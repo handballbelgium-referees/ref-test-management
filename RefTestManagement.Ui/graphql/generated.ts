@@ -6,6 +6,11 @@ type Exact<T extends { [key: string]: unknown }> = { [K in keyof T]: T[K] };
 /** Internal type. DO NOT USE DIRECTLY. */
 export type Incremental<T> = T | { [P in keyof T]?: P extends ' $fragmentName' | '__typename' ? T[P] : never };
 export type AcceptPrivacyNoticeInput = {
+  acknowledgeOnly?: boolean;
+  expectedAttemptId?: string | number | null | undefined;
+  noticeLanguage?: string | null | undefined;
+  noticeOfferRevision?: string | null | undefined;
+  noticeRevision?: string | null | undefined;
   noticeVersion: string;
   token: string;
 };
@@ -851,6 +856,7 @@ export type StaffPublicationBlock =
   | 'INVALID_STATE';
 
 export type StartRefTestInput = {
+  noticeReceiptId?: string | null | undefined;
   token: string;
 };
 
@@ -1181,7 +1187,9 @@ export type AcceptPrivacyNoticeMutationVariables = Exact<{
 }>;
 
 
-export type AcceptPrivacyNoticeMutation = { acceptPrivacyNotice: { participantRefTest: { id: string } | null, errors: Array<
+export type AcceptPrivacyNoticeMutation = { acceptPrivacyNotice: { participantRefTest: { id: string, noticeReceiptId: string | null } | null, errors: Array<
+      | { __typename: 'PrivacyNoticeChangedError' }
+      | { __typename: 'PrivacyNoticeUnavailableError' }
       | { __typename: 'RefTestNotFoundError', message: string }
       | { __typename: 'RefTestValidationError', message: string }
     > | null } };
@@ -1214,6 +1222,8 @@ export type CreateRefTestSessionMutationVariables = Exact<{
 
 
 export type CreateRefTestSessionMutation = { createRefTestSession: { participantSessionDto: { sessionToken: string } | null, errors: Array<
+      | { __typename: 'PrivacyNoticeChangedError' }
+      | { __typename: 'PrivacyNoticeUnavailableError' }
       | { __typename: 'RefTestNotFoundError', message: string }
       | { __typename: 'RefTestValidationError', message: string }
     > | null } };
@@ -1246,6 +1256,8 @@ export type StartRefTestMutationVariables = Exact<{
 
 export type StartRefTestMutation = { startRefTest: { participantRefTest: { id: string, startedAt: string | null, status: RefTestStatus, availability: ParticipantAvailability, serverTimeUtc: string, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, maxTimeInMinutes: number, currentQuestionIndex: number | null, selectedAnswerIds: Array<string>, questions: Array<{ id: string, phrase: unknown, answers: Array<{ id: string, phrase: unknown }> } | null> | null } | null, errors: Array<
       | { __typename: 'InvalidRefTestStatusError', message: string }
+      | { __typename: 'PrivacyNoticeChangedError' }
+      | { __typename: 'PrivacyNoticeUnavailableError' }
       | { __typename: 'RefTestExpiredError', message: string }
       | { __typename: 'RefTestNotFoundError', message: string }
       | { __typename: 'RefTestValidationError', message: string }
@@ -1261,20 +1273,24 @@ export type WithdrawConsentMutation = { withdrawConsent: { boolean: boolean | nu
       | { __typename: 'RefTestValidationError' }
     > | null } };
 
-export type GetPrivacyNoticeQueryVariables = Exact<{ [key: string]: never; }>;
+export type GetPrivacyNoticeQueryVariables = Exact<{
+  revision?: string | null | undefined;
+  language?: string | null | undefined;
+}>;
 
 
-export type GetPrivacyNoticeQuery = { privacyNotice: { controllerName: string, controllerAddress: string, contactEmail: string, noticeVersion: string, noticeEffectiveDate: string, retentionYears: number } };
+export type GetPrivacyNoticeQuery = { privacyNotice: { controllerName: string, controllerAddress: string, contactEmail: string, noticeVersion: string, noticeEffectiveDate: string, retentionYears: number, revision: string, currentRevision: string, superseded: boolean, format: number, serverTimeUtc: string, refreshAtUtc: string, document: { language: string, consent: string, linkLabel: string, title: string, updated: string, sections: Array<{ key: string, title: string, paragraphs: Array<string>, linkLabel: string | null }> } } | null };
 
 export type GetRefTestByTokenQueryVariables = Exact<{
   token: string;
   includePublication?: boolean;
+  includeNotice?: boolean;
 }>;
 
 
 export type GetRefTestByTokenQuery = { refTestByToken:
     | { __typename: 'InvalidRefTestStatusError', message: string }
-    | { __typename: 'ParticipantRefTest', id: string, name: string, email: string, numberOfQuestions: number, maxTimeInMinutes: number, resultsSent: boolean, status: RefTestStatus, availability: ParticipantAvailability, scoreAvailability?: ParticipantResultAvailability, reviewAvailability?: ParticipantResultAvailability, serverTimeUtc: string, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, startedAt: string | null, currentQuestionIndex: number | null, selectedAnswerIds: Array<string>, questionScore: number | null, questionTotal: number, answerScore: number | null, answerTotal: number | null, percentage: number | null, scoringOutcome: ScoringOutcome | null, passingPercentage: number | null, sendResultsAutomatically: boolean, questions: Array<{ id: string, number: string | null, phrase: unknown, answers: Array<{ id: string, number: string | null, phrase: unknown, isCorrect: boolean | null }> } | null> | null }
+    | { __typename: 'ParticipantRefTest', id: string, noticeOfferRevision?: string | null, name: string, email: string, numberOfQuestions: number, maxTimeInMinutes: number, resultsSent: boolean, status: RefTestStatus, availability: ParticipantAvailability, scoreAvailability?: ParticipantResultAvailability, reviewAvailability?: ParticipantResultAvailability, serverTimeUtc: string, opensAtUtc: string, startBeforeUtc: string, timeZoneId: string, startedAt: string | null, currentQuestionIndex: number | null, selectedAnswerIds: Array<string>, questionScore: number | null, questionTotal: number, answerScore: number | null, answerTotal: number | null, percentage: number | null, scoringOutcome: ScoringOutcome | null, passingPercentage: number | null, sendResultsAutomatically: boolean, questions: Array<{ id: string, number: string | null, phrase: unknown, answers: Array<{ id: string, number: string | null, phrase: unknown, isCorrect: boolean | null }> } | null> | null }
     | { __typename: 'RefTestExpiredError', message: string }
     | { __typename: 'RefTestNotFoundError', message: string }
    };
@@ -2486,9 +2502,16 @@ export const AcceptPrivacyNoticeDocument = gql`
   acceptPrivacyNotice(input: $input) {
     participantRefTest {
       id
+      noticeReceiptId
     }
     errors {
       __typename
+      ... on PrivacyNoticeChangedError {
+        __typename
+      }
+      ... on PrivacyNoticeUnavailableError {
+        __typename
+      }
       ... on RefTestNotFoundError {
         message
       }
@@ -2589,6 +2612,12 @@ export const CreateRefTestSessionDocument = gql`
     }
     errors {
       __typename
+      ... on PrivacyNoticeChangedError {
+        __typename
+      }
+      ... on PrivacyNoticeUnavailableError {
+        __typename
+      }
       ... on RefTestNotFoundError {
         message
       }
@@ -2698,6 +2727,12 @@ export const StartRefTestDocument = gql`
     }
     errors {
       __typename
+      ... on PrivacyNoticeChangedError {
+        __typename
+      }
+      ... on PrivacyNoticeUnavailableError {
+        __typename
+      }
       ... on RefTestNotFoundError {
         message
       }
@@ -2750,14 +2785,33 @@ export const WithdrawConsentDocument = gql`
     }
   }
 export const GetPrivacyNoticeDocument = gql`
-    query GetPrivacyNotice {
-  privacyNotice {
+    query GetPrivacyNotice($revision: String, $language: String) {
+  privacyNotice(revision: $revision, language: $language) {
     controllerName
     controllerAddress
     contactEmail
     noticeVersion
     noticeEffectiveDate
     retentionYears
+    revision
+    currentRevision
+    superseded
+    format
+    serverTimeUtc
+    refreshAtUtc
+    document {
+      language
+      consent
+      linkLabel
+      title
+      updated
+      sections {
+        key
+        title
+        paragraphs
+        linkLabel
+      }
+    }
   }
 }
     `;
@@ -2773,11 +2827,12 @@ export const GetPrivacyNoticeDocument = gql`
     }
   }
 export const GetRefTestByTokenDocument = gql`
-    query GetRefTestByToken($token: String!, $includePublication: Boolean! = true) {
+    query GetRefTestByToken($token: String!, $includePublication: Boolean! = true, $includeNotice: Boolean! = false) {
   refTestByToken(token: $token) {
     __typename
     ... on ParticipantRefTest {
       id
+      noticeOfferRevision @include(if: $includeNotice)
       name
       email
       numberOfQuestions

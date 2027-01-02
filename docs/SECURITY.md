@@ -16,6 +16,15 @@ event payloads with `***`. Erasure also replaces the actor name/email on partici
 events; retention cleanup redacts actor name/email on expired rows and archives them instead of
 deleting them. Event type, time, and other non-sensitive accountability details remain.
 
+New `RefTestPrivacyNoticeAccepted` and `RefTestPrivacyNoticeAcknowledged` events
+use a participant actor even when the browser also has a staff cookie. Their change
+data contains only the version and language. The system event `PrivacyNoticePublished`
+identifies the public edition, version and effective date. It records publication,
+which may precede activation. Keep historical events under their existing access
+and redaction controls. See [retained evidence](PRIVACY.md#notice-evidence-after-erasure)
+and [private follow-up](PRIVACY.md#staff-assisted-requests-correction-erasure-and-export-support)
+for disputed or unattributable records.
+
 ## Data Protection key ring
 
 The API and Worker share ASP.NET Core Data Protection keys through the `DataProtectionKeys` table
@@ -678,9 +687,9 @@ listed with the control that replaces authorization. Any new public operation mu
 | Operation                    | Type         | Control                                                                                                 |
 | ---------------------------- | ------------ | ------------------------------------------------------------------------------------------------------- |
 | `refTestByToken`             | Query        | Participant credential, own schedule and state before start, own released content after completion |
-| `createRefTestSession`       | Mutation     | Participant credential (see [The Participant Invitation Token](#the-participant-invitation-token))      |
-| `acceptPrivacyNotice`        | Mutation     | Participant credential and the same release checks on the returned attempt |
-| `startRefTest`               | Mutation     | Participant credential, current notice acceptance, approval and server-side start window                 |
+| `createRefTestSession`       | Mutation     | Participant credential and current confirmation for a pending attempt (see [The Participant Invitation Token](#the-participant-invitation-token)) |
+| `acceptPrivacyNotice`        | Mutation     | Participant credential, matching attempt and published offer, existing release checks on the returned attempt |
+| `startRefTest`               | Mutation     | Participant credential and approval. First start also requires the current notice receipt and an open server-side start window. |
 | `saveRefTestProgress`        | Mutation     | Participant credential; status and deadline re-checked                                                  |
 | `completeRefTest`            | Mutation     | Participant credential, status and deadline checks, response restricted to released content |
 | `withdrawConsent`            | Mutation     | Participant credential                                                                                  |
@@ -688,7 +697,7 @@ listed with the control that replaces authorization. Any new public operation mu
 | `refTestSessionLock`         | Subscription | Participant session credential, revalidated every 30 seconds                                            |
 | `requestPersonalDataExport`, `confirmPersonalDataExport` | Mutation | Email challenge and rate limits (see below)                                         |
 | `requestPrivacyWithdrawal`, `confirmPrivacyWithdrawal`   | Mutation | Email challenge and rate limits (see below)                                         |
-| `privacyNotice`              | Query        | None — returns the published privacy notice                                                             |
+| `privacyNotice`              | Query        | Public, one published translation. No participant credential or staff identity required. |
 | `enabledLanguages`, `scoreConfiguration`, `resultsEmailDelayMinutes`, `identityProvider` | Query | None — non-sensitive UI configuration |
 
 All public operations are subject to the [GraphQL request limits](#graphql-request-limits).
@@ -1165,6 +1174,51 @@ extension. At the end of the timer the server stops returning questions and refu
 The existing 60-second grace still accepts answers in flight and final submission.
 Participant reads request answer correctness and question numbers only after review release.
 The answer order stays stable across refreshes and result review.
+
+A participant's `noticeOfferRevision` is the version of that attempt. `acceptPrivacyNotice`
+checks the credential, `expectedAttemptId` from the participant's GraphQL `id`,
+`noticeOfferRevision`, public `noticeRevision`, `noticeVersion` and `noticeLanguage`
+captured with the choice. Staff grants, including `superadmin`, cannot replace the
+participant credential. A pending confirmation returns a `noticeReceiptId` only in
+that mutation's response.
+It has no independent authority. Pending exchange checks current proof and first start must
+also supply the exact winning receipt. A lost response can repeat the original choice without
+creating another event. A changed offer or unavailable archive blocks new starts even with
+optional features disabled. Resume and result access keep their existing controls.
+An explicit `acknowledgeOnly` choice for a later edition needs an attributable start. It never
+replaces that start's evidence or unlocks held data. Keep credentials, receipts, consultation
+history and evidence out of URLs, diagnostic logs, notification payloads and shared caches.
+
+The welcome screen passes the receipt in transient navigation info. The take screen
+consumes it once and waits for the session lock. A reload cannot repeat the Start
+action. A changed offer returns `PrivacyNoticeChangedError`. A missing or unreadable
+current publication returns `PrivacyNoticeUnavailableError`. Release the lease on a
+refusal and return to welcome without carrying the old choice forward. After an
+uncertain start, use a fresh credential-bound read under the lease. A confirmed
+running attempt resumes on its server timer. Never infer a new start from a timeout.
+Pending clients missing the required choice or receipt must reload the current UI.
+
+The public `privacyNotice` query reads one of `en`, `nl`, `fr` or `de` from the shared archive.
+A request without arguments reads the current English edition. A public revision ID can
+select a previous edition in the requested language. The response identifies superseded
+text and links it to the current edition. The privacy page must keep assistance and rights
+requests available even when the requested translation cannot load.
+
+The query returns no content for an invalid, unavailable or future edition. It exposes
+no draft, settings document, review digest, evidence, attempt or credential. Responses
+are private and use `no-store`. The current publication must be resolved again before
+a first start. Viewing a notice never creates evidence or grants access.
+
+Use `/privacy?revision=<public-revision>&lang=<language>` for a specific edition.
+The query's `revision` and `currentRevision` identify public documents only.
+`serverTimeUtc` and `refreshAtUtc` help clients refresh at the Brussels calendar
+boundary. The server independently verifies the current edition before committing
+confirmation or first start. Restrict the deployment package and database access
+for [offline publication](CONFIGURATION.md#publishing-a-privacy-notice) to authorized
+operators. The command relies on deployment access controls. Application permissions
+expose no publication mutation.
+After a restore, [verify the approved edition](DEPLOYMENT.md#privacy-notice-cutover)
+before allowing new starts.
 
 After acceptance, the public `createRefTestSession` mutation exchanges an invitation for a
 data-protected session credential. Possession of the participant credential authorizes the

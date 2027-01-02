@@ -4,7 +4,9 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Handball.Belgium.RefTestManagement.Application.Models;
 using Handball.Belgium.RefTestManagement.AuditLog;
+using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.RefTests.Events;
 
 namespace Handball.Belgium.RefTestManagement.Infrastructure.Services;
 
@@ -16,6 +18,8 @@ public static class PersonalDataExportAuditSanitizer
 {
     private const string RefTestCreatedEventType = "RefTestCreated";
     private const string RefTestDetailsUpdatedEventType = "RefTestDetailsUpdated";
+    private const string Accepted = RefTestPrivacyNoticeAcceptedEvent.EventType;
+    private const string Acknowledged = RefTestPrivacyNoticeAcknowledgedEvent.EventType;
 
     private static readonly EmailAddressAttribute EmailAddressValidator = new();
     private static readonly HashSet<string> IdentityChangeFields = new(StringComparer.OrdinalIgnoreCase)
@@ -97,9 +101,11 @@ public static class PersonalDataExportAuditSanitizer
     /// Retain the timeline and verified identity fields, never arbitrary keys or free text.
     /// </summary>
     internal static PersonalDataExportDocumentData ForExport(
-        IEnumerable<AuditEvent> events, string email, IReadOnlyList<PersonalDataExportRefTestData> records)
+        IReadOnlyList<AuditEvent> events, string email, IReadOnlyList<PersonalDataExportRefTestData> records,
+        IReadOnlyList<(Guid RefTestId, PersonalDataExportNotice Proof)> notices)
     {
         var history = SanitizeHistory(events, email);
+        var unverified = AttachNotices(events, history, notices);
         var streams = history.ToLookup(e => e.StreamId, StringComparer.Ordinal);
         var rows = records.Select(row =>
         {
@@ -108,7 +114,16 @@ public static class PersonalDataExportAuditSanitizer
             // the current row, and a later release belongs only to the replacement attempt.
             var prior = stream.Any(e => e.Type is "RefTestHardReset" or "RefTestSoftReset") ||
                 stream.Count(e => e.Type == "RefTestCompleted") > (row.CompletedAt.HasValue ? 1 : 0);
-            return row with { PriorResultWithheld = prior };
+            // Never disclose an unverified choice through the legacy compatibility fields either.
+            var hideChoice = unverified[row.Id].Any(n => n.Purpose == NoticePurpose.Confirmation &&
+                n.NoticeVersion == row.PrivacyNoticeVersion && n.AcceptedAtUtc == row.PrivacyNoticeAcceptedAt);
+            return row with
+            {
+                PriorResultWithheld = prior,
+                NoticeHistoryWithheld = unverified.Contains(row.Id),
+                PrivacyNoticeVersion = hideChoice ? null : row.PrivacyNoticeVersion,
+                PrivacyNoticeAcceptedAt = hideChoice ? null : row.PrivacyNoticeAcceptedAt
+            };
         }).ToList();
         var byStream = rows.ToDictionary(row => row.Id.ToString(), StringComparer.Ordinal);
         var withheld = rows.Any(row => row.RequiresPrivacyFollowUp);
@@ -119,7 +134,7 @@ public static class PersonalDataExportAuditSanitizer
             var type = e.Type switch
             {
                 RefTestCreatedEventType or RefTestDetailsUpdatedEventType or "RefTestStarted" or
-                "RefTestPrivacyNoticeAccepted" or "RefTestCompleted" or "RefTestExpired" or "RefTestDeleted" or
+                Accepted or Acknowledged or "RefTestCompleted" or "RefTestExpired" or "RefTestDeleted" or
                 "RefTestApproved" or "RefTestRejected" or "RefTestInvitationSent" or "RefTestResultsSent" or
                 "RefTestRevived" or "RefTestTokenRegenerated" or "RefTestSoftReset" or "RefTestHardReset" or
                 "RefTestConfigurationUpdated" or "RefTestNotificationSettingsUpdated" or "RefTestTimeExtended" or
@@ -128,17 +143,52 @@ public static class PersonalDataExportAuditSanitizer
             };
             // Even after full publication, an older completion or unrecognized event cannot
             // be bound to the current grant. Only the stored current grade is authoritative.
-            if (!withheld && type is not ("RefTest" or "RefTestCompleted"))
+            if (!withheld && type is not ("RefTest" or "RefTestCompleted" or Accepted or Acknowledged))
                 return e;
             return e with
             {
                 Type = type,
-                ActorName = e.ActorKind == PersonalDataExportActorKind.Participant
+                ActorName = e.ActorKind == PersonalDataExportActorKind.Participant && e.ActorName.Length != 0
                     ? $"{record.FirstName} {record.LastName}" : e.ActorName,
-                Data = IdentityDetails(e, record)
+                Data = e.Notice is null ? IdentityDetails(e, record) : null
             };
         }).ToList();
         return new PersonalDataExportDocumentData(email, rows, safeHistory);
+    }
+
+    // The audit stream establishes ownership. An evidence row alone cannot cross a mailbox
+    // change. Pair equal-time choices only when the complete group is attributable and agrees
+    // with the original versions and languages in offer order. Otherwise use private follow-up.
+    private static ILookup<Guid, PersonalDataExportNotice> AttachNotices(
+        IReadOnlyList<AuditEvent> events, List<PersonalDataExportAuditEventData> history,
+        IReadOnlyList<(Guid RefTestId, PersonalDataExportNotice Proof)> notices)
+    {
+        var counts = events.Where(e => e.Type is Accepted or Acknowledged)
+            .CountBy(e => (e.StreamId, e.Type, e.Timestamp)).ToDictionary();
+        var visible = history.Index().Where(e => e.Item.Type is Accepted or Acknowledged)
+            .ToLookup(e => (e.Item.StreamId, e.Item.Type, e.Item.Timestamp));
+        var omitted = new List<(Guid RefTestId, PersonalDataExportNotice Proof)>();
+        foreach (var group in notices.GroupBy(n => (n.RefTestId.ToString(),
+                     n.Proof.Purpose == NoticePurpose.Confirmation ? Accepted : Acknowledged, n.Proof.AcceptedAtUtc)))
+        {
+            var matches = visible[group.Key].ToArray();
+            if (matches.Length != group.Count() || matches.Length != counts.GetValueOrDefault(group.Key) ||
+                !matches.Zip(group).All(pair => Matches(pair.First.Item, pair.Second.Proof)))
+            {
+                omitted.AddRange(group);
+                continue;
+            }
+
+            foreach (var (entry, notice) in matches.Zip(group))
+                history[entry.Index] = entry.Item with { Notice = notice.Proof };
+        }
+        return omitted.ToLookup(n => n.RefTestId, n => n.Proof);
+
+        static bool Matches(PersonalDataExportAuditEventData entry, PersonalDataExportNotice proof) =>
+            entry.RedactedAt is null && proof.Language is "en" or "nl" or "fr" or "de" &&
+            Enum.IsDefined(proof.Purpose) && ParseObjectData(entry.Data) is { } data &&
+            TryGetStringProperty(data, "noticeVersion", out var version) && version == proof.NoticeVersion &&
+            TryGetStringProperty(data, "language", out var language) && language == proof.Language;
     }
 
     private static string? IdentityDetails(PersonalDataExportAuditEventData entry, PersonalDataExportRefTestData record)
@@ -285,6 +335,9 @@ public static class PersonalDataExportAuditSanitizer
             auditEvent.ActorName,
             auditEvent.ActorEmail,
             participantEmail);
+        if (auditEvent.Type is Accepted or Acknowledged && auditEvent.ActorName == "Participant" &&
+            string.IsNullOrEmpty(auditEvent.ActorEmail))
+            actorKind = PersonalDataExportActorKind.Participant;
 
         return new PersonalDataExportAuditEventData(
             auditEvent.StreamId,

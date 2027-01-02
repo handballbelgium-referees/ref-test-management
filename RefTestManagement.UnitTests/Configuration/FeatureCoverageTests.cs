@@ -38,6 +38,12 @@ public sealed class FeatureCoverageTests
         new("Query", "enabledLanguages scoreConfiguration resultsEmailDelayMinutes identityProvider",
             "Public bootstrap values contain no feature inventory or private deployment information"),
         new("Query", "privacyNotice refTestByToken", "Participant access uses the notice and token checks"),
+        new("PrivacyNoticeDto", "controllerName controllerAddress contactEmail noticeVersion noticeEffectiveDate " +
+            "retentionYears revision currentRevision superseded format serverTimeUtc refreshAtUtc document",
+            "Public, immutable notice details for informed participant choices"),
+        new("PrivacyNoticeDocument", "language consent linkLabel title updated sections",
+            "Reviewing one published translation cannot depend on optional controls"),
+        new("PrivacyNoticeSection", "key title paragraphs linkLabel", "Published plain text and fixed link roles"),
         new("Query", "refTests refTest examSessions examSession", "Staff must still support existing exams and review totals"),
         new("Query", "publicationDefaults examCreationDefaults", "Existing authorized creators can inspect inherited defaults"),
         new("Query", "previewRefTestPublication previewExamSessionPublication", "Staff must review releases already owed"),
@@ -152,7 +158,7 @@ public sealed class FeatureCoverageTests
             "scoringOutcome passingPercentage questionScore answerScore answerTotal", "Roster support and totals need no answer key"),
         new("Question", "id number phrase answers", null, FeatureStaffQuestionReview, FeatureSearchQuestions, FeatureLookupQuestions),
         new("Answer", "id number phrase isCorrect", null, FeatureStaffQuestionReview, FeatureSearchQuestions, FeatureLookupQuestions),
-        new("ParticipantRefTest", "id name email numberOfQuestions maxTimeInMinutes serverTimeUtc opensAtUtc startBeforeUtc " +
+        new("ParticipantRefTest", "id noticeOfferRevision noticeReceiptId name email numberOfQuestions maxTimeInMinutes serverTimeUtc opensAtUtc startBeforeUtc " +
             "timeZoneId availability scoreAvailability reviewAvailability startedAt status currentQuestionIndex selectedAnswerIds " +
             "questionTotal questionScore answerScore answerTotal percentage passingPercentage scoringOutcome " +
             "sendResultsAutomatically resultsSent questions", "Token, timing and release checks govern participant data"),
@@ -185,6 +191,7 @@ public sealed class FeatureCoverageTests
         AddFields(Assert.IsAssignableFrom<IComplexTypeDefinition>(schema.SubscriptionType));
         foreach (var name in new[] { "RefTest", "RefTestCompleted", "ExamSessionSettings", "ExamSession",
                      "ExamSessionRosterEntry", "Question", "Answer", "ParticipantRefTest", "ParticipantQuestion", "ParticipantAnswer",
+                     "PrivacyNoticeDto", "PrivacyNoticeDocument", "PrivacyNoticeSection",
                      "RefTestTemplatePage", "RefTestTemplateItem", "RefTestTemplatePreview", "RefTestTemplateScoring",
                      "RefTestTemplatePublication", "RefTestTemplateProblem", "ParticipantGroupPage", "ParticipantGroupItem",
                      "ParticipantGroupMemberPage", "ParticipantGroupMemberItem",

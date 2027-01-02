@@ -18,6 +18,10 @@ public enum ParticipantResultAvailability { Unavailable, Pending, Released }
 public sealed class ParticipantRefTestDto
 {
     public Guid Id { get; init; }
+    public string? NoticeOfferRevision { get; init; }
+
+    /// <summary>Only set on an explicit pending confirmation. Never an access credential.</summary>
+    public Guid? NoticeReceiptId { get; internal set; }
 
     public required string Name { get; init; }
     public required string Email { get; init; }

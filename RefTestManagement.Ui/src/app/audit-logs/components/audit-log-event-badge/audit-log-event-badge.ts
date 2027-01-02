@@ -25,7 +25,7 @@ export class AuditLogEventBadge {
   readonly entityType = input<string | null>(null);
 
   protected readonly badgeClass = computed(() =>
-    this.type().startsWith('ParticipantGroup')
+    this.type().startsWith('ParticipantGroup') || this.type().includes('PrivacyNotice')
       ? this.tone() + ' max-w-full flex-wrap whitespace-normal!'
       : this.tone(),
   );
@@ -40,6 +40,7 @@ export class AuditLogEventBadge {
       case 'ParticipantGroupCreated':
       case 'ParticipantGroupAdded':
       case 'ParticipantGroupRenewed':
+      case 'PrivacyNoticePublished':
       case 'RefTestCompleted':
       case 'EntityCreated':
         return 'text-green-700 bg-green-100';
@@ -62,6 +63,7 @@ export class AuditLogEventBadge {
       case 'RefTestResultsSent':
       case 'RefTestStarted':
       case 'RefTestPrivacyNoticeAccepted':
+      case 'RefTestPrivacyNoticeAcknowledged':
         return 'text-yellow-700 bg-yellow-100';
       default:
         return 'text-blue-700 bg-blue-100';

@@ -1716,6 +1716,9 @@
     "start_button": "Start RefTest",
     "privacy_consent": "I have read and accept the",
     "privacy_consent_error": "We could not record your privacy-notice acceptance. Please try again.",
+    "notice_changed": "The exam or privacy notice changed. Review the current notice and confirm again before starting.",
+    "notice_unavailable": "The privacy notice is unavailable. Check availability again before starting.",
+    "notice_uncertain": "We couldn’t verify your last request. If the exam hasn’t started, review the notice and confirm again.",
     "session_creation_error": "We could not create a secure participant session. Please try again.",
     "withdraw_link": "Withdraw consent and request anonymization",
     "withdraw_error": "We could not process your withdrawal. Please try again or contact us.",
@@ -1789,6 +1792,16 @@
     "empty": "The privacy notice is not available.",
     "error": "Could not load the privacy notice. Please try again.",
     "updated": "Effective from {{effectiveDate}} (version {{noticeVersion}}).",
+    "edition": {
+      "superseded": "This version has been replaced. See the current notice for contact details.",
+      "current": "Read the current notice",
+      "assistance": "Current contact details",
+      "language": "Reading language",
+      "translation": "You are reading another translation of the same notice.",
+      "original": "Return to the original language",
+      "confirmation": "Participant acknowledgement",
+      "invalid": "This notice link is not valid."
+    },
     "controller": {
       "title": "Data controller and contact",
       "body": "{{controllerName}}, {{controllerAddress}}, is responsible for this processing. For privacy requests, contact {{contactEmail}}."
@@ -1951,6 +1964,8 @@
       "ParticipantGroupExpired": "Membership expired",
       "RefTestStarted": "Started",
       "RefTestPrivacyNoticeAccepted": "Privacy Notice Accepted",
+      "RefTestPrivacyNoticeAcknowledged": "Later privacy notice acknowledged",
+      "PrivacyNoticePublished": "Privacy notice published",
       "RefTestCompleted": "Completed",
       "PersonalDataExportChallengeEmailDelivered": "Verification email sent",
       "PersonalDataExportChallengeEmailDeliveryFailed": "Verification email failed",
@@ -1983,6 +1998,7 @@
     },
     "entityType": {
       "RefTest": "RefTest",
+      "PrivacyNoticeEdition": "Privacy notice",
       "RefTestTitle": "RefTest Title",
       "RefTestTemplate": "Template",
       "ParticipantGroup": "Participant group",

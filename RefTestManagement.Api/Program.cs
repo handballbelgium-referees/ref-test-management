@@ -16,6 +16,14 @@ using System.Threading.RateLimiting;
 using System.Net;
 using StackExchange.Redis;
 
+// The operator reviews a packaged edition against one primary. Do not start HTTP,
+// background jobs, identity clients or automatic migrations in these modes.
+if (PrivacyNoticePublicationCommand.IsRequested(args))
+{
+    Environment.ExitCode = await PrivacyNoticePublicationCommand.RunAsync(args);
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 var services = builder.Services;

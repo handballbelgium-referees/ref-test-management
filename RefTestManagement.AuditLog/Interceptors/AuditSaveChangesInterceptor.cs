@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text.Json;
 using Handball.Belgium.RefTestManagement.Domain.Events;
+using Handball.Belgium.RefTestManagement.Domain.RefTests.Events;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
@@ -139,6 +140,9 @@ public class AuditSaveChangesInterceptor(
                                 ? resolver(id, context)
                                 : null)
                         : domainEvent.GetChanges();
+                    // This choice is made through an exam credential, even if a staff cookie
+                    // is present. Avoid duplicating an identity in the notice evidence.
+                    var noticeChoice = domainEvent is RefTestPrivacyNoticeAcceptedEvent or RefTestPrivacyNoticeAcknowledgedEvent;
                     var auditEvent = new AuditEvent
                     {
                         StreamId = streamId,
@@ -146,8 +150,8 @@ public class AuditSaveChangesInterceptor(
                         Type = domainEvent.ActionName,
                         Data = changesData is null ? null : JsonSerializer.Serialize(changesData, JsonOptions),
                         Timestamp = domainEvent.OccurredAt,
-                        ActorName = entryActorName,
-                        ActorEmail = entryActorEmail,
+                        ActorName = noticeChoice ? "Participant" : entryActorName,
+                        ActorEmail = noticeChoice ? string.Empty : entryActorEmail,
                         Headers = headers
                     };
                     context.Add(auditEvent);

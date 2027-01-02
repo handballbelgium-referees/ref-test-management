@@ -18,6 +18,8 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
     : DbContext(options), IJobPersistenceContext, IDataProtectionKeyContext
 {
     public DbSet<RefTest> RefTests { get; set; } = null!;
+    public DbSet<PrivacyNoticeEdition> PrivacyNoticeEditions { get; set; } = null!;
+    public DbSet<RefTestNoticeEvidence> RefTestNoticeEvidence { get; set; } = null!;
     public DbSet<RefTestTemplate> RefTestTemplates { get; set; } = null!;
     public DbSet<ParticipantGroup> ParticipantGroups { get; set; } = null!;
     public DbSet<ParticipantGroupMember> ParticipantGroupMembers { get; set; } = null!;
@@ -47,6 +49,8 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
         modelBuilder.ApplyConfiguration(new ParticipantGroupConfiguration());
         modelBuilder.ApplyConfiguration(new ParticipantGroupMemberConfiguration());
         modelBuilder.ApplyConfiguration(new RefTestConfiguration());
+        modelBuilder.ApplyConfiguration(new PrivacyNoticeEditionConfiguration());
+        modelBuilder.ApplyConfiguration(new RefTestNoticeEvidenceConfiguration());
         modelBuilder.ApplyConfiguration(new ExamSessionConfiguration());
         modelBuilder.ApplyConfiguration(new ExamSessionEntryConfiguration());
         modelBuilder.ApplyConfiguration(new ExamSessionSubmissionConfiguration());
@@ -68,6 +72,11 @@ public class RefTestManagementContext(DbContextOptions<RefTestManagementContext>
         // These unindexed documents and ID lists can exceed that limit.
         if (Database.ProviderName == "MySql.EntityFrameworkCore")
         {
+            modelBuilder.Entity<PrivacyNoticeEdition>().Property(e => e.Document).HasColumnType("longtext");
+            // The MySQL reader returns DATE as DateTime. Keep a calendar date with no time-zone conversion.
+            modelBuilder.Entity<PrivacyNoticeEdition>().Property(e => e.EffectiveDate)
+                .HasConversion(date => date.ToDateTime(TimeOnly.MinValue), value => DateOnly.FromDateTime(value))
+                .HasColumnType("date");
             modelBuilder.Entity<RefTestTemplate>().Property<string>("_document").HasColumnType("longtext");
             modelBuilder.Entity<ExamSession>().Property(x => x.Settings).HasColumnType("longtext");
             modelBuilder.Entity<ExamSessionSubmission>().Property(x => x.Outcomes).HasColumnType("longtext");

@@ -324,6 +324,8 @@ public class AuthorizationSchemaTests
                 "id",
                 "maxTimeInMinutes",
                 "name",
+                "noticeOfferRevision",
+                "noticeReceiptId",
                 "numberOfQuestions",
                 "opensAtUtc",
                 "passingPercentage",

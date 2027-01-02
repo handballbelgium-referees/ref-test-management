@@ -1,10 +1,29 @@
-query GetPrivacyNotice {
-  privacyNotice {
+query GetPrivacyNotice($revision: String, $language: String) {
+  privacyNotice(revision: $revision, language: $language) {
     controllerName
     controllerAddress
     contactEmail
     noticeVersion
     noticeEffectiveDate
     retentionYears
+    revision
+    currentRevision
+    superseded
+    format
+    serverTimeUtc
+    refreshAtUtc
+    document {
+      language
+      consent
+      linkLabel
+      title
+      updated
+      sections {
+        key
+        title
+        paragraphs
+        linkLabel
+      }
+    }
   }
 }

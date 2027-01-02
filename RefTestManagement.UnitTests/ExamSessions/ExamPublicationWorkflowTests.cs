@@ -334,10 +334,12 @@ public sealed class ExamPublicationWorkflowTests : IAsyncLifetime, ILivePermissi
 
     private async Task<string> StartAsync(string link)
     {
-        await MutateAsync("acceptPrivacyNotice", new { token = link, noticeVersion = "v1" }, "participantRefTest { id }");
+        var consent = await MutateAsync("acceptPrivacyNotice", await PrivacyNoticeTestData.OfferedChoiceAsync(_client, link),
+            "participantRefTest { id noticeReceiptId }");
+        var noticeReceiptId = Guid.Parse(consent.GetProperty("participantRefTest").GetProperty("noticeReceiptId").GetString()!);
         var exchange = await MutateAsync("createRefTestSession", new { token = link }, "participantSessionDto { sessionToken }");
         var token = exchange.GetProperty("participantSessionDto").GetProperty("sessionToken").GetString()!;
-        var start = await MutateAsync("startRefTest", new { token }, "participantRefTest { availability }");
+        var start = await MutateAsync("startRefTest", new { token, noticeReceiptId }, "participantRefTest { availability }");
         Assert.Equal("RUNNING", start.GetProperty("participantRefTest").GetProperty("availability").GetString());
         return token;
     }
@@ -408,6 +410,8 @@ public sealed class ExamPublicationWorkflowTests : IAsyncLifetime, ILivePermissi
     public async ValueTask InitializeAsync()
     {
         QuestPDF.Settings.License = LicenseType.Community;
+        await using var db = _clock.CreateDbContext();
+        await PrivacyNoticeTestData.EnsurePublishedAsync(db, _clock.Now.UtcDateTime);
         _app = await StartApiTestServerAsync(_clock, Configure);
         _client = _app.GetTestClient();
     }

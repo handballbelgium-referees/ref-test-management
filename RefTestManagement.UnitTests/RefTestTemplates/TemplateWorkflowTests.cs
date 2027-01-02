@@ -219,8 +219,7 @@ public sealed class TemplateWorkflowTests
         Assert.Equal(1, capture.Submissions);
         var persisted = await db.RefTests.SingleAsync(t => t.Id == first.Id, Ct);
         Assert.NotNull(persisted.InvitationSentAt);
-        persisted.AcceptPrivacyNotice("v1", host.Fixture.Now.UtcDateTime);
-        await db.SaveChangesAsync(Ct);
+        await PrivacyNoticeTestData.ConfirmAsync(db, persisted, host.Fixture.Now.UtcDateTime);
         using var exchanged = await ExecuteGraphQlWithVariablesAsync(host.Client, """
             mutation Exchange($input: CreateRefTestSessionInput!) {
               createRefTestSession(input: $input) { participantSessionDto { sessionToken } }

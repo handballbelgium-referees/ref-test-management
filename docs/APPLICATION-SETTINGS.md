@@ -340,7 +340,8 @@ Numeric editor limits are inclusive whole numbers. Deployment settings use the
 - **Privacy** · Have the responsible privacy contact approve controller details,
   notice text, version and effective date together. Test each locale and verify the
   consent and export workflows. Assess retention against the affected population
-  and pending erasure or export requests before shortening it.
+  and pending erasure or export requests before shortening it. Follow the
+  [notice publication checks](#privacy-notice-publication) for any change.
 - **Cleanup** · Review the next audit and job cleanup runs, evidence requirements,
   recovery window, affected counts and available backups. Redaction or removal may
   be irreversible. Rehearse on isolated data.
@@ -358,6 +359,30 @@ Numeric editor limits are inclusive whole numbers. Deployment settings use the
 - **Outside the catalog** · Framework bindings, environment names, launch profiles,
   migration switches and secret-provider setup remain deployment procedures.
   The settings API cannot enumerate arbitrary configuration paths.
+
+### Privacy notice publication
+
+All six `PrivacyConfiguration` entries stay **Impact** for API and Worker.
+The settings page provides guidance only. The deployment values and the four
+bundled translations supply the candidate for
+[operator review and publication](CONFIGURATION.md#publishing-a-privacy-notice).
+The shared archive supplies the public text and the edition eligible for a new
+exam start. Editing environment variables, changing enabled exam languages,
+restarting a host or resetting a settings override cannot publish an edition.
+
+Before activation, check both the current and scheduled editions against the
+approved deployment record. Compare the public controller, address and mailbox
+with the actual contact arrangements. Compare the disclosed retention period
+with the Worker configuration and erasure schedule. Publishing text does not
+reconfigure processing. A host-local version can differ from the current public
+version during staging. Verify the effective date and actual processing before
+classifying a difference as expected.
+
+Report unexplained differences privately to the controller and operator.
+Follow the [cutover and recovery procedure](DEPLOYMENT.md#privacy-notice-cutover)
+before opening new starts. Never overwrite an archived edition to fix a mismatch.
+Future settings work (#931) must require explicit authority to publish and
+preserve the review and activation steps.
 
 ## Rollout and verification
 

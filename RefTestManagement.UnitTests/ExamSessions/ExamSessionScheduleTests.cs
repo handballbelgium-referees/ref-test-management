@@ -164,8 +164,8 @@ public sealed class ExamSessionScheduleTests
         Assert.Equal("REFTEST_SCHEDULE_CLOSED", (await SubmitAsync(fixture, individual)).ErrorCode);
 
         running.RegenerateToken();
-        running.AcceptPrivacyNotice("v1", Now.UtcDateTime);
         await db.SaveChangesAsync(Cancellation);
+        await PrivacyNoticeTestData.ConfirmAsync(db, running, Now.UtcDateTime);
         await using (var start = fixture.CreateDbContext())
             await SessionStartFixture.StartAsync(start, running.GetIssuedToken(), fixture);
         var locked = await db.ExamSessions.AsNoTracking().SingleAsync(Cancellation);

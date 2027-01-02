@@ -1,3 +1,5 @@
+using Handball.Belgium.RefTestManagement.Application.Privacy;
+using Handball.Belgium.RefTestManagement.Domain.Privacy;
 using Handball.Belgium.RefTestManagement.Domain.ExamSessions;
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
 using Handball.Belgium.RefTestManagement.Infrastructure.Privacy;
@@ -14,7 +16,7 @@ public static class ExamSessionLifecycle
     /// </summary>
     public static Task<(RefTest Attempt, DateTime Now, bool Changed)> StartAsync(
         RefTestManagementContext context, string token, IRefTestSessionTokenService credentials,
-        string noticeVersion, TimeSpan validity, TimeProvider clock, CancellationToken cancellationToken) =>
+        Guid? noticeReceiptId, TimeSpan validity, TimeProvider clock, CancellationToken cancellationToken) =>
         context.Database.CreateExecutionStrategy().ExecuteAsync(async ct =>
         {
             for (var pass = 0; ; pass++)
@@ -50,7 +52,7 @@ public static class ExamSessionLifecycle
                 if (attempt.Status == RefTestStatus.Expired)
                     throw new RefTestExpiredException();
 
-                var savedAt = await TryStartAsync(context, session, attempt, token, credentials, noticeVersion,
+                var savedAt = await TryStartAsync(context, session, attempt, token, credentials, noticeReceiptId,
                     validity, clock, pass == 0, ct);
                 if (savedAt.HasValue)
                     return (attempt, savedAt.Value, true);
@@ -81,10 +83,14 @@ public static class ExamSessionLifecycle
         return current;
     }
 
+    // A lock wait crossed the last-start deadline. Re-read the attempt and process expiry
+    // without committing the attempted start, its audit stream or its roster lock.
+    private sealed class DeadlinePassedException : Exception;
+
     // Null means another writer changed the session or attempt. Retry with a fresh read.
     private static async Task<DateTime?> TryStartAsync(
         RefTestManagementContext context, ExamSession? session, RefTest attempt, string token, IRefTestSessionTokenService credentials,
-        string noticeVersion, TimeSpan validity, TimeProvider clock, bool allowRetry, CancellationToken cancellationToken)
+        Guid? noticeReceiptId, TimeSpan validity, TimeProvider clock, bool allowRetry, CancellationToken cancellationToken)
     {
         // Reading the roster may have blocked. Check the browser credential and the window
         // after that wait. The versioned save also guards the invitation digest and consent.
@@ -93,20 +99,66 @@ public static class ExamSessionLifecycle
             (!credentials.TryUnprotect(token, out var claims) || claims is null || !credentials.IsValidFor(claims, attempt)))
             throw new RefTestNotFoundException();
 
-        if (attempt.IsExpired(validity, now))
-            attempt.Expire(now);
-        else
-        {
-            attempt.Start(noticeVersion, now, validity);
-            session?.LockRoster(now);
-        }
-        // A second starter still races closure even though the roster is already locked.
-        session?.TouchPublication(now);
-
+        var priorEvents = context.AuditEvents.Local.ToHashSet();
         try
         {
+            RefTestNoticeEvidence? proof = null;
+            if (!attempt.IsExpired(validity, now))
+            {
+                if (attempt.Status != RefTestStatus.Pending)
+                    throw new InvalidRefTestStatusException("RefTest can only be started from Pending status");
+                var opening = attempt.ScheduledAt ?? attempt.CreatedAt;
+                if (opening > now)
+                    throw new RefTestValidationException(
+                        $"This ref test is not yet available. It can be started from {opening:yyyy-MM-dd HH:mm} UTC");
+                if (!noticeReceiptId.HasValue || !attempt.PrivacyNoticeAcceptedAt.HasValue)
+                    throw new RefTestValidationException("The current privacy notice must be accepted before starting");
+
+                proof = await PrivacyNoticeEvidenceStore.RequirePendingAsync(context, attempt, clock, cancellationToken);
+                if (proof.Id != noticeReceiptId)
+                    throw new PrivacyNoticeChangedException();
+            }
+
+            // Re-evaluate the independent exam clock after waiting for the proof.
+            now = clock.GetUtcNow().UtcDateTime;
+            if (attempt.IsExpired(validity, now))
+            {
+                attempt.Expire(now);
+                proof = null;
+            }
+            else
+            {
+                if (proof == null || now < proof.AcceptedAtUtc)
+                    throw new PrivacyNoticeChangedException();
+                // Both the evidence ticks and the provider's timer column must round-trip identically.
+                if (context.Database.ProviderName is "Npgsql.EntityFrameworkCore.PostgreSQL" or "MySql.EntityFrameworkCore")
+                    now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
+                attempt.Start(attempt.PrivacyNoticeVersion!, now, validity);
+                proof.BindStart(now);
+                session?.LockRoster(now);
+            }
+            await PrivacyNoticeEvidenceStore.DiscardUnusedAsync(context, attempt.Id, proof?.Id, cancellationToken);
+            session?.TouchPublication(now);
+
+            await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
             await context.SaveChangesAsync(cancellationToken);
+            if (proof != null)
+                await PrivacyNoticeEvidenceStore.CheckWinnerAsync(context, proof.EditionId, clock, ValidatePending, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
             return now;
+
+            void ValidatePending()
+            {
+                var winner = clock.GetUtcNow();
+                // Do not let the newly staged timer extend an expired pending credential.
+                if (!RefTest.IsValidTokenFormat(token) &&
+                    (!credentials.TryUnprotect(token, out var live) || live == null || live.ExpiresAt <= winner ||
+                        !credentials.IsValidFor(live, attempt)))
+                    throw new RefTestNotFoundException();
+                if (RefTestExpirationRules.IsPendingDue(attempt.CreatedAt, validity, winner.UtcDateTime,
+                    attempt.ScheduledAt, attempt.StartBeforeUtc))
+                    throw new DeadlinePassedException();
+            }
         }
         catch (Exception ex)
         {
@@ -118,14 +170,20 @@ public static class ExamSessionLifecycle
             if (session != null)
                 context.Entry(session).State = EntityState.Detached;
             context.Entry(attempt).State = EntityState.Detached;
+            foreach (var proof in context.ChangeTracker.Entries<RefTestNoticeEvidence>()
+                .Where(e => e.Entity.RefTestId == attempt.Id).ToArray())
+                proof.State = EntityState.Detached;
             // EF can report a concurrency failure without running SaveChangesFailed. Do not
             // flush audit rows from the lost attempt alongside newly generated events.
             var streams = new[] { session?.Id.ToString(), attempt.Id.ToString() };
             foreach (var audit in context.AuditEvents.Local.Where(a => streams.Contains(a.StreamId)).ToArray())
             {
-                if (context.Entry(audit).State == EntityState.Added)
+                if (!priorEvents.Contains(audit))
                     context.Entry(audit).State = EntityState.Detached;
             }
+
+            if (ex is DeadlinePassedException)
+                return null;
 
             if (allowRetry && ex is DbUpdateException && !cancellationToken.IsCancellationRequested &&
                 (ex is DbUpdateConcurrencyException ||

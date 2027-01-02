@@ -67,6 +67,24 @@ public class RefTestAnonymizationTests
     }
 
     [Fact]
+    public void Anonymize_PreventsFurtherChoicesWithoutReplacingTheOriginalConfirmation()
+    {
+        var exam = NewRefTest();
+        var accepted = exam.CreatedAt.AddSeconds(1);
+        exam.AcceptPrivacyNotice("v1", accepted, "nl");
+        exam.Start("v1", accepted.AddSeconds(1));
+        exam.AcknowledgePrivacyNotice("v2", "fr", accepted.AddMinutes(2));
+        exam.Anonymize(accepted.AddMinutes(3));
+        exam.ClearDomainEvents();
+
+        Assert.Throws<RefTestNotFoundException>(() => exam.AcceptPrivacyNotice("v3", accepted.AddMinutes(4), "de"));
+        Assert.Throws<RefTestNotFoundException>(() => exam.AcknowledgePrivacyNotice("v3", "de", accepted.AddMinutes(4)));
+        Assert.Equal("v1", exam.PrivacyNoticeVersion);
+        Assert.Equal(accepted, exam.PrivacyNoticeAcceptedAt);
+        Assert.Empty(exam.DomainEvents);
+    }
+
+    [Fact]
     public void Anonymize_IsIdempotent()
     {
         var refTest = NewRefTest();

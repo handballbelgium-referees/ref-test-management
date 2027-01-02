@@ -31,8 +31,10 @@ public sealed class ParticipantScheduleTests : IAsyncLifetime
     private WebApplication _app = null!;
     private HttpClient _client = null!;
     private int _questionCalls;
+    private string? _noticeReceiptId;
 
     private const string Fields = """
+        noticeReceiptId
         availability serverTimeUtc opensAtUtc startBeforeUtc timeZoneId maxTimeInMinutes scoreAvailability reviewAvailability
         startedAt currentQuestionIndex selectedAnswerIds questionScore scoringOutcome passingPercentage percentage
         questions { id answers { id isCorrect } }
@@ -84,8 +86,11 @@ public sealed class ParticipantScheduleTests : IAsyncLifetime
     {
         var link = await CreateScheduledAsync();
         AssertWelcome(await WelcomeAsync(link), "WAITING");
-        var consent = await MutateAsync("acceptPrivacyNotice", new { token = link, noticeVersion = "v1" });
+        var choice = await PrivacyNoticeTestData.OfferedChoiceAsync(_client, link, "fr");
+        var consent = await MutateAsync("acceptPrivacyNotice", choice);
         AssertWelcome(consent.GetProperty("participantRefTest"), "WAITING");
+        _noticeReceiptId = consent.GetProperty("participantRefTest").GetProperty("noticeReceiptId").GetString();
+        Assert.NotNull(_noticeReceiptId);
         var early = await ExchangeAsync(link);
         foreach (var credential in new[] { link, early })
         {
@@ -139,6 +144,7 @@ public sealed class ParticipantScheduleTests : IAsyncLifetime
         Assert.Equal(start, (await StartAsync(browser)).GetProperty("participantRefTest")
             .GetProperty("startedAt").GetDateTimeOffset());
         _fixture.Now = Cutoff.AddMinutes(1);
+        _noticeReceiptId = null; // A running exam resumes independently of the original Start click.
         var resume = (await StartAsync(link)).GetProperty("participantRefTest");
         Assert.Equal("RUNNING", resume.GetProperty("availability").GetString());
         AssertNoResult(resume);
@@ -268,11 +274,12 @@ public sealed class ParticipantScheduleTests : IAsyncLifetime
         var command = Create(1);
         await _fixture.Handler().HandleAsync(command with { Setup = command.Setup with { Schedule = request } }, Cancellation);
         await using var db = _fixture.CreateDbContext();
+        await PrivacyNoticeTestData.EnsurePublishedAsync(db, _fixture.Now.UtcDateTime);
         var attempt = await db.RefTests.SingleAsync(Cancellation);
         attempt.RegenerateToken();
-        if (accept)
-            attempt.AcceptPrivacyNotice("v1", _fixture.Now.UtcDateTime);
         await db.SaveChangesAsync(Cancellation);
+        if (accept)
+            _noticeReceiptId = (await PrivacyNoticeTestData.ConfirmAsync(db, attempt, _fixture.Now.UtcDateTime)).ToString("D");
         return attempt.GetIssuedToken();
     }
 
@@ -302,7 +309,8 @@ public sealed class ParticipantScheduleTests : IAsyncLifetime
         return result.GetProperty("participantSessionDto").GetProperty("sessionToken").GetString()!;
     }
 
-    private Task<JsonElement> StartAsync(string token) => MutateAsync("startRefTest", new { token });
+    private Task<JsonElement> StartAsync(string token) =>
+        MutateAsync("startRefTest", new { token, noticeReceiptId = _noticeReceiptId });
 
     private Task<JsonElement> MutateAsync(string operation, object input)
     {

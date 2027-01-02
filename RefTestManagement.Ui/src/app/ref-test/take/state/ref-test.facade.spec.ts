@@ -12,12 +12,13 @@ import {
   StartRefTestGQL,
   WithdrawConsentGQL,
 } from '../../../../../graphql/generated';
-import { REF_TEST_RECHECK, REF_TEST_START_INTENT } from '../../ref-test-token-state';
+import { type NoticeRecheckReason, REF_TEST_RECHECK, refTestStartIntent } from '../../ref-test-token-state';
 import { RefTestFacade } from './ref-test.facade';
 import { RefTestStore } from './ref-test.store';
 
 describe('RefTestFacade', () => {
   const sessionToken = 'rts1.session-token';
+  const noticeReceiptId = 'synthetic-receipt';
   let facade: RefTestFacade;
   let store: RefTestStore;
   let withdrawalMutation: ReturnType<typeof vi.fn>;
@@ -49,6 +50,7 @@ describe('RefTestFacade', () => {
     }],
   };
   const ready = {
+    id: running.id,
     __typename: 'ParticipantRefTest',
     status: 'PENDING',
     availability: 'READY',
@@ -108,7 +110,7 @@ describe('RefTestFacade', () => {
         RefTestFacade,
         { provide: TranslateService, useValue: { currentLang: () => 'en' } },
         { provide: Router, useValue: {
-          currentNavigation: () => ({ extras: { info: startRequested ? REF_TEST_START_INTENT : undefined } }),
+          currentNavigation: () => ({ extras: { info: startRequested ? refTestStartIntent(noticeReceiptId) : undefined } }),
           lastSuccessfulNavigation: () => null,
           navigate,
         } },
@@ -131,7 +133,7 @@ describe('RefTestFacade', () => {
     vi.restoreAllMocks();
   });
 
-  function expectRetryOnWelcome() {
+  function expectRetryOnWelcome(reason?: NoticeRecheckReason) {
     expect(store.startRefused()).toBe(true);
     expect(store.startTime()).toBeNull();
     expect(store.questions()).toEqual([]);
@@ -139,7 +141,7 @@ describe('RefTestFacade', () => {
     expect(navigate).toHaveBeenCalledWith(['/ref-test/welcome'], {
       replaceUrl: true,
       state: { refTestSessionToken: sessionToken },
-      info: REF_TEST_RECHECK,
+      info: reason ? { kind: REF_TEST_RECHECK, reason } : REF_TEST_RECHECK,
     });
   }
 
@@ -192,6 +194,10 @@ describe('RefTestFacade', () => {
     lockEvents.next(acquired);
     lockEvents.next(acquired);
     expect(startMutation).toHaveBeenCalledOnce();
+    expect(startMutation).toHaveBeenCalledWith({
+      variables: { input: { token: sessionToken, noticeReceiptId } },
+      fetchPolicy: 'no-cache', useMutationLoading: false,
+    });
     expect(store.startTime()).toBeNull();
     expect(store.questions()).toEqual([]);
     response.next({ data: { startRefTest: { participantRefTest: running } } });
@@ -217,12 +223,109 @@ describe('RefTestFacade', () => {
     },
   );
 
-  it('releases the lock and allows recovery if the start response was lost', () => {
+  it('resumes without a receipt when another tab started the exam before the lookup', () => {
+    startRequested = true;
+    facade.acquireSessionAndStart(sessionToken);
+    lockEvents.next(acquired);
+    expect(startMutation).toHaveBeenCalledWith({
+      variables: { input: { token: sessionToken } }, fetchPolicy: 'no-cache', useMutationLoading: false,
+    });
+    expect(store.startTime()?.getTime()).toBe(Date.parse(running.startedAt));
+  });
+
+  it.each([
+    ['PrivacyNoticeChangedError', 'changed'],
+    ['PrivacyNoticeUnavailableError', 'unavailable'],
+  ] as const)('releases the lock and returns only a safe reason on %s', (__typename, reason) => {
+    startRequested = true;
+    getRefTestByTokenFetch.mockReturnValue(read(ready));
+    startMutation.mockReturnValue(of({
+      data: { startRefTest: { participantRefTest: null, errors: [{ __typename, message: 'ignored' }] } },
+    }));
+    facade.acquireSessionAndStart(sessionToken);
+    lockEvents.next(acquired);
+    lockEvents.complete();
+    expect(lockEvents.observed).toBe(false);
+    expect(extensionEvents.observed).toBe(false);
+    expect(getRefTestByTokenFetch).toHaveBeenCalledOnce();
+    expect(navigate).toHaveBeenCalledOnce();
+    expectRetryOnWelcome(reason);
+  });
+
+  it('releases the lock if the start response and its reconciliation were lost', () => {
     startMutation.mockReturnValue(throwError(() => new Error('unavailable')));
+    getRefTestByTokenFetch.mockReturnValueOnce(read(running))
+      .mockReturnValueOnce(throwError(() => new Error('unavailable')));
     facade.acquireSessionAndStart(sessionToken);
     lockEvents.next(acquired);
     expect(lockEvents.observed).toBe(false);
-    expectRetryOnWelcome();
+    expect(getRefTestByTokenFetch).toHaveBeenCalledTimes(2);
+    expectRetryOnWelcome('uncertain');
+  });
+
+  it('reconciles an uncertain start under the same lock without a second write or a new timer', () => {
+    startRequested = true;
+    const lookup = new Subject<unknown>();
+    getRefTestByTokenFetch.mockReturnValueOnce(read(ready)).mockReturnValueOnce(lookup);
+    startMutation.mockReturnValue(throwError(() => new Error('lost')));
+    facade.acquireSessionAndStart(sessionToken);
+    lockEvents.next(acquired);
+    expect(store.startTime()).toBeNull();
+    expect(store.questions()).toEqual([]);
+    expect(getRefTestByTokenFetch).toHaveBeenLastCalledWith({
+      variables: { token: sessionToken }, fetchPolicy: 'no-cache', context: { queryDeduplication: false },
+    });
+    lookup.next({ data: { refTestByToken: { ...running, selectedAnswerIds: ['answer-1'] } } });
+    expect(store.startTime()?.getTime()).toBe(Date.parse(running.startedAt));
+    expect(store.getSelectedAnswerIds()).toEqual(['answer-1']);
+    expect(lockEvents.observed).toBe(true);
+    expect(extensionEvents.observed).toBe(true);
+    expect(sessionLock).toHaveBeenCalledOnce();
+    expect(startMutation).toHaveBeenCalledOnce();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['still pending', ready], ['a different exam', { ...running, id: 'other' }],
+    ['missing the clock', { ...running, serverTimeUtc: null }],
+  ])('does not replay the click when the recheck shows %s', (_, snapshot) => {
+    startRequested = true;
+    getRefTestByTokenFetch.mockReturnValueOnce(read(ready)).mockReturnValueOnce(read(snapshot));
+    startMutation.mockReturnValue(of({ error: new Error('unavailable') }));
+    facade.acquireSessionAndStart(sessionToken);
+    lockEvents.next(acquired);
+    expect(lockEvents.observed).toBe(false);
+    expect(getRefTestByTokenFetch).toHaveBeenCalledTimes(2);
+    expect(startMutation).toHaveBeenCalledOnce();
+    expectRetryOnWelcome('uncertain');
+  });
+
+  it('restores a completed exam when the start reply is missing', () => {
+    startRequested = true;
+    getRefTestByTokenFetch.mockReturnValueOnce(read(ready)).mockReturnValueOnce(read(released));
+    startMutation.mockReturnValue(of({ data: null }));
+    facade.acquireSessionAndStart(sessionToken);
+    lockEvents.next(acquired);
+    expect(lockEvents.observed).toBe(false);
+    expect(store.completed()).toBe(true);
+    expect(store.startTime()).toBeNull();
+    expect(startMutation).toHaveBeenCalledOnce();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('cancels the uncertain start lookup when the lease is lost', () => {
+    startRequested = true;
+    const lookup = new Subject<unknown>();
+    getRefTestByTokenFetch.mockReturnValueOnce(read(ready)).mockReturnValueOnce(lookup);
+    startMutation.mockReturnValue(of({ data: null }));
+    facade.acquireSessionAndStart(sessionToken);
+    lockEvents.next(acquired);
+    expect(lookup.observed).toBe(true);
+    lockEvents.complete();
+    expect(lookup.observed).toBe(false);
+    lookup.next({ data: { refTestByToken: running } });
+    expect(startMutation).toHaveBeenCalledOnce();
+    expectRetryOnWelcome('uncertain');
   });
 
   it('does not redirect a competing tab into another start request', () => {

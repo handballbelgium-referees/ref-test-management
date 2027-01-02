@@ -1,6 +1,7 @@
 namespace Handball.Belgium.RefTestManagement.Application.Models;
 
 using Handball.Belgium.RefTestManagement.Domain.RefTests;
+using Handball.Belgium.RefTestManagement.Domain.Privacy;
 
 /// <summary>
 /// Minimal outbox payload for sending a personal-data export verification email.
@@ -39,8 +40,9 @@ public sealed record PersonalDataExportRefTestData(
     PublicationContent Published = PublicationContent.None,
     bool PriorResultWithheld = false)
 {
+    public bool NoticeHistoryWithheld { get; init; }
     public bool RequiresPrivacyFollowUp =>
-        PriorResultWithheld || CompletedAt.HasValue && Published != PublicationContent.FullReview;
+        NoticeHistoryWithheld || PriorResultWithheld || CompletedAt.HasValue && Published != PublicationContent.FullReview;
 }
 
 /// <summary>Identifies a participant, system, or redacted actor in an exported audit event.</summary>
@@ -54,6 +56,13 @@ public enum PersonalDataExportActorKind
     Other
 }
 
+/// <summary>Attributable notice proof, without the receipt or any replay and concurrency identifiers.</summary>
+public sealed record PersonalDataExportNotice(
+    string NoticeVersion, string Language, NoticePurpose Purpose, DateTime AcceptedAtUtc, DateTime? StartedAtUtc)
+{
+    public override string ToString() => nameof(PersonalDataExportNotice);
+}
+
 /// <summary>A retained audit event after export-specific third-party PII scrubbing.</summary>
 public sealed record PersonalDataExportAuditEventData(
     string StreamId,
@@ -65,7 +74,10 @@ public sealed record PersonalDataExportAuditEventData(
     string ActorEmail,
     string? Data,
     bool IsArchived,
-    DateTime? RedactedAt);
+    DateTime? RedactedAt)
+{
+    public PersonalDataExportNotice? Notice { get; init; }
+}
 
 /// <summary>One verified contact. Group numbers are local to this document and never identify stored groups.</summary>
 public sealed record PersonalDataExportMembership(

@@ -478,16 +478,39 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
             throw new RefTestNotFoundException();
     }
 
-    public void AcceptPrivacyNotice(string noticeVersion, DateTime? now = null)
+    public void AcceptPrivacyNotice(string noticeVersion, DateTime? now = null, string? language = null)
     {
         EnsureParticipantAccess();
         if (string.IsNullOrWhiteSpace(noticeVersion))
             throw new RefTestValidationException("Privacy notice version is required");
 
+        if (Status != RefTestStatus.Pending)
+            throw new RefTestValidationException("Only a pending attempt can accept a notice for start.");
+
         PrivacyNoticeVersion = noticeVersion;
         PrivacyNoticeAcceptedAt = Clock(now);
+        RaiseDomainEvent(new RefTestPrivacyNoticeAcceptedEvent(noticeVersion, language)
+            { OccurredAt = PrivacyNoticeAcceptedAt.Value });
+    }
 
-        RaiseDomainEvent(new RefTestPrivacyNoticeAcceptedEvent(noticeVersion, FirstName, LastName, Email));
+    /// <summary>A later acknowledgement never changes the acceptance for this attempt.</summary>
+    public void AcknowledgePrivacyNotice(string noticeVersion, string language, DateTime now)
+    {
+        EnsureParticipantAccess();
+        if (Status is not (RefTestStatus.InProgress or RefTestStatus.Completed) ||
+            !StartedAt.HasValue || !PrivacyNoticeAcceptedAt.HasValue || PrivacyNoticeVersion == noticeVersion ||
+            string.IsNullOrWhiteSpace(noticeVersion) || language is not ("en" or "nl" or "fr" or "de"))
+            throw new RefTestValidationException("A later notice requires an existing start.");
+
+        RaiseDomainEvent(new RefTestPrivacyNoticeAcknowledgedEvent(noticeVersion, language) { OccurredAt = now });
+    }
+
+    private void ClearCurrentNotice()
+    {
+        // Historical start evidence is retained separately. Even a reset with the same link
+        // requires a deliberate new confirmation.
+        PrivacyNoticeVersion = null;
+        PrivacyNoticeAcceptedAt = null;
     }
 
     public void Start(string requiredPrivacyNoticeVersion, DateTime? now = null, TimeSpan? expirationIfNotStarted = null)
@@ -680,8 +703,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
         // Keep historical acceptance in the audit stream and require fresh acceptance on the new link.
         IssueToken();
         InvitationSentAt = null;
-        PrivacyNoticeVersion = null;
-        PrivacyNoticeAcceptedAt = null;
+        ClearCurrentNotice();
         RaiseDomainEvent(new RefTestTokenRegeneratedEvent());
     }
 
@@ -816,6 +838,8 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
     {
         EnsureCanReset();
 
+        ClearCurrentNotice();
+
         // Clear progress data
         Status = RefTestStatus.Pending;
         StartedAt = null;
@@ -856,6 +880,8 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
     public void HardReset(DateTime? now = null)
     {
         EnsureCanReset();
+
+        ClearCurrentNotice();
 
         // Clear all progress and history
         Status = RefTestStatus.Pending;
@@ -899,6 +925,7 @@ public class RefTest : IHasDomainEvents, IHasParticipantIdentity
     public void Revive(DateTime? now = null)
     {
         EnsureCanRevive();
+        ClearCurrentNotice();
 
         Status = RefTestStatus.Pending;
         IssueToken();
